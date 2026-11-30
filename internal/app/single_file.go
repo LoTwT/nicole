@@ -254,17 +254,6 @@ func (s *SingleFileService) offeredPaths() []string {
 	return paths
 }
 
-func (s *SingleFileService) grant(path string) (SingleFile, error) {
-	file, err := resolveSingleFile(path)
-	if err != nil {
-		return SingleFile{}, err
-	}
-	s.mu.Lock()
-	s.grants[file.Path] = struct{}{}
-	s.mu.Unlock()
-	return file, nil
-}
-
 // grantedPaths reports the canonical paths of all active grants. The workspace
 // uses it to preserve their disk hashes when another root is opened.
 func (s *SingleFileService) grantedPaths() []string {

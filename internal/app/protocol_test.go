@@ -24,7 +24,7 @@ func imageURL(generation int, rel string) string {
 func TestImageProtocolServesAllowedExtensions(t *testing.T) {
 	root := t.TempDir()
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 
 	for ext, want := range imageContentTypes {
 		name := "assets/picture" + ext
@@ -57,7 +57,7 @@ func TestImageProtocolRejectsInvalidRequests(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "node_modules", "pkg", "icon.png"), []byte("dependency"))
 
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 
 	for _, rel := range []string{
 		"../outside.png",
@@ -111,7 +111,7 @@ func TestImageProtocolRejectsSymlinkEscapes(t *testing.T) {
 	}
 
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	for _, rel := range []string{"assets/escape.png", "assets/escaped-dir/outside.png"} {
 		response := imageRequest(workspace.state, http.MethodGet, imageURL(generation, rel))
 		if response.Code != http.StatusNotFound {
@@ -124,14 +124,14 @@ func TestImageProtocolRejectsOldGeneration(t *testing.T) {
 	first := t.TempDir()
 	mustWriteFile(t, filepath.Join(first, "assets", "image.png"), []byte("first"))
 	workspace := openTestWorkspace(t, first)
-	oldGeneration := currentGeneration(workspace)
+	oldGeneration := workspace.openGeneration()
 
 	second := t.TempDir()
 	mustWriteFile(t, filepath.Join(second, "assets", "image.png"), []byte("second"))
 	if _, err := workspace.open(second); err != nil {
 		t.Fatal(err)
 	}
-	newGeneration := currentGeneration(workspace)
+	newGeneration := workspace.openGeneration()
 
 	if response := imageRequest(workspace.state, http.MethodGet, imageURL(oldGeneration, "assets/image.png")); response.Code != http.StatusNotFound {
 		t.Errorf("old generation = %d, want %d", response.Code, http.StatusNotFound)

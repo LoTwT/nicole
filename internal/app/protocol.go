@@ -2,9 +2,7 @@ package app
 
 import (
 	"net/http"
-	"os"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -80,28 +78,12 @@ func imageRequestPath(requestPath string) (generation int, rel string, ok bool) 
 }
 
 func serveImage(w http.ResponseWriter, r *http.Request, root, rel string) {
-	target, err := resolveExistingImage(root, rel)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	rootFS, err := os.OpenRoot(root)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	defer rootFS.Close()
-	file, err := rootFS.Open(filepath.FromSlash(target))
+	target, file, info, err := openExistingImage(root, rel)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		http.NotFound(w, r)
-		return
-	}
 	contentType, ok := imageContentType(target)
 	if !ok {
 		http.NotFound(w, r)

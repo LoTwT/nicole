@@ -139,7 +139,7 @@ func listSnippetsFromRoot(root *os.Root, stop func() bool) ([]WorkspaceSnippet, 
 		if stop() {
 			return nil, nil, errWorkspaceChange
 		}
-		data, err := readSnippetFile(snippetsRoot, name, stop)
+		data, err := readRegularFile(snippetsRoot, name, snippetMaxFileBytes, stop)
 		if err != nil {
 			// The shared reader reports cancellation as errSearchStopped. For
 			// templates that means the whole snapshot is stale, not that one
@@ -157,7 +157,7 @@ func listSnippetsFromRoot(root *os.Root, stop func() bool) ([]WorkspaceSnippet, 
 		}
 		// The editor always uses LF; the template's own line endings are not
 		// written back anywhere, so normalize on the way in.
-		body := normalizeSearchNewlines(string(data))
+		body := normalizeNewlines(string(data))
 		if total+len(body) > snippetMaxTotalBytes {
 			reason := fmt.Sprintf(
 				"用户模板正文合计超过 %d MiB，未加载用户模板",
@@ -191,30 +191,16 @@ func openSnippetDir(parent *os.Root, name string, stop func() bool) (*os.Root, e
 	if stop() {
 		return nil, errWorkspaceChange
 	}
-	before, err := parent.Lstat(name)
+	dir, err := openVerifiedDir(parent, name)
 	if err != nil {
-		return nil, err
-	}
-	if before.Mode()&fs.ModeSymlink != 0 || !before.IsDir() {
-		return nil, errSnippetNotDir
-	}
-	dir, err := parent.OpenRoot(name)
-	if err != nil {
-		return nil, err
-	}
-	opened, statErr := dir.Stat(".")
-	after, afterErr := parent.Lstat(name)
-	if statErr != nil || afterErr != nil ||
-		after.Mode()&fs.ModeSymlink != 0 || !after.IsDir() ||
-		!os.SameFile(before, opened) || !os.SameFile(opened, after) {
-		_ = dir.Close()
-		if statErr != nil {
-			return nil, statErr
+		switch {
+		case errors.Is(err, errVerifiedNotDir):
+			return nil, errSnippetNotDir
+		case errors.Is(err, errVerifiedDirChanged):
+			return nil, errSnippetChanged
+		default:
+			return nil, err
 		}
-		if afterErr != nil {
-			return nil, afterErr
-		}
-		return nil, errSnippetChanged
 	}
 	if stop() {
 		_ = dir.Close()
@@ -257,13 +243,6 @@ func snippetFileNames(dir *os.Root, stop func() bool) ([]string, error) {
 	}
 	sort.Strings(names)
 	return names, nil
-}
-
-// readSnippetFile reuses the search reader's bounded, non-blocking and
-// identity-checked file opening. The additional byte limit is checked before
-// the buffer grows, so a large file is skipped without being read in full.
-func readSnippetFile(dir *os.Root, name string, stop func() bool) ([]byte, error) {
-	return readRegularFile(dir, name, snippetMaxFileBytes, stop)
 }
 
 func snippetDirWarning(err error) string {

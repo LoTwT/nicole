@@ -11,7 +11,7 @@ import (
 
 func referenceRequest(t *testing.T, workspace *Workspace, source, name string, updates []WorkspaceReferenceDocument) WorkspaceReferenceRenameRequest {
 	t.Helper()
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	snapshot, err := workspace.ReadReferenceSnapshot(generation)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func TestReferenceSnapshotRejectsInvalidUTF8AndOversizeWithoutPartialResults(t *
 		mustWriteFile(t, filepath.Join(root, "a.md"), []byte("small"))
 		mustWriteFile(t, filepath.Join(root, "b.md"), data)
 		workspace := openTestWorkspace(t, root)
-		if result, err := workspace.ReadReferenceSnapshot(currentGeneration(workspace)); err == nil || len(result.Files) != 0 {
+		if result, err := workspace.ReadReferenceSnapshot(workspace.openGeneration()); err == nil || len(result.Files) != 0 {
 			t.Fatalf("snapshot = %#v, %v", result, err)
 		}
 	}

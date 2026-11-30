@@ -29,11 +29,6 @@ func openTestWorkspace(t *testing.T, root string) *Workspace {
 	return workspace
 }
 
-func currentGeneration(workspace *Workspace) int {
-	_, generation := workspace.state.snapshot()
-	return generation
-}
-
 func TestListFiles(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{
@@ -109,7 +104,7 @@ func TestReadWritePreservesBytes(t *testing.T) {
 				t.Errorf("ReadFile() = %q, want %q", got, content)
 			}
 
-			if err := workspace.WriteFile("doc.md", content, currentGeneration(workspace)); err != nil {
+			if err := workspace.WriteFile("doc.md", content, workspace.openGeneration()); err != nil {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(name)
@@ -183,7 +178,7 @@ func TestReadFileRejectsPathsOutsideWorkspace(t *testing.T) {
 	mustWriteFile(t, outsideFile, []byte("secret"))
 
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	for _, rel := range []string{
 		"../secret.md",
 		`..\secret.md`,
@@ -232,7 +227,7 @@ func TestReadWriteRequireVisibleMarkdownFiles(t *testing.T) {
 	}
 
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	for _, rel := range []string{".git/config.md", "node_modules/package/readme.md", ".hidden/note.md", "note.txt"} {
 		if _, err := workspace.ReadFile(rel); err == nil {
 			t.Errorf("ReadFile(%q) succeeded, want an error", rel)
@@ -270,7 +265,7 @@ func TestSymlinkIntoIgnoredFolderIsRejected(t *testing.T) {
 	}
 
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	for _, rel := range []string{"hidden-link.md", "dep-link.md"} {
 		if _, err := workspace.ReadFile(rel); err == nil {
 			t.Errorf("ReadFile(%q) succeeded, want an error", rel)
@@ -295,7 +290,7 @@ func TestSymlinkEscapesAreRejected(t *testing.T) {
 	}
 
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	for _, rel := range []string{"escape.md", "escape-dir/secret.md"} {
 		if _, err := workspace.ReadFile(rel); !errors.Is(err, errPathOutside) {
 			t.Errorf("ReadFile(%q) = %v, want %v", rel, err, errPathOutside)
@@ -331,7 +326,7 @@ func TestSymlinkInsideWorkspaceIsFollowed(t *testing.T) {
 	if got, err := workspace.ReadFile("alias.md"); err != nil || got != "real" {
 		t.Fatalf("ReadFile(alias.md) = %q, %v; want %q, nil", got, err, "real")
 	}
-	if err := workspace.WriteFile("alias.md", "updated", currentGeneration(workspace)); err != nil {
+	if err := workspace.WriteFile("alias.md", "updated", workspace.openGeneration()); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := workspace.ReadFile("real.md"); err != nil || got != "updated" {
@@ -354,7 +349,7 @@ func TestDanglingSymlinkIsNotReplaced(t *testing.T) {
 	}
 
 	workspace := openTestWorkspace(t, root)
-	err := workspace.WriteFile("dangling.md", "changed", currentGeneration(workspace))
+	err := workspace.WriteFile("dangling.md", "changed", workspace.openGeneration())
 	if !errors.Is(err, errDanglingLink) {
 		t.Fatalf("WriteFile(dangling.md) = %v, want %v", err, errDanglingLink)
 	}
@@ -379,7 +374,7 @@ func TestWriteFilePreservesMode(t *testing.T) {
 	}
 
 	workspace := openTestWorkspace(t, root)
-	if err := workspace.WriteFile("private.md", "updated", currentGeneration(workspace)); err != nil {
+	if err := workspace.WriteFile("private.md", "updated", workspace.openGeneration()); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(name)
@@ -401,7 +396,7 @@ func TestWriteFileRejectsReadOnlyTarget(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(name, 0o644) })
 
 	workspace := openTestWorkspace(t, root)
-	err := workspace.WriteFile("readonly.md", "changed", currentGeneration(workspace))
+	err := workspace.WriteFile("readonly.md", "changed", workspace.openGeneration())
 	if !errors.Is(err, errReadOnlyFile) {
 		t.Fatalf("WriteFile(readonly.md) = %v, want %v", err, errReadOnlyFile)
 	}
@@ -485,7 +480,7 @@ func TestIsWorkspaceTempName(t *testing.T) {
 func TestWriteFileRejectsStaleGeneration(t *testing.T) {
 	first := t.TempDir()
 	workspace := openTestWorkspace(t, first)
-	stale := currentGeneration(workspace)
+	stale := workspace.openGeneration()
 
 	second := t.TempDir()
 	if _, err := workspace.open(second); err != nil {
@@ -497,7 +492,7 @@ func TestWriteFileRejectsStaleGeneration(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(second, "new.md")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("stale write created a file: %v", err)
 	}
-	if err := workspace.WriteFile("new.md", "current", currentGeneration(workspace)); err != nil {
+	if err := workspace.WriteFile("new.md", "current", workspace.openGeneration()); err != nil {
 		t.Fatalf("WriteFile() with the current generation = %v, want nil", err)
 	}
 }
