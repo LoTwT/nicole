@@ -115,8 +115,7 @@ type Assets struct {
 
 	now       func() time.Time
 	clipboard clipboardSource
-	write     func(*os.Root, string, []byte, fs.FileMode) error
-	dropTTL   time.Duration
+	write     func(*os.Root, string, []byte) error
 
 	mu    sync.Mutex
 	drops map[string]droppedPaths
@@ -129,7 +128,6 @@ func NewAssets(workspace *Workspace) *Assets {
 		now:       time.Now,
 		clipboard: systemClipboard{},
 		write:     writeNewWorkspaceFile,
-		dropTTL:   dropTokenLifetime,
 		drops:     map[string]droppedPaths{},
 	}
 }
@@ -152,7 +150,7 @@ func (a *Assets) acceptDrop(paths []string) (string, bool) {
 	a.pruneDropsLocked(now)
 	a.drops[token] = droppedPaths{
 		paths:   append([]string(nil), paths...),
-		expires: now.Add(a.dropTTL),
+		expires: now.Add(dropTokenLifetime),
 	}
 	return token, true
 }
@@ -188,7 +186,7 @@ type pendingImage struct {
 // PasteImage saves an image from the system clipboard. If the clipboard
 // contains local image files, as after copying them in Finder or Explorer,
 // those files are imported instead of a bitmap representation. generation is
-// the value ChooseFolder returned for that folder.
+// the value OpenFolder or OpenDroppedFolder returned for that folder.
 func (a *Assets) PasteImage(docPath string, generation int) ([]SavedImage, error) {
 	root, err := a.workspace.currentRoot(generation)
 	if err != nil {
@@ -279,7 +277,7 @@ func (a *Assets) saveImage(root *os.Root, docPath string, image pendingImage) (S
 	for suffix := 1; suffix <= 1000; suffix++ {
 		name := a.assetName(image.base, image.ext, suffix)
 		target := path.Join(assetsFolder, name)
-		err := a.write(root, target, image.data, 0)
+		err := a.write(root, target, image.data)
 		if errors.Is(err, errAssetNameTaken) {
 			continue
 		}
@@ -524,8 +522,8 @@ func validateImagePath(rel string) error {
 // errAssetNameTaken so the caller can try the next suffix. Filesystems without
 // hard links fall back to an exclusive create, which still never replaces a
 // file.
-func writeNewWorkspaceFile(root *os.Root, target string, data []byte, mode fs.FileMode) error {
-	return writeNewWorkspaceFileWith(root, target, data, mode, func(root *os.Root, oldName, newName string) error {
+func writeNewWorkspaceFile(root *os.Root, target string, data []byte) error {
+	return writeNewWorkspaceFileWith(root, target, data, func(root *os.Root, oldName, newName string) error {
 		return root.Link(oldName, newName)
 	})
 }
@@ -538,15 +536,15 @@ type newFileHooks struct {
 	sync   func(*os.Root, string) error
 }
 
-func writeNewWorkspaceFileWith(root *os.Root, target string, data []byte, mode fs.FileMode, link func(*os.Root, string, string) error) error {
-	return writeNewWorkspaceFileWithHooks(root, target, data, mode, newFileHooks{
+func writeNewWorkspaceFileWith(root *os.Root, target string, data []byte, link func(*os.Root, string, string) error) error {
+	return writeNewWorkspaceFileWithHooks(root, target, data, newFileHooks{
 		link:   link,
 		remove: (*os.Root).Remove,
 		sync:   syncRootDirectory,
 	})
 }
 
-func writeNewWorkspaceFileWithHooks(root *os.Root, target string, data []byte, mode fs.FileMode, hooks newFileHooks) (err error) {
+func writeNewWorkspaceFileWithHooks(root *os.Root, target string, data []byte, hooks newFileHooks) (err error) {
 	tempName, err := newTempFileName()
 	if err != nil {
 		return err
@@ -577,11 +575,6 @@ func writeNewWorkspaceFileWithHooks(root *os.Root, target string, data []byte, m
 	if err = tmp.Close(); err != nil {
 		return err
 	}
-	if mode != 0 {
-		if err = root.Chmod(tempPath, mode.Perm()); err != nil {
-			return err
-		}
-	}
 	if err = hooks.link(root, tempPath, targetPath); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("%w: %v", errAssetNameTaken, err)
@@ -592,7 +585,7 @@ func writeNewWorkspaceFileWithHooks(root *os.Root, target string, data []byte, m
 		if removeErr := hooks.remove(root, tempPath); removeErr != nil {
 			log.Printf("assets: remove temporary file %q before fallback: %v", tempPath, removeErr)
 		}
-		if err = writeNewFileExclusive(root, targetPath, data, mode); err != nil {
+		if err = writeNewFileExclusive(root, targetPath, data); err != nil {
 			return err
 		}
 		if syncErr := hooks.sync(root, dir); syncErr != nil {
@@ -617,7 +610,7 @@ func writeNewWorkspaceFileWithHooks(root *os.Root, target string, data []byte, m
 // hard links, such as exFAT, FAT, and some SMB/NFS mounts. O_EXCL keeps the
 // no-overwrite contract, but the final name exists while data is still being
 // written, so a reader can observe a partial image; a failed write removes it.
-func writeNewFileExclusive(root *os.Root, target string, data []byte, mode fs.FileMode) (err error) {
+func writeNewFileExclusive(root *os.Root, target string, data []byte) (err error) {
 	file, err := root.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		if errors.Is(err, fs.ErrExist) {
@@ -640,11 +633,6 @@ func writeNewFileExclusive(root *os.Root, target string, data []byte, mode fs.Fi
 	}
 	if err = file.Close(); err != nil {
 		return err
-	}
-	if mode != 0 {
-		if err = root.Chmod(target, mode.Perm()); err != nil {
-			return err
-		}
 	}
 	return nil
 }

@@ -2,7 +2,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
-import { extractHeadings } from "../editor/headings";
+import { extractHeadingsWithStatus } from "../editor/headings";
 import {
   activeOutlineHeadingIndex,
   OUTLINE_FIXED_MIN_WIDTH,
@@ -11,9 +11,9 @@ import {
 } from "./outline";
 
 function headings(doc: string) {
-  return extractHeadings(
+  return extractHeadingsWithStatus(
     EditorState.create({ doc, extensions: [markdown()] }),
-  );
+  ).headings;
 }
 
 describe("outlineHeadings", () => {

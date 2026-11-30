@@ -9,11 +9,6 @@ import {
 
 export type { FolderPick, WorkspaceFolder, WorkspaceSnippet, WorkspaceSnippets };
 
-/** Opens the native folder picker and switches the folder in Go. */
-export function chooseFolder(): Promise<WorkspaceFolder> {
-  return Workspace.chooseFolder();
-}
-
 /** Picks a folder without switching; the page confirms before opening it. */
 export function pickFolder(): Promise<FolderPick> {
   return Workspace.pickFolder();
@@ -71,11 +66,6 @@ export function onSaveBeforeClose(
   return events.workspaceSaveBeforeClose.on((token) => {
     void handler(token);
   });
-}
-
-/** Asks whether unsaved edits may be discarded before switching files. */
-export function confirmDiscard(): Promise<boolean> {
-  return Workspace.confirmDiscard();
 }
 
 /** Tells Go that the page finished its pre-close save for one close attempt. */

@@ -94,7 +94,6 @@ type Workspace struct {
 	// folderDrops keeps the paths of native folder drops until the page
 	// claims one with its one-time token. Paths never reach the page.
 	now         func() time.Time
-	folderTTL   time.Duration
 	dropMu      sync.Mutex
 	folderDrops map[string]folderDrop
 }
@@ -111,7 +110,6 @@ func NewWorkspace() *Workspace {
 		writes:      newSelfWrites(),
 		close:       newCloseCoordinator(),
 		now:         time.Now,
-		folderTTL:   dropTokenLifetime,
 		folderDrops: map[string]folderDrop{},
 	}
 }
@@ -143,7 +141,7 @@ func (w *Workspace) useOpenSingleFiles(paths func() []string) {
 	w.openSingleFiles = paths
 }
 
-// openRoot reports the open workspace root for Settings.AddRecentFolder.
+// openRoot reports the open workspace root for WorkspaceTabs and Recovery.
 func (w *Workspace) openRoot() string {
 	root, _ := w.state.snapshot()
 	return root
@@ -291,7 +289,7 @@ func (w *Workspace) acceptFolderDrop(paths []string) (string, bool) {
 	w.dropMu.Lock()
 	defer w.dropMu.Unlock()
 	w.pruneFolderDropsLocked(now)
-	w.folderDrops[token] = folderDrop{path: clean, expires: now.Add(w.folderTTL)}
+	w.folderDrops[token] = folderDrop{path: clean, expires: now.Add(dropTokenLifetime)}
 	return token, true
 }
 
@@ -372,14 +370,6 @@ func (w *Workspace) folderSource(clean string) folderSource {
 	return folderSourceNone
 }
 
-// discardReason selects the wording of the confirmation dialog.
-type discardReason int
-
-const (
-	discardOnClose discardReason = iota
-	discardOnSwitch
-)
-
 // closeCoordinator owns the close handshake. Its dependencies are fields so
 // tests can observe the emitted token, timer, dialog choice and destroy call
 // without a running app.
@@ -391,7 +381,7 @@ type closeCoordinator struct {
 	timeout time.Duration
 	emit    func(win *mygo.Window, token int) error
 	destroy func(win *mygo.Window)
-	confirm func(win *mygo.Window, reason discardReason) (bool, error)
+	confirm func(win *mygo.Window) (bool, error)
 	after   func(time.Duration, func())
 }
 
@@ -413,19 +403,13 @@ func newCloseCoordinator() *closeCoordinator {
 	}
 }
 
-func confirmDiscard(win *mygo.Window, reason discardReason) (bool, error) {
-	buttons := []string{"仍然关闭", "取消"}
-	message := "关闭后将丢失当前文件未保存的更改。"
-	if reason == discardOnSwitch {
-		buttons = []string{"放弃更改并继续", "取消"}
-		message = "继续操作将丢失当前文件未保存的更改。"
-	}
+func confirmDiscard(win *mygo.Window) (bool, error) {
 	result, err := mygo.Dialog.Message(mygo.MessageOptions{
 		Parent:        win,
 		Type:          mygo.MessageWarning,
 		Title:         "有未保存的更改",
-		Message:       message,
-		Buttons:       buttons,
+		Message:       "关闭后将丢失当前文件未保存的更改。",
+		Buttons:       []string{"仍然关闭", "取消"},
 		DefaultButton: 1,
 		CancelButton:  1,
 	})
@@ -456,25 +440,6 @@ func (s *workspaceState) replace(root string) (generation int) {
 	s.root = root
 	s.generation++
 	return s.generation
-}
-
-// ChooseFolder shows the native folder picker and makes the chosen folder
-// the workspace. A canceled dialog returns Canceled without changing the
-// current folder.
-func (w *Workspace) ChooseFolder(ctx context.Context) (WorkspaceFolder, error) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent:      mygo.CallerWindow(ctx),
-		Title:       "打开文件夹",
-		ButtonLabel: "打开",
-		Directory:   true,
-	})
-	if err != nil {
-		return WorkspaceFolder{}, err
-	}
-	if len(paths) == 0 {
-		return WorkspaceFolder{Files: []string{}, Canceled: true}, nil
-	}
-	return w.open(paths[0])
 }
 
 // open switches the workspace to root and lists its Markdown files. The
@@ -696,10 +661,10 @@ func (w *Workspace) recordDiskHash(root, requested, target string, data []byte) 
 }
 
 // WriteFile replaces a Markdown file in the open folder with content.
-// generation is the value ChooseFolder returned for that folder; a write
-// prepared for an earlier folder is refused. It writes a temporary file next
-// to the target and renames it into place, so a failure leaves the original
-// file as it was, and the bytes are written unchanged.
+// generation is the value OpenFolder or OpenDroppedFolder returned for that
+// folder; a write prepared for an earlier folder is refused. It writes a
+// temporary file next to the target and renames it into place, so a failure
+// leaves the original file as it was, and the bytes are written unchanged.
 func (w *Workspace) WriteFile(rel, content string, generation int) error {
 	w.referenceMu.Lock()
 	defer w.referenceMu.Unlock()
@@ -877,23 +842,13 @@ func validateRelativePath(rel string) error {
 	if strings.ContainsRune(rel, '\\') || strings.ContainsRune(rel, ':') {
 		return fmt.Errorf("workspace: invalid path: %q", rel)
 	}
-	if path.IsAbs(rel) || filepath.IsAbs(rel) || looksLikeDrivePath(rel) {
+	if path.IsAbs(rel) || filepath.IsAbs(rel) {
 		return fmt.Errorf("workspace: invalid path: %q", rel)
 	}
 	if !fs.ValidPath(rel) || !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return fmt.Errorf("workspace: invalid path: %q", rel)
 	}
 	return nil
-}
-
-// looksLikeDrivePath reports a Windows drive path on any platform, so the
-// same relative paths work and fail the same way everywhere.
-func looksLikeDrivePath(rel string) bool {
-	if len(rel) < 2 || rel[1] != ':' {
-		return false
-	}
-	c := rel[0]
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
 
 // writeWorkspaceFile replaces target inside root with data in one rename.
@@ -1045,18 +1000,11 @@ func (w *Workspace) finishClose(win *mygo.Window, token int, saved bool) {
 		c.destroy(win)
 		return
 	}
-	discard, err := c.confirm(win, discardOnClose)
+	discard, err := c.confirm(win)
 	if err != nil {
 		return
 	}
 	if discard {
 		c.destroy(win)
 	}
-}
-
-// ConfirmDiscard asks whether the page may throw away unsaved edits before
-// switching files or folders. It is separate from the close confirmation so
-// the user sees the action that will discard the edits.
-func (w *Workspace) ConfirmDiscard(ctx context.Context) (bool, error) {
-	return w.close.confirm(mygo.CallerWindow(ctx), discardOnSwitch)
 }

@@ -31,11 +31,6 @@ export function getCommand(
   return byId.get(id) ?? extra.find((command) => command.id === id);
 }
 
-/** Commands that are implemented and dispatchable; placeholders are skipped. */
-export function isCommandAvailable(command: CommandDefinition): boolean {
-  return command.available !== false;
-}
-
 /**
  * Slash entries from the static registry plus the current workspace snapshot.
  * The caller passes the snapshot; the registry remains the only place that
@@ -45,10 +40,7 @@ export function slashCommands(
   extra: readonly CommandDefinition[] = [],
 ): readonly CommandDefinition[] {
   return [...commandRegistry, ...extra].filter(
-    (command) =>
-      command.scope === "editor" &&
-      command.inSlashMenu &&
-      isCommandAvailable(command),
+    (command) => command.scope === "editor" && command.inSlashMenu,
   );
 }
 

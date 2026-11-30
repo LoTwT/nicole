@@ -193,36 +193,6 @@ export function searchLineSegments(
   return segments;
 }
 
-/** A result-open target captured after the asynchronous tab switch. */
-export interface SearchTargetSnapshot {
-  root: string;
-  generation: number;
-  tabId: number;
-  text: string;
-  view: unknown;
-  doc: unknown;
-}
-
-/**
- * Checks that the tab, view and document captured for a search result are
- * still the current ones. An async open must use this before dispatching a
- * selection so a newer workspace or tab cannot receive an old result.
- */
-export function searchTargetStillCurrent(
-  snapshot: SearchTargetSnapshot,
-  current: SearchTargetSnapshot | null,
-): boolean {
-  return (
-    current !== null &&
-    current.root === snapshot.root &&
-    current.generation === snapshot.generation &&
-    current.tabId === snapshot.tabId &&
-    current.text === snapshot.text &&
-    current.view === snapshot.view &&
-    current.doc === snapshot.doc
-  );
-}
-
 /**
  * Fingerprint of normalized UTF-16 code units: FNV-1a/64 and FNV-1/64 over
  * little-endian UTF-16 bytes, concatenated. Go computes the same value. It

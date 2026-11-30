@@ -444,8 +444,8 @@ func (r *Recovery) itemFor(entry storedRecovery, root string) RecoveryItem {
 	return item
 }
 
-func recoveryDiskState(entry storedRecovery, diskText string, readable bool) string {
-	if entry.DiskHash == "" || !readable {
+func recoveryDiskState(entry storedRecovery, diskText string) string {
+	if entry.DiskHash == "" {
 		return recoveryStateChanged
 	}
 	sum := sha256.Sum256([]byte(diskText))
@@ -484,7 +484,7 @@ func (r *Recovery) workspaceDiskState(entry storedRecovery, root string) (string
 	if err != nil {
 		return "", recoveryStateChanged, false, "无法读取文件"
 	}
-	return string(data), recoveryDiskState(entry, string(data), true), true, ""
+	return string(data), recoveryDiskState(entry, string(data)), true, ""
 }
 
 func (r *Recovery) singleDiskState(entry storedRecovery) (string, string, bool, string) {
@@ -499,7 +499,7 @@ func (r *Recovery) singleDiskState(entry storedRecovery) (string, string, bool, 
 	if err != nil {
 		return "", recoveryStateChanged, false, "无法读取文件"
 	}
-	return string(data), recoveryDiskState(entry, string(data), true), true, ""
+	return string(data), recoveryDiskState(entry, string(data)), true, ""
 }
 
 // checkRestorableSinglePath applies the path checks both List and

@@ -7,7 +7,6 @@ import {
   formatCommandShortcut,
   formatKeyBinding,
   getCommand,
-  isCommandAvailable,
   nativeAccelerator,
   resolveKeyBinding,
   slashCommands,
@@ -156,9 +155,9 @@ describe("command registry", () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(getCommand("format.bold")?.label).toBe("加粗");
     expect(getCommand("format.bold")?.keys).toEqual([{ key: "Mod-b" }]);
-    expect(isCommandAvailable(getCommand("nav.quick-open")!)).toBe(true);
-    expect(isCommandAvailable(getCommand("nav.command-palette")!)).toBe(true);
-    expect(isCommandAvailable(getCommand("nav.goto-heading")!)).toBe(true);
+    expect(getCommand("nav.quick-open")).toBeDefined();
+    expect(getCommand("nav.command-palette")).toBeDefined();
+    expect(getCommand("nav.goto-heading")).toBeDefined();
   });
 
   it("separates slash commands from toolbar-only commands", () => {
@@ -229,16 +228,14 @@ describe("command registry", () => {
   it("registers settings as a dispatchable app command", () => {
     const settings = getCommand("app.settings");
     expect(settings).toBeDefined();
-    expect(isCommandAvailable(settings!)).toBe(true);
     expect(settings!.scope).toBe("app");
     expect(formatCommandShortcut(settings!, "macos")).toBe("⌘,");
     expect(formatCommandShortcut(settings!, "windows")).toBe("Ctrl+,");
     expect(nativeAccelerator(settings!, "macos")).toBe("Cmd+,");
     expect(nativeAccelerator(settings!, "windows")).toBe("CmdOrCtrl+,");
-    expect(isCommandAvailable(getCommand("nav.search")!)).toBe(true);
+    expect(getCommand("nav.search")).toBeDefined();
     const outline = getCommand("nav.toggle-outline");
     expect(outline).toBeDefined();
-    expect(isCommandAvailable(outline!)).toBe(true);
     expect(outline!.requiresActiveMarkdown).toBe(true);
     expect(formatCommandShortcut(outline!, "macos")).toBe("⌃⌘O");
     expect(getCommand("app.toggle-theme")?.keys).toBeUndefined();

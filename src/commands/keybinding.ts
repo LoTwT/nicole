@@ -1,7 +1,7 @@
 import { base, keyName, shift } from "w3c-keyname";
 
 import type { AppPlatform } from "../app/platform";
-import { isCommandAvailable, resolveKeyBinding } from "./registry";
+import { resolveKeyBinding } from "./registry";
 import { commandBindings } from "./keybinding-settings";
 import type {
   CommandDefinition,
@@ -230,11 +230,9 @@ export function matchesKeyBinding(
 }
 
 /**
- * Finds the available command in `scope` bound to this event. The search is
- * two-pass so a character match always wins over a physical-key fallback,
- * regardless of registry order. Placeholders (`available: false`) never run,
- * but their bindings stay in the registry for display and for the feature that
- * will implement them.
+ * Finds the command in `scope` bound to this event. The search is two-pass so
+ * a character match always wins over a physical-key fallback, regardless of
+ * registry order.
  */
 export function matchCommand(
   event: KeyboardEvent,
@@ -249,7 +247,7 @@ export function matchCommand(
   const candidates: { command: CommandDefinition; parsed: ParsedKeyBinding }[] =
     [];
   for (const command of commands) {
-    if (command.scope !== scope || !isCommandAvailable(command)) continue;
+    if (command.scope !== scope) continue;
     for (const binding of commandBindings(command)) {
       const parsed = parseKeyBinding(binding, platform);
       if (parsed) candidates.push({ command, parsed });

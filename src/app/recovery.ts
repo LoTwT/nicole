@@ -8,7 +8,6 @@ export interface RecoveryTimers {
   start(id: number): void;
   stop(id: number): void;
   stopAll(): void;
-  isRunning(id: number): boolean;
 }
 
 /**
@@ -50,9 +49,6 @@ export function createRecoveryTimers(
         clearTimeout(timer);
       }
       timers.clear();
-    },
-    isRunning(id) {
-      return timers.has(id);
     },
   };
 }

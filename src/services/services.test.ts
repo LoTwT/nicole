@@ -23,9 +23,7 @@ const mocks = vi.hoisted(() => ({
   setSlashEnabled: vi.fn(),
   setSidebarWidth: vi.fn(),
   setExpandedFolders: vi.fn(),
-  addRecentFolder: vi.fn(),
   removeRecentFolder: vi.fn(),
-  chooseSingleFile: vi.fn(),
   acceptSingleFile: vi.fn(),
   dismissOfferedFile: vi.fn(),
   readSingleFile: vi.fn(),
@@ -33,7 +31,6 @@ const mocks = vi.hoisted(() => ({
   releaseSingleFile: vi.fn(),
   popupNativeMenu: vi.fn(),
   setSettingsAccelerator: vi.fn(),
-  takePendingOpenedFiles: vi.fn(),
   takePendingOpenedFilesWithOffers: vi.fn(),
   appOpenFileOn: vi.fn(),
   saveRecovery: vi.fn(),
@@ -69,11 +66,9 @@ vi.mock("./mygo", () => ({
     setSlashEnabled: mocks.setSlashEnabled,
     setSidebarWidth: mocks.setSidebarWidth,
     setExpandedFolders: mocks.setExpandedFolders,
-    addRecentFolder: mocks.addRecentFolder,
     removeRecentFolder: mocks.removeRecentFolder,
   },
   SingleFileService: {
-    chooseSingleFile: mocks.chooseSingleFile,
     acceptSingleFile: mocks.acceptSingleFile,
     dismissOfferedFile: mocks.dismissOfferedFile,
     readSingleFile: mocks.readSingleFile,
@@ -85,7 +80,6 @@ vi.mock("./mygo", () => ({
     setSettingsAccelerator: mocks.setSettingsAccelerator,
   },
   OpenedFiles: {
-    takePendingOpenedFiles: mocks.takePendingOpenedFiles,
     takePendingOpenedFilesWithOffers: mocks.takePendingOpenedFilesWithOffers,
   },
   Recovery: {
@@ -116,11 +110,9 @@ import { popupNativeMenu, setSettingsAccelerator } from "./menu";
 import {
   onOpenFile,
   takePendingOpenedEntries,
-  takePendingOpenedFiles,
 } from "./open-file";
 import {
   acceptSingleFile,
-  chooseSingleFile,
   dismissOfferedFile,
   readSingleFile,
   releaseSingleFile,
@@ -134,7 +126,6 @@ import {
   saveRecovery,
 } from "./recovery";
 import {
-  addRecentFolder,
   getSettings,
   migrateLegacyTheme,
   removeRecentFolder,
@@ -187,13 +178,7 @@ beforeEach(() => {
   mocks.setOutlineVisible.mockResolvedValue(undefined);
   mocks.setSidebarWidth.mockResolvedValue(undefined);
   mocks.setExpandedFolders.mockResolvedValue(undefined);
-  mocks.addRecentFolder.mockResolvedValue(undefined);
   mocks.removeRecentFolder.mockResolvedValue(undefined);
-  mocks.chooseSingleFile.mockResolvedValue({
-    path: "/tmp/note.md",
-    name: "note.md",
-    canceled: false,
-  });
   mocks.acceptSingleFile.mockResolvedValue({
     path: "/tmp/note.md",
     name: "note.md",
@@ -203,7 +188,6 @@ beforeEach(() => {
   mocks.writeSingleFile.mockResolvedValue(undefined);
   mocks.releaseSingleFile.mockResolvedValue(undefined);
   mocks.popupNativeMenu.mockResolvedValue("new-file");
-  mocks.takePendingOpenedFiles.mockResolvedValue(["/tmp/note.md"]);
   mocks.takePendingOpenedFilesWithOffers.mockResolvedValue([
     { path: "/tmp/note.md", offerId: "offer-1" },
   ]);
@@ -282,7 +266,6 @@ describe("service wrappers", () => {
     await setSlashEnabled("immersive", false);
     await setSidebarWidth(300);
     await setExpandedFolders("/notes", ["a"]);
-    await addRecentFolder("/notes");
     await removeRecentFolder("/notes");
 
     expect(mocks.getSettings).toHaveBeenCalledOnce();
@@ -297,19 +280,16 @@ describe("service wrappers", () => {
     expect(mocks.setSlashEnabled).toHaveBeenCalledWith("immersive", false);
     expect(mocks.setSidebarWidth).toHaveBeenCalledWith(300);
     expect(mocks.setExpandedFolders).toHaveBeenCalledWith("/notes", ["a"]);
-    expect(mocks.addRecentFolder).toHaveBeenCalledWith("/notes");
     expect(mocks.removeRecentFolder).toHaveBeenCalledWith("/notes");
   });
 
   it("forwards single-file calls", async () => {
-    await chooseSingleFile();
     await acceptSingleFile("/tmp/note.md", "offer-1");
     await dismissOfferedFile("/tmp/note.md", "offer-1");
     await expect(readSingleFile("/tmp/note.md")).resolves.toBe("text");
     await writeSingleFile("/tmp/note.md", "new");
     await releaseSingleFile("/tmp/note.md");
 
-    expect(mocks.chooseSingleFile).toHaveBeenCalledOnce();
     expect(mocks.acceptSingleFile).toHaveBeenCalledWith(
       "/tmp/note.md",
       "offer-1",
@@ -345,8 +325,6 @@ describe("service wrappers", () => {
     expect(handler).toHaveBeenCalledWith();
     off();
 
-    await expect(takePendingOpenedFiles()).resolves.toEqual(["/tmp/note.md"]);
-    expect(mocks.takePendingOpenedFiles).toHaveBeenCalledOnce();
     await expect(takePendingOpenedEntries()).resolves.toEqual([
       { path: "/tmp/note.md", offerId: "offer-1" },
     ]);

@@ -69,9 +69,7 @@ const mocks = vi.hoisted(() => ({
   setEditAccelerators: vi.fn(),
   setSidebarWidth: vi.fn(),
   setExpandedFolders: vi.fn(),
-  addRecentFolder: vi.fn(),
   removeRecentFolder: vi.fn(),
-  chooseSingleFile: vi.fn(),
   acceptSingleFile: vi.fn(),
   dismissOfferedFile: vi.fn(),
   readSingleFile: vi.fn(),
@@ -86,7 +84,6 @@ const mocks = vi.hoisted(() => ({
   listRecovery: vi.fn(),
   restoreRecoverySingleFile: vi.fn(),
   onOpenFile: vi.fn(),
-  takePendingOpenedFiles: vi.fn(),
   takePendingOpenedEntries: vi.fn(),
   onWindowFileDrop: vi.fn(),
   pasteImage: vi.fn(),
@@ -144,11 +141,9 @@ vi.mock("./services/settings", () => ({
   setSlashEnabled: mocks.setSlashEnabled,
   setSidebarWidth: mocks.setSidebarWidth,
   setExpandedFolders: mocks.setExpandedFolders,
-  addRecentFolder: mocks.addRecentFolder,
   removeRecentFolder: mocks.removeRecentFolder,
 }));
 vi.mock("./services/single-file", () => ({
-  chooseSingleFile: mocks.chooseSingleFile,
   acceptSingleFile: mocks.acceptSingleFile,
   dismissOfferedFile: mocks.dismissOfferedFile,
   readSingleFile: mocks.readSingleFile,
@@ -169,7 +164,6 @@ vi.mock("./services/recovery", () => ({
 }));
 vi.mock("./services/open-file", () => ({
   onOpenFile: mocks.onOpenFile,
-  takePendingOpenedFiles: mocks.takePendingOpenedFiles,
   takePendingOpenedEntries: mocks.takePendingOpenedEntries,
 }));
 vi.mock("./services/assets", () => ({
@@ -265,10 +259,7 @@ function takePendingOpenEntries(): TestOpenedEntry[] {
 }
 
 function pendingOpenDrainCalls(): number {
-  return (
-    mocks.takePendingOpenedFiles.mock.calls.length +
-    mocks.takePendingOpenedEntries.mock.calls.length
-  );
+  return mocks.takePendingOpenedEntries.mock.calls.length;
 }
 
 interface FakeSearchSession {
@@ -953,7 +944,6 @@ beforeEach(async () => {
   mocks.setEditAccelerators.mockResolvedValue(undefined);
   mocks.setSidebarWidth.mockResolvedValue(undefined);
   mocks.setExpandedFolders.mockResolvedValue(undefined);
-  mocks.addRecentFolder.mockResolvedValue(undefined);
   mocks.removeRecentFolder.mockResolvedValue(undefined);
   mocks.acceptSingleFile.mockImplementation(async (path: string) => ({
     path,
@@ -974,9 +964,6 @@ beforeEach(async () => {
     path: `/tmp/${id}.md`,
     name: `${id}.md`,
   }));
-  mocks.takePendingOpenedFiles.mockImplementation(async () =>
-    takePendingOpenEntries().map((entry) => entry.path),
-  );
   mocks.takePendingOpenedEntries.mockImplementation(async () =>
     takePendingOpenEntries(),
   );
@@ -1048,8 +1035,7 @@ beforeEach(async () => {
   await vi.waitFor(
     () =>
       expect(
-        mocks.takePendingOpenedFiles.mock.calls.length +
-          mocks.takePendingOpenedEntries.mock.calls.length,
+        mocks.takePendingOpenedEntries.mock.calls.length,
       ).toBeGreaterThan(0),
     { interval: 1, timeout: 4000 },
   );
@@ -1080,7 +1066,6 @@ describe("application shell", () => {
     expect(host.querySelector("aside")).not.toBeNull();
     expect(host.textContent).toContain("选择一个文件开始写作");
     expect(host.textContent).toContain("a.md");
-    expect(mocks.addRecentFolder).not.toHaveBeenCalled();
   });
 
   it("shows the last folder as missing only for the fixed missing-folder error", async () => {
@@ -9109,7 +9094,6 @@ describe("crash recovery", () => {
 
   it("waits for the recovery decision before handling an opened file", async () => {
     await mountWithRecovery([recoveryItem()]);
-    mocks.takePendingOpenedFiles.mockClear();
     mocks.takePendingOpenedEntries.mockClear();
     pendingFiles = ["/notes/b.md"];
     openHandler?.();

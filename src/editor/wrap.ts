@@ -248,8 +248,6 @@ export interface CompositionInput {
 }
 
 export interface CompositionOperation {
-  /** Identifies one composition lifecycle, including its pending tail. */
-  id: number;
   /**
    * The document and selected range the composition replaces. A composition
    * whose final text already equals this range changes nothing, even when
@@ -259,19 +257,17 @@ export interface CompositionOperation {
   startRange: { from: number; to: number; text: string };
   /** A composition input has been consumed by CodeMirror's input handler. */
   hasHandledInput: boolean;
-  hasInput: boolean;
   lastInput: CompositionInput | null;
 }
 
 /**
  * A composition whose end carried text that was not yet reconciled by
  * CodeMirror can still deliver that text afterwards. Keep the exact editor
- * state and epoch so the next matching input is consumed once as the
- * composition tail, not as a new direct key; an intervening document or
- * selection change invalidates it. Decoration-only updates preserve it.
+ * state so the next matching input is consumed once as the composition tail,
+ * not as a new direct key; an intervening document or selection change
+ * invalidates it. Decoration-only updates preserve it.
  */
 export interface PendingCompositionEnd {
-  id: number;
   data: string;
   state: EditorState;
 }
@@ -280,7 +276,6 @@ export interface DirectInputState {
   intent: DirectInputIntent | null;
   composition: CompositionOperation | null;
   pendingCompositionEnd: PendingCompositionEnd | null;
-  nextCompositionId: number;
 }
 
 export function clearDirectInput(state: DirectInputState): void {
@@ -296,7 +291,6 @@ export function noteCompositionStart(
   state.pendingCompositionEnd = null;
   const range = editorState.selection.main;
   state.composition = {
-    id: state.nextCompositionId++,
     startDoc: editorState.doc,
     startRange: {
       from: range.from,
@@ -304,7 +298,6 @@ export function noteCompositionStart(
       text: editorState.sliceDoc(range.from, range.to),
     },
     hasHandledInput: false,
-    hasInput: false,
     lastInput: null,
   };
 }
@@ -316,7 +309,6 @@ export function noteCompositionBeforeInput(
   state.intent = null;
   const composition = state.composition;
   if (composition === null) return;
-  composition.hasInput = true;
   composition.lastInput = {
     data: event.data ?? "",
     handled: false,
@@ -330,7 +322,6 @@ export function noteCompositionInput(
   state.intent = null;
   const composition = state.composition;
   if (composition === null) return;
-  composition.hasInput = true;
   composition.hasHandledInput = true;
   if (text !== null) {
     if (composition.lastInput?.data === text) {
@@ -369,7 +360,7 @@ export function noteCompositionEnd(
     data.length > 0 &&
     !finalResultObserved &&
     !rangeAlreadyFinal
-      ? { id: composition.id, data, state: editorState }
+      ? { data, state: editorState }
       : null;
 }
 
@@ -434,7 +425,6 @@ export function noteDirectBeforeInput(
   state: DirectInputState,
   event: InputEvent,
   editorState: EditorState,
-  composing: boolean,
 ): boolean {
   const pendingCompositionEnd = state.pendingCompositionEnd;
   state.intent = null;
@@ -450,7 +440,6 @@ export function noteDirectBeforeInput(
   if (
     event.defaultPrevented ||
     event.isComposing ||
-    composing ||
     event.inputType !== "insertText" ||
     typeof event.data !== "string" ||
     event.data.length !== 1 ||

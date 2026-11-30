@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,8 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"sync"
-
-	"github.com/egoist/mygo"
 )
 
 var (
@@ -27,26 +24,14 @@ type SingleFile struct {
 	Name string `json:"name"`
 }
 
-// SingleFileSelection is the result of the native file dialog. Canceled is
-// true when the dialog was dismissed.
-type SingleFileSelection struct {
-	Path     string `json:"path"`
-	Name     string `json:"name"`
-	Canceled bool   `json:"canceled"`
-}
-
-type singleFileGrant struct {
-	path string
-}
-
 // SingleFileService reads and writes one Markdown file that is not in the
-// workspace. Grants are in memory and per file: a path may be granted by the
-// native file dialog or by accepting a file the system opened with Nicole.
+// workspace. Grants are in memory and per file: a path may be granted by
+// accepting a file the system opened with Nicole or restoring a recovery copy.
 // Reading or writing a path that was not granted, including another file in
 // the same folder, fails.
 type SingleFileService struct {
 	mu        sync.Mutex
-	grants    map[string]singleFileGrant
+	grants    map[string]struct{}
 	offered   map[string]string
 	nextOffer uint64
 	hashes    *diskHashes
@@ -55,7 +40,7 @@ type SingleFileService struct {
 // NewSingleFileService returns a service with no grants.
 func NewSingleFileService() *SingleFileService {
 	return &SingleFileService{
-		grants:  map[string]singleFileGrant{},
+		grants:  map[string]struct{}{},
 		offered: map[string]string{},
 	}
 }
@@ -64,28 +49,6 @@ func NewSingleFileService() *SingleFileService {
 // recovery copy can record the disk version without another read.
 func (s *SingleFileService) useDiskHashes(hashes *diskHashes) {
 	s.hashes = hashes
-}
-
-// ChooseSingleFile shows a Markdown file picker and grants the choice. The
-// returned selection is empty and Canceled when the dialog is dismissed.
-func (s *SingleFileService) ChooseSingleFile(ctx context.Context) (SingleFileSelection, error) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent:      mygo.CallerWindow(ctx),
-		Title:       "打开文件",
-		ButtonLabel: "打开",
-		Filters:     []mygo.FileFilter{{Name: "Markdown", Extensions: []string{"md"}}},
-	})
-	if err != nil {
-		return SingleFileSelection{}, err
-	}
-	if len(paths) == 0 {
-		return SingleFileSelection{Canceled: true}, nil
-	}
-	file, err := s.grant(paths[0])
-	if err != nil {
-		return SingleFileSelection{}, err
-	}
-	return SingleFileSelection{Path: file.Path, Name: file.Name}, nil
 }
 
 // AcceptSingleFile grants a file the system opened with Nicole after the user
@@ -113,7 +76,7 @@ func (s *SingleFileService) AcceptSingleFile(path, offerID string) (SingleFile, 
 	if err != nil {
 		return SingleFile{}, err
 	}
-	s.grants[file.Path] = singleFileGrant{path: file.Path}
+	s.grants[file.Path] = struct{}{}
 	s.deleteOfferID(offerID)
 	return file, nil
 }
@@ -297,7 +260,7 @@ func (s *SingleFileService) grant(path string) (SingleFile, error) {
 		return SingleFile{}, err
 	}
 	s.mu.Lock()
-	s.grants[file.Path] = singleFileGrant{path: file.Path}
+	s.grants[file.Path] = struct{}{}
 	s.mu.Unlock()
 	return file, nil
 }
@@ -321,7 +284,7 @@ func (s *SingleFileService) grantedPaths() []string {
 func (s *SingleFileService) grantRecovered(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.grants[path] = singleFileGrant{path: path}
+	s.grants[path] = struct{}{}
 }
 
 // grantedPath returns the canonical path of an existing grant. A path that

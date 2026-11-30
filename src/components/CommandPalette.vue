@@ -99,11 +99,10 @@ const previousFocus =
     ? document.activeElement
     : null;
 
-const query = computed(() => inputValue.value);
 const modePrefix = computed(() => paletteModePrefix(mode.value));
 
 const commandItems = computed<PaletteItem[]>(() =>
-  filterCommands(props.commands, query.value, {
+  filterCommands(props.commands, inputValue.value, {
     matcher: matcher.value,
     recentIds: props.recentCommandIds,
   }).map((command) => ({
@@ -120,7 +119,7 @@ const commandItems = computed<PaletteItem[]>(() =>
 );
 
 const fileItems = computed<PaletteItem[]>(() =>
-  filterPaletteFiles(files.value, query.value, {
+  filterPaletteFiles(files.value, inputValue.value, {
     matcher: matcher.value,
     recentFiles: props.recentFiles,
   }).map((path) => {
@@ -140,7 +139,7 @@ const fileItems = computed<PaletteItem[]>(() =>
 );
 
 const headingItems = computed<PaletteItem[]>(() =>
-  filterPaletteHeadings(props.headings, query.value, matcher.value).map(
+  filterPaletteHeadings(props.headings, inputValue.value, matcher.value).map(
     (heading) => ({
       key: `heading:${heading.position}`,
       kind: "heading",
@@ -176,7 +175,7 @@ const activeDescendant = computed(() =>
 
 const waitingForPinyin = computed(
   () =>
-    query.value !== "" &&
+    inputValue.value !== "" &&
     matcher.value === null &&
     pinyinLoading.value &&
     items.value.length === 0,
@@ -199,9 +198,9 @@ const emptyMessage = computed(() => {
     case "file":
       if (filesLoading.value) return "正在读取文件";
       if (filesError.value) return "读取文件列表失败";
-      return query.value === "" ? "没有 Markdown 文件" : "没有匹配的文件";
+      return inputValue.value === "" ? "没有 Markdown 文件" : "没有匹配的文件";
     case "heading":
-      return query.value === "" ? "当前文档没有标题" : "没有匹配的标题";
+      return inputValue.value === "" ? "当前文档没有标题" : "没有匹配的标题";
   }
 });
 
@@ -321,7 +320,7 @@ function handleInputKeydown(event: KeyboardEvent) {
   if (composing.value || event.isComposing || event.keyCode === 229) return;
 
   const key = event.key;
-  if (key === "Backspace" && mode.value !== "file" && query.value === "") {
+  if (key === "Backspace" && mode.value !== "file" && inputValue.value === "") {
     const element = input.value;
     const start = element?.selectionStart ?? 0;
     const end = element?.selectionEnd ?? 0;
@@ -433,14 +432,8 @@ watch(
   },
 );
 
-watch(
-  () => [mode.value, query.value],
-  () => {
-    selectedIndex.value = 0;
-  },
-);
-
 watch(mode, (next) => {
+  selectedIndex.value = 0;
   emit("mode-change", next);
 });
 </script>

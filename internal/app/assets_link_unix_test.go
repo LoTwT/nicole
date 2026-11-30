@@ -4,7 +4,6 @@ package app
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,8 +21,8 @@ func TestPasteImageFallsBackWhenHardLinksAreUnsupported(t *testing.T) {
 	workspace := openTestWorkspace(t, root)
 
 	assets := testAssets(workspace, fakeClipboard{image: testPNG()})
-	assets.write = func(root *os.Root, target string, data []byte, mode fs.FileMode) error {
-		return writeNewWorkspaceFileWith(root, target, data, mode, func(*os.Root, string, string) error {
+	assets.write = func(root *os.Root, target string, data []byte) error {
+		return writeNewWorkspaceFileWith(root, target, data, func(*os.Root, string, string) error {
 			return syscall.ENOTSUP
 		})
 	}

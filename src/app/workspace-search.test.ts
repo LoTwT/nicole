@@ -9,7 +9,6 @@ import {
   searchFingerprint,
   searchLineFromPart,
   searchLineSegments,
-  searchTargetStillCurrent,
   splitSearchPath,
 } from "./workspace-search";
 
@@ -328,49 +327,3 @@ describe("locating a result in the editor", () => {
   });
 });
 
-describe("search target identity", () => {
-  it("requires the same root, generation, tab, text, view and document", () => {
-    const view = {};
-    const doc = {};
-    const snapshot = {
-      root: "/notes",
-      generation: 1,
-      tabId: 2,
-      text: "content",
-      view,
-      doc,
-    };
-    expect(searchTargetStillCurrent(snapshot, { ...snapshot })).toBe(true);
-    expect(
-      searchTargetStillCurrent(snapshot, {
-        ...snapshot,
-        generation: 2,
-      }),
-    ).toBe(false);
-    expect(
-      searchTargetStillCurrent(snapshot, {
-        ...snapshot,
-        tabId: 3,
-      }),
-    ).toBe(false);
-    expect(
-      searchTargetStillCurrent(snapshot, {
-        ...snapshot,
-        text: "changed",
-      }),
-    ).toBe(false);
-    expect(
-      searchTargetStillCurrent(snapshot, {
-        ...snapshot,
-        view: {},
-      }),
-    ).toBe(false);
-    expect(
-      searchTargetStillCurrent(snapshot, {
-        ...snapshot,
-        doc: {},
-      }),
-    ).toBe(false);
-    expect(searchTargetStillCurrent(snapshot, null)).toBe(false);
-  });
-});

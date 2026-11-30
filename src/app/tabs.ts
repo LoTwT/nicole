@@ -5,7 +5,6 @@ import type { LineEnding } from "./line-endings";
 import { tabProblem, type SavePhase } from "./status";
 
 export type DocumentTabKind = "workspace" | "single" | "preview";
-export type TabKind = DocumentTabKind | "settings";
 export type ExternalTabState = "none" | "modified" | "deleted";
 
 /**
@@ -65,10 +64,6 @@ export function isEditableTab(
 
 export function isDirty(model: DocumentTabModel): boolean {
   return model.text !== model.originalText;
-}
-
-export function isMarkdownTab(model: DocumentTabModel): boolean {
-  return model.kind !== "preview";
 }
 
 export function tabBadge(model: DocumentTabModel): {

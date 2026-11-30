@@ -1,15 +1,9 @@
 import {
   SingleFileService,
   type SingleFile,
-  type SingleFileSelection,
 } from "./mygo";
 
-export type { SingleFile, SingleFileSelection };
-
-/** Shows a native Markdown picker and grants the chosen file. */
-export function chooseSingleFile(): Promise<SingleFileSelection> {
-  return SingleFileService.chooseSingleFile();
-}
+export type { SingleFile };
 
 /** Grants a file the system opened with Nicole after the user confirms it. */
 export function acceptSingleFile(

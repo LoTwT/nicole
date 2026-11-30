@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"reflect"
 	"testing"
@@ -15,7 +14,6 @@ type closeRecorder struct {
 	emitErr       error
 	destroyed     int
 	confirmCalls  int
-	confirmReason discardReason
 	confirmResult bool
 	confirmErr    error
 	afterCalls    int
@@ -35,9 +33,8 @@ func instrumentClose(workspace *Workspace) *closeRecorder {
 	workspace.close.destroy = func(*mygo.Window) {
 		recorder.destroyed++
 	}
-	workspace.close.confirm = func(_ *mygo.Window, reason discardReason) (bool, error) {
+	workspace.close.confirm = func(_ *mygo.Window) (bool, error) {
 		recorder.confirmCalls++
-		recorder.confirmReason = reason
 		return recorder.confirmResult, recorder.confirmErr
 	}
 	workspace.close.after = func(delay time.Duration, callback func()) {
@@ -95,8 +92,8 @@ func TestCloseSaveFailureAsksBeforeClosing(t *testing.T) {
 	workspace.requestClose(nil)
 	workspace.finishClose(nil, 1, false)
 
-	if recorder.confirmCalls != 1 || recorder.confirmReason != discardOnClose {
-		t.Fatalf("confirm = %d, %v; want one close confirmation", recorder.confirmCalls, recorder.confirmReason)
+	if recorder.confirmCalls != 1 {
+		t.Fatalf("confirm calls = %d, want 1", recorder.confirmCalls)
 	}
 	if recorder.destroyed != 1 {
 		t.Fatalf("destroyed = %d after choosing to close, want 1", recorder.destroyed)
@@ -180,23 +177,6 @@ func TestCloseEmitFailureDoesNotTrapWindow(t *testing.T) {
 	}
 	if recorder.destroyed != 0 {
 		t.Errorf("destroyed = %d after an emit failure, want 0", recorder.destroyed)
-	}
-}
-
-func TestConfirmDiscardUsesSwitchPrompt(t *testing.T) {
-	workspace := NewWorkspace()
-	recorder := instrumentClose(workspace)
-	recorder.confirmResult = true
-
-	discard, err := workspace.ConfirmDiscard(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !discard {
-		t.Error("ConfirmDiscard() = false, want the injected choice")
-	}
-	if recorder.confirmCalls != 1 || recorder.confirmReason != discardOnSwitch {
-		t.Errorf("confirm = %d, %v; want one switch confirmation", recorder.confirmCalls, recorder.confirmReason)
 	}
 }
 

@@ -28,19 +28,19 @@ import type {
 import { inExcludedContext } from "./markdown-context";
 
 export const SLASH_MENU_WIDTH = 260;
-export const SLASH_MENU_MAX_ITEMS = 8;
-export const SLASH_MENU_MARGIN = 8;
+const SLASH_MENU_MAX_ITEMS = 8;
+const SLASH_MENU_MARGIN = 8;
 const SLASH_MENU_GAP = 4;
 
-export type SlashTrigger = "/" | "、";
+type SlashTrigger = "/" | "、";
 
-export interface SlashAnchor {
+interface SlashAnchor {
   left: number;
   top: number;
   bottom: number;
 }
 
-export interface SlashMenuItem {
+interface SlashMenuItem {
   id: string;
   label: string;
   glyph: string;
@@ -59,7 +59,7 @@ export interface SlashMenuState {
 
 export type SlashMenuSnapshot = SlashMenuState | null;
 
-export interface SlashMenuOptions {
+interface SlashMenuOptions {
   view: EditorView;
   /**
    * The command source for every refresh. A function lets a lazily loaded
@@ -106,7 +106,7 @@ export interface SlashMenuPlacement {
   placement: "above" | "below";
 }
 
-export interface Size {
+interface Size {
   width: number;
   height: number;
 }
@@ -497,7 +497,7 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
     if (update.selectionSet) syncFromView(update);
   });
 
-  // The menu must see these keys before basicSetup's editor bindings. A DOM
+  // The menu must see these keys before CodeMirror's default bindings. A DOM
   // handler rather than a keymap keeps `isComposing`/keyCode 229 in the same
   // decision and leaves every key untouched while an IME owns it.
   const menuKeys = Prec.highest(

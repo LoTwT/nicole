@@ -1,21 +1,42 @@
 import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
+} from "@codemirror/autocomplete";
+import {
+  defaultKeymap,
+  deleteCharBackward,
+  deleteGroupBackward,
+  history,
+  historyField,
+  historyKeymap,
+  isolateHistory,
+  redo as historyRedo,
+  selectAll,
+  undo as historyUndo,
+} from "@codemirror/commands";
+import {
   markdown,
   markdownLanguage,
   deleteMarkupBackward,
 } from "@codemirror/lang-markdown";
 import {
-  deleteCharBackward,
-  deleteGroupBackward,
-  isolateHistory,
-} from "@codemirror/commands";
-import {
   HighlightStyle,
-  syntaxHighlighting,
-  syntaxTree,
+  bracketMatching,
+  defaultHighlightStyle,
   ensureSyntaxTree,
   forceParsing,
+  indentOnInput,
+  syntaxHighlighting,
+  syntaxTree,
   syntaxTreeAvailable,
 } from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
+import {
+  highlightSelectionMatches,
+  selectNextOccurrence,
+} from "@codemirror/search";
 import {
   ChangeSet,
   Compartment,
@@ -28,26 +49,23 @@ import {
   type Transaction,
 } from "@codemirror/state";
 import {
-  historyField,
-  redo as historyRedo,
-  selectAll,
-  undo as historyUndo,
-} from "@codemirror/commands";
-import {
   Decoration,
   EditorView,
   RectangleMarker,
   ViewPlugin,
   WidgetType,
+  crosshairCursor,
+  drawSelection,
+  dropCursor,
+  highlightSpecialChars,
   keymap,
   layer,
+  rectangularSelection,
   runScopeHandlers,
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { basicSetup } from "codemirror";
-import { languages } from "@codemirror/language-data";
 import {
   codeLanguageHighlighting,
   createRichRenderingExtensions,
@@ -64,7 +82,6 @@ import { commandRegistry } from "../commands/registry";
 import {
   createFindReplaceController,
   findSearchExtension,
-  notifyFindController,
 } from "./find";
 import { createCommandKeymap } from "./keymap";
 import { writingExtensions } from "./writing";
@@ -117,24 +134,40 @@ export type {
   EditorHandle,
   EditorMode,
   EditorRestoreState,
-  ImageResolver,
   InsertionTicket,
-  PasteImageHandler,
   SavedSelection,
 } from "./types";
 export type {
   FindReplaceController,
-  FindReplaceError,
   FindReplaceOptions,
-  FindReplaceState,
 } from "./find";
 export type {
   LinkImageEditorSession,
   LinkImageFieldValues,
-  LinkImageKind,
-  PopoverAnchor,
-  PopoverBounds,
 } from "./link-editor";
+
+const editorSetup: Extension = [
+  highlightSpecialChars(),
+  history(),
+  drawSelection(),
+  dropCursor(),
+  EditorState.allowMultipleSelections.of(true),
+  indentOnInput(),
+  syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+  bracketMatching(),
+  closeBrackets(),
+  autocompletion(),
+  rectangularSelection(),
+  crosshairCursor(),
+  highlightSelectionMatches(),
+  keymap.of([
+    ...closeBracketsKeymap,
+    ...defaultKeymap,
+    ...historyKeymap,
+    ...completionKeymap,
+    { key: "Mod-d", run: selectNextOccurrence, preventDefault: true },
+  ]),
+];
 
 class BulletWidget extends WidgetType {
   override eq(other: WidgetType) {
@@ -1332,8 +1365,6 @@ const editorTheme = EditorView.theme({
     {
       backgroundColor: "var(--nicole-selection)",
     },
-  ".cm-activeLine": { backgroundColor: "transparent" },
-  ".cm-gutters": { display: "none" },
   ".cm-nicole-h1": {
     fontSize: "var(--reading-scale-h1)",
     lineHeight: "1.25",
@@ -1660,7 +1691,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     intent: null,
     composition: null,
     pendingCompositionEnd: null,
-    nextCompositionId: 0,
   };
 
   const insertTextAt = (at: number, text: string) => {
@@ -1862,7 +1892,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
             directInput,
             inputEvent,
             editorView.state,
-            false,
           );
           return false;
         },
@@ -1983,7 +2012,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
           return false;
         }
         if (
-          isWrapCharacter(character) &&
           character === "[" &&
           mode === "immersive" &&
           plan.linkDrafts.length > 0
@@ -2013,7 +2041,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
         return true;
       }),
     ),
-    basicSetup,
+    editorSetup,
     options.linkCompletion ? workspaceLinkCompletion(options.linkCompletion) : [],
     readOnlyCompartment.of([]),
     EditorView.lineWrapping,
@@ -2087,7 +2115,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
         presentLinkImage(linkEditorTarget(update.state), false);
         break;
       }
-      notifyFindController(update);
       if (focusedCheckbox !== null && !focusedCheckbox.isConnected) {
         window.setTimeout(recoverRemovedCheckbox, 0);
       }

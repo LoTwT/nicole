@@ -65,7 +65,6 @@
 | 快捷键 | 命令对应的键盘操作，可以有多个键位，每个键位可以按平台分别给出（对应 CodeMirror `KeyBinding` 的 `key`、`mac`、`win`、`linux`）；默认键位见[界面与交互](ui.md#快捷键) |
 | 图标与分组 | 供以后的格式工具栏使用；分组为行内、段落、内容块、插入类或应用类 |
 | 作用域与菜单 | `scope` 为 `editor`、`app` 或 `file-tree`：编辑器命令从上下文读取 `EditorView`，应用命令由 `App.vue` 分发，文件树命令只在文件树有焦点时执行并从上下文取焦点节点；`inSlashMenu` 决定是否出现在 slash 菜单 |
-| 是否可用 | `available` 默认为真；未实现功能的命令以 `available: false` 登记占位，快捷键仍可显示，但按键不执行命令，也不阻止默认行为（与未匹配的按键相同），slash 菜单和命令面板也不列出 |
 | 状态要求 | `requiresWorkspace` 需要打开的根目录；`requiresOpenTab` 需要至少一个打开的标签页；`requiresActiveMarkdown` 需要活动标签页是 Markdown 文件；`requiresMultipleTabs` 需要至少两个打开的标签页；`requiresClosedTab` 需要关闭历史非空；`formatToolbarState` 只在全局格式工具栏开关为该状态时可见。未满足时命令不执行，也不显示在命令面板。有快捷键时，只有在应用快捷键生效的状态下（未处于输入法组合、焦点不在文本输入框、没有页面对话框或恢复对话框、命令面板未打开）且状态满足要求，按键才会被应用吞掉并阻止默认行为；状态不满足时也不执行命令，但仍阻止默认行为以免触发 WebView 或系统默认动作。其他状态与未匹配的按键相同。原生命令分发和命令面板的执行请求也由同一检查拦截；命令本身的 `run` 仍要检查上下文 |
 | 执行函数 | 实际插入文本或执行操作；接收命令上下文，编辑器命令从中读取当前 `EditorView`，应用和文件树命令从中读取动作与焦点节点 |
 
@@ -80,9 +79,9 @@ Slash 命令的作用只是插入 Markdown 文本，所以和编辑模式无关�
 ## 当前实现（PR7a、PR7b-1、PR7b-2、PR8、PR10）
 
 - 注册表在 `src/commands/registry.ts`，命令定义和格式、插入、应用与文件树命令都在 `src/commands/`；键位显示函数也在这里，slash 菜单、`KeyHint`、悬停提示和右键菜单共用同一份转换结果。
-- 编辑器命令由 `createEditor` 统一注册为 CodeMirror keymap，并使用 `Prec.highest` 覆盖 `basicSetup` 的同名键位（例如 ⌘I）。应用命令由 `App.vue` 在窗口 `keydown` 捕获阶段分发，因此注册表键位先于 CodeMirror 的编辑器键位，例如 Windows 的 Ctrl+Shift+L 切大纲而不是选中相同文字；文件树命令只在文件树有焦点时由 `FileTree.vue` 分发；两者都使用 `src/commands/keybinding.ts` 的匹配器，不在组件里另写键位。
+- 编辑器命令由 `createEditor` 统一注册为 CodeMirror keymap，并使用 `Prec.highest` 覆盖默认编辑器键位（例如 ⌘I）。应用命令由 `App.vue` 在窗口 `keydown` 捕获阶段分发，因此注册表键位先于 CodeMirror 的编辑器键位，例如 Windows 的 Ctrl+Shift+L 切大纲而不是选中相同文字；文件树命令只在文件树有焦点时由 `FileTree.vue` 分发；两者都使用 `src/commands/keybinding.ts` 的匹配器，不在组件里另写键位。
 - 匹配器先按字符精确匹配全部命令；只有字符没有命中、事件带命令修饰键时，才进入物理键回退。回退使用 `event.code` 和 `keyCode` 表，支持 ⇧⌘[ / ⇧⌘] 在 US 布局报告 `{`/`}`、非 US 布局和 AZERTY 数字行；但事件已产生单个 ASCII 字符时不会按物理位置推出字母，避免 AZERTY ⌘Z、Dvorak ⌘, / ⌘B 误触其他命令。非 ASCII 输入（例如西里尔字母）仍可按物理位置匹配。Windows 和 Linux 的 Ctrl+Alt 不会被当成 Ctrl 快捷键。
-- `available: false` 的占位命令仍保留键位以便界面显示，但匹配器跳过它们；slash 菜单和命令面板也只列出可用命令。当前注册表没有未实现的占位命令。大纲、全文搜索和设置已启用，分别需要活动 Markdown 文件、工作区和无额外条件。
+- 当前注册表中的所有命令均为已实现命令，不再维护未实现占位项。大纲、全文搜索和设置已启用，分别需要活动 Markdown 文件、工作区和无额外条件。
 - slash 菜单的触发、查询、最近使用和按键归属在 `src/editor/slash.ts`，渲染和定位在 `src/components/SlashMenu.vue`。菜单宽 260px、最多 8 项，锚定光标下方并在空间不足时翻到上方，窗口内保留 8px。
 - 执行命令时删除触发字符和查询后运行命令，删除查询和执行命令合并为一个撤销步；Esc、光标离开、出现空白和没有匹配项都只关闭菜单，不删除正文。组合输入期间 Enter、↑、↓、Esc 交给输入法，空白或无匹配也要等组合结束后再关闭。代码块、frontmatter 和 HTML 块内不触发。
 - 格式命令的事务使用 `input.format` 并通过 `isolateHistory` 与之前的输入分开。

@@ -344,11 +344,9 @@ func (w *Workspace) renameEntryWithReferences(request WorkspaceReferenceRenameRe
 			w.recordDiskHash(rootPath, moved, moved, []byte(content))
 		}
 	}
-	if err := root.RemoveAll(backup); err != nil {
-		// All writes succeeded. A leftover backup is harmless and recoverable;
-		// reporting this as a failed rename would leave frontend tab paths stale.
-		return WorkspaceReferenceRenameResult{Path: target, UpdatedFiles: referenceUpdatedPaths(manifest)}, nil
-	}
+	// All writes succeeded. A leftover backup is harmless and recoverable;
+	// reporting this as a failed rename would leave frontend tab paths stale.
+	_ = root.RemoveAll(backup)
 	return WorkspaceReferenceRenameResult{Path: target, UpdatedFiles: referenceUpdatedPaths(manifest)}, nil
 }
 

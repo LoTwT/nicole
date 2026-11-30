@@ -41,7 +41,6 @@ describe("createRecoveryTimers", () => {
     timers.start(2);
     vi.advanceTimersByTime(RECOVERY_FIRST_DELAY_MS);
     expect(due).toHaveBeenCalledOnce();
-    expect(timers.isRunning(2)).toBe(false);
     vi.advanceTimersByTime(RECOVERY_INTERVAL_MS * 2);
     expect(due).toHaveBeenCalledOnce();
   });

@@ -31,9 +31,6 @@ export function layoutRecentRows<T>(
         rows.push(measured.slice(start, start + count));
         start += count;
       }
-      if (start !== measured.length) {
-        continue;
-      }
       const fits = rows.every((row) => {
         const occupied = row.reduce((sum, entry) => sum + entry.width, 0);
         return occupied + Math.max(0, row.length - 1) * gapSize <= usable;

@@ -2,7 +2,6 @@ package app
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -191,8 +190,8 @@ func TestPasteImageFailureLeavesNoFile(t *testing.T) {
 	workspace := openTestWorkspace(t, root)
 	assets := testAssets(workspace, pngClipboard())
 	linkFailed := errors.New("link failed")
-	assets.write = func(root *os.Root, target string, data []byte, mode fs.FileMode) error {
-		return writeNewWorkspaceFileWith(root, target, data, mode, func(*os.Root, string, string) error {
+	assets.write = func(root *os.Root, target string, data []byte) error {
+		return writeNewWorkspaceFileWith(root, target, data, func(*os.Root, string, string) error {
 			return linkFailed
 		})
 	}
@@ -221,7 +220,7 @@ func TestWriteNewFileKeepsTargetWhenTempCleanupFails(t *testing.T) {
 	}
 
 	removeFailed := errors.New("remove failed")
-	err = writeNewWorkspaceFileWithHooks(root, "assets/one.png", testPNG(), 0, newFileHooks{
+	err = writeNewWorkspaceFileWithHooks(root, "assets/one.png", testPNG(), newFileHooks{
 		link:   func(root *os.Root, oldName, newName string) error { return root.Link(oldName, newName) },
 		remove: func(*os.Root, string) error { return removeFailed },
 		sync:   syncRootDirectory,
@@ -250,7 +249,7 @@ func TestWriteNewFileKeepsTargetWhenDirectorySyncFails(t *testing.T) {
 	}
 
 	syncFailed := errors.New("sync failed")
-	err = writeNewWorkspaceFileWithHooks(root, "assets/one.png", testPNG(), 0, newFileHooks{
+	err = writeNewWorkspaceFileWithHooks(root, "assets/one.png", testPNG(), newFileHooks{
 		link:   func(root *os.Root, oldName, newName string) error { return root.Link(oldName, newName) },
 		remove: (*os.Root).Remove,
 		sync:   func(*os.Root, string) error { return syncFailed },
@@ -439,13 +438,13 @@ func TestImportImagesRollsBackBatchOnWriteFailure(t *testing.T) {
 
 	writeFailed := errors.New("disk full")
 	assets := testAssets(workspace, fakeClipboard{})
-	assets.write = func(root *os.Root, target string, data []byte, mode fs.FileMode) error {
+	assets.write = func(root *os.Root, target string, data []byte) error {
 		// Let the existing two.png collision go through the normal name
 		// retry, then fail the second image after one.png has been written.
 		if target == "assets/two-2.png" {
 			return writeFailed
 		}
-		return writeNewWorkspaceFile(root, target, data, mode)
+		return writeNewWorkspaceFile(root, target, data)
 	}
 
 	token, ok := assets.acceptDrop([]string{first, second})
@@ -596,10 +595,10 @@ func TestConcurrentPastesDoNotOverwrite(t *testing.T) {
 	baseWrite := first.write
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
-	barrier := func(root *os.Root, target string, data []byte, mode fs.FileMode) error {
+	barrier := func(root *os.Root, target string, data []byte) error {
 		entered <- struct{}{}
 		<-release
-		return baseWrite(root, target, data, mode)
+		return baseWrite(root, target, data)
 	}
 	first.write = barrier
 	second.write = barrier

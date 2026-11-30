@@ -137,7 +137,6 @@ func Run() {
 	recovery := NewRecovery(recoveryStore, singleFiles, diskHashes)
 	recovery.useWorkspace(workspace.openRoot, workspace.openGeneration)
 	settings := NewSettings(settingsStore)
-	settings.useCurrentRoot(workspace.openRoot)
 	openedFiles := NewOpenedFiles()
 	// The updater plugin adds the Sparkle-style update window and the menu
 	// item; `mygo build` enables it only together with signed updates and a

@@ -32,7 +32,6 @@ describe("AppIcon", () => {
       "image",
       "sidebar",
       "search",
-      "plus",
       "gear",
       "chevron-right",
       "chevron-down",

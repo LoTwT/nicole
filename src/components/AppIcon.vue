@@ -19,7 +19,6 @@ type IconName =
   | "image"
   | "sidebar"
   | "search"
-  | "plus"
   | "gear"
   | "chevron-right"
   | "chevron-down"
@@ -70,10 +69,6 @@ withDefaults(
       <path d="M16 4H9a3 3 0 0 0-2.83 4" />
       <path d="M14 12a4 4 0 0 1 0 8H6" />
       <line x1="4" x2="20" y1="12" y2="12" />
-    </template>
-    <template v-else-if="name === 'code'">
-      <path d="m16 18 6-6-6-6" />
-      <path d="m8 6-6 6 6 6" />
     </template>
     <template v-else-if="name === 'link'">
       <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
@@ -153,10 +148,6 @@ withDefaults(
     <template v-else-if="name === 'search'">
       <path d="m21 21-4.34-4.34" />
       <circle cx="11" cy="11" r="8" />
-    </template>
-    <template v-else-if="name === 'plus'">
-      <path d="M5 12h14" />
-      <path d="M12 5v14" />
     </template>
     <template v-else-if="name === 'gear'">
       <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
