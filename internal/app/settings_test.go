@@ -726,25 +726,49 @@ func TestSettingsRecentFolders(t *testing.T) {
 		t.Errorf("duplicate folder was not moved to the front: %q", settings.RecentFolders)
 	}
 
-	if err := store.update(func(settings *AppSettings) {
-		kept := settings.RecentFolders[:0]
-		for _, folder := range settings.RecentFolders {
-			if folder != newest {
-				kept = append(kept, folder)
-			}
-		}
-		settings.RecentFolders = append([]string(nil), kept...)
-	}); err != nil {
+	service := NewSettings(store)
+	if err := service.RemoveRecentFolder(newest + string(os.PathSeparator) + "."); err != nil {
 		t.Fatal(err)
 	}
 	settings, err = store.get()
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(settings.RecentFolders) != maxRecentFolders-1 {
+		t.Fatalf("recent folders after removing newest = %d, want %d", len(settings.RecentFolders), maxRecentFolders-1)
+	}
 	for _, folder := range settings.RecentFolders {
 		if folder == newest {
 			t.Errorf("removed folder is still in the list: %q", settings.RecentFolders)
 		}
+	}
+
+	next := settings.RecentFolders[0]
+	if err := service.RemoveRecentFolder(next); err != nil {
+		t.Fatal(err)
+	}
+	afterNext, err := store.get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterNext.RecentFolders) != maxRecentFolders-2 {
+		t.Fatalf("recent folders after removing next = %d, want %d", len(afterNext.RecentFolders), maxRecentFolders-2)
+	}
+	for _, folder := range afterNext.RecentFolders {
+		if folder == next {
+			t.Errorf("second removed folder is still in the list: %q", afterNext.RecentFolders)
+		}
+	}
+
+	if err := service.RemoveRecentFolder(filepath.Join(base, "folder", "missing")); err != nil {
+		t.Fatal(err)
+	}
+	afterMissing, err := store.get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(afterMissing.RecentFolders, afterNext.RecentFolders) {
+		t.Errorf("removing non-existing folder changed list: got %q, want %q", afterMissing.RecentFolders, afterNext.RecentFolders)
 	}
 }
 

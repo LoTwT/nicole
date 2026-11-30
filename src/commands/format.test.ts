@@ -249,4 +249,36 @@ describe("format commands", () => {
     expect(view.state.doc.toString()).toBe("> 标题\n\n正文");
     expect(formatToolbarStateFor(view.state).paragraph).toBe("format.paragraph");
   });
+
+  it("inserts block templates without explicit selection on non-empty lines without RangeError", () => {
+    const hr = getCommand("insert.horizontal-rule")!;
+    const callout = getCommand("insert.callout")!;
+    const math = getCommand("insert.math")!;
+
+    const lastLineHr = mount("正文").view;
+    lastLineHr.dispatch({ selection: { anchor: 2 } });
+    expect(hr.run({ view: lastLineHr, platform })).toBe(true);
+    expect(lastLineHr.state.doc.toString()).toBe("正文\n---");
+    expect(lastLineHr.state.selection.main.head).toBe("正文\n---".length);
+
+    const lastLineCallout = mount("正文").view;
+    lastLineCallout.dispatch({ selection: { anchor: 1 } });
+    expect(callout.run({ view: lastLineCallout, platform })).toBe(true);
+    expect(lastLineCallout.state.doc.toString()).toBe("正文\n> [!note]\n> ");
+    expect(lastLineCallout.state.selection.main.head).toBe(
+      "正文\n> [!note]\n> ".length,
+    );
+
+    const middleLineHr = mount("第一行\n第二行").view;
+    middleLineHr.dispatch({ selection: { anchor: 1 } });
+    expect(hr.run({ view: middleLineHr, platform })).toBe(true);
+    expect(middleLineHr.state.doc.toString()).toBe("第一行\n---\n第二行");
+    expect(middleLineHr.state.selection.main.head).toBe("第一行\n---".length);
+
+    const withSelect = mount("正文").view;
+    withSelect.dispatch({ selection: { anchor: 2 } });
+    expect(math.run({ view: withSelect, platform })).toBe(true);
+    expect(withSelect.state.doc.toString()).toBe("正文\n$$\n\n$$");
+    expect(withSelect.state.selection.main.head).toBe("正文\n$$\n".length);
+  });
 });

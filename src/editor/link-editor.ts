@@ -557,7 +557,7 @@ class EditorLinkImageSession implements LinkImageEditorSession {
       }
       if (value.url !== target.url) {
         const url = destinationForTarget(target, value.url);
-        if (url !== target.url) {
+        if (url !== target.urlSource) {
           changes.push({
             from: target.urlFrom,
             to: target.urlTo,
