@@ -79,7 +79,7 @@ func TestWriteFileRecordsTheWriteForTheWatch(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "note.md"), []byte("old"))
 	workspace := openTestWorkspace(t, root)
-	if err := workspace.WriteFile("note.md", "new", currentGeneration(workspace)); err != nil {
+	if err := workspace.WriteFile("note.md", "new", workspace.openGeneration()); err != nil {
 		t.Fatal(err)
 	}
 	if !workspace.writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "note.md"}) {
@@ -132,7 +132,7 @@ func TestSelfWritesRecordPrunesOldEntries(t *testing.T) {
 
 func TestWatchChecksGenerationBeforeStarting(t *testing.T) {
 	workspace := openTestWorkspace(t, t.TempDir())
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	var parts *mygo.Channel[FileWatchPart]
 	if err := workspace.Watch(context.Background(), generation-1, parts); !errors.Is(err, errWorkspaceChange) {
 		t.Errorf("Watch(stale) = %v, want %v", err, errWorkspaceChange)

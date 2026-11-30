@@ -16,7 +16,7 @@ func TestWriteFileNewFileHonorsUmask(t *testing.T) {
 	previous := syscall.Umask(0o077)
 	defer syscall.Umask(previous)
 
-	if err := workspace.WriteFile("new.md", "new", currentGeneration(workspace)); err != nil {
+	if err := workspace.WriteFile("new.md", "new", workspace.openGeneration()); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(root, "new.md"))

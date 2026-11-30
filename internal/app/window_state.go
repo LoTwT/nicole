@@ -3,10 +3,8 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"runtime"
 
 	"github.com/egoist/mygo"
@@ -17,10 +15,41 @@ const (
 	// format preserves the size remembered by earlier versions.
 	windowStateFile    = "window-state.json"
 	mainWindowStateKey = "main"
+
+	// titleBarHeight is the height of the page's own top bar. It is the same
+	// in full screen: MyGo's --mygo-titlebar-height becomes 0px there, so the
+	// page must not follow that variable.
+	titleBarHeight = 40
+
+	// macOS traffic lights: a 14px button centered in the 40px bar, with its
+	// left edge on the sidebar's 16px inset.
+	trafficLightX = 16
+	trafficLightY = (titleBarHeight - 14) / 2
 )
 
 // defaultWindowSize is used until a window size has been saved.
 var defaultWindowSize = mygo.Size{Width: 1100, Height: 780}
+
+// mainWindowOptions describes the single window: the page draws the title bar
+// itself, under the window controls, and the top bar is titleBarHeight tall.
+func mainWindowOptions() mygo.WindowOptions {
+	options := mygo.WindowOptions{
+		Title:           "Nicole",
+		Width:           defaultWindowSize.Width,
+		Height:          defaultWindowSize.Height,
+		MinWidth:        640,
+		MinHeight:       480,
+		BackgroundColor: "light-dark(#f8f8f7, #131318)", // the page's surface canvas
+		StateKey:        mainWindowStateKey,
+		URL:             "/",
+		TitleBarStyle:   mygo.TitleBarHidden,
+		TitleBarHeight:  titleBarHeight,
+	}
+	if runtime.GOOS == "darwin" {
+		options.TrafficLightPosition = &mygo.Point{X: trafficLightX, Y: trafficLightY}
+	}
+	return options
+}
 
 // windowStateStore reads and writes window states in window-state.json under
 // PathUserData, as MyGo's default store does. Unlike the default store, it
@@ -34,28 +63,17 @@ type windowStateStore struct {
 
 var _ mygo.WindowStateStore = (*windowStateStore)(nil)
 
-// newWindowStateStore returns the store in the user data directory.
-func newWindowStateStore() (*windowStateStore, error) {
-	dir, err := userDataDir()
+// startupWindowStateStore returns the store main uses. MyGo's client-generation
+// run gets a path that is never read or created.
+func startupWindowStateStore() (*windowStateStore, error) {
+	filePath, err := startupUserDataPath(windowStateFile)
 	if err != nil {
 		return nil, err
 	}
 	return &windowStateStore{
-		filePath: filepath.Join(dir, windowStateFile),
+		filePath: filePath,
 		workArea: cursorScreenWorkArea,
 	}, nil
-}
-
-// startupWindowStateStore returns the store main uses. MyGo's client-generation
-// run gets a path that is never read or created.
-func startupWindowStateStore() (*windowStateStore, error) {
-	if generatingClient() {
-		return &windowStateStore{
-			filePath: filepath.Join(os.TempDir(), "nicole-generate", windowStateFile),
-			workArea: cursorScreenWorkArea,
-		}, nil
-	}
-	return newWindowStateStore()
 }
 
 // cursorScreenWorkArea is the usable area of the display with the pointer.
@@ -90,69 +108,6 @@ func (s *windowStateStore) SaveWindowStates(states map[string]mygo.WindowState) 
 		return err
 	}
 	return writeFileAtomicAbs(s.filePath, data)
-}
-
-func writeFileAtomicAbs(target string, data []byte) (err error) {
-	mode := fs.FileMode(0o644)
-	preserveMode := false
-	if info, statErr := os.Stat(target); statErr == nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("not a file: %q", target)
-		}
-		mode = info.Mode().Perm()
-		preserveMode = true
-	} else if !errors.Is(statErr, fs.ErrNotExist) {
-		return statErr
-	}
-
-	tempName, err := newTempFileName()
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(target)
-	tempPath := filepath.Join(dir, tempName)
-	tmp, err := os.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tempPath)
-		}
-	}()
-	if _, err = tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	if preserveMode {
-		if err = os.Chmod(tempPath, mode); err != nil {
-			return err
-		}
-	}
-	if err = retryRename(func() error { return os.Rename(tempPath, target) }); err != nil {
-		return err
-	}
-	return syncDirectoryPath(dir)
-}
-
-// syncDirectoryPath makes a rename durable. Windows has no directory fsync.
-func syncDirectoryPath(dir string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
 }
 
 func readWindowStates(filePath string) (map[string]mygo.WindowState, error) {

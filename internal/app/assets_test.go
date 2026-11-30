@@ -45,10 +45,6 @@ func testAssets(workspace *Workspace, clipboard clipboardSource) *Assets {
 	return assets
 }
 
-func pastePNG(assets *Assets, docPath string, generation int) ([]SavedImage, error) {
-	return assets.PasteImage(docPath, generation)
-}
-
 func pngClipboard() fakeClipboard {
 	return fakeClipboard{image: testPNG()}
 }
@@ -59,7 +55,7 @@ func TestPasteImageSavesPNGInAssets(t *testing.T) {
 	workspace := openTestWorkspace(t, root)
 	assets := testAssets(workspace, pngClipboard())
 
-	images, err := pastePNG(assets, "notes/chapter.md", currentGeneration(workspace))
+	images, err := assets.PasteImage("notes/chapter.md", workspace.openGeneration())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +82,7 @@ func TestPasteImageUsesRootForRootDocument(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "chapter.md"), []byte("# Chapter"))
 	workspace := openTestWorkspace(t, root)
 
-	images, err := testAssets(workspace, pngClipboard()).PasteImage("chapter.md", currentGeneration(workspace))
+	images, err := testAssets(workspace, pngClipboard()).PasteImage("chapter.md", workspace.openGeneration())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +102,7 @@ func TestPasteImageRenamesCollisions(t *testing.T) {
 		"assets/image-20261101-120000-2.png",
 		"assets/image-20261101-120000-3.png",
 	} {
-		images, err := assets.PasteImage("chapter.md", currentGeneration(workspace))
+		images, err := assets.PasteImage("chapter.md", workspace.openGeneration())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +116,7 @@ func TestPasteImageRejectsStaleGeneration(t *testing.T) {
 	first := t.TempDir()
 	mustWriteFile(t, filepath.Join(first, "chapter.md"), []byte("# First"))
 	workspace := openTestWorkspace(t, first)
-	stale := currentGeneration(workspace)
+	stale := workspace.openGeneration()
 
 	second := t.TempDir()
 	mustWriteFile(t, filepath.Join(second, "chapter.md"), []byte("# Second"))
@@ -142,10 +138,10 @@ func TestPasteImageRequiresClipboardImage(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "chapter.md"), []byte("# Chapter"))
 	workspace := openTestWorkspace(t, root)
 
-	if _, err := testAssets(workspace, fakeClipboard{}).PasteImage("chapter.md", currentGeneration(workspace)); !errors.Is(err, errNoClipboardImage) {
+	if _, err := testAssets(workspace, fakeClipboard{}).PasteImage("chapter.md", workspace.openGeneration()); !errors.Is(err, errNoClipboardImage) {
 		t.Errorf("PasteImage() without an image = %v, want %v", err, errNoClipboardImage)
 	}
-	if _, err := testAssets(workspace, fakeClipboard{image: []byte("not png")}).PasteImage("chapter.md", currentGeneration(workspace)); !errors.Is(err, errUnsupportedImage) {
+	if _, err := testAssets(workspace, fakeClipboard{image: []byte("not png")}).PasteImage("chapter.md", workspace.openGeneration()); !errors.Is(err, errUnsupportedImage) {
 		t.Errorf("PasteImage() with non-PNG data = %v, want %v", err, errUnsupportedImage)
 	}
 	if _, err := os.Stat(filepath.Join(root, "assets")); !errors.Is(err, os.ErrNotExist) {
@@ -157,7 +153,7 @@ func TestPasteImageRejectsDocumentOutsideWorkspace(t *testing.T) {
 	root := t.TempDir()
 	workspace := openTestWorkspace(t, root)
 	for _, doc := range []string{"chapter.md", "../chapter.md", "notes/chapter.txt"} {
-		if _, err := testAssets(workspace, pngClipboard()).PasteImage(doc, currentGeneration(workspace)); err == nil {
+		if _, err := testAssets(workspace, pngClipboard()).PasteImage(doc, workspace.openGeneration()); err == nil {
 			t.Errorf("PasteImage(%q) succeeded, want an error", doc)
 		}
 	}
@@ -172,7 +168,7 @@ func TestPasteImageRejectsSymlinkedAssetsFolder(t *testing.T) {
 	}
 	workspace := openTestWorkspace(t, root)
 
-	if _, err := testAssets(workspace, pngClipboard()).PasteImage("chapter.md", currentGeneration(workspace)); !errors.Is(err, errAssetsNotFolder) {
+	if _, err := testAssets(workspace, pngClipboard()).PasteImage("chapter.md", workspace.openGeneration()); !errors.Is(err, errAssetsNotFolder) {
 		t.Fatalf("PasteImage() with a linked assets folder = %v, want %v", err, errAssetsNotFolder)
 	}
 	entries, err := os.ReadDir(outside)
@@ -191,12 +187,14 @@ func TestPasteImageFailureLeavesNoFile(t *testing.T) {
 	assets := testAssets(workspace, pngClipboard())
 	linkFailed := errors.New("link failed")
 	assets.write = func(root *os.Root, target string, data []byte) error {
-		return writeNewWorkspaceFileWith(root, target, data, func(*os.Root, string, string) error {
+		hooks := defaultNewFileHooks()
+		hooks.link = func(*os.Root, string, string) error {
 			return linkFailed
-		})
+		}
+		return writeNewWorkspaceFileWithHooks(root, target, data, hooks)
 	}
 
-	if _, err := assets.PasteImage("chapter.md", currentGeneration(workspace)); !errors.Is(err, linkFailed) {
+	if _, err := assets.PasteImage("chapter.md", workspace.openGeneration()); !errors.Is(err, linkFailed) {
 		t.Fatalf("PasteImage() = %v, want %v", err, linkFailed)
 	}
 	entries, err := os.ReadDir(filepath.Join(root, "assets"))
@@ -277,7 +275,7 @@ func TestPasteImageUsesClipboardFilesBeforeBitmap(t *testing.T) {
 		image: testPNG(),
 		files: []string{source},
 	})
-	images, err := assets.PasteImage("chapter.md", currentGeneration(workspace))
+	images, err := assets.PasteImage("chapter.md", workspace.openGeneration())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +302,7 @@ func TestPasteImageDoesNotFallBackToBitmapForNonImageFiles(t *testing.T) {
 		image: testPNG(),
 		files: []string{text},
 	})
-	if _, err := assets.PasteImage("chapter.md", currentGeneration(workspace)); !errors.Is(err, errNoClipboardImage) {
+	if _, err := assets.PasteImage("chapter.md", workspace.openGeneration()); !errors.Is(err, errNoClipboardImage) {
 		t.Fatalf("PasteImage() = %v, want %v", err, errNoClipboardImage)
 	}
 	if _, err := os.Stat(filepath.Join(root, "assets")); !errors.Is(err, os.ErrNotExist) {
@@ -327,7 +325,7 @@ func TestImportImagesCopiesAndSkipsNonImages(t *testing.T) {
 	if !ok {
 		t.Fatal("acceptDrop() failed")
 	}
-	images, err := assets.ImportImages("notes/chapter.md", currentGeneration(workspace), token)
+	images, err := assets.ImportImages("notes/chapter.md", workspace.openGeneration(), token)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +364,7 @@ func TestImportImagesRenamesCollisions(t *testing.T) {
 	if !ok {
 		t.Fatal("acceptDrop() failed")
 	}
-	images, err := assets.ImportImages("chapter.md", currentGeneration(workspace), token)
+	images, err := assets.ImportImages("chapter.md", workspace.openGeneration(), token)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +391,7 @@ func TestImportImagesRejectsContentThatIsNotAnImage(t *testing.T) {
 	if !ok {
 		t.Fatal("acceptDrop() failed")
 	}
-	if _, err := assets.ImportImages("chapter.md", currentGeneration(workspace), token); !errors.Is(err, errUnsupportedImage) {
+	if _, err := assets.ImportImages("chapter.md", workspace.openGeneration(), token); !errors.Is(err, errUnsupportedImage) {
 		t.Fatalf("ImportImages() = %v, want %v", err, errUnsupportedImage)
 	}
 	if _, err := os.Stat(filepath.Join(root, "assets")); !errors.Is(err, os.ErrNotExist) {
@@ -416,7 +414,7 @@ func TestImportImagesReadsEveryFileBeforeWriting(t *testing.T) {
 	if !ok {
 		t.Fatal("acceptDrop() failed")
 	}
-	if _, err := assets.ImportImages("chapter.md", currentGeneration(workspace), token); !errors.Is(err, errUnsupportedImage) {
+	if _, err := assets.ImportImages("chapter.md", workspace.openGeneration(), token); !errors.Is(err, errUnsupportedImage) {
 		t.Fatalf("ImportImages() = %v, want %v", err, errUnsupportedImage)
 	}
 	if _, err := os.Stat(filepath.Join(root, "assets")); !errors.Is(err, os.ErrNotExist) {
@@ -451,7 +449,7 @@ func TestImportImagesRollsBackBatchOnWriteFailure(t *testing.T) {
 	if !ok {
 		t.Fatal("acceptDrop() failed")
 	}
-	if _, err := assets.ImportImages("chapter.md", currentGeneration(workspace), token); !errors.Is(err, writeFailed) {
+	if _, err := assets.ImportImages("chapter.md", workspace.openGeneration(), token); !errors.Is(err, writeFailed) {
 		t.Fatalf("ImportImages() = %v, want %v", err, writeFailed)
 	}
 
@@ -488,7 +486,7 @@ func TestImportImagesRejectsSymlinkSources(t *testing.T) {
 	if !ok {
 		t.Fatal("acceptDrop() failed")
 	}
-	if _, err := assets.ImportImages("chapter.md", currentGeneration(workspace), token); !errors.Is(err, errUnsupportedImage) {
+	if _, err := assets.ImportImages("chapter.md", workspace.openGeneration(), token); !errors.Is(err, errUnsupportedImage) {
 		t.Fatalf("ImportImages() = %v, want %v", err, errUnsupportedImage)
 	}
 	if _, err := os.Stat(filepath.Join(root, "assets")); !errors.Is(err, os.ErrNotExist) {
@@ -508,7 +506,7 @@ func TestImportImagesAcceptsSVG(t *testing.T) {
 	if !ok {
 		t.Fatal("acceptDrop() failed")
 	}
-	images, err := assets.ImportImages("chapter.md", currentGeneration(workspace), token)
+	images, err := assets.ImportImages("chapter.md", workspace.openGeneration(), token)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +527,7 @@ func TestImportImagesRejectsSVGWithAnotherRoot(t *testing.T) {
 	if !ok {
 		t.Fatal("acceptDrop() failed")
 	}
-	if _, err := assets.ImportImages("chapter.md", currentGeneration(workspace), token); !errors.Is(err, errUnsupportedImage) {
+	if _, err := assets.ImportImages("chapter.md", workspace.openGeneration(), token); !errors.Is(err, errUnsupportedImage) {
 		t.Fatalf("ImportImages() = %v, want %v", err, errUnsupportedImage)
 	}
 	if _, err := os.Stat(filepath.Join(root, "assets")); !errors.Is(err, os.ErrNotExist) {
@@ -545,7 +543,7 @@ func TestDropTokensAreOneTimeAndExpire(t *testing.T) {
 	mustWriteFile(t, source, testPNG())
 
 	assets := testAssets(workspace, fakeClipboard{})
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 
 	token, ok := assets.acceptDrop([]string{source})
 	if !ok {
@@ -588,7 +586,7 @@ func TestConcurrentPastesDoNotOverwrite(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "chapter.md"), []byte("# Chapter"))
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 
 	first := testAssets(workspace, fakeClipboard{image: append(testPNG(), []byte("one")...)})
 	second := testAssets(workspace, fakeClipboard{image: append(testPNG(), []byte("two")...)})
@@ -656,7 +654,7 @@ func TestImageRelativePathUsesCallerDocumentPath(t *testing.T) {
 	workspace := openTestWorkspace(t, root)
 	assets := testAssets(workspace, pngClipboard())
 
-	images, err := assets.PasteImage("link.md", currentGeneration(workspace))
+	images, err := assets.PasteImage("link.md", workspace.openGeneration())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -724,7 +722,7 @@ func TestAssetDropHandlerEmitsTokenAndImports(t *testing.T) {
 	if emitted.X != 12 || emitted.Y != 34 {
 		t.Errorf("emitted position = (%d, %d), want (12, 34)", emitted.X, emitted.Y)
 	}
-	images, err := assets.ImportImages("chapter.md", currentGeneration(workspace), emitted.Token)
+	images, err := assets.ImportImages("chapter.md", workspace.openGeneration(), emitted.Token)
 	if err != nil {
 		t.Fatal(err)
 	}

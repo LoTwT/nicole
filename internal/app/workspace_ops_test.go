@@ -72,7 +72,7 @@ func TestCreateFileAddsMarkdownExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 
 	path, err := workspace.CreateFile(".", "first", generation)
 	if err != nil {
@@ -119,7 +119,7 @@ func TestCreateFileAddsMarkdownExtension(t *testing.T) {
 func TestCreateFolder(t *testing.T) {
 	root := t.TempDir()
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 
 	path, err := workspace.CreateFolder(".", "empty", generation)
 	if err != nil {
@@ -151,7 +151,7 @@ func TestRenameEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 
 	path, err := workspace.RenameEntry("note.md", "renamed.md", generation)
 	if err != nil {
@@ -216,7 +216,7 @@ func TestTrashEntryUsesTheGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	resolvedRoot, _ := workspace.state.snapshot()
 
 	if err := workspace.TrashEntry("note.md", generation); err != nil {
@@ -256,7 +256,7 @@ func TestTrashEntryRejectsSymlinkEscapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := openTestWorkspace(t, root)
-	if err := workspace.TrashEntry("secret.md", currentGeneration(workspace)); !errors.Is(err, errSymlinkEntry) {
+	if err := workspace.TrashEntry("secret.md", workspace.openGeneration()); !errors.Is(err, errSymlinkEntry) {
 		t.Errorf("TrashEntry(symlink) = %v, want %v", err, errSymlinkEntry)
 	}
 }
@@ -269,7 +269,7 @@ func TestOpenAndRevealUseTheGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	resolvedRoot, _ := workspace.state.snapshot()
 
 	if err := workspace.OpenWithDefaultApp(context.Background(), "image.png", generation); err != nil {
@@ -317,7 +317,7 @@ func TestRevealImageUsesTheImageGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	resolvedRoot, _ := workspace.state.snapshot()
 
 	if err := workspace.RevealImage("image.png", generation); err != nil {
@@ -366,7 +366,7 @@ func TestRevealImageRejectsSymlinkEscapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := openTestWorkspace(t, root)
-	if err := workspace.RevealImage("secret.png", currentGeneration(workspace)); !errors.Is(err, errPathOutside) {
+	if err := workspace.RevealImage("secret.png", workspace.openGeneration()); !errors.Is(err, errPathOutside) {
 		t.Errorf("RevealImage(symlink) = %v, want %v", err, errPathOutside)
 	}
 	if len(log.revealed) != 0 {
@@ -383,7 +383,7 @@ func TestOpenWithDefaultAppAllowsKnownDocumentAndImageTypes(t *testing.T) {
 		mustWriteFile(t, filepath.Join(root, name), []byte("x"))
 	}
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 
 	for _, name := range []string{"photo.png", "paper.pdf", "notes.txt", "report.docx"} {
 		if err := workspace.OpenWithDefaultApp(context.Background(), name, generation); err != nil {
@@ -411,7 +411,7 @@ func TestOpenWithDefaultAppRejectsLaunchers(t *testing.T) {
 			mustWriteFile(t, filepath.Join(root, name), []byte("x"))
 			workspace := openTestWorkspace(t, root)
 
-			err := workspace.OpenWithDefaultApp(context.Background(), name, currentGeneration(workspace))
+			err := workspace.OpenWithDefaultApp(context.Background(), name, workspace.openGeneration())
 			if !errors.Is(err, errLauncherType) {
 				t.Fatalf("OpenWithDefaultApp(%q) = %v, want %v", name, err, errLauncherType)
 			}
@@ -473,7 +473,7 @@ func TestOpenWithDefaultAppRechecksAfterConfirmation(t *testing.T) {
 	}
 	stubOpenConfirmation(t, confirmation)
 
-	err := workspace.OpenWithDefaultApp(context.Background(), "archive.xyz", currentGeneration(workspace))
+	err := workspace.OpenWithDefaultApp(context.Background(), "archive.xyz", workspace.openGeneration())
 	if !errors.Is(err, errOpenChanged) {
 		t.Fatalf("OpenWithDefaultApp(replaced during confirmation) = %v, want %v", err, errOpenChanged)
 	}
@@ -490,7 +490,7 @@ func TestOpenWithDefaultAppConfirmsUnknownTypes(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "archive.xyz"), []byte("x"))
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 
 	confirmation := &openConfirmationLog{allow: false}
 	stubOpenConfirmation(t, confirmation)
@@ -536,7 +536,7 @@ func TestOpenWithDefaultAppConfirmsExecutableBit(t *testing.T) {
 	confirmation := &openConfirmationLog{allow: false}
 	stubOpenConfirmation(t, confirmation)
 
-	if err := workspace.OpenWithDefaultApp(context.Background(), "readme.txt", currentGeneration(workspace)); err != nil {
+	if err := workspace.OpenWithDefaultApp(context.Background(), "readme.txt", workspace.openGeneration()); err != nil {
 		t.Fatal(err)
 	}
 	if confirmation.calls != 1 || !confirmation.executable {
@@ -553,7 +553,7 @@ func TestRenamedMarkdownCannotBeOpenedAsAScript(t *testing.T) {
 	stubOpenConfirmation(t, confirmation)
 	root := t.TempDir()
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 
 	if _, err := workspace.CreateFile(".", "note", generation); err != nil {
 		t.Fatal(err)
@@ -604,7 +604,7 @@ func TestFileOperationsRejectSymlinkedFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	if _, err := workspace.CreateFile("link", "note", generation); err == nil {
 		t.Error("CreateFile through a symlinked folder succeeded")
 	}

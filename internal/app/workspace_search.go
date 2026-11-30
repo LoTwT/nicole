@@ -95,6 +95,13 @@ var errSearchSkip = errors.New("workspace: search skipped an ineligible path")
 // read. The caller decides whether to skip the file or report it.
 var errFileReadLimit = errors.New("workspace: file exceeds the read limit")
 
+var (
+	errVerifiedNotDir      = errors.New("workspace: entry is not a regular directory")
+	errVerifiedDirChanged  = errors.New("workspace: directory changed while opening")
+	errVerifiedNotRegular  = errors.New("workspace: entry is not a regular file")
+	errVerifiedFileChanged = errors.New("workspace: file changed while reading")
+)
+
 // Search scans the Markdown files of the open workspace and streams matching
 // lines on parts. It reads the disk, not unsaved editor text. Hidden folders,
 // node_modules, symlinks and files that are not regular Markdown files are
@@ -195,7 +202,7 @@ func searchRoot(
 		if !entry.Type().IsRegular() || !isMarkdownName(entry.Name()) {
 			return nil
 		}
-		data, err := readSearchFile(root, name, stop)
+		data, err := readRegularFile(root, name, 0, stop)
 		if err != nil {
 			if errors.Is(err, errSearchSkip) || errors.Is(err, fs.ErrNotExist) {
 				// The entry stopped being a regular Markdown file after the
@@ -211,7 +218,7 @@ func searchRoot(
 		}
 		found, fileTruncated, err := searchFile(
 			name,
-			normalizeSearchNewlines(string(data)),
+			normalizeNewlines(string(data)),
 			pattern,
 			searchMatchLimit-total,
 			emit,
@@ -259,27 +266,46 @@ func openSearchFile(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, os.O_RDONLY|searchOpenNonblock, 0)
 }
 
-// readSearchFile opens and reads one walked entry without following a link
-// that replaced the file or any directory after the walk. Each directory is
-// opened and its identity checked before use; the final file is opened without
-// blocking on special files, then checked against both the entry before
-// opening and the current path before any bytes are read. A path that stopped
-// being a regular Markdown file in a visible directory is skipped, not read
-// through a link.
-func readSearchFile(root *os.Root, rel string, stop func() bool) ([]byte, error) {
-	return readRegularFile(root, rel, 0, stop)
+// openVerifiedDir opens one immediate child directory of parent without
+// following a symlink, verifying before and after opening that the name still
+// refers to the same directory. The caller closes the returned root.
+func openVerifiedDir(parent *os.Root, name string) (*os.Root, error) {
+	before, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if before.Mode()&fs.ModeSymlink != 0 || !before.IsDir() {
+		return nil, errVerifiedNotDir
+	}
+	dir, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, statErr := dir.Stat(".")
+	after, afterErr := parent.Lstat(name)
+	if statErr != nil || afterErr != nil ||
+		after.Mode()&fs.ModeSymlink != 0 || !after.IsDir() ||
+		!os.SameFile(before, opened) || !os.SameFile(opened, after) {
+		_ = dir.Close()
+		if statErr != nil {
+			return nil, statErr
+		}
+		if afterErr != nil {
+			return nil, afterErr
+		}
+		return nil, errVerifiedDirChanged
+	}
+	return dir, nil
 }
 
-// readRegularFile is the bounded form used by workspace search (maxBytes 0,
-// unlimited) and user templates (a fixed byte limit). It keeps every identity
-// check of the search reader; maxBytes is enforced before the buffer grows, so
-// a huge or growing file is not read in full.
-func readRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool) ([]byte, error) {
-	if stop() {
-		return nil, errSearchStopped
-	}
-	if err := validateWorkspaceFile(rel); err != nil {
-		return nil, errSearchSkip
+// readVerifiedRegularFile walks every directory segment of rel inside root
+// without following symlinks, opens the final regular file without blocking on
+// special files, verifies its identity before and after reading, and enforces
+// maxBytes (when > 0) before growing the buffer. Callers validate rel first
+// according to their path policy.
+func readVerifiedRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool) ([]byte, fs.FileInfo, error) {
+	if stop != nil && stop() {
+		return nil, nil, errSearchStopped
 	}
 	parts := strings.Split(rel, "/")
 	current := root
@@ -291,78 +317,57 @@ func readRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool
 	}()
 
 	for _, part := range parts[:len(parts)-1] {
-		if stop() {
-			return nil, errSearchStopped
+		if stop != nil && stop() {
+			return nil, nil, errSearchStopped
 		}
-		before, err := current.Lstat(part)
+		next, err := openVerifiedDir(current, part)
 		if err != nil {
-			return nil, err
-		}
-		if before.Mode()&fs.ModeSymlink != 0 || !before.IsDir() {
-			return nil, errSearchSkip
-		}
-		next, err := current.OpenRoot(part)
-		if err != nil {
-			return nil, err
-		}
-		opened, statErr := next.Stat(".")
-		after, afterErr := current.Lstat(part)
-		if statErr != nil || afterErr != nil ||
-			after.Mode()&fs.ModeSymlink != 0 || !after.IsDir() ||
-			!os.SameFile(before, opened) || !os.SameFile(opened, after) {
-			_ = next.Close()
-			if statErr != nil {
-				return nil, statErr
-			}
-			if afterErr != nil {
-				return nil, afterErr
-			}
-			return nil, errSearchSkip
+			return nil, nil, err
 		}
 		owned = append(owned, next)
 		current = next
 	}
 
 	name := parts[len(parts)-1]
-	if stop() {
-		return nil, errSearchStopped
+	if stop != nil && stop() {
+		return nil, nil, errSearchStopped
 	}
 	before, err := current.Lstat(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if before.Mode()&fs.ModeSymlink != 0 || !before.Mode().IsRegular() {
-		return nil, errSearchSkip
+		return nil, nil, errVerifiedNotRegular
 	}
 	file, err := openSearchFile(current, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	after, err := current.Lstat(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !opened.Mode().IsRegular() || after.Mode()&fs.ModeSymlink != 0 ||
 		!after.Mode().IsRegular() || !os.SameFile(before, opened) ||
 		!os.SameFile(opened, after) {
-		return nil, errSearchSkip
+		return nil, nil, errVerifiedFileChanged
 	}
 
 	var data bytes.Buffer
 	chunk := make([]byte, 64*1024)
 	for {
-		if stop() {
-			return nil, errSearchStopped
+		if stop != nil && stop() {
+			return nil, nil, errSearchStopped
 		}
 		n, readErr := file.Read(chunk)
 		if n > 0 {
 			if maxBytes > 0 && int64(data.Len())+int64(n) > maxBytes {
-				return nil, errFileReadLimit
+				return nil, nil, errFileReadLimit
 			}
 			_, _ = data.Write(chunk[:n])
 		}
@@ -370,13 +375,39 @@ func readRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool
 			break
 		}
 		if readErr != nil {
-			return nil, readErr
+			return nil, nil, readErr
 		}
 	}
-	if stop() {
-		return nil, errSearchStopped
+	postAfter, err := current.Lstat(name)
+	if err != nil || postAfter.Mode()&fs.ModeSymlink != 0 ||
+		!postAfter.Mode().IsRegular() || !os.SameFile(opened, postAfter) {
+		return nil, nil, errVerifiedFileChanged
 	}
-	return data.Bytes(), nil
+	if stop != nil && stop() {
+		return nil, nil, errSearchStopped
+	}
+	return data.Bytes(), opened, nil
+}
+
+// readRegularFile is the bounded form used by workspace search (maxBytes 0,
+// unlimited) and user templates (a fixed byte limit). It keeps every identity
+// check of readVerifiedRegularFile and skips entries that stopped being
+// regular Markdown files in visible directories.
+func readRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool) ([]byte, error) {
+	if err := validateWorkspaceFile(rel); err != nil {
+		return nil, errSearchSkip
+	}
+	data, _, err := readVerifiedRegularFile(root, rel, maxBytes, stop)
+	if err != nil {
+		if errors.Is(err, errVerifiedNotDir) ||
+			errors.Is(err, errVerifiedDirChanged) ||
+			errors.Is(err, errVerifiedNotRegular) ||
+			errors.Is(err, errVerifiedFileChanged) {
+			return nil, errSearchSkip
+		}
+		return nil, err
+	}
+	return data, nil
 }
 
 // searchFile streams the matching lines of one file. It stops after remaining
@@ -555,10 +586,9 @@ func searchFile(
 	return found, truncated, nil
 }
 
-// normalizeSearchNewlines makes CRLF and bare CR match the "\n" document the
-// editor and UTF-16 offsets use. Conversion happens before matching, so a
-// regex never sees a carriage return from the disk.
-func normalizeSearchNewlines(text string) string {
+// normalizeNewlines converts CRLF and bare CR line endings to LF so search,
+// snippets, and recovery share the "\n" form the editor and UTF-16 offsets use.
+func normalizeNewlines(text string) string {
 	if !strings.ContainsRune(text, '\r') {
 		return text
 	}

@@ -101,9 +101,59 @@ type SavedImage struct {
 	Markdown string `json:"markdown"`
 }
 
-type droppedPaths struct {
-	paths   []string
+type dropTokenEntry[T any] struct {
+	value   T
 	expires time.Time
+}
+
+// dropTokenStore holds one-time expiring native drop payloads keyed by random
+// hex tokens. Paths never leave Go; each token expires after dropTokenLifetime
+// and can be consumed at most once.
+type dropTokenStore[T any] struct {
+	mu      sync.Mutex
+	entries map[string]dropTokenEntry[T]
+}
+
+func newDropTokenStore[T any]() *dropTokenStore[T] {
+	return &dropTokenStore[T]{entries: map[string]dropTokenEntry[T]{}}
+}
+
+func (s *dropTokenStore[T]) add(now time.Time, value T) (string, bool) {
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", false
+	}
+	token := hex.EncodeToString(random[:])
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneLocked(now)
+	s.entries[token] = dropTokenEntry[T]{
+		value:   value,
+		expires: now.Add(dropTokenLifetime),
+	}
+	return token, true
+}
+
+func (s *dropTokenStore[T]) take(now time.Time, token string) (T, bool) {
+	var zero T
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneLocked(now)
+	entry, ok := s.entries[token]
+	if !ok || !now.Before(entry.expires) {
+		delete(s.entries, token)
+		return zero, false
+	}
+	delete(s.entries, token)
+	return entry.value, true
+}
+
+func (s *dropTokenStore[T]) pruneLocked(now time.Time) {
+	for token, entry := range s.entries {
+		if !now.Before(entry.expires) {
+			delete(s.entries, token)
+		}
+	}
 }
 
 // Assets saves images next to the workspace root and reads the system
@@ -117,8 +167,7 @@ type Assets struct {
 	clipboard clipboardSource
 	write     func(*os.Root, string, []byte) error
 
-	mu    sync.Mutex
-	drops map[string]droppedPaths
+	drops *dropTokenStore[[]string]
 }
 
 // NewAssets returns the image service for workspace.
@@ -128,7 +177,7 @@ func NewAssets(workspace *Workspace) *Assets {
 		now:       time.Now,
 		clipboard: systemClipboard{},
 		write:     writeNewWorkspaceFile,
-		drops:     map[string]droppedPaths{},
+		drops:     newDropTokenStore[[]string](),
 	}
 }
 
@@ -138,43 +187,15 @@ func (a *Assets) acceptDrop(paths []string) (string, bool) {
 	if len(paths) == 0 {
 		return "", false
 	}
-	var random [16]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return "", false
-	}
-	token := hex.EncodeToString(random[:])
-	now := a.now()
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.pruneDropsLocked(now)
-	a.drops[token] = droppedPaths{
-		paths:   append([]string(nil), paths...),
-		expires: now.Add(dropTokenLifetime),
-	}
-	return token, true
+	return a.drops.add(a.now(), append([]string(nil), paths...))
 }
 
 func (a *Assets) takeDrop(token string) ([]string, error) {
-	now := a.now()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.pruneDropsLocked(now)
-	drop, ok := a.drops[token]
-	if !ok || !now.Before(drop.expires) {
-		delete(a.drops, token)
+	paths, ok := a.drops.take(a.now(), token)
+	if !ok {
 		return nil, errDropToken
 	}
-	delete(a.drops, token)
-	return drop.paths, nil
-}
-
-func (a *Assets) pruneDropsLocked(now time.Time) {
-	for token, drop := range a.drops {
-		if !now.Before(drop.expires) {
-			delete(a.drops, token)
-		}
-	}
+	return paths, nil
 }
 
 type pendingImage struct {
@@ -479,41 +500,43 @@ func markdownImagePath(docPath, imagePath string) (string, error) {
 // the Markdown file guard apply: no escaping the root, hidden folders or
 // node_modules, and only allowed image extensions.
 func resolveExistingImage(root, rel string) (string, error) {
-	if err := validateImagePath(rel); err != nil {
-		return "", err
-	}
-	candidate := filepath.Join(root, filepath.FromSlash(rel))
-	resolved, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
-		return "", err
-	}
-	target := relativeToRoot(root, resolved)
-	if target == "" {
-		return "", errPathOutside
-	}
-	if err := validateImagePath(target); err != nil {
-		return "", err
-	}
-	return target, nil
+	return resolveExistingPath(root, rel, validateImagePath)
 }
 
 func validateImagePath(rel string) error {
-	if err := validateRelativePath(rel); err != nil {
-		return err
+	return validateVisibleWorkspacePath(rel, func(name string) bool {
+		_, ok := imageContentType(name)
+		return ok
+	}, errUnsupportedImage)
+}
+
+// openExistingImage resolves rel to an allowed image file inside root, opens
+// it through os.Root, and verifies that it is a regular file. The caller closes
+// the returned file.
+func openExistingImage(root, rel string) (string, *os.File, fs.FileInfo, error) {
+	target, err := resolveExistingImage(root, rel)
+	if err != nil {
+		return "", nil, nil, err
 	}
-	if _, ok := imageContentType(rel); !ok {
-		return fmt.Errorf("%w: %q", errUnsupportedImage, rel)
+	rootFS, err := os.OpenRoot(root)
+	if err != nil {
+		return "", nil, nil, err
 	}
-	dir := path.Dir(rel)
-	if dir == "." {
-		return nil
+	defer rootFS.Close()
+	file, err := rootFS.Open(filepath.FromSlash(target))
+	if err != nil {
+		return "", nil, nil, err
 	}
-	for _, part := range strings.Split(dir, "/") {
-		if ignoredFolder(part) {
-			return fmt.Errorf("%w: %q", errIgnoredFolder, rel)
-		}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return "", nil, nil, err
 	}
-	return nil
+	if !info.Mode().IsRegular() {
+		_ = file.Close()
+		return "", nil, nil, fmt.Errorf("%w: %q", errNotRegular, rel)
+	}
+	return target, file, info, nil
 }
 
 // writeNewWorkspaceFile writes data to a new file without replacing an
@@ -523,9 +546,7 @@ func validateImagePath(rel string) error {
 // hard links fall back to an exclusive create, which still never replaces a
 // file.
 func writeNewWorkspaceFile(root *os.Root, target string, data []byte) error {
-	return writeNewWorkspaceFileWith(root, target, data, func(root *os.Root, oldName, newName string) error {
-		return root.Link(oldName, newName)
-	})
+	return writeNewWorkspaceFileWithHooks(root, target, data, defaultNewFileHooks())
 }
 
 // newFileHooks lets tests inject failures at each step after the temporary
@@ -536,25 +557,18 @@ type newFileHooks struct {
 	sync   func(*os.Root, string) error
 }
 
-func writeNewWorkspaceFileWith(root *os.Root, target string, data []byte, link func(*os.Root, string, string) error) error {
-	return writeNewWorkspaceFileWithHooks(root, target, data, newFileHooks{
-		link:   link,
+func defaultNewFileHooks() newFileHooks {
+	return newFileHooks{
+		link:   (*os.Root).Link,
 		remove: (*os.Root).Remove,
 		sync:   syncRootDirectory,
-	})
+	}
 }
 
 func writeNewWorkspaceFileWithHooks(root *os.Root, target string, data []byte, hooks newFileHooks) (err error) {
-	tempName, err := newTempFileName()
-	if err != nil {
-		return err
-	}
 	dir := path.Dir(target)
-	temp := path.Join(dir, tempName)
-	tempPath := filepath.FromSlash(temp)
 	targetPath := filepath.FromSlash(target)
-
-	tmp, err := root.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	tempPath, err := createRootTempFile(root, dir, data, hooks.remove)
 	if err != nil {
 		return err
 	}
@@ -564,17 +578,6 @@ func writeNewWorkspaceFileWithHooks(root *os.Root, target string, data []byte, h
 		}
 	}()
 
-	if _, err = tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
 	if err = hooks.link(root, tempPath, targetPath); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("%w: %v", errAssetNameTaken, err)
@@ -610,7 +613,7 @@ func writeNewWorkspaceFileWithHooks(root *os.Root, target string, data []byte, h
 // hard links, such as exFAT, FAT, and some SMB/NFS mounts. O_EXCL keeps the
 // no-overwrite contract, but the final name exists while data is still being
 // written, so a reader can observe a partial image; a failed write removes it.
-func writeNewFileExclusive(root *os.Root, target string, data []byte) (err error) {
+func writeNewFileExclusive(root *os.Root, target string, data []byte) error {
 	file, err := root.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		if errors.Is(err, fs.ErrExist) {
@@ -618,20 +621,8 @@ func writeNewFileExclusive(root *os.Root, target string, data []byte) (err error
 		}
 		return err
 	}
-	defer func() {
-		if err != nil {
-			_ = file.Close()
-			_ = root.Remove(target)
-		}
-	}()
-
-	if _, err = file.Write(data); err != nil {
-		return err
-	}
-	if err = file.Sync(); err != nil {
-		return err
-	}
-	if err = file.Close(); err != nil {
+	if err := writeAndSyncFile(file, data); err != nil {
+		_ = root.Remove(target)
 		return err
 	}
 	return nil

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -385,60 +384,20 @@ func readReferenceBytes(root *os.Root, rel string) ([]byte, fs.FileInfo, error) 
 	if err := validateTreePath(rel); err != nil {
 		return nil, nil, err
 	}
-	current := root
-	var opened []*os.Root
-	defer func() {
-		for _, directory := range opened {
-			_ = directory.Close()
-		}
-	}()
-	parts := strings.Split(rel, "/")
-	for _, part := range parts[:len(parts)-1] {
-		before, err := current.Lstat(part)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !before.IsDir() || before.Mode()&fs.ModeSymlink != 0 {
+	data, info, err := readVerifiedRegularFile(root, rel, maxReferenceFileBytes, nil)
+	if err != nil {
+		switch {
+		case errors.Is(err, errVerifiedNotDir):
 			return nil, nil, errSymlinkEntry
-		}
-		next, err := current.OpenRoot(part)
-		if err != nil {
+		case errors.Is(err, errVerifiedNotRegular):
+			return nil, nil, errNotRegular
+		case errors.Is(err, errVerifiedDirChanged), errors.Is(err, errVerifiedFileChanged):
+			return nil, nil, errOpenChanged
+		case errors.Is(err, errFileReadLimit):
+			return nil, nil, fmt.Errorf("文件过大：%s", rel)
+		default:
 			return nil, nil, err
 		}
-		opened = append(opened, next)
-		after, err := next.Stat(".")
-		if err != nil || !os.SameFile(before, after) {
-			return nil, nil, errOpenChanged
-		}
-		current = next
-	}
-	name := parts[len(parts)-1]
-	before, err := current.Lstat(name)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !before.Mode().IsRegular() {
-		return nil, nil, errNotRegular
-	}
-	file, err := openSearchFile(current, name)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || !os.SameFile(before, info) {
-		return nil, nil, errOpenChanged
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxReferenceFileBytes+1))
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(data) > maxReferenceFileBytes {
-		return nil, nil, fmt.Errorf("文件过大：%s", rel)
-	}
-	after, err := current.Lstat(name)
-	if err != nil || !os.SameFile(info, after) {
-		return nil, nil, errOpenChanged
 	}
 	return data, info, nil
 }

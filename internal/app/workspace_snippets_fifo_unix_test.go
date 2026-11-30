@@ -23,7 +23,7 @@ func TestListSnippetsSkipsFIFOWithoutBlocking(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, ".nicole", "snippets", "normal.md"), []byte("ok"))
 
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	type outcome struct {
 		result WorkspaceSnippets
 		err    error

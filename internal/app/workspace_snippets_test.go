@@ -21,7 +21,7 @@ func writeSnippet(t *testing.T, root, name string, data []byte) string {
 
 func listSnippets(t *testing.T, workspace *Workspace) WorkspaceSnippets {
 	t.Helper()
-	result, err := workspace.ListSnippets(currentGeneration(workspace))
+	result, err := workspace.ListSnippets(workspace.openGeneration())
 	if err != nil {
 		t.Fatalf("ListSnippets: %v", err)
 	}
@@ -239,7 +239,7 @@ func TestListSnippetsNeedsWorkspaceAndCurrentGeneration(t *testing.T) {
 	root := t.TempDir()
 	writeSnippet(t, root, "one.md", []byte("x"))
 	workspace := openTestWorkspace(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	if _, err := workspace.ListSnippets(generation + 1); !errors.Is(err, errWorkspaceChange) {
 		t.Fatalf("stale generation = %v", err)
 	}

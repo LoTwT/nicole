@@ -35,6 +35,7 @@ internal/
   app/                    Go 后端，同属 package app
     app.go                应用信息服务、插件与服务绑定、语言、窗口及启动接线
     workspace*.go         工作区、文件操作、监听、搜索、模板与引用更新
+    atomic_file.go        原子写入、临时文件与目录同步
     settings.go           全局设置存储与服务
     writing_preferences.go  写作偏好的校验与默认值
     single_file.go        单文件授权
@@ -46,8 +47,8 @@ internal/
     open_file.go          系统打开文件队列
     protocol.go           图片协议
     single_instance.go    单实例锁与激活
-    user_data.go          用户数据目录
-    window_*.go           窗口选项与状态
+    user_data.go          用户数据目录、损坏备份与 JSON 存储辅助
+    window_state.go       窗口选项与状态
     *_test.go             与实现同包的后端测试
 src/
   App.vue                 单窗口外壳：装订册布局、多标签文档模型、自动保存、外部变化与主题

@@ -8,6 +8,20 @@ import (
 	"testing"
 )
 
+// grant is a test-only shortcut to grant a resolved single-file path directly
+// without going through an OS file-open offer. Production callers must use
+// AcceptSingleFile or Recovery.RestoreSingleFile.
+func (s *SingleFileService) grant(path string) (SingleFile, error) {
+	file, err := resolveSingleFile(path)
+	if err != nil {
+		return SingleFile{}, err
+	}
+	s.mu.Lock()
+	s.grants[file.Path] = struct{}{}
+	s.mu.Unlock()
+	return file, nil
+}
+
 func acceptOffered(t *testing.T, service *SingleFileService, path string) SingleFile {
 	t.Helper()
 	offerID := service.offer(path)

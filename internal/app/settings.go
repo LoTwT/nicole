@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo"
 )
@@ -138,7 +137,9 @@ func (s *Settings) SetOutlineVisible(visible bool) error {
 
 // SetFormatToolbarVisible remembers the global formatting toolbar switch.
 func (s *Settings) SetFormatToolbarVisible(visible bool) error {
-	return s.store.setFormatToolbarVisible(visible)
+	return s.store.update(func(settings *AppSettings) {
+		settings.FormatToolbarVisible = visible
+	})
 }
 
 // SetFonts saves the interface, reading and code font names. Empty strings
@@ -246,10 +247,11 @@ func newSettingsStore() (*settingsStore, error) {
 // run it is a path that is never read or created: the generator only needs the
 // service's method signatures.
 func startupSettingsStore() (*settingsStore, error) {
-	if generatingClient() {
-		return newSettingsStoreIn(filepath.Join(os.TempDir(), "nicole-generate", settingsFileName)), nil
+	filePath, err := startupUserDataPath(settingsFileName)
+	if err != nil {
+		return nil, err
 	}
-	return newSettingsStore()
+	return newSettingsStoreIn(filePath), nil
 }
 
 // newSettingsStoreIn returns the store at filePath; tests use a temporary
@@ -309,7 +311,7 @@ func (s *settingsStore) setTheme(theme string) error {
 	if err == nil {
 		settings.Theme = theme
 		settings = normalizeSettings(settings)
-		err = s.writeLocked(settings)
+		err = writeJSONFileAtomic(s.filePath, settings)
 	}
 	s.mu.Unlock()
 	if err != nil {
@@ -329,12 +331,6 @@ func (s *settingsStore) setEditorMode(mode string) error {
 	})
 }
 
-func (s *settingsStore) setFormatToolbarVisible(visible bool) error {
-	return s.update(func(settings *AppSettings) {
-		settings.FormatToolbarVisible = visible
-	})
-}
-
 func (s *settingsStore) migrateLegacyTheme(legacy string) (AppSettings, error) {
 	legacy = strings.TrimSpace(strings.ToLower(legacy))
 	s.mu.Lock()
@@ -349,7 +345,7 @@ func (s *settingsStore) migrateLegacyTheme(legacy string) (AppSettings, error) {
 	}
 	settings.Theme = legacy
 	settings = normalizeSettings(settings)
-	if err := s.writeLocked(settings); err != nil {
+	if err := writeJSONFileAtomic(s.filePath, settings); err != nil {
 		return settings, err
 	}
 	applyThemeSource(settings.Theme)
@@ -390,7 +386,7 @@ func (s *settingsStore) update(change func(*AppSettings)) error {
 	}
 	change(&settings)
 	settings = normalizeSettings(settings)
-	return s.writeLocked(settings)
+	return writeJSONFileAtomic(s.filePath, settings)
 }
 
 // readLocked reads the settings and reports whether a theme was stored.
@@ -404,7 +400,7 @@ func (s *settingsStore) readLocked() (AppSettings, bool, error) {
 	}
 	var file settingsFile
 	if err := json.Unmarshal(data, &file); err != nil {
-		if backupErr := s.backupCorruptLocked(); backupErr != nil {
+		if backupErr := backupCorruptFile(s.filePath); backupErr != nil {
 			return defaultSettings(), false, fmt.Errorf("settings: cannot read %s: %w (backup failed: %v)", s.filePath, err, backupErr)
 		}
 		return defaultSettings(), false, nil
@@ -414,8 +410,8 @@ func (s *settingsStore) readLocked() (AppSettings, bool, error) {
 		WritingPreferences:    decodeWritingPreferences(file.WritingPreferences),
 		Theme:                 themeSystem,
 		EditorMode:            decodeEditorMode(file.EditorMode),
-		OutlineVisible:        decodeOutlineVisible(file.OutlineVisible),
-		FormatToolbarVisible:  decodeFormatToolbarVisible(file.FormatToolbarVisible),
+		OutlineVisible:        decodeBoolWithDefault(file.OutlineVisible, false),
+		FormatToolbarVisible:  decodeBoolWithDefault(file.FormatToolbarVisible, false),
 		ShowAllFiles:          decodeBoolWithDefault(file.ShowAllFiles, true),
 		HideMarkdownExtension: decodeBoolWithDefault(file.HideMarkdownExtension, false),
 		UIFont:                decodeString(file.UIFont),
@@ -446,26 +442,6 @@ func decodeEditorMode(raw json.RawMessage) string {
 		return editorModeLive
 	}
 	return mode
-}
-
-// decodeOutlineVisible applies the same one-field tolerance as editorMode:
-// a hand-edited wrong type falls back to the default (hidden) without
-// replacing every other valid setting with defaults.
-func decodeOutlineVisible(raw json.RawMessage) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	var visible bool
-	if err := json.Unmarshal(raw, &visible); err != nil {
-		return false
-	}
-	return visible
-}
-
-// decodeFormatToolbarVisible keeps a missing or mistyped toolbar preference
-// from resetting the other saved settings. An explicit false round-trips.
-func decodeFormatToolbarVisible(raw json.RawMessage) bool {
-	return decodeBoolWithDefault(raw, false)
 }
 
 // decodeBoolWithDefault applies one field's fallback without treating a
@@ -513,28 +489,6 @@ func decodeSlashEnabled(raw json.RawMessage) SlashEnabledSettings {
 	settings.Immersive = decodeBoolWithDefault(file.Immersive, true)
 	settings.Source = decodeBoolWithDefault(file.Source, true)
 	return settings
-}
-
-// backupCorruptLocked moves a damaged settings file aside so the next write
-// can start from defaults without destroying the evidence. The caller holds
-// the store lock. A failed backup is returned instead of overwriting the file.
-func (s *settingsStore) backupCorruptLocked() error {
-	backup := s.filePath + ".corrupt-" + time.Now().UTC().Format("20060102T150405.000000000Z")
-	if err := os.Rename(s.filePath, backup); err != nil {
-		return fmt.Errorf("rename to %s: %w", backup, err)
-	}
-	return nil
-}
-
-func (s *settingsStore) writeLocked(settings AppSettings) error {
-	data, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(s.filePath), 0o755); err != nil {
-		return err
-	}
-	return writeFileAtomicAbs(s.filePath, append(data, '\n'))
 }
 
 // normalizeSettings returns a copy with every field in the shape the interface
@@ -642,10 +596,7 @@ func sanitizeRelativeFolders(folders []string) []string {
 	kept := make([]string, 0, len(folders))
 	for _, folder := range folders {
 		folder = strings.TrimSpace(folder)
-		if folder == "" || folder == "." || strings.Contains(folder, `\`) || strings.Contains(folder, ":") {
-			continue
-		}
-		if !fs.ValidPath(folder) || !filepath.IsLocal(filepath.FromSlash(folder)) {
+		if validateRelativePath(folder) != nil {
 			continue
 		}
 		folder = path.Clean(folder)

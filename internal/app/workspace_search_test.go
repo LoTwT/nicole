@@ -26,7 +26,7 @@ func runSearch(t *testing.T, workspace *Workspace, request SearchRequest) []Sear
 func collectSearch(t *testing.T, workspace *Workspace, request SearchRequest) ([]SearchPart, error) {
 	t.Helper()
 	if request.Generation == 0 {
-		request.Generation = currentGeneration(workspace)
+		request.Generation = workspace.openGeneration()
 	}
 	var parts []SearchPart
 	err := workspace.search(context.Background(), request, func(part SearchPart) error {
@@ -339,7 +339,7 @@ func TestSearchStopsWhenCanceled(t *testing.T) {
 	defer cancel()
 	var parts []SearchPart
 	err := workspace.search(ctx, SearchRequest{
-		Generation: currentGeneration(workspace),
+		Generation: workspace.openGeneration(),
 		Query:      "needle",
 	}, func(part SearchPart) error {
 		parts = append(parts, part)
@@ -361,7 +361,7 @@ func TestSearchStopsWhenWorkspaceChanges(t *testing.T) {
 	workspace := openTestWorkspace(t, root)
 	var parts []SearchPart
 	err := workspace.search(context.Background(), SearchRequest{
-		Generation: currentGeneration(workspace),
+		Generation: workspace.openGeneration(),
 		Query:      "needle",
 	}, func(part SearchPart) error {
 		parts = append(parts, part)
@@ -382,7 +382,7 @@ func TestSearchReturnsEmitError(t *testing.T) {
 	workspace := openTestWorkspace(t, root)
 	sentinel := errors.New("page went away")
 	err := workspace.search(context.Background(), SearchRequest{
-		Generation: currentGeneration(workspace),
+		Generation: workspace.openGeneration(),
 		Query:      "needle",
 	}, func(SearchPart) error {
 		return sentinel
@@ -401,7 +401,7 @@ func TestSearchNeedsWorkspaceAndCurrentGeneration(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "a.md"), []byte("x"))
 	workspace := openTestWorkspace(t, root)
-	_, err := collectSearch(t, workspace, SearchRequest{Query: "x", Generation: currentGeneration(workspace) + 1})
+	_, err := collectSearch(t, workspace, SearchRequest{Query: "x", Generation: workspace.openGeneration() + 1})
 	if !errors.Is(err, errWorkspaceChange) {
 		t.Fatalf("stale generation error = %v, want workspace change", err)
 	}
@@ -474,7 +474,7 @@ func TestReadSearchFileRejectsReplacementLinks(t *testing.T) {
 	}
 	defer rootFS.Close()
 
-	data, err := readSearchFile(rootFS, "b.md", func() bool { return false })
+	data, err := readRegularFile(rootFS, "b.md", 0, func() bool { return false })
 	if err != nil || string(data) != "public" {
 		t.Fatalf("read regular file = %q, %v", data, err)
 	}
@@ -485,7 +485,7 @@ func TestReadSearchFileRejectsReplacementLinks(t *testing.T) {
 	if err := os.Symlink(filepath.Join(".hidden", "secret.md"), filepath.Join(root, "b.md")); err != nil {
 		t.Skipf("cannot create a file symlink: %v", err)
 	}
-	if data, err := readSearchFile(rootFS, "b.md", func() bool { return false }); !errors.Is(err, errSearchSkip) || data != nil {
+	if data, err := readRegularFile(rootFS, "b.md", 0, func() bool { return false }); !errors.Is(err, errSearchSkip) || data != nil {
 		t.Fatalf("replaced file link = %q, %v; want skipped", data, err)
 	}
 
@@ -497,14 +497,14 @@ func TestReadSearchFileRejectsReplacementLinks(t *testing.T) {
 	if err := os.Symlink(".hidden", filepath.Join(root, "notes")); err != nil {
 		t.Skipf("cannot create a directory symlink: %v", err)
 	}
-	if data, err := readSearchFile(rootFS, "notes/c.md", func() bool { return false }); !errors.Is(err, errSearchSkip) || data != nil {
+	if data, err := readRegularFile(rootFS, "notes/c.md", 0, func() bool { return false }); !errors.Is(err, errSearchSkip) || data != nil {
 		t.Fatalf("replaced directory link = %q, %v; want skipped", data, err)
 	}
 
 	if err := os.Mkdir(filepath.Join(root, "folder.md"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := readSearchFile(rootFS, "folder.md", func() bool { return false }); !errors.Is(err, errSearchSkip) || data != nil {
+	if data, err := readRegularFile(rootFS, "folder.md", 0, func() bool { return false }); !errors.Is(err, errSearchSkip) || data != nil {
 		t.Fatalf("non-regular target = %q, %v; want skipped", data, err)
 	}
 }
@@ -551,7 +551,7 @@ func TestSearchDoesNotFlushPendingLineAfterGenerationChange(t *testing.T) {
 	workspace := openTestWorkspace(t, root)
 	var parts []SearchPart
 	err := workspace.search(context.Background(), SearchRequest{
-		Generation: currentGeneration(workspace),
+		Generation: workspace.openGeneration(),
 		Query:      "needle",
 	}, func(part SearchPart) error {
 		parts = append(parts, part)
