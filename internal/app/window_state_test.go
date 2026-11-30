@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -126,5 +127,19 @@ func TestWindowStateStoreSaveAndReload(t *testing.T) {
 	}
 	if got, want := onDisk[mainWindowStateKey], saved[mainWindowStateKey]; got != want {
 		t.Errorf("saved main = %+v, want the captured state %+v", got, want)
+	}
+}
+
+func TestWriteFileAtomicAbsRejectsNonFile(t *testing.T) {
+	dir := t.TempDir()
+	err := writeFileAtomicAbs(dir, []byte("data"))
+	if err == nil {
+		t.Fatal("writeFileAtomicAbs(dir) succeeded, want non-file error")
+	}
+	if !strings.Contains(err.Error(), "not a file") {
+		t.Errorf("error = %q, want it to report not a file", err)
+	}
+	if strings.Contains(err.Error(), "window state") {
+		t.Errorf("error = %q, must not leak window state prefix", err)
 	}
 }

@@ -51,6 +51,23 @@ describe("safe Markdown preview", () => {
     expect(denied.textContent?.trim()).toBe("alt");
   });
 
+  it("rejects data:image/svg+xml images consistently while allowing raster data images", async () => {
+    const svgData = "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=";
+    const pngData = "data:image/png;base64,iVBORw0KGgo=";
+
+    const rawSvg = fragment(await renderMarkdownPreview(`![svg](${svgData})`));
+    expect(rawSvg.querySelector("img")).toBeNull();
+
+    const resolvedSvg = fragment(await renderMarkdownPreview("![svg](diagram.svg)", {
+      resolveImage: () => svgData,
+    }));
+    expect(resolvedSvg.querySelector("img")).toBeNull();
+    expect(resolvedSvg.querySelector(".nicole-image-unavailable")?.textContent).toBe("svg");
+
+    const raster = fragment(await renderMarkdownPreview(`![png](${pngData})`));
+    expect(raster.querySelector("img")?.getAttribute("src")).toBe(pngData);
+  });
+
   it("renders inline and block math and preserves invalid formula text", async () => {
     const inline = await renderInlineMarkdownPreview("**value** $x^2$");
     const dom = fragment(inline);

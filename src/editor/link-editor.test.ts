@@ -589,6 +589,55 @@ describe("link and image editor sessions", () => {
     );
     editor.destroy();
   });
+
+  it("compares formatted destinations against urlSource to avoid no-op writes and apply normalization", () => {
+    for (const [doc, urlInput] of [
+      ["[文字](<a b>)", " a b "],
+      ["[文字](<a b>)", "<a b>"],
+      ['[图](<> "标题")', " "],
+      ['![图](<https://example.com/a).png> "标题")', " https://example.com/a).png "],
+    ] as const) {
+      const editor = createEditor({
+        parent: parent(),
+        doc,
+        mode: "source",
+        platform: "macos",
+      });
+      const target = inlineTargetAt(editor.view.state, doc.indexOf("[") + 1)!;
+      const session = createLinkImageEditorSession(
+        editor.view,
+        target,
+        false,
+        () => {},
+      );
+      expect(session.complete([{ text: target.text, url: urlInput }])).toBe(true);
+      expect(editor.view.state.doc.toString()).toBe(doc);
+      expect(editor.undo()).toBe(false);
+      editor.destroy();
+    }
+
+    const doc = "[文字](<https://example.com/a>)";
+    const editor = createEditor({
+      parent: parent(),
+      doc,
+      mode: "source",
+      platform: "macos",
+    });
+    const target = inlineTargetAt(editor.view.state, doc.indexOf("文字"))!;
+    const session = createLinkImageEditorSession(
+      editor.view,
+      target,
+      false,
+      () => {},
+    );
+    expect(
+      session.complete([{ text: target.text, url: "https://example.com/a " }]),
+    ).toBe(true);
+    expect(editor.view.state.doc.toString()).toBe(
+      "[文字](https://example.com/a)",
+    );
+    editor.destroy();
+  });
 });
 
 describe("batch drafts and whitespace", () => {
