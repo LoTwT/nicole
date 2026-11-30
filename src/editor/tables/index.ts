@@ -1,10 +1,11 @@
 import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
-import { EditorSelection, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
+import { EditorSelection, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 
+import { editorCompositionBridge, isEditorComposing } from "../composition-state";
 import type { EditorMode, ImageResolver } from "../types";
-import { cloneMarkdownTable, parseMarkdownTable, serializeMarkdownTable, type MarkdownTable, type TableAlignment } from "./model";
+import { cloneMarkdownTable, extractTableFromNode, serializeMarkdownTable, type MarkdownTable, type TableAlignment } from "./model";
 
 export interface TableEditingOptions {
   renderInline?: (source: string, options?: { resolveImage?: ImageResolver; signal?: AbortSignal }) => Promise<string>;
@@ -20,12 +21,13 @@ interface TableRange {
 }
 
 interface TableState {
+  ranges: readonly TableRange[];
+  sourceVisible: readonly boolean[];
   decorations: DecorationSet;
-  composing: boolean;
 }
 
-const tableComposition = StateEffect.define<boolean>();
 const controllers = new WeakMap<EditorView, TableController>();
+const tableWidgetControllers = new WeakMap<HTMLElement, AbortController>();
 export const TABLE_DIALOG_EVENT = "nicole:table-dialog-change";
 const MAX_TABLE_CELLS = 2_000;
 const MAX_TABLE_SOURCE_LENGTH = 256 * 1024;
@@ -54,11 +56,11 @@ export function tableRanges(state: EditorState): TableRange[] {
       const from = state.doc.lineAt(node.from).from;
       const to = state.doc.lineAt(node.to).to;
       const source = state.sliceDoc(from, to);
-      // The existing syntax tree already established the table boundary. Do
-      // not parse a second full tree merely to show the large-table fallback.
+      // Reuse the existing Lezer Table node directly without re-parsing,
+      // and skip cell splitting when the source already exceeds the size cap.
       const table = source.length > MAX_TABLE_SOURCE_LENGTH
         ? { source, headers: [], rows: [], alignments: [], headerPrefix: "", delimiterPrefix: "", rowPrefixes: [] }
-        : parseMarkdownTable(source);
+        : extractTableFromNode(node.node, source, from);
       if (table) ranges.push({ from, to, table, sourceOnly: sourceOnly(table) });
       return false;
     },
@@ -81,11 +83,16 @@ function button(label: string, action: () => void): HTMLButtonElement {
 }
 
 class TableWidget extends WidgetType {
-  private abort: AbortController | null = null;
-  constructor(readonly range: TableRange, readonly options: TableEditingOptions, readonly sourceVisible: boolean) { super(); }
+  constructor(
+    readonly table: MarkdownTable,
+    readonly isSourceOnly: boolean,
+    readonly options: TableEditingOptions,
+    readonly sourceVisible: boolean,
+  ) { super(); }
   override eq(other: TableWidget): boolean {
-    return this.range.from === other.range.from && this.range.to === other.range.to &&
-      this.range.table.source === other.range.table.source && this.sourceVisible === other.sourceVisible;
+    return this.table.source === other.table.source &&
+      this.isSourceOnly === other.isSourceOnly &&
+      this.sourceVisible === other.sourceVisible;
   }
   override toDOM(view: EditorView): HTMLElement {
     const wrapper = document.createElement("div");
@@ -93,9 +100,9 @@ class TableWidget extends WidgetType {
     wrapper.contentEditable = "false";
     const toolbar = wrapper.appendChild(document.createElement("div"));
     toolbar.className = "cm-nicole-table-toolbar";
-    const edit = toolbar.appendChild(button("编辑表格", () => controllers.get(view)?.open(this.range)));
-    edit.disabled = this.range.sourceOnly;
-    if (this.range.sourceOnly) {
+    const edit = toolbar.appendChild(button("编辑表格", () => controllers.get(view)?.openAtDOM(wrapper)));
+    edit.disabled = this.isSourceOnly;
+    if (this.isSourceOnly) {
       const notice = toolbar.appendChild(document.createElement("span"));
       notice.textContent = "表格较大，请直接编辑源码";
     }
@@ -103,24 +110,25 @@ class TableWidget extends WidgetType {
       wrapper.classList.add("cm-nicole-table-source-toolbar");
       return wrapper;
     }
-    toolbar.appendChild(button("编辑源码", () => controllers.get(view)?.source(this.range)));
+    toolbar.appendChild(button("编辑源码", () => controllers.get(view)?.sourceAtDOM(wrapper)));
     const scroll = wrapper.appendChild(document.createElement("div"));
     scroll.className = "cm-nicole-table-scroll";
     const table = scroll.appendChild(document.createElement("table"));
     const head = table.createTHead().insertRow();
     const body = table.createTBody();
-    this.abort = new AbortController();
+    const controller = new AbortController();
+    tableWidgetControllers.set(wrapper, controller);
     const cell = (row: HTMLTableRowElement, value: string, column: number, heading: boolean, rowIndex: number) => {
       const target = row.appendChild(document.createElement(heading ? "th" : "td"));
-      const alignment = this.range.table.alignments[column];
+      const alignment = this.table.alignments[column];
       if (alignment) target.style.textAlign = alignment;
       // GFM consumes the table-level pipe escape before inline parsing,
       // including inside code spans. Keep the editable source unchanged.
       const inlineSource = value.replace(/\\\|/g, "|");
       target.textContent = inlineSource;
-      target.addEventListener("dblclick", () => controllers.get(view)?.open(this.range, rowIndex, column));
+      target.addEventListener("dblclick", () => controllers.get(view)?.openAtDOM(wrapper, rowIndex, column));
       if (this.options.renderInline) {
-        const signal = this.abort!.signal;
+        const signal = controller.signal;
         void this.options.renderInline(inlineSource, { resolveImage: this.options.resolveImage, signal }).then((html) => {
           // Only the shared, sanitized renderer is allowed to return HTML.
           if (!signal.aborted && target.isConnected) {
@@ -130,10 +138,10 @@ class TableWidget extends WidgetType {
         }).catch(() => { /* Source text remains readable on a renderer failure. */ });
       }
     };
-    this.range.table.headers.forEach((value, column) => cell(head, value, column, true, 0));
-    this.range.table.rows.forEach((values, rowIndex) => {
+    this.table.headers.forEach((value, column) => cell(head, value, column, true, 0));
+    this.table.rows.forEach((values, rowIndex) => {
       const row = body.insertRow();
-      this.range.table.headers.forEach((_, column) => cell(row, values[column] ?? "", column, false, rowIndex + 1));
+      this.table.headers.forEach((_, column) => cell(row, values[column] ?? "", column, false, rowIndex + 1));
     });
     wrapper.addEventListener("click", (event) => {
       const link = (event.target as Element).closest("a");
@@ -157,20 +165,54 @@ class TableWidget extends WidgetType {
       if (event.isComposing) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        controllers.get(view)?.source(this.range);
+        controllers.get(view)?.sourceAtDOM(wrapper);
       }
     });
     return wrapper;
   }
   override ignoreEvent(): boolean { return true; }
-  override destroy(): void { this.abort?.abort(); this.abort = null; }
+  override destroy(dom: HTMLElement): void {
+    tableWidgetControllers.get(dom)?.abort();
+    tableWidgetControllers.delete(dom);
+  }
 }
 
 class TableController {
   private panel: HTMLElement | null = null;
   private session: TableRange | null = null;
   private disposed = false;
-  constructor(readonly view: EditorView) { controllers.set(view, this); }
+  constructor(
+    readonly view: EditorView,
+    private readonly getRanges?: () => readonly TableRange[] | undefined,
+  ) { controllers.set(view, this); }
+
+  rangeAtPosition(pos: number): TableRange | null {
+    const cached = !isEditorComposing(this.view.state) ? this.getRanges?.() : undefined;
+    const fromCache = cached?.find((candidate) => pos >= candidate.from && pos <= candidate.to);
+    if (fromCache && this.valid(fromCache)) return fromCache;
+    return tableRanges(this.view.state).find((candidate) => pos >= candidate.from && pos <= candidate.to) ?? null;
+  }
+
+  rangeAtDOM(dom: HTMLElement): TableRange | null {
+    if (this.disposed || !dom.isConnected) return null;
+    let pos: number;
+    try {
+      pos = this.view.posAtDOM(dom);
+    } catch {
+      return null;
+    }
+    return this.rangeAtPosition(pos);
+  }
+
+  openAtDOM(dom: HTMLElement, startRow = 0, startColumn = 0): boolean {
+    const range = this.rangeAtDOM(dom);
+    return range ? this.open(range, startRow, startColumn) : false;
+  }
+
+  sourceAtDOM(dom: HTMLElement): void {
+    const range = this.rangeAtDOM(dom);
+    if (range) this.source(range);
+  }
 
   source(range: TableRange): void {
     this.close();
@@ -225,7 +267,7 @@ class TableController {
     const source = () => this.source(range);
     const apply = () => {
       if (composing || !this.valid(range) || this.session !== range) return;
-      const text = serializeMarkdownTable(draft);
+      const text = serializeMarkdownTable(draft, range.table);
       this.close();
       if (text !== range.table.source) {
         this.view.dispatch({
@@ -364,28 +406,64 @@ class TableController {
 
 /** The registered editor command also makes the form available in source mode. */
 export function editTableAtCursor(view: EditorView): boolean {
-  const range = tableRanges(view.state).find((candidate) =>
-    view.state.selection.main.head >= candidate.from && view.state.selection.main.head <= candidate.to);
-  return range ? controllers.get(view)?.open(range) ?? false : false;
+  const controller = controllers.get(view);
+  if (!controller) return false;
+  const range = controller.rangeAtPosition(view.state.selection.main.head);
+  return range ? controller.open(range) : false;
+}
+
+function buildTableDecorations(
+  ranges: readonly TableRange[],
+  sourceVisible: readonly boolean[],
+  options: TableEditingOptions,
+): DecorationSet {
+  if (ranges.length === 0) return Decoration.none;
+  const decorations = ranges.map((range, index) => sourceVisible[index]
+    ? Decoration.widget({ widget: new TableWidget(range.table, range.sourceOnly, options, true), block: true, side: -1 }).range(range.from)
+    : Decoration.replace({ widget: new TableWidget(range.table, range.sourceOnly, options, false), block: true }).range(range.from, range.to));
+  return Decoration.set(decorations, true);
 }
 
 export function tableEditing(mode: EditorMode, options: TableEditingOptions = {}): Extension {
-  const build = (state: EditorState): DecorationSet => {
-    if (mode === "source") return Decoration.none;
-    const ranges = tableRanges(state).map((range) => selected(state, range) || range.sourceOnly
-      ? Decoration.widget({ widget: new TableWidget(range, options, true), block: true, side: -1 }).range(range.from)
-      : Decoration.replace({ widget: new TableWidget(range, options, false), block: true }).range(range.from, range.to));
-    return Decoration.set(ranges, true);
+  if (mode === "source") {
+    const lifecycle = ViewPlugin.fromClass(class {
+      readonly controller: TableController;
+      constructor(readonly view: EditorView) { this.controller = new TableController(view); }
+      update(update: ViewUpdate) { this.controller.update(update); }
+      destroy() { this.controller.destroy(); }
+    });
+    return [lifecycle, tableTheme];
+  }
+  const createState = (state: EditorState): TableState => {
+    const ranges = tableRanges(state);
+    const visible = ranges.map((range) => selected(state, range) || range.sourceOnly);
+    return { ranges, sourceVisible: visible, decorations: buildTableDecorations(ranges, visible, options) };
   };
   const field = StateField.define<TableState>({
-    create(state) { return { decorations: build(state), composing: false }; },
+    create: createState,
     update(value, transaction) {
-      let composing = value.composing;
-      for (const effect of transaction.effects) if (effect.is(tableComposition)) composing = effect.value;
-      if (composing) return { decorations: value.decorations.map(transaction.changes), composing };
-      if (transaction.docChanged || transaction.selection || syntaxTree(transaction.state) !== syntaxTree(transaction.startState) ||
-          composing !== value.composing) {
-        return { decorations: build(transaction.state), composing };
+      const wasComposing = isEditorComposing(transaction.startState);
+      const composing = isEditorComposing(transaction.state);
+      if (composing) {
+        return transaction.docChanged
+          ? { ...value, decorations: value.decorations.map(transaction.changes) }
+          : value;
+      }
+      if (
+        wasComposing ||
+        transaction.docChanged ||
+        syntaxTree(transaction.state) !== syntaxTree(transaction.startState)
+      ) {
+        return createState(transaction.state);
+      }
+      if (transaction.selection && value.ranges.length > 0) {
+        const visible = value.ranges.map((range) => selected(transaction.state, range) || range.sourceOnly);
+        if (!visible.some((flag, index) => flag !== value.sourceVisible[index])) return value;
+        return {
+          ranges: value.ranges,
+          sourceVisible: visible,
+          decorations: buildTableDecorations(value.ranges, visible, options),
+        };
       }
       return value;
     },
@@ -393,40 +471,13 @@ export function tableEditing(mode: EditorMode, options: TableEditingOptions = {}
   });
   const lifecycle = ViewPlugin.fromClass(class {
     readonly controller: TableController;
-    private disposed = false;
-    private compositionEndPending = false;
-    constructor(readonly view: EditorView) { this.controller = new TableController(view); }
-    finishComposition() {
-      if (this.compositionEndPending) return;
-      this.compositionEndPending = true;
-      // A measurement pass first reconciles pending DOM input. Defer the effect
-      // until that pass ends so neither an IME tail nor the next input is repainted.
-      this.view.requestMeasure({
-        key: this,
-        read: () => queueMicrotask(() => {
-          this.compositionEndPending = false;
-          if (this.disposed || this.view.compositionStarted || this.view.composing ||
-              !this.view.state.field(field, false)?.composing) return;
-          this.view.dispatch({ effects: tableComposition.of(false) });
-        }),
-      });
+    constructor(readonly view: EditorView) {
+      this.controller = new TableController(view, () => view.state.field(field, false)?.ranges);
     }
-    update(update: ViewUpdate) {
-      this.controller.update(update);
-      if (update.state.field(field).composing && !update.view.compositionStarted && !update.view.composing) {
-        this.finishComposition();
-      }
-    }
-    destroy() { this.disposed = true; this.controller.destroy(); }
-  }, {
-    eventHandlers: {
-      compositionstart(_event, view) {
-        if (mode !== "source") view.dispatch({ effects: tableComposition.of(true) });
-      },
-      compositionend() { if (mode !== "source") this.finishComposition(); },
-    },
+    update(update: ViewUpdate) { this.controller.update(update); }
+    destroy() { this.controller.destroy(); }
   });
-  return [field, lifecycle, tableTheme];
+  return [editorCompositionBridge, field, lifecycle, tableTheme];
 }
 
 const tableTheme = EditorView.baseTheme({

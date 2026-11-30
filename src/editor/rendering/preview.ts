@@ -37,7 +37,7 @@ function sourceLine(env: RenderEnvironment, map: [number, number] | null): strin
   return env.options.sourceLines && map ? ' data-source-line="' + (map[0] + 1) + '"' : "";
 }
 
-function installFrontmatter(md: MarkdownItInstance, env: RenderEnvironment) {
+function installFrontmatter(md: MarkdownItInstance) {
   md.block.ruler.before("hr", "nicole_frontmatter", (state, start, end, silent) => {
     if (start !== 0 || state.src.slice(0, state.eMarks[0]).trim() !== "---") return false;
     let last = 1;
@@ -53,14 +53,15 @@ function installFrontmatter(md: MarkdownItInstance, env: RenderEnvironment) {
     state.line = Math.min(last + 1, end);
     return true;
   });
-  md.renderer.rules.nicole_frontmatter = (tokens, index) => {
+  md.renderer.rules.nicole_frontmatter = (tokens, index, _rendererOptions, rawEnv) => {
+    const env = rawEnv as RenderEnvironment;
     const token = tokens[index]!;
     return token.content ? '<pre class="nicole-frontmatter-source"' + sourceLine(env, token.map) + ">" +
       escapeHtml(token.content) + "</pre>\n" : "";
   };
 }
 
-function installMath(md: MarkdownItInstance, env: RenderEnvironment) {
+function installMath(md: MarkdownItInstance) {
   md.inline.ruler.after("escape", "nicole_math", (state, silent) => {
     const end = inlineMathEnd(state.src, state.pos);
     if (end === null || end > state.posMax) return false;
@@ -109,12 +110,16 @@ function installMath(md: MarkdownItInstance, env: RenderEnvironment) {
     state.line = last + 1;
     return true;
   });
-  md.renderer.rules.nicole_math = (tokens, index) =>
-    placeholder(env, renderMath(tokens[index]!.content, false, env.options.signal));
-  md.renderer.rules.nicole_math_block = (tokens, index) =>
-    '<div class="nicole-math-block"' + sourceLine(env, tokens[index]!.map) + ">" +
-    placeholder(env, renderMath(tokens[index]!.content, true, env.options.signal)) +
-    "</div>\n";
+  md.renderer.rules.nicole_math = (tokens, index, _rendererOptions, rawEnv) => {
+    const env = rawEnv as RenderEnvironment;
+    return placeholder(env, renderMath(tokens[index]!.content, false, env.options.signal));
+  };
+  md.renderer.rules.nicole_math_block = (tokens, index, _rendererOptions, rawEnv) => {
+    const env = rawEnv as RenderEnvironment;
+    return '<div class="nicole-math-block"' + sourceLine(env, tokens[index]!.map) + ">" +
+      placeholder(env, renderMath(tokens[index]!.content, true, env.options.signal)) +
+      "</div>\n";
+  };
 }
 
 function installCallouts(md: MarkdownItInstance) {
@@ -180,7 +185,9 @@ function installCallouts(md: MarkdownItInstance) {
   });
 }
 
-function previewParser(options: MarkdownPreviewOptions, env: RenderEnvironment) {
+let sharedPreviewParser: MarkdownItInstance | null = null;
+
+function createPreviewParser(): MarkdownItInstance {
   const md = new MarkdownIt({
     html: false,
     linkify: true,
@@ -191,18 +198,20 @@ function previewParser(options: MarkdownPreviewOptions, env: RenderEnvironment) 
   md.validateLink = (url) => (
     safeLink(url) || /^data:image\/(?:png|jpe?g|gif|webp|avif)[;,]/i.test(url)
   ) && validate(url);
-  installFrontmatter(md, env);
-  installMath(md, env);
+  installFrontmatter(md);
+  installMath(md);
   installCallouts(md);
-  const renderToken = md.renderer.renderToken.bind(md.renderer);
-  md.renderer.renderToken = (tokens, index, rendererOptions) => {
-    const token = tokens[index]!;
-    if (options.sourceLines && token.block && token.nesting !== -1 && token.map) {
-      token.attrSet("data-source-line", String(token.map[0] + 1));
+  md.core.ruler.after("nicole_tasks", "nicole_source_lines", (state) => {
+    const env = state.env as RenderEnvironment | undefined;
+    if (!env?.options.sourceLines) return;
+    for (const token of state.tokens) {
+      if (token.block && token.nesting !== -1 && token.map) {
+        token.attrSet("data-source-line", String(token.map[0] + 1));
+      }
     }
-    return renderToken(tokens, index, rendererOptions);
-  };
-  md.renderer.rules.fence = (tokens, index) => {
+  });
+  md.renderer.rules.fence = (tokens, index, _rendererOptions, rawEnv) => {
+    const env = rawEnv as RenderEnvironment;
     const token = tokens[index]!;
     const info = token.info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
     if (info === "mermaid") {
@@ -213,14 +222,16 @@ function previewParser(options: MarkdownPreviewOptions, env: RenderEnvironment) 
       placeholder(env, highlightCode(token.content, info, env.options.signal)) +
       "</code></pre>\n";
   };
-  md.renderer.rules.image = (tokens, index, rendererOptions, env, renderer) => {
+  md.renderer.rules.image = (tokens, index, rendererOptions, rawEnv, renderer) => {
+    const env = rawEnv as RenderEnvironment;
+    const resolveImage = env.options.resolveImage;
     const token = tokens[index]!;
     const raw = String(token.attrGet("src") ?? "");
-    const src = options.resolveImage ? options.resolveImage(raw) : raw;
-    const alt = renderer.renderInlineAsText(token.children ?? [], rendererOptions, env);
+    const src = resolveImage ? resolveImage(raw) : raw;
+    const alt = renderer.renderInlineAsText(token.children ?? [], rendererOptions, rawEnv);
     const allowed = src && (
       /^(https?:|data:image\/(?:png|jpe?g|gif|webp|avif)[;,])/i.test(src) ||
-      options.resolveImage && /^nicole-image:\/\/localhost\/[1-9][0-9]*\//.test(src) ||
+      resolveImage && /^nicole-image:\/\/localhost\/[1-9][0-9]*\//.test(src) ||
       !/^[a-z][a-z0-9+.-]*:/i.test(src) && !src.startsWith("//")
     );
     return allowed
@@ -230,6 +241,10 @@ function previewParser(options: MarkdownPreviewOptions, env: RenderEnvironment) 
   return md;
 }
 
+function previewParser(): MarkdownItInstance {
+  return (sharedPreviewParser ??= createPreviewParser());
+}
+
 async function render(
   source: string,
   options: MarkdownPreviewOptions,
@@ -237,7 +252,7 @@ async function render(
 ): Promise<string> {
   throwIfAborted(options.signal);
   const env: RenderEnvironment = { options, jobs: [] };
-  const md = previewParser(options, env);
+  const md = previewParser();
   const html = inline ? md.renderInline(source, env) : md.render(source, env);
   const template = document.createElement("template");
   // User Markdown is sanitized before trusted, individually sanitized math/
