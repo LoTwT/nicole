@@ -1,10 +1,14 @@
 import { isMac, type AppPlatform } from "../app/platform";
-import { appCommands } from "./app";
-import { findCommands } from "./find";
+import { appCommands, findCommands, historyCommands } from "./app";
 import { formatCommands } from "./format";
-import { historyCommands } from "./history";
-import { commandBindings } from "./keybinding-settings";
+import {
+  commandBindings,
+  parseKeyBinding,
+  resolveKeyBinding,
+} from "./keybinding-settings";
 import type { CommandDefinition, CommandKeyBinding } from "./types";
+
+export { resolveKeyBinding };
 
 /**
  * The only command registry. Slash commands, keymaps, context menus, hints and
@@ -44,22 +48,6 @@ export function slashCommands(
   );
 }
 
-export function resolveKeyBinding(
-  binding: CommandKeyBinding,
-  platform: AppPlatform,
-): string | null {
-  if (platform === "macos") return binding.mac ?? binding.key ?? null;
-  if (platform === "windows") return binding.win ?? binding.key ?? null;
-  return binding.linux ?? binding.key ?? null;
-}
-
-const MAC_MODIFIERS = {
-  ctrl: "⌃",
-  alt: "⌥",
-  shift: "⇧",
-  mod: "⌘",
-} as const;
-
 const KEY_LABELS: Record<string, string> = {
   arrowup: "↑",
   arrowdown: "↓",
@@ -77,29 +65,6 @@ const KEY_LABELS: Record<string, string> = {
   space: "Space",
 };
 
-const MAC_KEY_ORDER = ["ctrl", "alt", "shift", "mod"] as const;
-
-type Modifier = (typeof MAC_KEY_ORDER)[number];
-
-function canonicalModifier(part: string): Modifier | null {
-  switch (part.toLowerCase()) {
-    case "ctrl":
-    case "control":
-      return "ctrl";
-    case "alt":
-    case "option":
-      return "alt";
-    case "shift":
-      return "shift";
-    case "mod":
-    case "cmd":
-    case "meta":
-      return "mod";
-    default:
-      return null;
-  }
-}
-
 function displayKeyName(part: string, platform: AppPlatform): string {
   const known = KEY_LABELS[part.toLowerCase()];
   if (known) {
@@ -110,47 +75,28 @@ function displayKeyName(part: string, platform: AppPlatform): string {
   return part;
 }
 
-function parseBinding(
-  binding: CommandKeyBinding,
-  platform: AppPlatform,
-): { modifiers: Set<Modifier>; base: string; key: string } | null {
-  const key = resolveKeyBinding(binding, platform);
-  if (!key) return null;
-  const modifiers = new Set<Modifier>();
-  let base = "";
-  for (const part of key.split("-")) {
-    const modifier = canonicalModifier(part);
-    if (modifier) {
-      modifiers.add(modifier);
-    } else {
-      base = part;
-    }
-  }
-  return { modifiers, base, key };
-}
-
 /** Converts one CodeMirror key binding to platform shortcut text. */
 export function formatKeyBinding(
   binding: CommandKeyBinding,
   platform: AppPlatform,
 ): string | null {
-  const parsed = parseBinding(binding, platform);
+  const parsed = parseKeyBinding(binding, platform);
   if (parsed === null) return null;
-  const { modifiers, base, key } = parsed;
 
   const mac = isMac(platform);
   const parts: string[] = [];
   if (mac) {
-    for (const modifier of MAC_KEY_ORDER) {
-      if (modifiers.has(modifier)) parts.push(MAC_MODIFIERS[modifier]);
-    }
+    if (parsed.ctrl) parts.push("⌃");
+    if (parsed.alt) parts.push("⌥");
+    if (parsed.shift) parts.push("⇧");
+    if (parsed.meta) parts.push("⌘");
   } else {
     // `Mod` is Ctrl on Windows and Linux, so it shares the first slot.
-    if (modifiers.has("mod") || modifiers.has("ctrl")) parts.push("Ctrl");
-    if (modifiers.has("alt")) parts.push("Alt");
-    if (modifiers.has("shift")) parts.push("Shift");
+    if (parsed.ctrl || parsed.meta) parts.push("Ctrl");
+    if (parsed.alt) parts.push("Alt");
+    if (parsed.shift) parts.push("Shift");
   }
-  parts.push(displayKeyName(base || key, platform));
+  parts.push(displayKeyName(parsed.rawKey, platform));
   return mac ? parts.join("") : parts.join("+");
 }
 
@@ -193,18 +139,19 @@ export function nativeAccelerator(
   platform: AppPlatform,
 ): string | null {
   for (const binding of commandBindings(command)) {
-    const parsed = parseBinding(binding, platform);
+    const parsed = parseKeyBinding(binding, platform);
     if (parsed === null) continue;
-    const { modifiers, base, key } = parsed;
     const parts: string[] = [];
-    if (modifiers.has("ctrl")) parts.push("Ctrl");
-    if (modifiers.has("alt")) parts.push("Alt");
-    if (modifiers.has("shift")) parts.push("Shift");
-    if (modifiers.has("mod")) {
+    if (parsed.ctrl && !(parsed.mod && !isMac(platform))) parts.push("Ctrl");
+    if (parsed.alt) parts.push("Alt");
+    if (parsed.shift) parts.push("Shift");
+    if (parsed.mod) {
       parts.push(isMac(platform) ? "Cmd" : "CmdOrCtrl");
+    } else if (parsed.meta) {
+      parts.push("Cmd");
     }
-    const label = NATIVE_KEY_LABELS[(base || key).toLowerCase()] ?? base;
-    parts.push(label || key);
+    const label = NATIVE_KEY_LABELS[parsed.rawKey.toLowerCase()] ?? parsed.rawKey;
+    parts.push(label);
     return parts.join("+");
   }
   return null;

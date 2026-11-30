@@ -1,4 +1,5 @@
 import type { WorkspaceFileEvent } from "../services/mygo";
+import { containsRelativePath, relativeParent } from "./paths";
 
 export type DocumentWatchResult = "none" | "modified" | "deleted";
 
@@ -6,15 +7,6 @@ export interface WatchClassification {
   document: DocumentWatchResult;
   /** Folders whose loaded listing should be refreshed. */
   refreshPaths: string[];
-}
-
-function parentOf(path: string): string {
-  const index = path.lastIndexOf("/");
-  return index === -1 ? "." : path.slice(0, index);
-}
-
-function contains(folder: string, path: string): boolean {
-  return path === folder || path.startsWith(`${folder}/`);
 }
 
 /**
@@ -36,9 +28,9 @@ export function classifyWatchEvents(
     if (event.op === "hint" || !event.path) {
       continue;
     }
-    refresh.add(parentOf(event.path));
+    refresh.add(relativeParent(event.path));
     if (event.oldPath) {
-      refresh.add(parentOf(event.oldPath));
+      refresh.add(relativeParent(event.oldPath));
     }
 
     if (!isWorkspaceDocument || currentPath === null) {
@@ -53,8 +45,9 @@ export function classifyWatchEvents(
           event.oldPath !== event.path);
       if (
         removedFolder &&
-        (contains(event.path, currentPath) ||
-          (event.oldPath !== undefined && contains(event.oldPath, currentPath)))
+        (containsRelativePath(event.path, currentPath) ||
+          (event.oldPath !== undefined &&
+            containsRelativePath(event.oldPath, currentPath)))
       ) {
         document = "deleted";
       }

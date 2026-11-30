@@ -6,7 +6,7 @@ import {
 } from "./keybinding-settings";
 import { commandRegistry, commandShortcut } from "./registry";
 import { matchCommand } from "./keybinding";
-import { historyShortcutRows } from "./shortcuts";
+import { shortcutSections } from "./shortcuts";
 afterEach(() => setCommandKeybindings({}));
 it("shares customized bindings between execution, labels, and history help", () => {
   setCommandKeybindings({
@@ -30,7 +30,11 @@ it("shares customized bindings between execution, labels, and history help", () 
       "editor",
     ),
   ).toBeNull();
-  expect(historyShortcutRows("macos")[0]?.keys).toEqual(["⌥⌘Z"]);
+  expect(
+    shortcutSections(commandRegistry, "macos")
+      .find((section) => section.id === "edit")
+      ?.entries.find((entry) => entry.id === "edit.undo")?.keys,
+  ).toEqual(["⌥⌘Z"]);
 });
 it("rejects collisions and system text operations while allowing scoped defaults", () => {
   expect(

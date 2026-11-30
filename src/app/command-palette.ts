@@ -4,6 +4,7 @@ import {
   type PinyinMatcher,
 } from "../commands/search";
 import type { DocumentHeading } from "../editor/headings";
+import { pathBaseName } from "./paths";
 
 export type CommandPaletteMode = "command" | "file" | "heading";
 
@@ -78,11 +79,6 @@ const pathCollator = new Intl.Collator("zh-Hans-CN", {
   sensitivity: "base",
 });
 
-function baseName(path: string): string {
-  const slash = path.lastIndexOf("/");
-  return slash === -1 ? path : path.slice(slash + 1);
-}
-
 export interface FilterPaletteFilesOptions {
   matcher?: PinyinMatcher | null;
   recentFiles?: readonly string[];
@@ -117,7 +113,7 @@ export function filterPaletteFiles(
   const matcher = options.matcher ?? null;
   return files
     .map((path, index) => {
-      const nameRank = textMatchRank(baseName(path), normalized, matcher, 0);
+      const nameRank = textMatchRank(pathBaseName(path), normalized, matcher, 0);
       const pathRank = textMatchRank(path, normalized, matcher, 1);
       const rank =
         nameRank === null

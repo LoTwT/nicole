@@ -1,5 +1,23 @@
 import { ref } from "vue";
-import { countWords } from "./word-count";
+import { countWords, countWordsWithBreakdown } from "./word-count";
+
+export const READING_TYPOGRAPHY_LIMITS = {
+  fontSize: { default: 18, min: 12, max: 36 },
+  lineHeight: { default: 1.7, min: 1.2, max: 2.4 },
+  contentWidth: { default: 65, min: 40, max: 100 },
+} as const;
+
+export type ReadingTypographyKey = keyof typeof READING_TYPOGRAPHY_LIMITS;
+
+export function clampReadingTypography(
+  key: ReadingTypographyKey,
+  value: number | undefined,
+): number {
+  const { default: fallback, min, max } = READING_TYPOGRAPHY_LIMITS[key];
+  return typeof value === "number" && Number.isFinite(value) && value !== 0
+    ? Math.min(max, Math.max(min, value))
+    : fallback;
+}
 
 export interface WritingPreferences {
   focusMode: boolean;
@@ -15,9 +33,9 @@ export function defaultWritingPreferences(): WritingPreferences {
   return {
     focusMode: false,
     typewriterMode: false,
-    fontSize: 18,
-    lineHeight: 1.7,
-    contentWidth: 65,
+    fontSize: READING_TYPOGRAPHY_LIMITS.fontSize.default,
+    lineHeight: READING_TYPOGRAPHY_LIMITS.lineHeight.default,
+    contentWidth: READING_TYPOGRAPHY_LIMITS.contentWidth.default,
     keybindings: {},
     customCss: "",
   };
@@ -26,23 +44,12 @@ export function defaultWritingPreferences(): WritingPreferences {
 export function normalizeWritingPreferences(
   value?: Partial<WritingPreferences> | null,
 ): WritingPreferences {
-  const defaults = defaultWritingPreferences();
-  const number = (
-    key: "fontSize" | "lineHeight" | "contentWidth",
-    min: number,
-    max: number,
-  ) =>
-    typeof value?.[key] === "number" &&
-    Number.isFinite(value[key]) &&
-    value[key] !== 0
-      ? Math.min(max, Math.max(min, value[key]))
-      : defaults[key];
   return {
     focusMode: value?.focusMode === true,
     typewriterMode: value?.typewriterMode === true,
-    fontSize: number("fontSize", 12, 36),
-    lineHeight: number("lineHeight", 1.2, 2.4),
-    contentWidth: number("contentWidth", 40, 100),
+    fontSize: clampReadingTypography("fontSize", value?.fontSize),
+    lineHeight: clampReadingTypography("lineHeight", value?.lineHeight),
+    contentWidth: clampReadingTypography("contentWidth", value?.contentWidth),
     keybindings:
       value?.keybindings &&
       typeof value.keybindings === "object" &&
@@ -115,15 +122,7 @@ export function compileReadingCSS(source: string): {
 
 /** Mixed text estimate: CJK250 characters/minute, other words200/minute. */
 export function writingStatistics(text: string, selection = "") {
-  const words = countWords(text);
-  let cjk = 0;
-  for (const char of text)
-    if (
-      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
-        char,
-      )
-    )
-      cjk++;
+  const { words, cjk } = countWordsWithBreakdown(text);
   return {
     words,
     selectedWords: countWords(selection),

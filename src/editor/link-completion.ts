@@ -11,6 +11,7 @@ import {
   encodeWorkspaceLinkPath,
   relativeWorkspaceLinkPath,
 } from "../app/link-references";
+import { scanFrontmatterLines } from "./frontmatter";
 
 export interface WorkspaceLinkCompletionOptions {
   /** Null for single-file tabs, previews, and while a workspace is changing. */
@@ -25,12 +26,7 @@ const EXCLUDED =
   /^(?:FencedCode|CodeBlock|InlineCode|HTMLBlock|HTMLTag|Comment|CommentBlock|ProcessingInstruction|ProcessingInstructionBlock|Frontmatter|YAMLFrontmatter|CodeText)$/;
 
 function metadataEnd(state: EditorState): number {
-  if (!/^(?:\uFEFF)?---[ \t]*$/.test(state.doc.line(1).text)) return 0;
-  for (let number = 2; number <= state.doc.lines; number++) {
-    const line = state.doc.line(number);
-    if (/^(?:---|\.\.\.)[ \t]*$/.test(line.text)) return line.to;
-  }
-  return state.doc.length;
+  return scanFrontmatterLines(state.doc)?.closingEnd ?? 0;
 }
 
 function excludedContext(context: CompletionContext): boolean {

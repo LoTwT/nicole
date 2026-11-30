@@ -22,11 +22,12 @@ import {
   createFolder,
   listDirectory,
   openWithDefaultApp,
+  popupNativeMenu,
   renameEntry,
   revealEntry,
-} from "../services/files";
-import { popupNativeMenu } from "../services/menu";
-import type { WorkspaceFileEvent, FileEntry } from "../services/mygo";
+  type FileEntry,
+} from "../services/backend";
+import type { WorkspaceFileEvent } from "../services/watch";
 import AppIcon from "./AppIcon.vue";
 import FileTreeNode from "./FileTreeNode.vue";
 import InlineNameInput from "./InlineNameInput.vue";

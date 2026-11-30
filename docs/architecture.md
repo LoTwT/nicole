@@ -64,28 +64,26 @@ src/
     line-endings.ts       换行风格检测与写回
     link-navigation.ts    链接地址语义、工作区路径分类与标题锚点
     outline.ts            大纲标题过滤、活动章节与布局阈值
-    paths.ts              工作区相对路径、主目录缩写
+    paths.ts              工作区相对路径解析、URL 段编码、路径拆分与主目录缩写
     platform.ts           平台判断、平台文字与本地化标签
     recovery.ts           副本计时器与恢复时间格式
     settings-display.ts   字体栈、文件显示名与文件树过滤
-    shortcut-help.ts      Esc 事件键与设置页只读帮助文案的唯一来源
     status.ts             保存状态、横幅优先级和标签页圆点
-    tabs.ts               标签页模型（含无路径的 settings 类型）、同名区分、关闭问题与后台快照映射
-    tab-order.ts          拖动与键盘排序的标签顺序计算
-    word-count.ts         字数口径与恢复副本的字数差
-    writing-preferences.ts  写作偏好持久化、阅读统计与 CSS 作用域编译
-    frontmatter.ts        YAML 表单草稿、CST 局部修改与源码边界
+    tabs.ts               标签页模型（含无路径的 settings 类型）、排序、同名区分、关闭问题与后台/引用快照映射
+    word-count.ts         字数口径、CJK 统计与恢复副本的字数差
+    writing-preferences.ts  写作偏好持久化、阅读排版边界、阅读统计与 CSS 作用域编译
+    frontmatter.ts        YAML 表单草稿与 CST 局部修改
     document-export.ts    安全 HTML、资源内嵌与导出样式快照
     link-references.ts    标准 Markdown 链接路径与重命名引用规划
-    reference-rename-tabs.ts  后台标签引用变更的选区与历史映射
     scroll-synchronization.ts  源行/比例双向同步与监听生命周期
     watch-events.ts       监听事件与已打开文档、文件树刷新范围的对应
     workspace-search.ts   搜索结果分组、高亮片段、内容指纹、错误文案与点击定位校验
-  commands/               唯一命令注册表、格式/应用/模板命令、键位匹配与格式化、拼音搜索
+  commands/               唯一命令注册表、格式/应用/查找/历史命令、键位匹配与格式化、拼音搜索
     snippets.ts           把当前根的用户模板快照转成普通 CommandDefinition
-    shortcuts.ts          从注册表和编辑器历史键位生成设置页的生效快捷键分组
-    keybinding-settings.ts  快捷键覆盖、冲突与保留键验证
+    shortcuts.ts          Esc 帮助常量与从注册表生成设置页生效快捷键分组
+    keybinding-settings.ts  统一键位解析、平台绑定解析、快捷键覆盖、冲突与保留键验证
   components/             界面组件
+    dropdown-menu.ts      顶栏与格式工具栏共用的下拉菜单关闭、Esc 与焦点恢复组合函数
     AppSidebar.vue        侧栏外壳、宽度拖动、工作区工具行、搜索入口、底部入口
     FileTree.vue          按需读取的文件树、右键菜单、行内新建与重命名
     FileTreeNode.vue      递归树节点与键盘可见结构
@@ -99,7 +97,8 @@ src/
     FindReplacePanel.vue  正文宿主右上角的查找替换面板
     LinkImageEditor.vue   链接与图片编辑弹框、定位与焦点
     RecoveryDialog.vue    崩溃恢复列表与三个选择
-    EmptyState.vue        开始写作、无文件和最近文件夹
+    EmptyState.vue        开始写作页与最近文件夹
+    NoFilePlaceholder.vue 工作区已打开但无活动文件时的占位页
     NonMarkdownPlaceholder.vue  非 Markdown 文件的占位页
     SettingsView.vue      全局设置页、字体与快捷键列表
     WritingSettings.vue   长文写作、阅读尺寸、快捷键覆盖与受限 CSS
@@ -112,8 +111,9 @@ src/
   editor/                 纯 TypeScript，不依赖 Vue 和 MyGo
     index.ts              createEditor、三种模式、widgets、核心命令、图片插入
     find.ts               CodeMirror 查询状态、查找/替换控制器、匹配高亮
+    frontmatter.ts        纯字符串与按行文档的前置元数据边界扫描
     headings.ts           Lezer 语法树的 ATX/Setext 标题提取，供命令面板与大纲复用
-    link-editor.ts        链接/图片目标、纯 UI 草稿会话、宿主边界与弹框定位
+    link-editor.ts        链接/图片目标、纯 UI 草稿会话、宿主边界与共用弹框定位
     link-completion.ts    工作区文件候选与标准链接补全
     markdown-context.ts   代码、HTML、前置元数据的公共上下文判断
     whitespace.ts         标记外首尾 Unicode 空白的统一切分
@@ -124,19 +124,8 @@ src/
     types.ts              对外类型
   services/               MyGo 边界
     mygo.ts               生成的类型化客户端
-    app.ts                薄封装（getAppInfo）
-    assets.ts             薄封装（粘贴、拖入图片、窗口文件拖放事件）
+    backend.ts            应用、工作区、文件操作、设置、标签页、单文件、恢复、导出、引用重命名、资源、原生菜单与打开文件事件的薄封装
     clipboard.ts          复制路径时的剪贴板回退
-    export.ts             一次性导出目标、原生 PDF 与双 MIME 剪贴板
-    link-references.ts    引用快照与可恢复批次重命名
-    workspace.ts          薄封装（选择/打开文件夹、列文件、读写、关窗保存）
-    files.ts              文件树与文件操作
-    settings.ts           全局设置和主题迁移
-    tabs.ts               当前根目录的标签页布局
-    single-file.ts        单文件标签页的授权、读写与显示
-    recovery.ts           未保存内容副本的写入、列表、删除与单文件恢复
-    menu.ts               原生右键菜单
-    open-file.ts          系统“打开方式”事件
     watch.ts              工作区文件监听
     search.ts             工作区全文搜索的 Channel 封装
         │
@@ -171,7 +160,7 @@ Go（internal/app/，由根目录 main.go 启动）
 - `src/editor/` 是纯 TypeScript，不依赖 Vue，也不依赖 MyGo。编辑入口是 `createEditor`；只读呈现由 `src/editor/rendering/preview.ts` 的 `renderMarkdownPreview` 和 `renderInlineMarkdownPreview` 提供，两者返回 Promise HTML，接受图片解析器和可选 AbortSignal。调用方负责过期结果检查和链接导航，不创建第二个可编辑视图。
 - MyGo 调用只放在 `src/services/` 和 `internal/app/`，其他前端模块通过 `src/services/` 间接使用后端能力。根目录的 `main.go` 只调用后端启动函数。生成的客户端直接输出到 `src/services/mygo.ts`。
 - `internal/app/app.go` 注册 MyGo 的 `updater.Plugin`，绑定工作区、图片、设置、单文件、打开方式和原生菜单服务，注册图片协议并设置应用菜单；文件监听由 `Workspace.Watch` 在页面调用时开始。更新源、版本注入和发布流程见[发布与自动更新](release.md)。
-- `src/services/` 是生成的 `mygo.ts` 客户端上的薄封装，不承载业务逻辑。`app.ts` 把 `Application.Info` 和 `Application.OpenExternalURL` 包装成 `getAppInfo` / `openExternalURL`；`workspace.ts` 包装 `Workspace` 的文件与模板方法、`PickFolder`/`OpenFolder` 和关窗保存事件；`files.ts`、`settings.ts`、`single-file.ts`、`menu.ts`、`open-file.ts`、`watch.ts` 和 `search.ts` 分别包装对应服务；`clipboard.ts` 只负责复制界面文字。封装不拼接路径，也不缓存文件内容。
+- `src/services/` 是生成的 `mygo.ts` 客户端上的薄封装，不承载业务逻辑。`backend.ts` 集中包装 `Application`、`Workspace`、文件树操作、`Settings`、`WorkspaceTabs`、`SingleFileService`、`Recovery`、`Assets`、`DocumentExports`、`NativeMenu`、`OpenedFiles` 及对应事件；`watch.ts` 和 `search.ts` 分别封装文件监听和全文搜索的 `Channel` 流；`clipboard.ts` 只负责复制界面文字。封装不拼接路径，也不缓存文件内容。
 - `src/app/` 只放不依赖 Vue 组件实例的界面逻辑，`src/components/` 只负责渲染和交互事件；`App.vue` 负责把这些模块与 `services/` 接起来，不直接调用 MyGo。`src/app/workspace-search.ts` 只处理流式结果的分组、行片段、128 位内容指纹和点击定位校验，`WorkspaceSearch.vue` 只处理输入、开关、渲染和 Channel 会话；`src/app/outline.ts` 过滤大纲标题、定位活动章节并给出 840px 布局阈值。
 - `src/app/document-export.ts` 负责准备自包含文档，`internal/app/export.go` 只处理原生目标授权、隐藏打印窗口、落盘与剪贴板；`internal/app/workspace_references.go` 在既有根目录授权内固定 generation 并串行执行可恢复的多文件批次。它们的错误、取消和资源限制分别见[文档工具](specs/document-tools.md)与[重命名和引用更新](specs/workspace.md#重命名与引用更新)。
 - `src/commands/` 保存唯一命令注册表、格式与插入命令、应用与文件树命令、键位匹配和显示、拼音搜索/最近使用逻辑；只依赖 CodeMirror、`src/app/platform.ts`，以及类型层面的 `src/app/file-tree.ts`，不依赖 Vue 或 MyGo。`src/commands/snippets.ts` 只接收服务层传来的 `id`/`label`/`body` 快照，把用户模板转成同一种 `CommandDefinition` 并负责变量展开；`App.vue` 负责调用 `Workspace.ListSnippets` 和维护当前快照，命令层不接触 MyGo。`src/editor/slash.ts` 负责 slash 触发、查询和菜单状态，`src/components/SlashMenu.vue` 只负责渲染和定位；`src/app/context-menu.ts` 组装右键菜单并从注册表读取快捷键。`src/app/command-palette.ts` 处理面板模式标识、文件与标题排序；`src/editor/headings.ts` 从 Lezer 树提取标题；`src/components/CommandPalette.vue` 和 `src/components/Outline.vue` 只负责渲染和交互。
@@ -237,7 +226,7 @@ Go（internal/app/，由根目录 main.go 启动）
   }): EditorHandle
   ```
 
-  `EditorHandle` 提供 `view`、`mode`、`search`、`setMode`、`replaceDocument`、`undo`、`redo`、`containsPoint`、`createInsertionTicket`、`insertImages`、`getRestoreState`、`setWritingPreferences`、`refreshKeybindings`、`setReadOnly`、`focus` 和 `destroy`。`search` 是当前视图的查找替换控制器，暴露查询、计数、导航和替换操作，并随 `destroy` 一起失效。`getRestoreState` 序列化选区、`historyField`、顶部行号和行内像素偏移；后台标签页销毁视图时只保留这份状态和文本。`replaceDocument` 把磁盘上的新文本作为一次差异修改应用，映射选区并把可见区域顶部保持在原行。`undo()` / `redo()` 在输入法组合期间返回 `false`，不执行历史；`containsPoint(x, y)` 按视口坐标判断落点是否在编辑器内；`createInsertionTicket(x, y)` 按视口坐标创建插入凭据，坐标不在编辑区内时返回 null；`insertImages(ticket, markdown)` 在一个事务里插入文本，因此是一个撤销步。编辑器持续对凭据做位置映射，中文输入法组合期间先排队，组合结束后再插入；多条排队插入逐条处理，前一条插入会映射后一条的位置。`onCompositionStart` 和 `onCompositionEnd` 只转发 DOM 组合事件：应用层用 `onCompositionStart` 清除“组合已失效”标记，用 `onCompositionEnd` 恢复被组合挡下的自动保存计时。CodeMirror 对 Safari dead-key 组合的内部收尾和视图销毁都不会触发回调，应用层需要自行兜底（见[工作区与文件](specs/workspace.md#输入法组合期间)）。`onPasteImage` 只把粘贴事件交给应用层，保存图片和生成 Markdown 由 `src/image-insertion.ts` 经 `src/services/assets.ts` 完成；编辑区不接触 MyGo。三种模式通过同一个 `Compartment` 重配置，`EditorView` 实例不变。编辑器命令的键位由注册表生成，统一通过 `Prec.highest` 注册，组合输入期间返回 `false` 交给输入法。
+  `EditorHandle` 提供 `view`、`mode`、`search`、`setMode`、`replaceDocument`、`undo`、`redo`、`containsPoint`、`createInsertionTicket`、`insertImages`、`getRestoreState`、`setWritingPreferences`、`refreshKeybindings`、`setReadOnly`、`focus` 和 `destroy`。`search` 是当前视图的查找替换控制器，暴露查询、计数、导航和替换操作，并随 `destroy` 一起失效。`getRestoreState` 序列化选区、`historyField`、顶部行号和行内像素偏移；后台标签页销毁视图时只保留这份状态和文本。`replaceDocument` 把磁盘上的新文本作为一次差异修改应用，映射选区并把可见区域顶部保持在原行。`undo()` / `redo()` 在输入法组合期间返回 `false`，不执行历史；`containsPoint(x, y)` 按视口坐标判断落点是否在编辑器内；`createInsertionTicket(x, y)` 按视口坐标创建插入凭据，坐标不在编辑区内时返回 null；`insertImages(ticket, markdown)` 在一个事务里插入文本，因此是一个撤销步。编辑器持续对凭据做位置映射，中文输入法组合期间先排队，组合结束后再插入；多条排队插入逐条处理，前一条插入会映射后一条的位置。`onCompositionStart` 和 `onCompositionEnd` 只转发 DOM 组合事件：应用层用 `onCompositionStart` 清除“组合已失效”标记，用 `onCompositionEnd` 恢复被组合挡下的自动保存计时。CodeMirror 对 Safari dead-key 组合的内部收尾和视图销毁都不会触发回调，应用层需要自行兜底（见[工作区与文件](specs/workspace.md#输入法组合期间)）。`onPasteImage` 只把粘贴事件交给应用层，保存图片和生成 Markdown 由 `src/image-insertion.ts` 经 `src/services/backend.ts` 完成；编辑区不接触 MyGo。三种模式通过同一个 `Compartment` 重配置，`EditorView` 实例不变。编辑器命令的键位由注册表生成，统一通过 `Prec.highest` 注册，组合输入期间返回 `false` 交给输入法。
 
 - 编辑器主题直接读取 CSS 变量；界面切换亮暗时只改 `<html>` 上的 `.dark`，不重建编辑器（见[主题与字体](specs/theming.md#编辑器主题)）。
 - 命令注册表只有一份，各入口共用，见 [Slash 命令](specs/slash-commands.md#命令注册表)。`formatCommandShortcut` 把注册表键位转成平台显示文本，悬停提示、`KeyHint`、命令面板、右键菜单和测试都使用这一条路径；`createCommandKeymap` 统一生成编辑器命令的 `Prec.highest` 键位表。`src/commands/keybinding.ts` 先按字符匹配，再用 `w3c-keyname`、`event.code` 和 `keyCode` 做受限的物理键回退（ASCII 字符不按物理字母回退），`App.vue` 在窗口 `keydown` 捕获阶段分发 `scope: "app"` 的命令，让注册表键位先于 CodeMirror 的编辑器键位；`FileTree.vue` 只在文件树有焦点时分发 `scope: "file-tree"` 的命令。`pinyin-pro` 只在第一次打开 slash 菜单或命令面板时动态加载，命令最近使用记录存放在 `localStorage`。格式命令把事务标为 `input.format` 并用 `isolateHistory` 隔离撤销步；slash 执行把删除查询和命令产生的事务合并成一个事务。命令面板执行编辑器命令前恢复打开面板时记录的选区，文件模式的最近文件随 `tabs.json` 保存。
@@ -260,8 +249,8 @@ Go（internal/app/，由根目录 main.go 启动）
 - `NativeMenu.PopupNativeMenu` 在调用窗口的页面坐标显示原生菜单，返回选中项 ID 或空字符串；页面最多传 64 项，ID 唯一。`NativeMenu.SetSettingsAccelerator` 只把页面从命令注册表格式化的快捷键文本写到 macOS 应用菜单的“设置”项；该菜单项仍通过页面事件执行 `app.settings`，Go 不保存键位表。`SetEditAccelerators(undo, redo)` 同步原生撤销、重做菜单的生效键位，空值只停用该加速键。正文的 WebView 右键菜单由 `Page.OnContextMenu` 裁剪，见[安全](#安全)。
 - 搜索通过 `Workspace.Search(request)` 和 `*mygo.Channel[SearchPart]` 流式返回匹配行与最终汇总；请求只带 generation、查询和两个选项，不带路径。扫描范围、上限、取消和 UTF-16 位置协议见[工作区与文件](specs/workspace.md#搜索)。
 - `Assets` 提供 `PasteImage(docPath, generation)` 和 `ImportImages(docPath, generation, dropToken)`，返回保存后的工作区相对路径和 Markdown。粘贴时 Go 先读剪贴板里的本地文件列表；列表非空时只导入其中的图片，没有图片就返回“剪贴板没有图片”，只有列表为空时才读 PNG 位图；拖入时 Go 从 `Window.OnFileDrop` 保存的路径中按一次性 token 取文件。同一个原生 drop 还可能带文件夹 token，页面用它调用 `Workspace.OpenDroppedFolder`。页面不接触路径，图片字节也不经过 IPC；token 规则见[拖入文件夹](specs/workspace.md#拖入文件夹)。
-- `src/services/assets.ts` 封装 `Assets.PasteImage`、`Assets.ImportImages` 和 `assets:file-drop`。DOM 拖放事件本身没有路径，只用于阻止浏览器默认行为；页面通过 `assets:file-drop` 从 Go 拿到一次性 token 和落点坐标，用 `EditorHandle.containsPoint` 确认在编辑区内后才创建插入凭据。绝对路径只保存在 Go，页面不记录拖放计数。
-- `DocumentExports` 提供 `Pick`、`SaveHTML`、`SavePDF`、`Cancel` 和 `CopyRichText`，由 `src/services/export.ts` 封装。目标 token、取消、资源边界和原生打印方式见[文档工具](specs/document-tools.md#导出与富文本)；重命名引用批次的快照与执行接口见[工作区与文件](specs/workspace.md#重命名与引用更新)。
+- `src/services/backend.ts` 封装 `Assets.PasteImage`、`Assets.ImportImages` 和 `assets:file-drop`。DOM 拖放事件本身没有路径，只用于阻止浏览器默认行为；页面通过 `assets:file-drop` 从 Go 拿到一次性 token 和落点坐标，用 `EditorHandle.containsPoint` 确认在编辑区内后才创建插入凭据。绝对路径只保存在 Go，页面不记录拖放计数。
+- `DocumentExports` 提供 `Pick`、`SaveHTML`、`SavePDF`、`Cancel` 和 `CopyRichText`，由 `src/services/backend.ts` 封装。目标 token、取消、资源边界和原生打印方式见[文档工具](specs/document-tools.md#导出与富文本)；重命名引用批次的快照与执行接口见[工作区与文件](specs/workspace.md#重命名与引用更新)。
 
 各接口的具体语义、错误传播和背压行为见 [MyGo 参考](references/mygo.md#绑定与-ipc)。
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AppPlatform } from "../app/platform";
 import { commandRegistry, formatKeyBinding } from "./registry";
-import { historyShortcutRows, shortcutSections } from "./shortcuts";
+import { shortcutSections } from "./shortcuts";
 
 const platforms: AppPlatform[] = ["macos", "windows", "linux"];
 
@@ -44,6 +44,7 @@ describe("settings shortcut sections", () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toContain("app.settings");
     expect(sections.map((section) => section.label)).toEqual([
+      "编辑",
       "文件",
       "导航",
       "文件树",
@@ -56,17 +57,21 @@ describe("settings shortcut sections", () => {
   });
 
   it("derives undo and redo rows from the editor's actual history keymap", () => {
-    expect(historyShortcutRows("macos")).toEqual([
-      { id: "editor.undo", label: "撤销", keys: ["⌘Z"] },
-      { id: "editor.redo", label: "重做", keys: ["⇧⌘Z"] },
+    const editEntries = (platform: AppPlatform) =>
+      shortcutSections(commandRegistry, platform).find(
+        (section) => section.id === "edit",
+      )?.entries;
+    expect(editEntries("macos")).toEqual([
+      { id: "edit.undo", label: "撤销", keys: ["⌘Z"] },
+      { id: "edit.redo", label: "重做", keys: ["⇧⌘Z"] },
     ]);
-    expect(historyShortcutRows("windows")).toEqual([
-      { id: "editor.undo", label: "撤销", keys: ["Ctrl+Z"] },
-      { id: "editor.redo", label: "重做", keys: ["Ctrl+Y"] },
+    expect(editEntries("windows")).toEqual([
+      { id: "edit.undo", label: "撤销", keys: ["Ctrl+Z"] },
+      { id: "edit.redo", label: "重做", keys: ["Ctrl+Y"] },
     ]);
-    expect(historyShortcutRows("linux")).toEqual([
-      { id: "editor.undo", label: "撤销", keys: ["Ctrl+Z"] },
-      { id: "editor.redo", label: "重做", keys: ["Ctrl+Y", "Ctrl+Shift+Z"] },
+    expect(editEntries("linux")).toEqual([
+      { id: "edit.undo", label: "撤销", keys: ["Ctrl+Z"] },
+      { id: "edit.redo", label: "重做", keys: ["Ctrl+Y", "Ctrl+Shift+Z"] },
     ]);
   });
 });

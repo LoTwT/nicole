@@ -1,7 +1,11 @@
 import { renderMarkdownPreview } from "../editor/rendering/preview";
 import { escapeHtml, sanitizeSvg } from "../editor/rendering/sanitize";
 import type { ImageResolver } from "../editor/types";
-import { compileReadingCSS } from "./writing-preferences";
+import { CODE_FONT_FALLBACK, READING_FONT_FALLBACK } from "./settings-display";
+import {
+  clampReadingTypography,
+  compileReadingCSS,
+} from "./writing-preferences";
 import readingCSS from "../editor/rendering/rendering.css?raw";
 import katexCSS from "katex/dist/katex.css?raw";
 
@@ -73,15 +77,13 @@ function safeStyleValue(value: string): boolean {
 }
 
 function exportStyle(style: ExportReadingStyle): string {
-  const bounded = (value: number | undefined, fallback: number, min: number, max: number) =>
-    typeof value === "number" && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
   const variables = Object.entries(style.variables ?? {}).filter(([key, value]) => VARIABLE.test(key) && safeStyleValue(value));
-  const family = style.fontFamily && safeStyleValue(style.fontFamily) ? style.fontFamily : 'Georgia,"Songti SC","Noto Serif CJK SC",serif';
-  const code = style.codeFontFamily && safeStyleValue(style.codeFontFamily) ? style.codeFontFamily : 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
+  const family = style.fontFamily && safeStyleValue(style.fontFamily) ? style.fontFamily : READING_FONT_FALLBACK;
+  const code = style.codeFontFamily && safeStyleValue(style.codeFontFamily) ? style.codeFontFamily : CODE_FONT_FALLBACK;
   const custom = compileReadingCSS(style.css ?? "");
   if (custom.error) throw new Error(custom.error);
-  return `:root{color-scheme:${style.theme === "dark" ? "dark" : "light"};--text-primary:#242128;--text-secondary:#625b68;--text-muted:#77717d;--text-accent:#7955a3;--surface-canvas:#fff;--surface-subtle:#f4f1f6;--border-default:#d9d3df;--border-strong:#afa5ba;--status-info-fg:#526eaa;--status-warning-fg:#976311;--status-danger-fg:#b3424b;--status-success-fg:#39734f;${variables.map(([key, value]) => `${key}:${value}`).join(";")};--reading-font-body:${family};--reading-font-mono:${code};--reading-font-size:${bounded(style.fontSize, 18, 12, 36)}px;--reading-line-height:${bounded(style.lineHeight, 1.7, 1.2, 2.4)}}
-html{background:var(--surface-canvas);color:var(--text-primary)}body{margin:0;padding:32px 24px}main{max-width:${bounded(style.contentWidth, 65, 40, 100)}ch;margin:auto}.nicole-reading-preview .nicole-export-missing-image{font-style:italic;color:var(--text-muted)}
+  return `:root{color-scheme:${style.theme === "dark" ? "dark" : "light"};--text-primary:#242128;--text-secondary:#625b68;--text-muted:#77717d;--text-accent:#7955a3;--surface-canvas:#fff;--surface-subtle:#f4f1f6;--border-default:#d9d3df;--border-strong:#afa5ba;--status-info-fg:#526eaa;--status-warning-fg:#976311;--status-danger-fg:#b3424b;--status-success-fg:#39734f;${variables.map(([key, value]) => `${key}:${value}`).join(";")};--reading-font-body:${family};--reading-font-mono:${code};--reading-font-size:${clampReadingTypography("fontSize", style.fontSize)}px;--reading-line-height:${clampReadingTypography("lineHeight", style.lineHeight)}}
+html{background:var(--surface-canvas);color:var(--text-primary)}body{margin:0;padding:32px 24px}main{max-width:${clampReadingTypography("contentWidth", style.contentWidth)}ch;margin:auto}.nicole-reading-preview .nicole-export-missing-image{font-style:italic;color:var(--text-muted)}
 ${readingCSS}
 ${custom.css}
 @page{size:A4}@media print{body{padding:0}main{max-width:100%}.nicole-reading-preview pre{white-space:pre-wrap;overflow-wrap:anywhere}.nicole-reading-preview table{display:table;width:100%;overflow:visible}.nicole-reading-preview th,.nicole-reading-preview td{min-width:0;overflow-wrap:anywhere}.nicole-reading-preview thead{display:table-header-group}.nicole-reading-preview tr,.nicole-reading-preview img,.nicole-mermaid{break-inside:avoid}.nicole-reading-preview h1,.nicole-reading-preview h2,.nicole-reading-preview h3{break-after:avoid}.nicole-reading-preview *{print-color-adjust:exact;-webkit-print-color-adjust:exact}.nicole-math-block,.nicole-mermaid{overflow:visible}}

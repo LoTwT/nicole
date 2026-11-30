@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AppPlatform } from "../app/platform";
 import EmptyState from "./EmptyState.vue";
+import NoFilePlaceholder from "./NoFilePlaceholder.vue";
 
 let app: ReturnType<typeof createApp> | null = null;
 
@@ -35,27 +36,31 @@ function mount(
     removeRecent: [] as string[],
   };
   document.body.innerHTML = '<div id="app"></div>';
+  const mode = options.mode ?? "no-file";
   app = createApp(
     defineComponent({
       render: () =>
-        h(EmptyState, {
-          mode: options.mode ?? "no-file",
-          recentFolders: options.recentFolders ?? [],
-          missingFolders: options.missingFolders ?? [],
-          missingLastFolder: null,
-          homeDir: "/Users/test",
-          platform,
-          dropActive: options.dropActive ?? false,
-          onQuickOpen: () => {
-            calls.quickOpen += 1;
-          },
-          onOpenRecent: (path: string) => {
-            calls.openRecent.push(path);
-          },
-          onRemoveRecent: (path: string) => {
-            calls.removeRecent.push(path);
-          },
-        }),
+        mode === "no-file"
+          ? h(NoFilePlaceholder, {
+              platform,
+              onQuickOpen: () => {
+                calls.quickOpen += 1;
+              },
+            })
+          : h(EmptyState, {
+              recentFolders: options.recentFolders ?? [],
+              missingFolders: options.missingFolders ?? [],
+              missingLastFolder: null,
+              homeDir: "/Users/test",
+              platform,
+              dropActive: options.dropActive ?? false,
+              onOpenRecent: (path: string) => {
+                calls.openRecent.push(path);
+              },
+              onRemoveRecent: (path: string) => {
+                calls.removeRecent.push(path);
+              },
+            }),
     }),
   );
   app.mount("#app");
@@ -85,7 +90,6 @@ function mountLive(
     defineComponent({
       render: () =>
         h(EmptyState, {
-          mode: "start",
           recentFolders: state.folders,
           missingFolders: state.missing,
           missingLastFolder: null,
@@ -163,6 +167,22 @@ describe("EmptyState", () => {
     expect(button(host, "新建文件").getAttribute("aria-label")).toBe(
       "新建文件 Ctrl+N",
     );
+  });
+
+  it("does not mount a ResizeObserver for the no-file placeholder", () => {
+    const created = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor() {
+          created();
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    mount("macos", { mode: "no-file" });
+    expect(created).not.toHaveBeenCalled();
   });
 
   it("keeps the primary open-folder button text-only with a shortcut label", () => {

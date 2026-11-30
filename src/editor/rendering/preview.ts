@@ -2,6 +2,7 @@ import MarkdownIt, {
   type Env,
   type MarkdownIt as MarkdownItInstance,
 } from "markdown-it";
+import { scanFrontmatter } from "../frontmatter";
 import type { ImageResolver } from "../types";
 import { highlightCode, renderMath, renderMermaid } from "./engines";
 import { calloutHeading, inlineMathEnd } from "./syntax";
@@ -39,18 +40,16 @@ function sourceLine(env: RenderEnvironment, map: [number, number] | null): strin
 
 function installFrontmatter(md: MarkdownItInstance) {
   md.block.ruler.before("hr", "nicole_frontmatter", (state, start, end, silent) => {
-    if (start !== 0 || state.src.slice(0, state.eMarks[0]).trim() !== "---") return false;
-    let last = 1;
-    for (; last < end; last++) {
-      const line = state.src.slice(state.bMarks[last], state.eMarks[last]).trim();
-      if (line === "---" || line === "...") break;
-    }
+    if (start !== 0) return false;
+    const block = scanFrontmatter(state.src);
+    if (!block) return false;
     if (silent) return true;
+    const nextLine = block.closed ? Math.min(block.endLine, end) : end;
     const token = state.push("nicole_frontmatter", "", 0);
-    token.map = [0, Math.min(last + 1, end)];
-    token.content = last < end ? "" : state.src;
+    token.map = [0, nextLine];
+    token.content = block.closed ? "" : state.src;
     token.block = true;
-    state.line = Math.min(last + 1, end);
+    state.line = nextLine;
     return true;
   });
   md.renderer.rules.nicole_frontmatter = (tokens, index, _rendererOptions, rawEnv) => {

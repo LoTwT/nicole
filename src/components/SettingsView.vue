@@ -3,13 +3,13 @@ import { computed, onMounted, ref } from "vue";
 
 import type { AppPlatform } from "../app/platform";
 import type { FontField, SlashMode } from "../app/settings-display";
-import { ESCAPE_HELP } from "../app/shortcut-help";
 import { commandRegistry } from "../commands/registry";
 import {
-  historyShortcutRows,
+  ESCAPE_HELP,
+  SHORTCUT_SECTION_LABELS,
   shortcutSections,
 } from "../commands/shortcuts";
-import type { ThemeSetting } from "../services/settings";
+import type { ThemeSetting } from "../services/backend";
 import KeyHint from "./KeyHint.vue";
 import WritingSettings from "./WritingSettings.vue";
 import { defaultWritingPreferences, type WritingPreferences } from "../app/writing-preferences";
@@ -38,8 +38,27 @@ const emit = defineEmits<{
 }>();
 
 const themeSelect = ref<HTMLSelectElement | null>(null);
-const sections = computed(() => shortcutSections(commandRegistry.filter((command) => command.id !== "edit.undo" && command.id !== "edit.redo"), props.platform));
-const historyRows = computed(() => historyShortcutRows(props.platform));
+const sections = computed(() => {
+  const list = shortcutSections(commandRegistry, props.platform);
+  const escapeEntry = {
+    id: "general.escape",
+    label: ESCAPE_HELP.label,
+    keys: [ESCAPE_HELP.displayKey],
+  };
+  const editIndex = list.findIndex((section) => section.id === "edit");
+  if (editIndex >= 0) {
+    const edit = list[editIndex]!;
+    return [
+      ...list.slice(0, editIndex),
+      { ...edit, entries: [...edit.entries, escapeEntry] },
+      ...list.slice(editIndex + 1),
+    ];
+  }
+  return [
+    { id: "edit" as const, label: SHORTCUT_SECTION_LABELS.edit, entries: [escapeEntry] },
+    ...list,
+  ];
+});
 
 const slashModes: readonly { id: SlashMode; label: string }[] = [
   { id: "live", label: "实时预览" },
@@ -315,38 +334,6 @@ onMounted(() => {
           快捷键
         </h2>
         <div class="mt-3 space-y-5">
-          <div>
-            <h3 class="m-0 text-[12px] font-semibold text-[var(--text-muted)]">
-              编辑
-            </h3>
-            <dl class="m-0 mt-2 space-y-1">
-              <div
-                v-for="row in historyRows"
-                :key="row.id"
-                class="flex items-baseline justify-between gap-4 text-[13px]"
-                :data-shortcut-id="row.id"
-              >
-                <dt class="text-[var(--text-primary)]">{{ row.label }}</dt>
-                <dd class="m-0 flex flex-wrap justify-end gap-x-3">
-                  <KeyHint
-                    v-for="key in row.keys"
-                    :key="key"
-                    :shortcut="key"
-                  />
-                </dd>
-              </div>
-              <div
-                class="flex items-baseline justify-between gap-4 text-[13px]"
-                data-shortcut-id="general.escape"
-              >
-                <dt class="text-[var(--text-primary)]">{{ ESCAPE_HELP.label }}</dt>
-                <dd class="m-0 flex flex-wrap justify-end gap-x-3">
-                  <KeyHint :shortcut="ESCAPE_HELP.displayKey" />
-                </dd>
-              </div>
-            </dl>
-          </div>
-
           <div v-for="section in sections" :key="section.id">
             <h3 class="m-0 text-[12px] font-semibold text-[var(--text-muted)]">
               {{ section.label }}

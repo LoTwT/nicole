@@ -1,12 +1,22 @@
-import { redo, undo } from "@codemirror/commands";
-
 import type { AppPlatform } from "../app/platform";
-import { formatKeyBinding } from "./registry";
-import { historyCommands } from "./history";
 import { commandBindings } from "./keybinding-settings";
+import { formatKeyBinding } from "./registry";
 import type { CommandDefinition } from "./types";
 
+/**
+ * Escape is not a registered application command: the window handler and the
+ * open overlays each compare the browser event key directly. Keeping the
+ * handler key and its read-only settings help entry together avoids a second
+ * shortcut table.
+ */
+export const ESCAPE_HELP = {
+  eventKey: "Escape",
+  displayKey: "Esc",
+  label: "关闭最上层浮层",
+} as const;
+
 export type ShortcutSectionID =
+  | "edit"
   | "file"
   | "navigation"
   | "file-tree"
@@ -31,6 +41,7 @@ export interface ShortcutSection {
 }
 
 export const SHORTCUT_SECTION_LABELS: Record<ShortcutSectionID, string> = {
+  edit: "编辑",
   file: "文件",
   navigation: "导航",
   "file-tree": "文件树",
@@ -43,6 +54,7 @@ export const SHORTCUT_SECTION_LABELS: Record<ShortcutSectionID, string> = {
 };
 
 const SECTION_ORDER: readonly ShortcutSectionID[] = [
+  "edit",
   "file",
   "navigation",
   "file-tree",
@@ -61,6 +73,7 @@ const SECTION_ORDER: readonly ShortcutSectionID[] = [
 export function shortcutSectionFor(
   command: CommandDefinition,
 ): ShortcutSectionID {
+  if (command.id === "edit.undo" || command.id === "edit.redo") return "edit";
   if (command.id.startsWith("edit.find")) return "find";
   if (command.id.startsWith("format.")) {
     return command.group === "paragraph" ? "paragraph" : "format";
@@ -95,22 +108,4 @@ export function shortcutSections(
       ? []
       : [{ id, label: SHORTCUT_SECTION_LABELS[id], entries }];
   });
-}
-
-/**
- * Undo/redo rows come from the same historyKeymap that the editor installs,
- * not from a hand-written key list. Esc is owned by the page's overlay order;
- * the row documents that single handler.
- */
-export function historyShortcutRows(
-  platform: AppPlatform,
-): readonly ShortcutEntry[] {
-  const bindingKeys = (wanted: typeof undo): string[] =>
-    commandBindings(historyCommands.find((command) => command.id === (wanted === undo ? "edit.undo" : "edit.redo"))!)
-      .map((binding) => formatKeyBinding(binding, platform))
-      .filter((key): key is string => key !== null);
-  return [
-    { id: "editor.undo", label: "撤销", keys: bindingKeys(undo) },
-    { id: "editor.redo", label: "重做", keys: bindingKeys(redo) },
-  ].filter((entry) => entry.keys.length > 0);
 }

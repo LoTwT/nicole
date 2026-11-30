@@ -1,91 +1,17 @@
 import { base, keyName, shift } from "w3c-keyname";
 
 import type { AppPlatform } from "../app/platform";
-import { resolveKeyBinding } from "./registry";
-import { commandBindings } from "./keybinding-settings";
+import {
+  canonicalKeyName,
+  commandBindings,
+  parseKeyBinding,
+  type ParsedKeyBinding,
+} from "./keybinding-settings";
 import type {
   CommandDefinition,
   CommandKeyBinding,
   CommandScope,
 } from "./types";
-
-interface ParsedKeyBinding {
-  key: string;
-  meta: boolean;
-  ctrl: boolean;
-  alt: boolean;
-  shift: boolean;
-}
-
-function canonicalKeyName(name: string): string {
-  let value = name;
-  if (value === "Space") value = " ";
-  if (value === "Esc") value = "Escape";
-  if (value === "Del") value = "Delete";
-  if (value === "Left") value = "ArrowLeft";
-  if (value === "Right") value = "ArrowRight";
-  if (value === "Up") value = "ArrowUp";
-  if (value === "Down") value = "ArrowDown";
-  return value.toLowerCase();
-}
-
-/**
- * CodeMirror key names use `Mod` for the platform's primary modifier. The
- * platform-specific string is resolved first, so `mac`/`win`/`linux` entries
- * may spell the modifier explicitly.
- */
-function parseKeyBinding(
-  binding: CommandKeyBinding,
-  platform: AppPlatform,
-): ParsedKeyBinding | null {
-  const name = resolveKeyBinding(binding, platform);
-  if (!name) return null;
-
-  const parts = name.split(/-(?!$)/);
-  const key = parts.pop();
-  if (!key) return null;
-
-  const parsed: ParsedKeyBinding = {
-    key: canonicalKeyName(key === "Space" ? " " : key),
-    meta: false,
-    ctrl: false,
-    alt: false,
-    shift: false,
-  };
-  for (const part of parts) {
-    switch (part.toLowerCase()) {
-      case "cmd":
-      case "meta":
-      case "m":
-        parsed.meta = true;
-        break;
-      case "alt":
-      case "option":
-      case "a":
-        parsed.alt = true;
-        break;
-      case "ctrl":
-      case "control":
-      case "c":
-        parsed.ctrl = true;
-        break;
-      case "shift":
-      case "s":
-        parsed.shift = true;
-        break;
-      case "mod":
-        if (platform === "macos") {
-          parsed.meta = true;
-        } else {
-          parsed.ctrl = true;
-        }
-        break;
-      default:
-        return null;
-    }
-  }
-  return parsed;
-}
 
 const CODE_KEYS: Record<string, string> = {
   BracketLeft: "[",
@@ -262,9 +188,37 @@ export function matchCommand(
   return null;
 }
 
+function sameBindings(
+  a: readonly CommandKeyBinding[],
+  b: readonly CommandKeyBinding[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return a.every(
+    (item, index) =>
+      item.key === b[index]!.key &&
+      item.mac === b[index]!.mac &&
+      item.win === b[index]!.win &&
+      item.linux === b[index]!.linux,
+  );
+}
+
 /** Suppress a replaced app binding so WebView defaults do not take it over. */
-export function matchesRetiredAppShortcut(event: KeyboardEvent, platform: AppPlatform, commands: readonly CommandDefinition[]): boolean {
-  const retired = commands.filter((command) => command.scope === "app" && commandBindings(command) !== command.keys && JSON.stringify(commandBindings(command)) !== JSON.stringify(command.keys ?? []))
-    .map((command) => ({...command,id:`retired:${command.id}`}));
-  return matchCommand(event,platform,retired,"app") !== null;
+export function matchesRetiredAppShortcut(
+  event: KeyboardEvent,
+  platform: AppPlatform,
+  commands: readonly CommandDefinition[],
+): boolean {
+  if (event.isComposing || event.keyCode === 229) return false;
+  for (const command of commands) {
+    if (command.scope !== "app") continue;
+    const defaults = command.keys ?? [];
+    if (!defaults.length || sameBindings(commandBindings(command), defaults)) {
+      continue;
+    }
+    for (const binding of defaults) {
+      if (matchesKeyBinding(event, binding, platform)) return true;
+    }
+  }
+  return false;
 }

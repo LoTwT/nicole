@@ -12,6 +12,11 @@ import type { EditorMode } from "../editor";
 import type { AppPlatform } from "../app/platform";
 import { commandShortcut } from "../commands/registry";
 import AppIcon from "./AppIcon.vue";
+import {
+  focusFirstMenuItem,
+  focusIsLostToPage,
+  useDropdownMenu,
+} from "./dropdown-menu";
 import KeyHint from "./KeyHint.vue";
 
 export interface TopBarTab {
@@ -142,12 +147,20 @@ function modeTitle(id: EditorMode): string {
   return `${item.full} ${commandShortcut(item.command, props.platform)}`;
 }
 
+const modeDropdown = useDropdownMenu({
+  container: modeArea,
+  isOpen: () => modeMenuOpen.value,
+  onDismiss: closeModeMenu,
+  onEscape: closeModeMenuByEscape,
+});
+
 function chooseMode(next: EditorMode) {
-  modeMenuOpen.value = false;
+  closeModeMenu();
   emit("set-mode", next);
 }
 
 function closeModeMenu() {
+  modeDropdown.cancelPendingFocusRestore();
   modeMenuOpen.value = false;
 }
 
@@ -157,52 +170,23 @@ function closeModeMenu() {
  */
 function closeModeMenuByEscape() {
   modeMenuOpen.value = false;
-  void nextTick(() => {
-    if (modeMenuOpen.value) return;
+  modeDropdown.scheduleFocusRestore(() => {
     const toggle = modeToggle.value;
     if (!toggle?.isConnected) return;
-    const active = document.activeElement;
-    const focusHandedOff =
-      active instanceof HTMLElement &&
-      active.isConnected &&
-      active !== document.body &&
-      active !== document.documentElement;
-    if (focusHandedOff && active !== toggle) return;
+    if (!focusIsLostToPage() && document.activeElement !== toggle) return;
     toggle.focus();
   });
 }
 
 function toggleModeMenu() {
   if (modeMenuOpen.value) {
-    modeMenuOpen.value = false;
+    closeModeMenu();
     return;
   }
   // Let the app dismiss another popover before this menu takes focus.
   emit("mode-menu-will-open");
   modeMenuOpen.value = true;
-  void nextTick(() => {
-    modeArea.value
-      ?.querySelector<HTMLElement>('[role="menuitemradio"]')
-      ?.focus();
-  });
-}
-
-function handleModeKeydown(event: KeyboardEvent) {
-  if (event.key === "Escape" && modeMenuOpen.value) {
-    event.preventDefault();
-    event.stopPropagation();
-    closeModeMenuByEscape();
-  }
-}
-
-function handlePointerDown(event: PointerEvent) {
-  if (!modeMenuOpen.value) {
-    return;
-  }
-  if (event.target instanceof Node && modeArea.value?.contains(event.target)) {
-    return;
-  }
-  modeMenuOpen.value = false;
+  void nextTick(() => focusFirstMenuItem(modeArea.value));
 }
 
 function tabElements(): HTMLElement[] {
@@ -230,7 +214,7 @@ function focusTab(index: number) {
 }
 
 function handleTabKeydown(event: KeyboardEvent, index: number) {
-  if (event.isComposing) return;
+  if (event.isComposing || event.keyCode === 229) return;
   if (
     event.target === event.currentTarget && event.altKey && event.shiftKey &&
     !event.ctrlKey && !event.metaKey &&
@@ -270,7 +254,6 @@ watch(
 );
 
 onMounted(() => {
-  document.addEventListener("pointerdown", handlePointerDown, true);
   scrollActiveTabIntoView();
   if (typeof ResizeObserver !== "undefined" && tablist.value) {
     resizeObserver = new ResizeObserver(() => scrollActiveTabIntoView());
@@ -279,7 +262,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  document.removeEventListener("pointerdown", handlePointerDown, true);
   resizeObserver?.disconnect();
   resizeObserver = null;
   if (dragClickTimer !== null) clearTimeout(dragClickTimer);
@@ -296,7 +278,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
   <header
     class="app-drag topbar relative flex h-10 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] pl-2"
     :class="{ 'topbar--inset-left': !sidebarShown }"
-    @keydown="handleModeKeydown"
+    @keydown="modeDropdown.handleKeydown"
   >
     <button
       v-if="showSidebarToggle"

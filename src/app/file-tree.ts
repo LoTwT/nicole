@@ -1,4 +1,7 @@
 import type { FileEntry } from "../services/mygo";
+import { relativeParent } from "./paths";
+
+export { relativeParent as parentPath };
 
 export interface TreeNode extends FileEntry {
   children: TreeNode[] | null;
@@ -45,12 +48,6 @@ export function toTreeNodes(
     expanded: entry.isDir && expandedPaths.has(entry.path),
     loading: false,
   }));
-}
-
-/** Returns the folder that contains a slash-separated workspace path. */
-export function parentPath(path: string): string {
-  const index = path.lastIndexOf("/");
-  return index === -1 ? "." : path.slice(0, index);
 }
 
 /** All folder paths currently expanded, for the settings store. */

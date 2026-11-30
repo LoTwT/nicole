@@ -1,5 +1,5 @@
 import type { EditorHandle, InsertionTicket } from "./editor";
-import { importImages, pasteImage } from "./services/assets";
+import { importImages, pasteImage } from "./services/backend";
 
 export interface ImageDrop {
   token: string;
@@ -36,37 +36,45 @@ export function createImageInsertion(
     editor.insertImages(ticket, []);
   };
 
+  const settle = (
+    editor: EditorHandle,
+    ticket: InsertionTicket,
+    request: (path: string, generation: number) => Promise<readonly { markdown: string }[]>,
+  ) => {
+    const path = getFile();
+    if (path === null) {
+      release(editor, ticket);
+      return;
+    }
+    const generation = getGeneration();
+    void request(path, generation).then(
+      (images) => {
+        if (editor !== getEditor()) return;
+        if (path !== getFile() || generation !== getGeneration()) {
+          release(editor, ticket);
+          return;
+        }
+        editor.insertImages(
+          ticket,
+          images.map((image) => image.markdown),
+        );
+      },
+      () => {
+        if (editor === getEditor() && path === getFile()) {
+          release(editor, ticket);
+          onError?.();
+        }
+      },
+    );
+  };
+
   return {
     handlePaste(ticket) {
       const editor = getEditor();
-      const path = getFile();
       if (!editor) {
         return;
       }
-      if (path === null) {
-        release(editor, ticket);
-        return;
-      }
-      const generation = getGeneration();
-      void pasteImage(path, generation).then(
-        (images) => {
-          if (editor !== getEditor()) return;
-          if (path !== getFile() || generation !== getGeneration()) {
-            release(editor, ticket);
-            return;
-          }
-          editor.insertImages(
-            ticket,
-            images.map((image) => image.markdown),
-          );
-        },
-        () => {
-          if (editor === getEditor() && path === getFile()) {
-            release(editor, ticket);
-            onError?.();
-          }
-        },
-      );
+      settle(editor, ticket, (path, generation) => pasteImage(path, generation));
     },
 
     handleDrop(drop) {
@@ -78,30 +86,8 @@ export function createImageInsertion(
       if (!ticket) {
         return;
       }
-      const path = getFile();
-      if (path === null) {
-        release(editor, ticket);
-        return;
-      }
-      const generation = getGeneration();
-      void importImages(path, generation, drop.token).then(
-        (images) => {
-          if (editor !== getEditor()) return;
-          if (path !== getFile() || generation !== getGeneration()) {
-            release(editor, ticket);
-            return;
-          }
-          editor.insertImages(
-            ticket,
-            images.map((image) => image.markdown),
-          );
-        },
-        () => {
-          if (editor === getEditor() && path === getFile()) {
-            release(editor, ticket);
-            onError?.();
-          }
-        },
+      settle(editor, ticket, (path, generation) =>
+        importImages(path, generation, drop.token),
       );
     },
   };

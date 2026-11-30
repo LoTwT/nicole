@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditorHandle, InsertionTicket } from "./editor";
 import { createEditor } from "./editor";
 import { createImageInsertion } from "./image-insertion";
-import { importImages, pasteImage } from "./services/assets";
+import { importImages, pasteImage } from "./services/backend";
 
-vi.mock("./services/assets", () => ({
+vi.mock("./services/backend", () => ({
   pasteImage: vi.fn(),
   importImages: vi.fn(),
 }));

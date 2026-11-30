@@ -92,11 +92,9 @@ const mocks = vi.hoisted(() => ({
   searchWorkspace: vi.fn(),
 }));
 
-vi.mock("./services/app", () => ({
+vi.mock("./services/backend", () => ({
   getAppInfo: mocks.getAppInfo,
   openExternalURL: mocks.openExternalURL,
-}));
-vi.mock("./services/workspace", () => ({
   pickFolder: mocks.pickFolder,
   openFolder: mocks.openFolder,
   openDroppedFolder: mocks.openDroppedFolder,
@@ -107,8 +105,6 @@ vi.mock("./services/workspace", () => ({
   writeFile: mocks.writeFile,
   onSaveBeforeClose: mocks.onSaveBeforeClose,
   finishClose: mocks.finishClose,
-}));
-vi.mock("./services/files", () => ({
   listDirectory: mocks.listDirectory,
   createFile: mocks.createFile,
   createFolder: mocks.createFolder,
@@ -117,17 +113,16 @@ vi.mock("./services/files", () => ({
   openWithDefaultApp: mocks.openWithDefaultApp,
   revealEntry: mocks.revealEntry,
   revealImage: mocks.revealImage,
-}));
-vi.mock("./services/menu", () => ({
   popupNativeMenu: mocks.popupNativeMenu,
   setSettingsAccelerator: mocks.setSettingsAccelerator,
   setEditAccelerators: mocks.setEditAccelerators,
-}));
-vi.mock("./services/clipboard", () => ({ copyText: mocks.copyText }));
-vi.mock("./services/link-references", () => ({ readReferenceSnapshot: mocks.readReferenceSnapshot, renameEntryWithReferences: mocks.renameEntryWithReferences }));
-vi.mock("./services/export", () => ({ chooseDocumentExport: mocks.chooseDocumentExport, saveHTMLExport: mocks.saveHTMLExport, savePDFExport: mocks.savePDFExport, cancelDocumentExport: mocks.cancelDocumentExport, copyRichDocument: mocks.copyRichDocument }));
-vi.mock("./app/document-export", () => ({ prepareDocumentExport: mocks.prepareDocumentExport, captureExportReadingStyle: () => ({ theme: "light" }) }));
-vi.mock("./services/settings", () => ({
+  readReferenceSnapshot: mocks.readReferenceSnapshot,
+  renameEntryWithReferences: mocks.renameEntryWithReferences,
+  chooseDocumentExport: mocks.chooseDocumentExport,
+  saveHTMLExport: mocks.saveHTMLExport,
+  savePDFExport: mocks.savePDFExport,
+  cancelDocumentExport: mocks.cancelDocumentExport,
+  copyRichDocument: mocks.copyRichDocument,
   getSettings: mocks.getSettings,
   migrateLegacyTheme: mocks.migrateLegacyTheme,
   setTheme: mocks.setTheme,
@@ -142,35 +137,27 @@ vi.mock("./services/settings", () => ({
   setSidebarWidth: mocks.setSidebarWidth,
   setExpandedFolders: mocks.setExpandedFolders,
   removeRecentFolder: mocks.removeRecentFolder,
-}));
-vi.mock("./services/single-file", () => ({
   acceptSingleFile: mocks.acceptSingleFile,
   dismissOfferedFile: mocks.dismissOfferedFile,
   readSingleFile: mocks.readSingleFile,
   writeSingleFile: mocks.writeSingleFile,
   releaseSingleFile: mocks.releaseSingleFile,
   revealSingleFile: mocks.revealSingleFile,
-}));
-vi.mock("./services/tabs", () => ({
   getWorkspaceTabs: mocks.getWorkspaceTabs,
   saveWorkspaceTabs: mocks.saveWorkspaceTabs,
-}));
-vi.mock("./services/recovery", () => ({
   saveRecovery: mocks.saveRecovery,
   deleteRecovery: mocks.deleteRecovery,
   discardRecovery: mocks.discardRecovery,
   listRecovery: mocks.listRecovery,
   restoreRecoverySingleFile: mocks.restoreRecoverySingleFile,
-}));
-vi.mock("./services/open-file", () => ({
   onOpenFile: mocks.onOpenFile,
   takePendingOpenedEntries: mocks.takePendingOpenedEntries,
-}));
-vi.mock("./services/assets", () => ({
   onWindowFileDrop: mocks.onWindowFileDrop,
   pasteImage: mocks.pasteImage,
   importImages: mocks.importImages,
 }));
+vi.mock("./services/clipboard", () => ({ copyText: mocks.copyText }));
+vi.mock("./app/document-export", () => ({ prepareDocumentExport: mocks.prepareDocumentExport, captureExportReadingStyle: () => ({ theme: "light" }) }));
 vi.mock("./services/watch", () => ({
   watchWorkspace: mocks.watchWorkspace,
 }));
@@ -5017,7 +5004,7 @@ describe("multi-tab shell", () => {
   it("remembers tabs per root and restores the active selection", async () => {
     const stored = new Map<
       string,
-      { tabs: import("./services/tabs").StoredTab[]; active: string }
+      { tabs: import("./services/backend").StoredTab[]; active: string }
     >();
     mocks.getWorkspaceTabs.mockImplementation(
       async (root: string) => stored.get(root) ?? { tabs: [], active: "" },
@@ -5025,7 +5012,7 @@ describe("multi-tab shell", () => {
     mocks.saveWorkspaceTabs.mockImplementation(
       async (
         root: string,
-        tabs: import("./services/tabs").StoredTab[],
+        tabs: import("./services/backend").StoredTab[],
         active: string,
       ) => {
         stored.set(root, { tabs, active });
@@ -5316,7 +5303,7 @@ describe("tab persistence on close", () => {
     let savedLayout:
       | {
           root: string;
-          tabs: import("./services/tabs").StoredTab[];
+          tabs: import("./services/backend").StoredTab[];
           active: string;
         }
       | undefined;
@@ -5324,7 +5311,7 @@ describe("tab persistence on close", () => {
     mocks.saveWorkspaceTabs.mockImplementation(
       async (
         root: string,
-        tabs: import("./services/tabs").StoredTab[],
+        tabs: import("./services/backend").StoredTab[],
         active: string,
       ) => {
         savedLayout = { root, tabs, active };
@@ -5718,7 +5705,7 @@ describe("review round 2 fixes", () => {
     });
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     const stored = deferred<{
-      tabs: import("./services/tabs").StoredTab[];
+      tabs: import("./services/backend").StoredTab[];
       active: string;
     }>();
     mocks.getWorkspaceTabs.mockReturnValue(stored.promise);
@@ -5824,7 +5811,7 @@ describe("review round 3 fixes", () => {
     });
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     const stored = deferred<{
-      tabs: import("./services/tabs").StoredTab[];
+      tabs: import("./services/backend").StoredTab[];
       active: string;
     }>();
     mocks.getWorkspaceTabs.mockReturnValue(stored.promise);
@@ -5858,7 +5845,7 @@ describe("review round 3 fixes", () => {
     });
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     const stored = deferred<{
-      tabs: import("./services/tabs").StoredTab[];
+      tabs: import("./services/backend").StoredTab[];
       active: string;
     }>();
     mocks.getWorkspaceTabs.mockReturnValue(stored.promise);
@@ -6863,7 +6850,7 @@ describe("command palette", () => {
     const stored = new Map<
       string,
       {
-        tabs: import("./services/tabs").StoredTab[];
+        tabs: import("./services/backend").StoredTab[];
         active: string;
         recentFiles?: string[];
       }
@@ -6874,7 +6861,7 @@ describe("command palette", () => {
     mocks.saveWorkspaceTabs.mockImplementation(
       async (
         root: string,
-        tabs: import("./services/tabs").StoredTab[],
+        tabs: import("./services/backend").StoredTab[],
         active: string,
         recentFiles: string[],
       ) => {
@@ -12864,7 +12851,7 @@ describe("settings tab", () => {
       await setupWorkspace({ "a.md": "# A\n", "b.md": "# Restored\n" });
       await openSettingsFromShortcut();
       const stored = deferred<{
-        tabs: import("./services/tabs").StoredTab[];
+        tabs: import("./services/backend").StoredTab[];
         active: string;
         recentFiles: string[];
       }>();
@@ -12915,7 +12902,7 @@ describe("settings tab", () => {
     await settle();
     await openSettingsFromShortcut();
     const stored = deferred<{
-      tabs: import("./services/tabs").StoredTab[];
+      tabs: import("./services/backend").StoredTab[];
       active: string;
       recentFiles: string[];
     }>();
@@ -12949,7 +12936,7 @@ describe("settings tab", () => {
     tabNamed("a.md").click();
     await settle();
     const stored = deferred<{
-      tabs: import("./services/tabs").StoredTab[];
+      tabs: import("./services/backend").StoredTab[];
       active: string;
       recentFiles: string[];
     }>();
@@ -12979,7 +12966,7 @@ describe("settings tab", () => {
     await setupWorkspace({ "a.md": "# A\n" });
     await openSettingsFromShortcut();
     const stored = deferred<{
-      tabs: import("./services/tabs").StoredTab[];
+      tabs: import("./services/backend").StoredTab[];
       active: string;
       recentFiles: string[];
     }>();
@@ -13031,7 +13018,7 @@ describe("settings tab", () => {
 
   describe("E4 R5 fix: explicit Settings entry during restore", () => {
     type RestoredLayout = {
-      tabs: import("./services/tabs").StoredTab[];
+      tabs: import("./services/backend").StoredTab[];
       active: string;
       recentFiles: string[];
     };

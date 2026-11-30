@@ -21,10 +21,7 @@ import {
 import { buildContextMenu } from "./app/context-menu";
 import { classifyLinkDestination, findHeadingByFragment } from "./app/link-navigation";
 import { outlinePlacement } from "./app/outline";
-import { reorderTabs } from "./app/tab-order";
 import { planLinkReferenceUpdates } from "./app/link-references";
-import { referenceUpdatedSnapshot } from "./app/reference-rename-tabs";
-import { readReferenceSnapshot, renameEntryWithReferences } from "./services/link-references";
 import { readFrontmatter, type FrontmatterDraft } from "./app/frontmatter";
 import { isolateHistory } from "@codemirror/commands";
 import {
@@ -32,6 +29,7 @@ import {
   absoluteParent,
   displayPath,
   isInFolder,
+  relativeParent,
   relativePath,
 } from "./app/paths";
 import { appPlatform, trashLabel, type AppPlatform } from "./app/platform";
@@ -88,6 +86,8 @@ import {
   isDocumentTab,
   isEditableTab,
   mapSnapshotForReplacement,
+  referenceUpdatedSnapshot,
+  reorderTabs,
   tabBadge,
   tabCloseProblems,
   tabTooltip,
@@ -104,7 +104,7 @@ import {
   type FontField,
   type SlashMode,
 } from "./app/settings-display";
-import { ESCAPE_HELP } from "./app/shortcut-help";
+import { ESCAPE_HELP } from "./commands/shortcuts";
 import { classifyWatchEvents } from "./app/watch-events";
 import {
   locateSearchMatch,
@@ -124,6 +124,7 @@ import FindReplacePanel from "./components/FindReplacePanel.vue";
 import FormatToolbar from "./components/FormatToolbar.vue";
 import FrontmatterDialog from "./components/FrontmatterDialog.vue";
 import LinkImageEditor from "./components/LinkImageEditor.vue";
+import NoFilePlaceholder from "./components/NoFilePlaceholder.vue";
 import NonMarkdownPlaceholder from "./components/NonMarkdownPlaceholder.vue";
 import Outline from "./components/Outline.vue";
 import SettingsView from "./components/SettingsView.vue";
@@ -155,73 +156,78 @@ import {
 } from "./editor/slash";
 import { createImageInsertion } from "./image-insertion";
 import { resolveImageUrl, resolveLocalImagePath } from "./image-url";
-import { getAppInfo, openExternalURL, type AppInfo } from "./services/app";
-import { onWindowFileDrop, type AssetDrop } from "./services/assets";
-import { copyText } from "./services/clipboard";
-import { chooseDocumentExport, saveHTMLExport, savePDFExport, cancelDocumentExport, copyRichDocument } from "./services/export";
 import {
+  acceptSingleFile,
+  cancelDocumentExport,
+  chooseDocumentExport,
+  closeWorkspace as closeWorkspaceInGo,
+  copyRichDocument,
+  deleteRecovery,
+  discardRecovery,
+  dismissOfferedFile,
+  finishClose,
+  getAppInfo,
+  getSettings,
+  getWorkspaceTabs,
   listDirectory,
+  listFiles,
+  listRecovery,
+  listSnippets,
+  migrateLegacyTheme,
+  onOpenFile,
+  onSaveBeforeClose,
+  onWindowFileDrop,
+  openDroppedFolder as openDroppedFolderInGo,
+  openExternalURL,
+  openFolder as openFolderAtPath,
   openWithDefaultApp,
+  pickFolder,
+  popupNativeMenu,
+  readFile,
+  readReferenceSnapshot,
+  readSingleFile,
+  releaseSingleFile,
+  removeRecentFolder,
+  renameEntryWithReferences,
+  restoreRecoverySingleFile,
   revealEntry,
   revealImage,
-  trashEntry,
-} from "./services/files";
-import { popupNativeMenu, setSettingsAccelerator, setEditAccelerators } from "./services/menu";
-import { onOpenFile, takePendingOpenedEntries } from "./services/open-file";
-import {
-  getSettings,
-  migrateLegacyTheme,
+  revealSingleFile,
+  saveHTMLExport,
+  savePDFExport,
+  saveRecovery,
+  saveWorkspaceTabs as saveTabsForRoot,
+  setEditAccelerators,
   setEditorMode,
   setExpandedFolders,
   setFonts,
-  setWritingPreferences,
+  setFormatToolbarVisible as persistFormatToolbarVisible,
   setHideMarkdownExtension,
   setOutlineVisible,
-  setFormatToolbarVisible as persistFormatToolbarVisible,
+  setSettingsAccelerator,
   setShowAllFiles,
   setSidebarWidth,
   setSlashEnabled,
   setTheme,
-  removeRecentFolder,
-  type AppSettings,
-  type ThemeSetting,
-} from "./services/settings";
-import {
-  acceptSingleFile,
-  dismissOfferedFile,
-  readSingleFile,
-  releaseSingleFile,
-  revealSingleFile,
+  setWritingPreferences,
+  takePendingOpenedEntries,
+  trashEntry,
+  writeFile,
   writeSingleFile,
-} from "./services/single-file";
-import {
-  deleteRecovery,
-  discardRecovery,
-  listRecovery,
-  restoreRecoverySingleFile,
-  saveRecovery,
+  type AppInfo,
+  type AppSettings,
+  type AssetDrop,
   type RecoveryCopy,
   type RecoveryItem,
-} from "./services/recovery";
-import {
-  getWorkspaceTabs,
-  saveWorkspaceTabs as saveTabsForRoot,
   type StoredTab,
-} from "./services/tabs";
-import type { WorkspaceFileEvent } from "./services/mygo";
+  type ThemeSetting,
+} from "./services/backend";
+import { copyText } from "./services/clipboard";
 import {
-  closeWorkspace as closeWorkspaceInGo,
-  finishClose,
-  listFiles,
-  listSnippets,
-  onSaveBeforeClose,
-  openDroppedFolder as openDroppedFolderInGo,
-  openFolder as openFolderAtPath,
-  pickFolder,
-  readFile,
-  writeFile,
-} from "./services/workspace";
-import { watchWorkspace, type WorkspaceWatcher } from "./services/watch";
+  watchWorkspace,
+  type WorkspaceFileEvent,
+  type WorkspaceWatcher,
+} from "./services/watch";
 
 const AUTOSAVE_DELAY_MS = 1000;
 const SAVING_DISPLAY_DELAY_MS = 300;
@@ -3061,7 +3067,7 @@ function makeMarkdownTab(
 
 function previewFolderFor(path: string): string {
   const root = workspace.value?.root ?? "";
-  const parent = parentOfRelative(path);
+  const parent = relativeParent(path);
   return parent === "."
     ? displayPath(root, homeDir.value)
     : displayPath(`${root}/${parent}`, homeDir.value);
@@ -3450,11 +3456,6 @@ async function openPreviewEntry(
   return true;
 }
 
-function parentOfRelative(path: string): string {
-  const index = path.lastIndexOf("/");
-  return index === -1 ? "." : path.slice(0, index);
-}
-
 async function openTreeEntry(entry: TreeNode) {
   if (entry.isDir) {
     return;
@@ -3581,7 +3582,7 @@ async function restoreTabsForRoot(
     if (item.kind === "preview") {
       let size = item.size ?? 0;
       try {
-        const listing = await listDirectory(parentOfRelative(item.path));
+        const listing = await listDirectory(relativeParent(item.path));
         if (!isCurrentWorkspace(root, generation)) {
           return null;
         }
@@ -4472,7 +4473,7 @@ async function resaveDeleted() {
   }
   // The watcher drops the create event for this app's own write, so the tree
   // would keep hiding the file that just came back. Reload its folder here.
-  await sidebar.value?.refreshFolder(parentOfRelative(tab.path));
+  await sidebar.value?.refreshFolder(relativeParent(tab.path));
 }
 
 async function handleBannerAction(
@@ -4685,7 +4686,7 @@ async function reopenClosedTab() {
     if (closed.kind === "preview") {
       let entry: { path: string; name: string; size: number } | null = null;
       try {
-        const listing = await listDirectory(parentOfRelative(closed.path));
+        const listing = await listDirectory(relativeParent(closed.path));
         if (!stillCurrent()) {
           return;
         }
@@ -4946,7 +4947,7 @@ async function openPathInWorkspace(path: string, offerId = "") {
   }
   let size = 0;
   try {
-    const listing = await listDirectory(parentOfRelative(rel));
+    const listing = await listDirectory(relativeParent(rel));
     if (!isCurrentWorkspace(context.root, context.generation)) {
       return;
     }
@@ -6472,7 +6473,7 @@ async function newFile() {
   await nextTick();
   const dir =
     currentMarkdown.value?.kind === "workspace"
-      ? parentOfRelative(currentMarkdown.value.path)
+      ? relativeParent(currentMarkdown.value.path)
       : ".";
   await sidebar.value?.startCreate("create-file", dir);
 }
@@ -7132,7 +7133,6 @@ defineExpose({
             <EmptyState
               v-if="startState"
               ref="emptyState"
-              mode="start"
               :recent-folders="recentFolders"
               :missing-folders="missingRecent"
               :missing-last-folder="missingLastFolder"
@@ -7142,18 +7142,10 @@ defineExpose({
               @open-folder="chooseFolder"
               @open-recent="openRecentFolder"
               @remove-recent="removeRecent"
-              @new-file="newFile"
-              @quick-open="openCommandPalette('file')"
             />
-            <EmptyState
+            <NoFilePlaceholder
               v-else-if="noFileState"
-              mode="no-file"
-              :recent-folders="recentFolders"
-              :missing-folders="missingRecent"
-              :missing-last-folder="missingLastFolder"
-              :home-dir="homeDir"
               :platform="platform"
-              @open-folder="chooseFolder"
               @new-file="newFile"
               @quick-open="openCommandPalette('file')"
             />

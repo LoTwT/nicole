@@ -1,6 +1,14 @@
 import { markdownLanguage } from "@codemirror/lang-markdown";
 
+import { scanFrontmatter } from "../editor/frontmatter";
 import { decodeLinkDestination } from "./link-navigation";
+import {
+  containsRelativePath,
+  encodeWorkspaceLinkPath,
+  resolveWorkspaceRelativePath,
+} from "./paths";
+
+export { encodeWorkspaceLinkPath };
 
 export interface ReferenceDocument {
   path: string;
@@ -27,22 +35,9 @@ export function renamedReferencePath(
   newPath: string,
   isDir: boolean,
 ): string {
-  return source === oldPath || (isDir && source.startsWith(`${oldPath}/`))
+  return source === oldPath || (isDir && containsRelativePath(oldPath, source))
     ? newPath + source.slice(oldPath.length)
     : source;
-}
-
-/** A link path is URL data: separators stay literal, punctuation is encoded. */
-export function encodeWorkspaceLinkPath(path: string): string {
-  return path
-    .split("/")
-    .map((part) =>
-      encodeURIComponent(part).replace(
-        /[!'()*]/g,
-        (value) => `%${value.charCodeAt(0).toString(16).toUpperCase()}`,
-      ),
-    )
-    .join("/");
 }
 
 export function relativeWorkspaceLinkPath(
@@ -60,40 +55,8 @@ export function relativeWorkspaceLinkPath(
 
 /** Boundary scan only: never execute or interpret YAML, including an unfinished header. */
 export function frontmatterEnd(source: string): number {
-  const first = /^(?:\uFEFF)?---[ \t]*(?:\r\n|\n|\r)/.exec(source);
-  if (!first) return 0;
-  const closing = /^(?:---|\.\.\.)[ \t]*(?:\r\n|\n|\r|$)/gm;
-  closing.lastIndex = first[0].length;
-  const match = closing.exec(source);
-  return match ? match.index + match[0].length : source.length;
-}
-
-function resolveLocalPath(destination: string, source: string): string | null {
-  if (
-    !destination ||
-    destination.startsWith("//") ||
-    /[\u0000-\u001F\u007F\\?:]/.test(destination)
-  )
-    return null;
-  const result = destination.startsWith("/")
-    ? []
-    : source.split("/").slice(0, -1);
-  for (const part of destination.replace(/^\//, "").split("/")) {
-    if (!part || /%2f|%5c/i.test(part)) return null;
-    let value: string;
-    try {
-      value = decodeURIComponent(part);
-    } catch {
-      return null;
-    }
-    if (/[\u0000-\u001F\u007F\\/:]/.test(value)) return null;
-    if (value === ".") continue;
-    if (value === "..") {
-      if (!result.length) return null;
-      result.pop();
-    } else result.push(value);
-  }
-  return result.length ? result.join("/") : null;
+  const block = scanFrontmatter(source, { requireOpeningNewline: true });
+  return block ? block.to : 0;
 }
 
 function rewriteDestination(
@@ -108,7 +71,7 @@ function rewriteDestination(
   if (decoded.startsWith("#")) return null;
   const fragmentAt = decoded.indexOf("#");
   const destination = fragmentAt < 0 ? decoded : decoded.slice(0, fragmentAt);
-  const target = resolveLocalPath(destination, source);
+  const target = resolveWorkspaceRelativePath(destination, source);
   if (!target) return null;
   const movedTarget = renamedReferencePath(target, oldPath, newPath, isDir);
   if (

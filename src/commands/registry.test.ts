@@ -289,6 +289,8 @@ describe("command registry", () => {
   it("formats punctuation and navigation keys for both platforms", () => {
     expect(formatKeyBinding({ key: "Shift-Mod-." }, "macos")).toBe("⇧⌘.");
     expect(formatKeyBinding({ key: "Mod-," }, "windows")).toBe("Ctrl+,");
+    expect(formatKeyBinding({ key: "Mod--" }, "macos")).toBe("⌘-");
+    expect(formatKeyBinding({ key: "Mod--" }, "windows")).toBe("Ctrl+-");
     expect(formatKeyBinding({ key: "Mod-ArrowDown" }, "macos")).toBe("⌘↓");
     expect(formatKeyBinding({ key: "Shift-Ctrl-Tab" }, "linux")).toBe(
       "Ctrl+Shift+Tab",
