@@ -186,7 +186,7 @@ favicon 使用已解析的亮暗主题，跟随系统或手动选择均会同步
 | `mygo dev` | 开发版的应用名是 `Nicole Dev`，已与安装版分开；仍建议使用独立目录：`NICOLE_USER_DATA_DIR=$(mktemp -d) GOTOOLCHAIN=auto bun run dev`。 |
 | 直接运行构建出的 `.app` | `NICOLE_USER_DATA_DIR=$(mktemp -d) ./build/darwin-arm64/Nicole.app/Contents/MacOS/Nicole`；不要从 `/Applications` 启动正在使用的 Nicole。 |
 | 用 Launch Services 测试“打开方式” | `open --env NICOLE_USER_DATA_DIR="$(mktemp -d)" -a "$PWD/build/darwin-arm64/Nicole.app" --args`，或 `open --env ... -a ... /tmp/note.md`。 |
-| 内存测量 | `scripts/measure-memory.sh` 默认使用临时目录并自动清理；需要保留数据时传 `--user-data-dir /absolute/path`。 |
+| 内存测量 | `scripts/measure-memory.py` 默认使用临时目录并自动清理；需要保留数据时传 `--user-data-dir /absolute/path`。 |
 
 单实例锁按应用名和 `NICOLE_USER_DATA_DIR` 的短哈希区分：同一个数据目录只允许一个实例，第二个实例把命令行文件和激活请求交给第一个实例，再退出；不同数据目录可以同时运行，适合并存安装版和隔离测试版。锁只影响进程，不会改变用户看到的窗口或设置。
 
@@ -227,7 +227,7 @@ Vitest 覆盖三种模式的切换；挂载 `App.vue` 后切换亮暗主题，�
 
 ```sh
 GOTOOLCHAIN=auto bun run build -- -skip-dmg
-scripts/measure-memory.sh --budget 120
+scripts/measure-memory.py --budget 120
 ```
 
 脚本通过 `open -n --env NICOLE_USER_DATA_DIR=...` 启动被测 `.app`，默认临时目录并清理；`--user-data-dir` 可以指定保留的绝对路径。窗口状态因此从默认尺寸开始，不读取安装版的设置或窗口状态。
@@ -236,16 +236,12 @@ scripts/measure-memory.sh --budget 120
 
 ## CI
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 PR 和 push 到 `main` 时运行，使用 `macos-latest`、`windows-latest`、`ubuntu-latest` 三个平台，依次执行：
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 PR 和 push 到 `main` 时运行，分为两个 job：
 
-- 安装 Bun 依赖（`bun install --frozen-lockfile`）
-- `bun run typecheck`
-- `bun run test`
-- `gofmt` 检查
-- `go vet ./...`
-- `go test ./...`
+- `checks`（`ubuntu-latest`）：执行与操作系统无关的前端检查、许可检查和格式检查——`bun install --frozen-lockfile`、`bun run typecheck`、`bun run test`、`bun run licenses` 加 `git diff --exit-code`，以及 `gofmt -l .`。
+- `go`（`macos-latest`、`windows-latest`、`ubuntu-latest` 矩阵）：在三个目标平台上分别执行 `go vet ./...` 和 `go test ./...`。
 
-工作流只有 `contents: read` 权限，所有 action 都用提交 SHA 固定版本。打包与发布由两个独立工作流承担：[`package.yml`](../.github/workflows/package.yml) 手动打测试安装包，[`release.yml`](../.github/workflows/release.yml) 由 `test-v*` / `v*` 标签触发发布，见[打包 workflow](#打包-workflow)与[发布与自动更新](release.md)。
+工作流只有 `contents: read` 权限，所有 action 都用提交 SHA 固定版本，Go/Bun 工具链安装由本地 composite action [`.github/actions/setup-toolchain/action.yml`](../.github/actions/setup-toolchain/action.yml) 统一维护。打包与发布由两个独立工作流承担：[`package.yml`](../.github/workflows/package.yml) 手动打测试安装包，[`release.yml`](../.github/workflows/release.yml) 由 `test-v*` / `v*` 标签触发发布，见[打包 workflow](#打包-workflow)与[发布与自动更新](release.md)。
 
 ## 目录与依赖边界
 
@@ -263,7 +259,7 @@ scripts/measure-memory.sh --budget 120
 | Windows | `Nicole.exe` 同级的两个声明文件，NSIS 安装包携带整个安装目录 |
 | Linux | `/opt/nicole/` 下的两个声明文件（`.deb`），`.tar.gz` 解压目录顶层 |
 
-运行时依赖的许可文本由 `bun run licenses` 生成到根目录的 `THIRD-PARTY-LICENSES.md`，不要手改。脚本先运行 `bun run build:web`，用 Vite 的 `build.license` 读取实际进入 bundle 的模块及其许可；再遍历 `darwin/arm64`、`darwin/amd64`、`windows/amd64`、`linux/amd64` 的 `go list -deps` 结果，从模块缓存拼接每个模块根目录的 `LICENSE`、`NOTICE` 或 `PATENTS`，并加入 `$(go env GOROOT)` 下的 Go 标准库许可。`@ayingott/theme` 与 `tailwindcss` 只贡献 CSS，Vite 注入的 modulepreload helper 也不在模块扫描结果里，脚本会额外读取 `@ayingott/theme`、`tailwindcss` 和 `vite` 的许可文件。
+运行时依赖的许可文本由 `bun run licenses` 生成到根目录的 `THIRD-PARTY-LICENSES.md`，不要手改。脚本先运行 `vite build`，用 Vite 的 `build.license` 读取实际进入 bundle 的模块及其许可；再遍历 `darwin/arm64`、`darwin/amd64`、`windows/amd64`、`linux/amd64` 的 `go list -deps` 结果，从模块缓存拼接每个模块根目录的 `LICENSE`、`NOTICE` 或 `PATENTS`，并加入 `$(go env GOROOT)` 下的 Go 标准库许可。`@ayingott/theme` 与 `tailwindcss` 只贡献 CSS，Vite 注入的 modulepreload helper 也不在模块扫描结果里，脚本会额外读取 `@ayingott/theme`、`tailwindcss` 和 `vite` 的许可文件。
 
 新增、删除或升级前端生产依赖、Go 模块或 Go 工具链后，运行 `GOTOOLCHAIN=auto bun run licenses` 并提交生成的 `THIRD-PARTY-LICENSES.md`。CI 在 `ubuntu-latest` 上重新生成后执行 `git diff --exit-code`，生成结果过期会使检查失败；生成脚本覆盖三个发布平台的 Go 模块并集，结果不依赖运行平台。当前生成文件覆盖前端 bundle 中的 Vue、CodeMirror/Lezer、KaTeX、Mermaid、markdown-it、DOMPurify 及其运行时依赖、`mygo-runtime`、`pinyin-pro`、`style-mod`、`w3c-keyname`、`crelt`、`@marijn/find-cluster-break`、`@ayingott/theme`、Tailwind CSS 与 Vite（含其自带依赖声明），以及 Go 二进制中的 MyGo、`purego`、`golang.org/x/text`、Windows 上的 `golang.org/x/net` 和 Go 标准库；具体版本以生成文件为准。
 
