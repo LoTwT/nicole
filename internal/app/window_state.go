@@ -97,7 +97,7 @@ func writeFileAtomicAbs(target string, data []byte) (err error) {
 	preserveMode := false
 	if info, statErr := os.Stat(target); statErr == nil {
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("window state: not a file: %q", target)
+			return fmt.Errorf("not a file: %q", target)
 		}
 		mode = info.Mode().Perm()
 		preserveMode = true

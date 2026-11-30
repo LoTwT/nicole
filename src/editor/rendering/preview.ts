@@ -219,7 +219,7 @@ function previewParser(options: MarkdownPreviewOptions, env: RenderEnvironment) 
     const src = options.resolveImage ? options.resolveImage(raw) : raw;
     const alt = renderer.renderInlineAsText(token.children ?? [], rendererOptions, env);
     const allowed = src && (
-      /^(https?:|data:image\/(?:png|jpe?g|gif|webp|avif|svg\+xml)[;,])/i.test(src) ||
+      /^(https?:|data:image\/(?:png|jpe?g|gif|webp|avif)[;,])/i.test(src) ||
       options.resolveImage && /^nicole-image:\/\/localhost\/[1-9][0-9]*\//.test(src) ||
       !/^[a-z][a-z0-9+.-]*:/i.test(src) && !src.startsWith("//")
     );
