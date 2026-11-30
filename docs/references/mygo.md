@@ -1,27 +1,26 @@
 # MyGo 参考
 
-概要：记录 MyGo 0.9.0 的已知行为、工具链和版本状态，供[架构](../architecture.md)和[工作区](../specs/workspace.md)引用。
+概要：记录 MyGo 0.10.0 的已知行为、工具链和版本状态，供[架构](../architecture.md)和[工作区](../specs/workspace.md)引用。
 
 - 官网：<https://mygo.egoist.dev>
 - 仓库：<https://github.com/egoist/mygo>
-- 来源：MyGo 官方文档与 `mygo init` 实际生成的脚手架
-- 核对日期：2026-11-14（MyGo 0.9.0）
+- 来源：MyGo 官方文档、源码与 `mygo init` 实际生成的脚手架
+- 核对日期：2026-11-30（MyGo 0.10.0）
 - 状态：仍是 0.x 版本，尚未发布 1.0。
 
 ## 版本与工具链
 
-- 2026-11-14 从 Go proxy 的 `@latest`、npm registry 的 `latest` 和 GitHub 最新 Release 核对：`github.com/egoist/mygo` 的稳定版是 `v0.9.0`（2026-11-11 的 tag），`mygo-cli` 与 `mygo-runtime` 都是 `0.9.0`。
-- `v0.9.0` 的 `go.mod` 要求 Go 1.27.3 以上。官网只写 Go 1.27+；用旧版 Go 运行 CLI 时，`GOTOOLCHAIN=auto` 会自动切换到 1.27.3。
+- 2026-11-30 核对 GitHub 最新 Release 与包版本：`github.com/egoist/mygo` 的稳定版是 `v0.10.0`（2026-11-17 发布），`mygo-cli` 与 `mygo-runtime` 均为 `0.10.0`。
+- `v0.10.0` 的 `go.mod` 仍要求 Go 1.27.3 以上；本项目 `go.mod` 维持 `go 1.27.3`，间接依赖未变化。用旧版 Go 运行 CLI 时，`GOTOOLCHAIN=auto` 会自动切换到 1.27.3。
 - 项目要把版本固定在 `go.mod`、`package.json` 和 `bun.lock` 里，不要依赖 `@latest`。
 
-## 从 0.7.3 升级到 0.9.0 的实际影响
+## 从 0.9.0 升级到 0.10.0 的实际影响
 
-- 0.8.0 的破坏性变化集中在 native UI 的输入事件与指针行为；Nicole 只用 Web 模式，不涉及这些 API。
-- 0.8.0 起 `mygo build` 不再把 `resources/` 里的 Go 源码打进产物，并调整了资源目录中点文件的规则。Nicole 的 `resources` 只列出两个 Markdown 声明文件，`resources/` 里只有图标，因此产物不变。
-- 0.8.3 起，生成的 TypeScript 类型如果名为 `Record` 或 `Promise`，会加上包名前缀；0.8.1 修复了名为 `call` 的参数。重新生成后 `src/services/mygo.ts` 没有变化，Nicole 不使用这些名字。
-- 0.9.0 移除了 `sqlite.LibraryPath` 和 `MYGO_SQLITE_LIBRARY`，SQLite 改由 native module 加载（`MYGO_NATIVE_SQLITECORE`）；Nicole 不使用 `plugins/sqlite`，迁移不需要改代码。
-- 0.9.0 的 Linux 构建默认同时生成 Debian、RPM 和 PKGBUILD。Nicole 在 `mygo.config.ts` 用 `linux.formats: ["deb"]` 保持原有的 Debian 包与归档发布集，发布 workflow 的资产和 `SHA256SUMS` 检查不变。
-- native modules、`mygo dev` 的 Apple Development 签名和 `-background` 等新能力本项目未使用；`mygo build`、更新清单格式和现有 URL 协议用法没有破坏性变更。
+- Go 端没有破坏性 API 变更；Nicole 现有后端代码无需修改。
+- 0.9.2 起 `mygo generate` 生成的 TypeScript 客户端改用 `mygo-runtime` 的 `bind(...)` 包装方法，使每个方法带 `.with({ signal })`（通过 `AbortSignal` 取消绑定 Go 方法的 `context.Context`）。重新生成后 `src/services/mygo.ts` 仅此包装形式变化，所有方法名、参数类型、返回类型和事件保持兼容，业务代码无需改动。
+- 0.9.1 起 `mygo build` 校验 `fileAssociations[].mimeType` 必须为纯 `type/subtype`（Nicole 的 `text/markdown` 合规），并拒绝带查询串或片段的 `updates.url`（Nicole 使用 `updates.github`，不受影响）。
+- 0.9.2–0.10.0 修复了多项与 Web 模式和桌面运行相关的边界问题：支持单个半截代理对字符（lone surrogate）的页面调用不挂起、自定义协议下载 handler panic 不导致整个应用退出、`Page.Eval` 在页面跳转时不挂起、`OnDOMReady` 在 WebKit 后退/前进缓存恢复时重新触发且未完成调用以 `CallError` 拒绝、macOS 关窗淡出不再白屏、Windows 退出时不被输入法拖住导致重启替换失败、Windows `Shell.OpenExternal` 打开 `file://` 不阻塞、单实例锁在快速重启时等待旧进程退出，以及差量构建下载遇网络/429/5xx 错误最多重试 3 次。
+- 0.10.0 新增的 iOS/Android 移动目标、`mygo dev` 状态保持（`KeepState`）、`plugins/render`、`Clipboard.OnChanged`、`MenuItem.KeepOpen`/`Badge` 和 `ui/netimage` 等能力本项目未使用；Linux 默认构建格式仍为 Debian/RPM/PKGBUILD（Nicole 通过 `mygo.config.ts` 的 `linux.formats: ["deb"]` 保持原有产物集），`internal/update`、`cmd/mygo/checksums.go`、`cmd/mygo/publish.go` 与 `plugins/updater` 相比 0.9.0 无代码改动，CI/打包/发布 workflow 不受影响。
 
 ## 运行模式
 
@@ -45,7 +44,7 @@ Web 模式下，界面运行在系统 WebView 里（macOS WKWebView、Windows We
 - 用 `mygo generate` 生成 TypeScript 客户端，输出路径由 `mygo.config.ts` 的 `bindings` 指定；默认是 `src/mygo.ts`，本项目改为 `src/services/mygo.ts`。
 - `*mygo.Channel[T]` 用于流式推送；页面未读数据超过 1MiB 时，Go 端的 `Send` 会等待。
 - `mygo.NewEvent[T]` 用来从 Go 向页面发事件（`Emit` / `Broadcast`）。
-- 生成客户端时，同一服务的两个方法或两个事件映射到同名属性会直接报错，并指出两处声明；0.8.3 起名为 `Record` 或 `Promise` 的生成类型会带包名前缀。Nicole 在该次 MyGo 版本升级时重新生成，既有客户端接口没有变化；后续新增应用服务会另行更新生成结果。
+- 生成客户端时，同一服务的两个方法或两个事件映射到同名属性会直接报错，并指出两处声明；0.8.3 起名为 `Record` 或 `Promise` 的生成类型会带包名前缀。0.9.2 起生成的方法由 `mygo-runtime` 的 `bind(...)` 包装，支持 `Method.with({ signal })`（或底层 `callWith`）通过 `AbortSignal` 取消 Go 方法的 `context.Context`；直接调用的既有用法保持不变。
 
 生成的服务示例：
 
@@ -93,22 +92,22 @@ Documents API 采用“一个文件一个窗口”的模式。
 ## 脚手架
 
 ```sh
-GOTOOLCHAIN=auto go run github.com/egoist/mygo/cmd/mygo@v0.9.0 init <name>
+GOTOOLCHAIN=auto go run github.com/egoist/mygo/cmd/mygo@v0.10.0 init <name>
 # 或
-bunx mygo-cli@0.9.0 init <name>
+bunx mygo-cli@0.10.0 init <name>
 ```
 
-`mygo init` 实际生成（0.9.0，Web 模板）：
+`mygo init` 实际生成（0.10.0，Web 模板）：
 
 - `main.go`、`go.mod`、`go.sum`。
-- `mygo.config.ts`：应用名、slug、identifier、version、`devUrl`、`devCommand`、`buildCommand`、`frontendDist`、`bindings`、`out` 等字段。
-- `package.json`：`dev`（`mygo dev`）、`build`（`mygo build`）、`generate`、`dev:web`、`build:web`；依赖 `mygo-runtime`、`mygo-cli`、Vite 8 和 TypeScript。
+- `mygo.config.ts`：应用名、slug、identifier、version、`devUrl`、`devCommand`、`buildCommand`、`frontendDist`、`bindings`、`out` 等字段（含注释掉的 `ios` / `android` 示例）。
+- `package.json`：`dev`（`mygo dev`）、`dev:ios`、`dev:android`、`build`（`mygo build`）、`generate`、`dev:web`、`build:web`；依赖 `mygo-runtime`、`mygo-cli`、Vite 8 和 TypeScript。
 - `index.html`、`src/main.ts`、`src/style.css`、生成的客户端、`vite.config.ts`、`tsconfig.json`。
 - `resources/icon.png`。
 - `.agents/skills/mygo-maintenance/`：随 CLI 版本提供的维护说明；本项目不提交该目录，需要时用 `bunx mygo-cli install-skills` 重新生成。
 - `.gitignore`：包含 `node_modules/`、`/dist/`、`/build/`、`/.mygo/` 和 `mygo_windows_*.syso`。
 
-初始化时用 bun 安装依赖。0.9.0 模板安装的是 Vite 8、TypeScript 7，`mygo-cli` / `mygo-runtime` 为 `^0.9.0`；模板的 `build:web` 用 `tsc --noEmit`。Nicole 因为使用 `vue-tsc` 仍保留 TypeScript 6，见[开发](../development.md#安装依赖)。
+初始化时用 bun 安装依赖。0.10.0 模板安装的是 Vite 8、TypeScript 7，`mygo-cli` / `mygo-runtime` 为 `^0.10.0`；模板的 `build:web` 用 `tsc --noEmit`。Nicole 因为使用 `vue-tsc` 仍保留 TypeScript 6，见[开发](../development.md#安装依赖)。
 
 ## 开发与构建
 
@@ -118,28 +117,28 @@ bunx mygo-cli@0.9.0 init <name>
 - `mygo build` 先运行 `buildCommand`，再把 `frontendDist` 嵌入 Go 程序，输出到 `build/<os>-<arch>/`。macOS 生成 `.app` 和 dmg；`-skip-dmg` 可只保留 `.app`。
 - `bunx mygo doctor` 检查开发机环境。
 
-以下分发与更新行为核对于 2026-11-14，依据 MyGo 0.9.0 的 `docs/distribution.md`、`docs/updates.md`、`docs/github-actions.md`、`docs/plugins/updater.md` 以及 `cmd/mygo`、`internal/update` 源码。
+以下分发与更新行为核对于 2026-11-30，依据 MyGo 0.10.0 的 `docs/distribution.md`、`docs/updates.md`、`docs/github-actions.md`、`docs/plugins/updater.md` 以及 `cmd/mygo`、`internal/update` 源码。
 
 ## 分发
 
 - `mygo build -platform` 接受逗号分隔的 `GOOS/GOARCH`，默认本机。`darwin/universal` 用 `lipo` 合成 arm64 + amd64 的通用应用；macOS 的签名、DMG 制作需要 macOS，其他平台会跳过并警告。
 - MyGo 本身不需要 cgo，因此 Windows 和 Linux 目标可以在 Ubuntu 上交叉构建。Windows 安装包用 NSIS：Windows 上缺 `makensis` 时自动下载，macOS/Linux 上需要自行安装（如 `apt install nsis`），否则只警告并跳过安装包；`-skip-installer` 可以明确不生成安装包，也不查找或下载 NSIS。
-- 0.9.0 的产物名与 0.7.3 相同（`<slug>` 默认是应用名的小写连字符形式）：
+- 0.10.0 的产物名与 0.9.0 / 0.7.3 相同（`<slug>` 默认是应用名的小写连字符形式）：
   - macOS：`<slug>-<version>-<arch>.dmg`，`darwin/universal` 为 `<slug>-<version>.dmg`，以及签名后的 `.app`。
   - Windows：`<slug>-setup-<version>-<arch>.exe`（每用户安装到 `%LOCALAPPDATA%\Programs\<name>`），以及 `<name>.exe`。
-  - Linux：`<slug>`、桌面入口与图标、`<slug>_<version>_<arch>.deb`（安装到 `/opt/<slug>`）和 `<slug>-<version>-linux-<arch>.tar.gz`；任何 Linux 构建都带 `install.sh`。0.9.0 默认还生成 RPM 和 PKGBUILD，Nicole 用 `linux.formats: ["deb"]` 保持原有产物集。
-- `resources` 配置列出的文件与目录按基名复制进每个平台的资源目录：macOS 是 `Contents/Resources`，其他平台是可执行文件旁；Linux 的 `.deb` 把可执行文件旁的整套文件装到 `/opt/<slug>/`。项目 `resources/` 目录的 `resources/<goos>` 与 `resources/<goos>-<goarch>` 只进入对应平台。0.9.0 起 `resources/` 里的 Go 源码不会进入产物，资源目录内的点文件会保留，但隐藏目录和 `.DS_Store`、`Thumbs.db`、`desktop.ini` 不进入。
-- macOS 默认 ad-hoc 签名；没有 Developer ID 时，在其他 Mac 上首次打开可能被 Gatekeeper 阻止。Windows 不配置 `windows.certificate` 时 EXE 与安装包都不签名，可能出现 SmartScreen 提示。详见[发布](../release.md#不依赖付费证书的分发路线)。
+  - Linux：`<slug>`、桌面入口与图标、`<slug>_<version>_<arch>.deb`（安装到 `/opt/<slug>`）和 `<slug>-<version>-linux-<arch>.tar.gz`；任何 Linux 构建都带 `install.sh`。0.9.0 起默认还生成 RPM 和 PKGBUILD，Nicole 用 `linux.formats: ["deb"]` 保持原有产物集。
+- `resources` 配置列出的文件与目录按基名复制进每个平台的资源目录：macOS 是 `Contents/Resources`，其他平台是可执行文件旁；Linux 的 `.deb` 把可执行文件旁的整套文件装到 `/opt/<slug>/`。项目 `resources/` 目录的 `resources/<goos>` 与 `resources/<goos>-<goarch>` 只进入对应平台。0.8.0 起 `resources/` 里的 Go 源码不会进入产物，资源目录内的点文件会保留，但隐藏目录和 `.DS_Store`、`Thumbs.db`、`desktop.ini` 不进入。
+- macOS 默认 ad-hoc 签名；没有 Developer ID 时，在其他 Mac 上首次打开可能被 Gatekeeper 阻止。配置 `macos.notarize` 时，0.9.2 起会分别公证并装订 `.app` 和 DMG。Windows 不配置 `windows.certificate` 时 EXE 与安装包都不签名，可能出现 SmartScreen 提示。详见[发布](../release.md#不依赖付费证书的分发路线)。
 - 配置了 updates 时，macOS 构建还输出 `install.sh`；Windows 在生成安装包时输出 `install.ps1`。Linux 的 `install.sh` 始终输出。
 
 ## 自动更新
 
 - `updates` 配置（`mygo.config.ts` 与 `mygo.json` 字段相同）：
-  - `publicKey`：`mygo keygen` 生成的 `mygo-update.pub` 内容；`github`（`owner/name`）或 `url`（HTTPS 目录）二选一。
+  - `publicKey`：`mygo keygen` 生成的 `mygo-update.pub` 内容；`github`（`owner/name`）或 `url`（HTTPS 目录，0.9.1 起不允许带查询串或片段）二选一。
   - `tagPrefix`：默认 `v`。为 `v` 时应用读仓库 latest Release 的清单；其他前缀（如 `test-v`）时通过 GitHub API 找该前缀下最新的非草稿、非预发布 Release。
   - `privateKey`：签名私钥路径；`MYGO_UPDATER_PRIVATE_KEY` 环境变量优先。
   - `changelog`：默认 `CHANGELOG.md`；每个版本必须有对应小节，接受 `## <version>`、`## v<version>`、`## [<version>] - 日期` 等写法；缺失或正文为空时构建失败，小节文字进入清单的 `notes`。
-  - `deltas`：默认 3，对之前已发布的版本生成 `.delta`；首版没有已发布版本时跳过并提示。
+  - `deltas`：默认 3，对之前已发布的版本生成 `.delta`；首版没有已发布版本时跳过并提示。下载已发布归档遇到网络错误、HTTP 429 或 5xx 时最多重试 3 次。
 - 带私钥构建时，每个平台额外产出 `<slug>-<version>-<target>.tar.gz`（签名归档）、`update-<target>.json`（版本、说明、日期、归档/差量的 URL、大小、签名）和可选的差量文件。无私钥时只告警并跳过这些文件，**Linux 例外**：仍输出未签名的 `.tar.gz`（供 `install.sh` 手工安装）。
 - `mygo build -upload` 需要私钥与 `updates.github`/`updates.s3`，缺私钥会在构建前失败；它上传安装包、归档、脚本和 `SHA256SUMS`，清单最后上传。上传目标是 `tagPrefix + version` 的 Release，不存在时自动创建草稿。
 - `SHA256SUMS` 的格式是 `sha256sum` 的 `<sha256>  <name>`，按文件名排序；覆盖安装包、归档、差量与安装脚本，不含 `update-*.json`。`install.ps1` 按 `<64 位十六进制>  <名字>` 读取，GitHub 存储名中的空格会变成 `.`。
@@ -147,19 +146,19 @@ bunx mygo-cli@0.9.0 init <name>
 - 更新清单必须指向实际存在的归档；应用按平台读取自己的清单（`darwin-universal`、`windows-amd64`、`linux-amd64`）。0.9.0 起，如果 latest Release 没有当前平台的清单，构建会按同一 `tagPrefix` 继续查找更早的非草稿、非预发布 Release，以便分平台发布时仍能计算差量；应用侧仍只检查配置的更新源。
 - 应用侧 `mygo.Updater.Enabled()` 要求构建时嵌入更新源与公钥、非开发运行、且安装位置可写：macOS 的 `.app`、Windows 每用户安装目录、Linux 的 `~/.local/<slug>.app` 满足；`.deb` 安装的系统目录不满足。
 - Linux 的 `.deb` 安装到 `/opt/<slug>`，由包管理器升级，自动更新关闭；`install.sh` 安装到 `~/.local/<slug>.app`，可自动更新，并用 `updates.publicKey` 校验归档的 Ed25519 签名（需要 OpenSSL 3.0 及以上；旧版 OpenSSL 下只能手工下载归档再交给脚本安装）。
-- Windows 更新器只替换安装目录里的文件，不写卸载注册表；NSIS 安装器只在安装时写 `DisplayVersion`，所以原地更新后“应用和功能”里的版本可能仍是旧值。需要应用自己刷新该值（0.9.0 仍没有内置行为）。0.9.0 起，Linux 和 Windows 的原地更新会按安装目录里的 `.mygo-files` 删除新版本不再提供的文件；旧版本构建没有该清单时首次更新不会删除任何文件。
+- Windows 更新器只替换安装目录里的文件，不写卸载注册表；NSIS 安装器只在安装时写 `DisplayVersion`，所以原地更新后“应用和功能”里的版本可能仍是旧值。需要应用自己刷新该值（0.10.0 仍没有内置行为）。0.9.0 起，Linux 和 Windows 的原地更新会按安装目录里的 `.mygo-files` 删除新版本不再提供的文件；旧版本构建没有该清单时首次更新不会删除任何文件。
 - `updater.Plugin` 提供 Sparkle 风格更新窗口，启动约 10 秒后后台检查一次、之后每天一次；`updater.MenuItem()` 返回“检查更新…”菜单项。`mygo dev` 与未嵌入更新配置的构建不后台检查，手动检查会说明原因。0.9.0 新增 `updater.AvailableVersion()`（最近一次检查发现的新版本）和 `OnInstalled`（安装完成、重启前回调），并会在更新窗口打开期间发布新版本时重新提供，也会对短暂的服务器失败重试。
 
 ## GitHub Actions
 
-- 官方推荐每个平台一个 runner；macOS 用 macOS runner（签名、公证、DMG），Windows/Linux 可在 Ubuntu 上构建。官方示例用 `-upload` 直接上传到草稿 Release；0.9.0 的示例资产还包含 `build/*/*.rpm`，Nicole 固定只生成 Debian 包，因此 workflow 不需要这一项。
+- 官方推荐每个平台一个 runner；macOS 用 macOS runner（签名、公证、DMG），Windows/Linux 可在 Ubuntu 上构建。官方示例用 `-upload` 直接上传到草稿 Release；0.9.0 起示例资产还包含 `build/*/*.rpm`，Nicole 固定只生成 Debian 包，因此 workflow 不需要这一项。
 - 版本号须与标签一致：官方建议版本取自 `package.json`/`mygo.json`，并在草稿 job 里先检查 `GITHUB_REF_NAME`；`mygo build -upload` 按 `tagPrefix + version` 找 Release，不看触发 workflow 的标签。
 - 草稿 Release 应在构建前创建，三个平台上传到同一草稿；再次运行会复用草稿并覆盖同名文件（`--clobber`），失败平台可用 “Re-run failed jobs”。全部平台成功后，`gh release edit <tag> --draft=false` 发布。
 - 使用 `tagPrefix` 时，测试/并行渠道发布用 `--latest=false`；正式 latest 渠道用 `--latest=true`。`GITHUB_TOKEN` 同时供 `gh` 上传和差量计算读取已发布 Release。
 - 更新签名私钥放在仓库 secret `MYGO_UPDATER_PRIVATE_KEY`；Windows 代码签名与 Apple 公证需要各自的 secret，本项目首版不配置。
 
-与 youkai（MyGo 0.6.2）不同、本项目按 0.9.0 处理的地方：
+与 youkai（MyGo 0.6.2）不同、本项目按 0.10.0 处理的地方：
 
 - 配置是 `mygo.config.ts`，渠道前缀与标签版本通过环境变量注入配置，不写文件；youkai 用 `mygo.json` 加 `jq` 改写并设 `skip-worktree`。
-- 0.9.0 的安装包/归档名与 0.7.3 相同，不含空格（`nicole-setup-<version>-amd64.exe`、`nicole-<version>-darwin-universal.tar.gz`），youkai 的 0.6.2 名字带空格；GitHub 的“空格存成 `.`”规则仍然适用于发布 job 的资产校验。
+- 0.10.0 的安装包/归档名与 0.9.0 / 0.7.3 相同，不含空格（`nicole-setup-<version>-amd64.exe`、`nicole-<version>-darwin-universal.tar.gz`），youkai 的 0.6.2 名字带空格；GitHub 的“空格存成 `.`”规则仍然适用于发布 job 的资产校验。
 - `darwin/universal` 的 DMG 名不带架构：`nicole-<version>.dmg`。

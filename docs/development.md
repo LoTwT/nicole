@@ -12,7 +12,7 @@
 |---|---|---|
 | Go | 1.27.3 以上 | `go.mod` 要求 1.27.3；本机版本较低时用 `GOTOOLCHAIN=auto` 自动下载。 |
 | Bun | 1.4.4 | 管理前端依赖并运行 Vite、Vitest。 |
-| MyGo | 0.9.0 | 由 `go.mod` 的 `github.com/egoist/mygo` 和 `package.json` 的 `mygo-cli` / `mygo-runtime` 精确锁定为 `0.9.0`。 |
+| MyGo | 0.10.0 | 由 `go.mod` 的 `github.com/egoist/mygo` 和 `package.json` 的 `mygo-cli` / `mygo-runtime` 精确锁定为 `0.10.0`。 |
 | WebView | 系统自带 | macOS 12+ 使用 WKWebView；Windows 10/11 需要 WebView2 Runtime；Linux 需要 GTK 3 和 WebKitGTK 4.1。 |
 
 `bunx mygo doctor` 可以检查开发机是否满足要求。
@@ -82,7 +82,7 @@ GOTOOLCHAIN=auto bun run build -- -skip-dmg
 GOTOOLCHAIN=auto bun run build -- -platform darwin/universal,windows/amd64,linux/amd64
 ```
 
-macOS 的签名、通用二进制合成和 DMG 需要 macOS；Windows 安装包需要 `makensis`（本机没有时只跳过安装包并告警，产物仍有 EXE），Linux 的 `.deb` 和 `.tar.gz` 不需要额外工具。MyGo 0.9 默认还生成 RPM 和 PKGBUILD，`mygo.config.ts` 的 `linux.formats: ["deb"]` 保持项目原有的 Debian 包产物集。发布构建由标签触发，见[发布与自动更新](release.md)。
+macOS 的签名、通用二进制合成和 DMG 需要 macOS；Windows 安装包需要 `makensis`（本机没有时只跳过安装包并告警，产物仍有 EXE），Linux 的 `.deb` 和 `.tar.gz` 不需要额外工具。MyGo 0.9 起默认还生成 RPM 和 PKGBUILD，`mygo.config.ts` 的 `linux.formats: ["deb"]` 保持项目原有的 Debian 包产物集。发布构建由标签触发，见[发布与自动更新](release.md)。
 
 ## 应用图标
 
@@ -253,7 +253,7 @@ scripts/measure-memory.py --budget 120
 
 界面图标内联自 Lucide 1.66.0，运行时没有新增图标依赖。Lucide 的 ISC 许可、Feather 来源图标的 MIT 许可以及本项目使用的图标清单见根目录的 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)。修改图标或升级 Lucide 时同步更新该声明和 `src/components/AppIcon.vue` 的版本注释。
 
-手写的 Lucide/Feather 声明和生成的运行时许可文本都登记在 `mygo.config.ts` 的 `resources` 中，由 MyGo 0.9.0 复制进每个平台的产物：
+手写的 Lucide/Feather 声明和生成的运行时许可文本都登记在 `mygo.config.ts` 的 `resources` 中，由 MyGo 0.10.0 复制进每个平台的产物：
 
 | 平台 | 产物中的位置 |
 |---|---|

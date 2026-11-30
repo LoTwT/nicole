@@ -3822,7 +3822,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### mygo-runtime - 0.9.0 (MIT)
+### mygo-runtime - 0.10.0 (MIT)
 
 ```text
 MIT License
@@ -6422,7 +6422,7 @@ Apache License
    limitations under the License.
 ```
 
-### github.com/egoist/mygo@v0.9.0
+### github.com/egoist/mygo@v0.10.0
 
 Targets: darwin/amd64, darwin/arm64, linux/amd64, windows/amd64.
 
