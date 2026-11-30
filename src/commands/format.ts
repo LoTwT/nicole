@@ -444,7 +444,7 @@ function insertTemplate(
   const inserted = needNewline ? `\n${template}` : template;
   dispatchFormat(view, {
     changes: { from, to, insert: inserted },
-    selection: selectionFor(base, inserted, options.select, needNewline ? 1 : 0),
+    selection: selectionFor(base, template, options.select, needNewline ? 1 : 0),
   });
 }
 
