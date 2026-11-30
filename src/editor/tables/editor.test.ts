@@ -263,10 +263,78 @@ describe("table display and editing", () => {
     });
     const view = new EditorView({ parent: host, state: EditorState.create({ doc: source, extensions: [markdown({ base: markdownLanguage }), tableEditing("live", { renderInline: renderer })] }) });
     const oldCell = [...host.querySelectorAll(".cm-nicole-table td")].at(-1)!;
+    // Edit above so CodeMirror reuses the DOM with a fresh TableWidget instance before destroy.
+    view.dispatch({ changes: { from: 0, insert: "前缀\n" } });
     view.destroy();
     expect(signal?.aborted).toBe(true);
     resolve("<strong>迟到内容</strong>");
     await Promise.resolve();
     expect(oldCell.querySelector("strong")).toBeNull();
+  });
+
+  it("reuses table DOM on edits above and targets shifted offsets for edit, dblclick, source, and Escape", async () => {
+    const renderInline = vi.fn(async (value: string) => `<span>${value}</span>`);
+    const view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc: source,
+        extensions: [markdown({ base: markdownLanguage }), tableEditing("live", { renderInline })],
+      }),
+    });
+    try {
+      await Promise.resolve();
+      const initialWidget = host.querySelector<HTMLElement>(".cm-nicole-table")!;
+      const renderCallsBefore = renderInline.mock.calls.length;
+
+      // Selection moves outside the table keep widget DOM and avoid re-rendering.
+      view.dispatch({ selection: EditorSelection.cursor(1) });
+      view.dispatch({ selection: EditorSelection.cursor(source.length) });
+      expect(host.querySelector(".cm-nicole-table")).toBe(initialWidget);
+      expect(renderInline).toHaveBeenCalledTimes(renderCallsBefore);
+
+      // Edits above shift the table offset while reusing its exact DOM node.
+      view.dispatch({ changes: { from: 0, insert: "第一行\n第二行\n" }, selection: EditorSelection.cursor(0) });
+      expect(host.querySelector(".cm-nicole-table")).toBe(initialWidget);
+      expect(renderInline).toHaveBeenCalledTimes(renderCallsBefore);
+
+      // Double-clicking a cell on the reused DOM opens and applies at the shifted range.
+      initialWidget.querySelector<HTMLTableCellElement>("td")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      expect(dialog()).not.toBeNull();
+      expect(cell(1, 0).value).toBe("1");
+      type(cell(1, 0), "已改");
+      click("应用修改");
+      expect(view.state.doc.toString()).toBe("第一行\n第二行\n前文\n\n| A | B |\n| --- | :---: |\n| 已改 | 2 |\n\n后文");
+
+      // Move back above, insert another line, and verify reused "编辑表格" targets live range.
+      view.dispatch({ selection: EditorSelection.cursor(0) });
+      const widgetAfterApply = host.querySelector<HTMLElement>(".cm-nicole-table")!;
+      view.dispatch({ changes: { from: 0, insert: "再加一行\n" } });
+      expect(host.querySelector(".cm-nicole-table")).toBe(widgetAfterApply);
+      click("编辑表格");
+      expect(cell(1, 0).value).toBe("已改");
+      type(cell(1, 0), "再改");
+      click("应用修改");
+      expect(view.state.doc.toString()).toBe("再加一行\n第一行\n第二行\n前文\n\n| A | B |\n| --- | :---: |\n| 再改 | 2 |\n\n后文");
+
+      // Move back above, shift again, and verify "编辑源码" moves caret to shifted start.
+      view.dispatch({ selection: EditorSelection.cursor(0) });
+      const widgetBeforeSource = host.querySelector<HTMLElement>(".cm-nicole-table")!;
+      view.dispatch({ changes: { from: 0, insert: "偏移A\n" } });
+      expect(host.querySelector(".cm-nicole-table")).toBe(widgetBeforeSource);
+      click("编辑源码");
+      expect(view.state.selection.main.head).toBe(view.state.doc.toString().indexOf("| A | B |"));
+      expect(host.querySelector(".cm-nicole-table table")).toBeNull();
+
+      // Move back above, shift again, and verify Escape on reused widget moves caret to shifted start.
+      view.dispatch({ selection: EditorSelection.cursor(0) });
+      const widgetBeforeEsc = host.querySelector<HTMLElement>(".cm-nicole-table")!;
+      view.dispatch({ changes: { from: 0, insert: "偏移B\n" } });
+      expect(host.querySelector(".cm-nicole-table")).toBe(widgetBeforeEsc);
+      widgetBeforeEsc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(view.state.selection.main.head).toBe(view.state.doc.toString().indexOf("| A | B |"));
+      expect(host.querySelector(".cm-nicole-table table")).toBeNull();
+    } finally {
+      view.destroy();
+    }
   });
 });

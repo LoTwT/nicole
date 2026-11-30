@@ -11,7 +11,6 @@ import {
 import {
   Decoration,
   EditorView,
-  ViewPlugin,
   WidgetType,
   type DecorationSet,
 } from "@codemirror/view";
@@ -19,6 +18,7 @@ import { classHighlighter } from "@lezer/highlight";
 import type { SyntaxNode } from "@lezer/common";
 import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import type { EditorMode } from "../types";
+import { editorCompositionBridge, isEditorComposing } from "../composition-state";
 import { frontmatterEnd } from "../markdown-context";
 import { renderMath, renderMermaid } from "./engines";
 import { calloutHeading } from "./syntax";
@@ -55,34 +55,39 @@ export function richCalloutMarkerReplaces(state: EditorState, from: number, to: 
   return false;
 }
 
-const composingEffect = StateEffect.define<boolean>();
-const refreshEffect = StateEffect.define<null>();
 const calloutToggle = StateEffect.define<{ from: number; expanded: boolean; sign: "+" | "-" }>();
 type CalloutFolds = ReadonlyMap<number, { expanded: boolean; sign: "+" | "-" }>;
 
 interface RichState {
-  composing: boolean;
   decorations: DecorationSet;
   folds: CalloutFolds;
 }
 
 const widgetControllers = new WeakMap<HTMLElement, AbortController>();
 
+function calloutBlockquoteFrom(state: EditorState, pos: number): number | null {
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
+    if (node.name !== "Blockquote") continue;
+    const quote = node.getChild("QuoteMark");
+    if (!quote) continue;
+    const markerFrom = quote.to + (state.doc.sliceString(quote.to, quote.to + 1) === " " ? 1 : 0);
+    if (markerFrom === pos) return node.from;
+  }
+  return null;
+}
+
 class RichWidget extends WidgetType {
   constructor(
     readonly kind: "math" | "mermaid",
     readonly source: string,
-    readonly from: number,
-    readonly to: number,
-    readonly editAt: number,
+    readonly editOffset: number,
     readonly block: boolean,
     readonly containerPrefix = "",
   ) { super(); }
 
   eq(other: RichWidget) {
     return this.kind === other.kind && this.source === other.source &&
-      this.from === other.from && this.to === other.to &&
-      this.editAt === other.editAt && this.block === other.block &&
+      this.editOffset === other.editOffset && this.block === other.block &&
       this.containerPrefix === other.containerPrefix;
   }
 
@@ -114,9 +119,16 @@ class RichWidget extends WidgetType {
     edit.addEventListener("mousedown", (event) => event.preventDefault());
     edit.addEventListener("click", (event) => {
       event.preventDefault();
-      if (widgetControllers.get(wrapper)?.signal.aborted) return;
+      if (widgetControllers.get(wrapper)?.signal.aborted || !wrapper.isConnected) return;
+      let pos: number;
+      try {
+        pos = view.posAtDOM(wrapper);
+      } catch {
+        return;
+      }
+      const targetPos = Math.min(view.state.doc.length, Math.max(0, pos + this.editOffset));
       view.dispatch({
-        selection: EditorSelection.cursor(this.editAt),
+        selection: EditorSelection.cursor(targetPos),
         scrollIntoView: true,
       });
       view.focus();
@@ -164,14 +176,13 @@ class CalloutLabel extends WidgetType {
 
 class CalloutToggle extends WidgetType {
   constructor(
-    readonly from: number,
     readonly expanded: boolean,
     readonly sign: "+" | "-",
     readonly label: string,
     readonly showLabel: boolean,
   ) { super(); }
   eq(other: CalloutToggle) {
-    return this.from === other.from && this.expanded === other.expanded &&
+    return this.expanded === other.expanded &&
       this.sign === other.sign && this.label === other.label && this.showLabel === other.showLabel;
   }
   toDOM(view: EditorView) {
@@ -190,15 +201,26 @@ class CalloutToggle extends WidgetType {
       const doc = view.state.doc;
       view.requestMeasure({
         key: button,
-        read: () => queueMicrotask(() => {
-          if (controller.signal.aborted || view.state.doc !== doc ||
-              view.compositionStarted || view.composing) return;
-          view.dispatch({
-            effects: calloutToggle.of({ from: this.from, expanded: !this.expanded, sign: this.sign }),
-            ...(this.expanded ? { selection: EditorSelection.cursor(this.from) } : {}),
+        read: () => {
+          if (controller.signal.aborted || !button.isConnected || view.state.doc !== doc) return;
+          let pos: number;
+          try {
+            pos = view.posAtDOM(button);
+          } catch {
+            return;
+          }
+          const from = calloutBlockquoteFrom(view.state, pos);
+          if (from === null) return;
+          queueMicrotask(() => {
+            if (controller.signal.aborted || view.state.doc !== doc ||
+                view.compositionStarted || view.composing) return;
+            view.dispatch({
+              effects: calloutToggle.of({ from, expanded: !this.expanded, sign: this.sign }),
+              ...(this.expanded ? { selection: EditorSelection.cursor(from) } : {}),
+            });
+            view.focus();
           });
-          view.focus();
-        }),
+        },
       });
     });
     return button;
@@ -241,7 +263,8 @@ function decorations(state: EditorState, folds: CalloutFolds): DecorationSet {
           widget: new RichWidget(
             "math",
             source.trim(),
-            from, node.to, editAt, block,
+            editAt - from,
+            block,
             block ? state.doc.sliceString(from, node.from) : "",
           ),
         }).range(from, node.to));
@@ -262,7 +285,7 @@ function decorations(state: EditorState, folds: CalloutFolds): DecorationSet {
         ranges.push(Decoration.replace({
           block: true,
           widget: new RichWidget(
-            "mermaid", source.trim(), replacementFrom, node.to, editAt, true,
+            "mermaid", source.trim(), editAt - replacementFrom, true,
             state.doc.sliceString(replacementFrom, node.from),
           ),
         }).range(replacementFrom, node.to));
@@ -288,7 +311,7 @@ function decorations(state: EditorState, folds: CalloutFolds): DecorationSet {
       }
       const headerSelected = selectionTouches(state, first.from, first.to);
       if (heading.fold !== null) {
-        const widget = new CalloutToggle(node.from, !folded, heading.fold, heading.label, !headerSelected);
+        const widget = new CalloutToggle(!folded, heading.fold, heading.label, !headerSelected);
         ranges.push(headerSelected
           ? Decoration.widget({ widget, side: -1 }).range(markerFrom)
           : Decoration.replace({ widget }).range(markerFrom, markerFrom + heading.markerLength));
@@ -315,9 +338,10 @@ export function createRichRenderingExtensions(
 ): Extension {
   if (options.mode === "source") return [];
   const field = StateField.define<RichState>({
-    create: (state) => ({ composing: false, folds: new Map(), decorations: decorations(state, new Map()) }),
+    create: (state) => ({ folds: new Map(), decorations: decorations(state, new Map()) }),
     update(value, transaction) {
-      let composing = value.composing;
+      const wasComposing = isEditorComposing(transaction.startState);
+      const composing = isEditorComposing(transaction.state);
       let refresh = false;
       let folds = value.folds;
       if (transaction.docChanged) {
@@ -329,8 +353,6 @@ export function createRichRenderingExtensions(
         folds = mapped;
       }
       for (const effect of transaction.effects) {
-        if (effect.is(composingEffect)) composing = effect.value;
-        if (effect.is(refreshEffect)) refresh = true;
         if (effect.is(calloutToggle)) {
           folds = new Map(folds).set(effect.value.from, effect.value);
           refresh = true;
@@ -338,65 +360,25 @@ export function createRichRenderingExtensions(
       }
       if (composing) {
         return {
-          composing,
           folds,
           decorations: transaction.docChanged
             ? value.decorations.map(transaction.changes)
             : value.decorations,
         };
       }
-      const rebuild = value.composing || refresh || transaction.docChanged ||
+      const rebuild = wasComposing || refresh || transaction.docChanged ||
         transaction.selection !== undefined ||
         syntaxTree(transaction.startState) !== syntaxTree(transaction.state);
       return {
-        composing,
         folds,
         decorations: rebuild ? decorations(transaction.state, folds) : value.decorations,
       };
     },
     provide: (value) => EditorView.decorations.from(value, (state) => state.decorations),
   });
-  const lifecycle = ViewPlugin.fromClass(class {
-    destroyed = false;
-    pending = false;
-    constructor(readonly view: EditorView) {}
-    finishComposition() {
-      if (this.pending) return;
-      this.pending = true;
-      // Let CodeMirror's measurement pass reconcile pending DOM input before
-      // dispatching decorations, including text typed immediately after the IME.
-      this.view.requestMeasure({
-        key: this,
-        read: () => queueMicrotask(() => {
-          this.pending = false;
-          if (this.destroyed || this.view.compositionStarted || this.view.composing ||
-              !this.view.state.field(field, false)?.composing) return;
-          this.view.dispatch({ effects: [composingEffect.of(false), refreshEffect.of(null)] });
-        }),
-      });
-    }
-    update() {
-      if (
-        this.view.compositionStarted || this.view.composing ||
-        !this.view.state.field(field).composing
-      ) return;
-      this.finishComposition();
-    }
-    destroy() { this.destroyed = true; }
-  });
   return [
+    editorCompositionBridge,
     richMode.of(options.mode),
     field,
-    lifecycle,
-    EditorView.domEventHandlers({
-      compositionstart(_event, view) {
-        view.dispatch({ effects: composingEffect.of(true) });
-        return false;
-      },
-      compositionend(_event, view) {
-        view.plugin(lifecycle)?.finishComposition();
-        return false;
-      },
-    }),
   ];
 }
