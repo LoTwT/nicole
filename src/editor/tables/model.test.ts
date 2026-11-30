@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { cloneMarkdownTable, parseMarkdownTable, serializeMarkdownTable, splitTableRow } from "./model";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { EditorState } from "@codemirror/state";
+import { describe, expect, it, vi } from "vitest";
+import { tableRanges } from "./index";
+import { cloneMarkdownTable, extractTableFromNode, parseMarkdownTable, serializeMarkdownTable, splitTableRow } from "./model";
 
 describe("GFM table data", () => {
   it("preserves escaped pipes, code spans, optional edge pipes, empty cells and alignment", () => {
@@ -55,5 +58,42 @@ describe("GFM table data", () => {
     expect(parseMarkdownTable("A | B\ntext | text")).toBeNull();
     expect(parseMarkdownTable("正文\n\n| A | B |\n|---|---|")).toBeNull();
     expect(parseMarkdownTable("| A | B |\n|---|---|\n\n后文")).toBeNull();
+  });
+
+  it("extracts tables from an existing syntax tree and serializes with baseline without re-parsing", () => {
+    const doc = "- outer\n  - inner\n\n    | A | B |\n    | :--- | ---: |\n    | 1 | 2 |\n\n后文";
+    const state = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] });
+    const parseSpy = vi.spyOn(markdownLanguage.parser, "parse");
+    try {
+      const ranges = tableRanges(state);
+      expect(ranges).toHaveLength(1);
+      expect(parseSpy).not.toHaveBeenCalled();
+
+      const original = ranges[0]!.table;
+      expect(original.headerPrefix).toBe("    ");
+      expect(original.headers).toEqual(["A", "B"]);
+      expect(original.alignments).toEqual(["left", "right"]);
+      expect(original.rows).toEqual([["1", "2"]]);
+
+      // No-op Apply with original baseline preserves source byte-for-byte without re-parsing.
+      const noopDraft = cloneMarkdownTable(original);
+      expect(serializeMarkdownTable(noopDraft, original)).toBe(original.source);
+      expect(parseSpy).not.toHaveBeenCalled();
+
+      // Edited draft with original baseline also serializes without re-parsing.
+      const editedDraft = cloneMarkdownTable(original);
+      editedDraft.rows[0]![0] = "改";
+      expect(serializeMarkdownTable(editedDraft, original)).toBe(
+        "    | A | B |\n    | :--- | ---: |\n    | 改 | 2 |",
+      );
+      expect(parseSpy).not.toHaveBeenCalled();
+
+      // Direct extractTableFromNode rejects out-of-range offsets cleanly.
+      const tree = markdownLanguage.parser.parse("| X |\n|---|\n| 1 |");
+      const tableNode = tree.topNode.firstChild!;
+      expect(extractTableFromNode(tableNode, "| X |\n|---|\n| 1 |", 10)).toBeNull();
+    } finally {
+      parseSpy.mockRestore();
+    }
   });
 });

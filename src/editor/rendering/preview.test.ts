@@ -205,4 +205,67 @@ describe("safe Markdown preview", () => {
     expect(dom.querySelector("path")?.hasAttribute("style")).toBe(false);
     expect(dom.querySelector("style")).toBeNull();
   });
+
+  it("isolates per-call options and async jobs across concurrent singleton renders", async () => {
+    const fence = String.fromCharCode(96).repeat(3);
+    const pending: Array<(result: { svg: string }) => void> = [];
+    mermaid.render.mockImplementation(() => new Promise((resolve) => { pending.push(resolve); }));
+    const aborted = new AbortController();
+    const keepA = new AbortController();
+
+    const pA = renderMarkdownPreview(
+      "# A\n\n![one](a.png)\n\n" + fence + "mermaid\nflowchart LR\nA-->B\n" + fence,
+      {
+        sourceLines: true,
+        resolveImage: (src) => "nicole-image://localhost/1/" + src,
+        signal: keepA.signal,
+      },
+    );
+    const pB = renderMarkdownPreview(
+      "# B\n\n![two](b.png)\n\n" + fence + "mermaid\nflowchart LR\nC-->D\n" + fence,
+      {
+        sourceLines: false,
+        resolveImage: () => null,
+      },
+    );
+    const pC = renderInlineMarkdownPreview(
+      "![three](c.png) $x^2$",
+      {
+        resolveImage: (src) => "nicole-image://localhost/2/" + src,
+      },
+    );
+    const pD = renderMarkdownPreview(
+      fence + "mermaid\nflowchart LR\nE-->F\n" + fence,
+      {
+        sourceLines: true,
+        signal: aborted.signal,
+      },
+    );
+
+    await vi.waitFor(() => expect(pending).toHaveLength(3));
+    aborted.abort();
+    pending[0]!({ svg: "<svg><text>diagA</text></svg>" });
+    pending[1]!({ svg: "<svg><text>diagB</text></svg>" });
+    pending[2]!({ svg: "<svg><text>diagD</text></svg>" });
+
+    const [htmlA, htmlB, htmlC] = await Promise.all([pA, pB, pC]);
+    await expect(pD).rejects.toMatchObject({ name: "AbortError" });
+
+    const domA = fragment(htmlA);
+    expect(domA.querySelector("h1")?.getAttribute("data-source-line")).toBe("1");
+    expect(domA.querySelector("img")?.getAttribute("src")).toBe("nicole-image://localhost/1/a.png");
+    expect(domA.querySelector(".nicole-mermaid")?.getAttribute("data-source-line")).toBe("5");
+    expect(domA.querySelector("svg text")?.textContent).toBe("diagA");
+
+    const domB = fragment(htmlB);
+    expect(domB.querySelector("[data-source-line]")).toBeNull();
+    expect(domB.querySelector("img")).toBeNull();
+    expect(domB.querySelector(".nicole-image-unavailable")?.textContent).toBe("two");
+    expect(domB.querySelector("svg text")?.textContent).toBe("diagB");
+
+    const domC = fragment(htmlC);
+    expect(domC.querySelector("img")?.getAttribute("src")).toBe("nicole-image://localhost/2/c.png");
+    expect(domC.querySelector(".katex")).not.toBeNull();
+    expect(domC.querySelector("[data-source-line]")).toBeNull();
+  });
 });

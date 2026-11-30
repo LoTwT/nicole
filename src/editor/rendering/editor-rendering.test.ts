@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isEditorComposing } from "../composition-state";
 import { createEditor, type EditorHandle } from "../index";
 import { until } from "../test-helpers";
 
@@ -176,12 +177,126 @@ describe("rich content in the editor", () => {
     let composing = true;
     Object.defineProperty(editor.view, "compositionStarted", { configurable: true, get: () => composing });
     editor.view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-    editor.view.dispatch({ changes: { from: 1, insert: "字" } });
+    expect(isEditorComposing(editor.view.state)).toBe(true);
+    editor.view.dispatch({ changes: { from: 1, insert: "字 $y$ " } });
     expect(parent.querySelector(".cm-nicole-rich-inline")).toBe(widget);
+    expect(parent.querySelectorAll(".katex")).toHaveLength(1);
     composing = false;
     editor.view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-    await settleUntil(() => parent.querySelector(".cm-nicole-rich-inline") !== widget);
-    expect(editor.view.state.doc.toString()).toBe("s字tart\n\n$x$\n\nend");
+    await settleUntil(() => !isEditorComposing(editor.view.state) && parent.querySelectorAll(".katex").length === 2);
+    expect(parent.querySelectorAll(".cm-nicole-rich-inline")[1]).toBe(widget);
+    expect(editor.view.state.doc.toString()).toBe("s字 $y$ tart\n\n$x$\n\nend");
+  });
+
+  it("shares a single composition bridge transaction across rich rendering and tables", async () => {
+    const doc = "start\n\n$x$\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nend";
+    const { editor, parent } = mount(doc);
+    await settleUntil(() => parent.querySelector(".katex") !== null && parent.querySelector(".cm-nicole-table table") !== null);
+    const dispatchSpy = vi.spyOn(editor.view, "dispatch");
+    let composing = true;
+    Object.defineProperty(editor.view, "compositionStarted", { configurable: true, get: () => composing });
+
+    editor.view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    expect(dispatchSpy).toHaveBeenCalledTimes(1);
+    expect(isEditorComposing(editor.view.state)).toBe(true);
+
+    dispatchSpy.mockClear();
+    composing = false;
+    editor.view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await settleUntil(() => !isEditorComposing(editor.view.state));
+    expect(dispatchSpy).toHaveBeenCalledTimes(1);
+
+    editor.setMode("source");
+    dispatchSpy.mockClear();
+    composing = true;
+    editor.view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    composing = false;
+    editor.view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(dispatchSpy).not.toHaveBeenCalled();
+  });
+
+  it("reuses math, Mermaid, and callout toggle DOM on edits above and targets shifted offsets", async () => {
+    const fence = String.fromCharCode(96).repeat(3);
+    const doc = [
+      "intro",
+      "",
+      "$x^2$",
+      "",
+      "$$",
+      "  y^2",
+      "$$",
+      "",
+      fence + "mermaid",
+      "flowchart LR",
+      "A-->B",
+      fence,
+      "",
+      "> [!NOTE]- Closed",
+      "> note body",
+      "",
+      "> [!TIP]+ Outer",
+      "> > [!WARNING]- Inner",
+      "> > inner body",
+      "",
+      "end",
+    ].join("\n");
+    const { editor, parent } = mount(doc);
+    await settleUntil(() =>
+      parent.querySelectorAll(".katex").length === 2 &&
+      parent.querySelector("svg") !== null &&
+      parent.querySelectorAll(".cm-nicole-callout-toggle").length === 3,
+    );
+
+    const inlineMathEl = parent.querySelector<HTMLElement>('.cm-nicole-rich-inline[data-rich-kind="math"]')!;
+    const blockMathEl = parent.querySelector<HTMLElement>('.cm-nicole-rich-block[data-rich-kind="math"]')!;
+    const mermaidEl = parent.querySelector<HTMLElement>('.cm-nicole-rich-block[data-rich-kind="mermaid"]')!;
+    const [noteToggleEl, outerToggleEl, innerToggleEl] =
+      [...parent.querySelectorAll<HTMLButtonElement>(".cm-nicole-callout-toggle")];
+    const mermaidCallsBefore = mermaid.render.mock.calls.length;
+
+    const prefix = "added line 1\nadded line 2\n";
+    editor.view.dispatch({ changes: { from: 0, insert: prefix } });
+    const shifted = editor.view.state.doc.toString();
+
+    expect(parent.querySelector('.cm-nicole-rich-inline[data-rich-kind="math"]')).toBe(inlineMathEl);
+    expect(parent.querySelector('.cm-nicole-rich-block[data-rich-kind="math"]')).toBe(blockMathEl);
+    expect(parent.querySelector('.cm-nicole-rich-block[data-rich-kind="mermaid"]')).toBe(mermaidEl);
+    expect(parent.querySelectorAll(".cm-nicole-callout-toggle")[0]).toBe(noteToggleEl);
+    expect(parent.querySelectorAll(".cm-nicole-callout-toggle")[1]).toBe(outerToggleEl);
+    expect(parent.querySelectorAll(".cm-nicole-callout-toggle")[2]).toBe(innerToggleEl);
+    expect(mermaid.render).toHaveBeenCalledTimes(mermaidCallsBefore);
+
+    // Click reused callout toggle after shift: expand then collapse at live offset.
+    noteToggleEl!.click();
+    await settleUntil(() => parent.querySelectorAll(".cm-nicole-callout-toggle")[0]?.getAttribute("aria-expanded") === "true");
+    expect(editor.view.contentDOM.textContent).toContain("note body");
+    parent.querySelectorAll<HTMLButtonElement>(".cm-nicole-callout-toggle")[0]!.click();
+    await settleUntil(() => parent.querySelectorAll(".cm-nicole-callout-toggle")[0]?.getAttribute("aria-expanded") === "false");
+    expect(editor.view.state.selection.main.head).toBe(shifted.indexOf("> [!NOTE]- Closed"));
+
+    // Click reused toggle while header line is selected (Decoration.widget branch).
+    editor.view.dispatch({ selection: { anchor: shifted.indexOf("Closed") } });
+    parent.querySelectorAll<HTMLButtonElement>(".cm-nicole-callout-toggle")[0]!.click();
+    await settleUntil(() => parent.querySelectorAll(".cm-nicole-callout-toggle")[0]?.getAttribute("aria-expanded") === "true");
+    editor.view.dispatch({ selection: { anchor: 0 } });
+
+    // Click reused nested callout toggle after shift.
+    parent.querySelectorAll<HTMLButtonElement>(".cm-nicole-callout-toggle")[2]!.click();
+    await settleUntil(() => parent.querySelectorAll(".cm-nicole-callout-toggle")[2]?.getAttribute("aria-expanded") === "true");
+    expect(editor.view.contentDOM.textContent).toContain("inner body");
+
+    // Click reused inline math, block math, and Mermaid edit buttons after shift.
+    inlineMathEl.querySelector<HTMLButtonElement>(".cm-nicole-rich-edit")!.click();
+    expect(editor.view.state.selection.main.head).toBe(shifted.indexOf("x^2"));
+    editor.view.dispatch({ selection: { anchor: 0 } });
+
+    blockMathEl.querySelector<HTMLButtonElement>(".cm-nicole-rich-edit")!.click();
+    expect(editor.view.state.selection.main.head).toBe(shifted.indexOf("y^2"));
+    editor.view.dispatch({ selection: { anchor: 0 } });
+
+    mermaidEl.querySelector<HTMLButtonElement>(".cm-nicole-rich-edit")!.click();
+    expect(editor.view.state.selection.main.head).toBe(shifted.indexOf("flowchart LR"));
   });
 
   it("preserves the pending composition tail before table and rich previews resume", async () => {
