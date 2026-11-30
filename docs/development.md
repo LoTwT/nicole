@@ -27,6 +27,8 @@ TypeScript 使用 6.0.x（当前 `^6.0.3`）。MyGo 模板默认安装 TypeScrip
 
 jsdom 固定在 30.1.x（当前 `^30.1.3`）。31.0.1 的 `requestAnimationFrame` 与现有 fake timers 测试交互时，`App.test.ts` 的“restores the scroll position of a background tab”在整文件运行时会一直等待动画帧并超时；单独运行该用例仍通过。升级 jsdom 大版本前先运行完整 Vitest。
 
+`@codemirror/view` 精确锁定在 `6.43.15`。`6.44.0` 起，CodeMirror 在 `keydown` 和 `beforeinput` 收到 `event.isComposing === false` 时会立即结束组合状态，不再排除单独修饰键（`Shift`、`Meta` 等）和 `keyCode === 229`，且早于 Safari dead-key 的 20ms 收尾逻辑执行；这会导致 `App.test.ts`、`Outline.test.ts`、`format.test.ts` 和 `immersive.test.ts` 中的 7 个 IME 组合测试失败，并可能影响真实 WKWebView 下组合期间按修饰键时的自动保存与快捷键保护（2026-11-30 实测）。升级到 `6.44.x` 前需结合真实 WKWebView + 中文输入法实测并核对相关 IME 处理与测试。
+
 根目录 `main.go` 只调用后端的 `app.Run()`；Go 后端及其测试放在 `internal/app/`，前端放在 `src/`，目录职责见[架构](architecture.md#进程和模块结构)。MyGo 仍以根目录的主包构建入口，并自动跟踪它导入的本地 Go 包；在项目根目录运行原有开发、构建与检查命令即可。
 
 MyGo 生成的 TypeScript 客户端放在 `src/services/mygo.ts`，由 `mygo.config.ts` 的 `bindings` 指定。修改 Go 服务后重新生成：
