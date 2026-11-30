@@ -23,7 +23,7 @@ func TestOpenedFilesNotifyTheMainWindowWithoutFocus(t *testing.T) {
 			return nil
 		},
 	)
-	service.add(first)
+	service.addWithOffer(first, "offer-1")
 
 	if notified != mainWindow {
 		t.Fatalf("notified window = %p, want the main window %p", notified, mainWindow)
@@ -31,11 +31,11 @@ func TestOpenedFilesNotifyTheMainWindowWithoutFocus(t *testing.T) {
 	if signals != 1 {
 		t.Errorf("signals = %d, want one", signals)
 	}
-	if got := service.TakePendingOpenedFiles(); len(got) != 1 || got[0] != first {
-		t.Errorf("TakePendingOpenedFiles() = %q, want [%q]", got, first)
+	if got := service.TakePendingOpenedFilesWithOffers(); len(got) != 1 || got[0] != (PendingOpenedFile{Path: first, OfferID: "offer-1"}) {
+		t.Errorf("TakePendingOpenedFilesWithOffers() = %+v, want [{Path:%q OfferID:offer-1}]", got, first)
 	}
-	if got := service.TakePendingOpenedFiles(); len(got) != 0 {
-		t.Errorf("second TakePendingOpenedFiles() = %q, want empty", got)
+	if got := service.TakePendingOpenedFilesWithOffers(); len(got) != 0 {
+		t.Errorf("second TakePendingOpenedFilesWithOffers() = %+v, want empty", got)
 	}
 }
 
@@ -51,18 +51,18 @@ func TestOpenedFilesDeliverAFileOnce(t *testing.T) {
 		},
 	)
 
-	service.add(path)
-	service.add(path)
+	service.addWithOffer(path, "offer-1")
+	service.addWithOffer(path, "offer-1")
 
 	if signals != 1 {
 		t.Errorf("signals = %d, want one for a duplicate pending file", signals)
 	}
-	got := service.TakePendingOpenedFiles()
-	if len(got) != 1 || got[0] != path {
-		t.Errorf("TakePendingOpenedFiles() = %q, want [%q]", got, path)
+	got := service.TakePendingOpenedFilesWithOffers()
+	if len(got) != 1 || got[0] != (PendingOpenedFile{Path: path, OfferID: "offer-1"}) {
+		t.Errorf("TakePendingOpenedFilesWithOffers() = %+v, want [{Path:%q OfferID:offer-1}]", got, path)
 	}
-	if got := service.TakePendingOpenedFiles(); len(got) != 0 {
-		t.Errorf("second TakePendingOpenedFiles() = %q, want empty", got)
+	if got := service.TakePendingOpenedFilesWithOffers(); len(got) != 0 {
+		t.Errorf("second TakePendingOpenedFilesWithOffers() = %+v, want empty", got)
 	}
 }
 
@@ -75,9 +75,9 @@ func TestOpenedFilesStayPendingWithoutAWindow(t *testing.T) {
 			return nil
 		},
 	)
-	service.add(path)
-	if got := service.TakePendingOpenedFiles(); len(got) != 1 || got[0] != path {
-		t.Errorf("TakePendingOpenedFiles() = %q, want [%q]", got, path)
+	service.addWithOffer(path, "offer-1")
+	if got := service.TakePendingOpenedFilesWithOffers(); len(got) != 1 || got[0] != (PendingOpenedFile{Path: path, OfferID: "offer-1"}) {
+		t.Errorf("TakePendingOpenedFilesWithOffers() = %+v, want [{Path:%q OfferID:offer-1}]", got, path)
 	}
 }
 
@@ -97,8 +97,8 @@ func TestOpenedFilesKeepTheLatestOfferIdentity(t *testing.T) {
 	if entries[0].Path != path || entries[0].OfferID != "offer-2" {
 		t.Errorf("pending entry = %+v, want path with newest offer", entries[0])
 	}
-	if got := service.TakePendingOpenedFiles(); len(got) != 0 {
-		t.Errorf("legacy drain after entry drain = %q, want empty", got)
+	if got := service.TakePendingOpenedFilesWithOffers(); len(got) != 0 {
+		t.Errorf("second drain = %+v, want empty", got)
 	}
 }
 

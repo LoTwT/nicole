@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref } from "vue";
 
 import { buildContextMenu } from "../app/context-menu";
-import type { TreeEditState, TreeNode } from "../app/file-tree";
+import type { TreeNode } from "../app/file-tree";
 import type { AppPlatform } from "../app/platform";
 import type { SearchOpenTarget } from "../app/workspace-search";
 import { commandShortcut } from "../commands/registry";

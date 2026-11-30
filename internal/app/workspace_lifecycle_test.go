@@ -106,12 +106,6 @@ func TestCloseWorkspaceClearsRootAndDependentServices(t *testing.T) {
 		t.Errorf("WorkspaceTabs.Save after close = %v, want errTabsRootNotCurrent", err)
 	}
 
-	settingsService := NewSettings(store)
-	settingsService.useCurrentRoot(workspace.openRoot)
-	if err := settingsService.AddRecentFolder(root); !errors.Is(err, errRecentFolderNotCurrent) {
-		t.Errorf("AddRecentFolder after close = %v, want errRecentFolderNotCurrent", err)
-	}
-
 	stored, err := tabsStore.get(root)
 	if err != nil {
 		t.Fatal(err)

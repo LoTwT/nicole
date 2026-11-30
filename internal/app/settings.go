@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,9 +35,8 @@ const (
 )
 
 var (
-	errInvalidTheme           = errors.New("settings: theme must be system, light or dark")
-	errInvalidEditorMode      = errors.New("settings: editor mode must be live, immersive or source")
-	errRecentFolderNotCurrent = errors.New("settings: recent folder must be the open workspace")
+	errInvalidTheme      = errors.New("settings: theme must be system, light or dark")
+	errInvalidEditorMode = errors.New("settings: editor mode must be live, immersive or source")
 )
 
 // SlashEnabledSettings is the per-mode slash menu switch. The page maps the
@@ -97,21 +97,11 @@ type AppSettings struct {
 // methods into functions in src/services/mygo.ts.
 type Settings struct {
 	store *settingsStore
-	// currentRoot reports the open workspace root. AddRecentFolder is kept
-	// for the generated client, but the page may only reorder the current
-	// root; RecentFolders must not become a way to authorize a new folder.
-	currentRoot func() string
 }
 
 // NewSettings returns the settings service backed by store.
 func NewSettings(store *settingsStore) *Settings {
 	return &Settings{store: store}
-}
-
-// useCurrentRoot lets AddRecentFolder verify that the page is not adding an
-// arbitrary folder to the recent list. It is set once during startup.
-func (s *Settings) useCurrentRoot(root func() string) {
-	s.currentRoot = root
 }
 
 // Get returns the saved settings, or the defaults when nothing was saved.
@@ -220,25 +210,6 @@ func (s *Settings) SetExpandedFolders(root string, folders []string) error {
 		}
 		settings.ExpandedFolders[root] = folders
 	})
-}
-
-// AddRecentFolder puts folder first in the recent folders, but only accepts
-// the workspace that is already open. Opening a folder records it in Go; the
-// page only updates its local display. This keeps the recent list from
-// becoming an authorization bypass for OpenFolder.
-func (s *Settings) AddRecentFolder(folder string) error {
-	folder = filepath.Clean(folder)
-	if !filepath.IsAbs(folder) {
-		return fmt.Errorf("settings: recent folder must be absolute: %q", folder)
-	}
-	if s.currentRoot == nil {
-		return errRecentFolderNotCurrent
-	}
-	root := filepath.Clean(s.currentRoot())
-	if root == "" || root != folder {
-		return fmt.Errorf("%w: %q", errRecentFolderNotCurrent, folder)
-	}
-	return s.store.recordRecentFolder(folder)
 }
 
 // RemoveRecentFolder drops folder from the recent folders.
@@ -590,7 +561,7 @@ func normalizeSettings(settings AppSettings) AppSettings {
 	recent := make([]string, 0, len(settings.RecentFolders))
 	for _, folder := range settings.RecentFolders {
 		folder = filepath.Clean(strings.TrimSpace(folder))
-		if folder == "." || !filepath.IsAbs(folder) || containsString(recent, folder) {
+		if folder == "." || !filepath.IsAbs(folder) || slices.Contains(recent, folder) {
 			continue
 		}
 		recent = append(recent, folder)
@@ -661,15 +632,6 @@ func prependRecentFolder(folders []string, folder string) []string {
 		}
 	}
 	return next
-}
-
-func containsString(items []string, item string) bool {
-	for _, candidate := range items {
-		if candidate == item {
-			return true
-		}
-	}
-	return false
 }
 
 // sanitizeRelativeFolders keeps slash-separated relative directory paths,

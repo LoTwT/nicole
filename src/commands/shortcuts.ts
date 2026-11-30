@@ -98,7 +98,7 @@ export function shortcutSections(
 }
 
 /**
- * Undo/redo rows come from the same historyKeymap that basicSetup installs,
+ * Undo/redo rows come from the same historyKeymap that the editor installs,
  * not from a hand-written key list. Esc is owned by the page's overlay order;
  * the row documents that single handler.
  */

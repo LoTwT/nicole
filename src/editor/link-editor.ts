@@ -86,7 +86,7 @@ export function placeLinkImagePopover(
   return { left, top, placement };
 }
 
-export interface InlineLinkTarget {
+interface InlineLinkTarget {
   kind: "link";
   from: number;
   to: number;
@@ -100,7 +100,7 @@ export interface InlineLinkTarget {
   hasTitle: boolean;
 }
 
-export interface ImageTarget {
+interface ImageTarget {
   kind: "image";
   from: number;
   to: number;
@@ -114,7 +114,7 @@ export interface ImageTarget {
   hasTitle: boolean;
 }
 
-export type InlineTarget = InlineLinkTarget | ImageTarget;
+type InlineTarget = InlineLinkTarget | ImageTarget;
 
 function inlineTarget(
   state: EditorState,
@@ -172,7 +172,7 @@ export function inlineTargetAt(
   return targetAtBias(state, position, 1) ?? targetAtBias(state, position, -1);
 }
 
-export function inlineTargetInSelection(
+function inlineTargetInSelection(
   state: EditorState,
   range: SelectionRange,
 ): InlineTarget | null {
@@ -192,7 +192,7 @@ export function inlineTargetInSelection(
   return null;
 }
 
-export interface NewLinkDraft {
+interface NewLinkDraft {
   from: number;
   to: number;
   text: string;

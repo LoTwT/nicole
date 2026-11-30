@@ -18,7 +18,6 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/wor
 
 | 方法 | 行为 |
 |---|---|
-| `ChooseFolder()` | 打开原生文件夹对话框。取消时返回 `canceled: true`，当前工作区不变；成功时切换工作区并返回根目录、Markdown 文件列表和 `generation`。 |
 | `PickFolder()` | 只打开原生文件夹对话框并返回 `path` 和 `canceled`，不切换工作区。页面确认后再调用 `OpenFolder`。 |
 | `OpenFolder(path)` | 切换到用户刚选择的文件夹、Go 记录的最近文件夹或系统提供的文件的所在文件夹。其他路径返回错误，页面不能用它打开任意目录；只有系统提供文件的父目录这一授权来源会拒绝根目录、盘符根目录和主目录。目录不存在时返回固定错误 `workspace: folder does not exist`。 |
 | `OpenDroppedFolder(token)` | 打开一次原生拖入授权的单个文件夹，见[拖入文件夹](#拖入文件夹)。页面只提交 token，不提交路径。 |
@@ -27,7 +26,6 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/wor
 | `ListSnippets(generation)` | 返回当前根固定 `.nicole/snippets/` 的有界只读快照，规则见[用户模板目录](#用户模板目录)。请求只有 `generation`，页面不能指定路径。 |
 | `ReadFile(path)` | 返回 Markdown 文件原始内容的字符串，不做换行或编码转换。 |
 | `WriteFile(path, content, generation)` | 原子替换文件；`generation` 与当前工作区不一致时拒绝。保证见[写入保证](#写入保证)。 |
-| `ConfirmDiscard()` | 单文档界面遗留的放弃确认。多标签页界面改用页面对话框，不再调用它（见[界面与交互](ui.md#切换文件夹)）。 |
 | `FinishClose(token, saved)` | 回答一次关窗请求；`token` 标识该次请求。`saved` 为 `true` 时关窗，`false` 时 Go 弹出确认框，用户明确选择放弃后才关窗。过期请求的回答会被忽略。 |
 | `ListDirectory(path)` | 按需读取文件树的一层，见[文件树接口](#文件树接口)。 |
 | `CreateFile(dir, name, generation)` | 在目录中新建 Markdown 文件；见[文件操作](#文件操作)。 |
@@ -41,13 +39,13 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/wor
 | `RevealImage(path, generation)` | 在文件管理器中显示当前工作区的一张本地图片；重新校验 generation、路径、隐藏目录、`node_modules`、图片扩展名和普通文件，不接受任意文件。 |
 | `Watch(generation)` | 通过 Channel 流式返回工作区变化，见[文件监听](#文件监听)。 |
 | `Search(request)` | 在**当前根目录**的磁盘 Markdown 文件中搜索，通过 Channel 流式返回匹配行和汇总，见[搜索](#搜索)。请求不包含路径，页面不能指定搜索范围。 |
-| 单文件的 `SingleFileService` | 只访问用户通过对话框或系统“打开方式”明确选择的 `.md` 文件，见[单文件标签页](#单文件标签页)。 |
+| 单文件的 `SingleFileService` | 只访问系统“打开方式”提供并经页面确认（或崩溃恢复复核）的 `.md` 文件，见[单文件标签页](#单文件标签页)。 |
 | `SingleFileService.RevealSingleFile(path)` | 在 Finder、资源管理器或文件管理器中显示一个仍有授权的单文件。 |
 | 标签页的 `WorkspaceTabs` | 读写当前根目录记住的标签布局，见[标签页存储](#标签页存储)。 |
 | 设置的 `Settings` | 读写用户数据目录中的全局设置，见[设置存储](#设置存储)。 |
 | 未保存内容的 `Recovery` | 写入、列出、删除和恢复崩溃前的副本，见[崩溃恢复](#崩溃恢复)。 |
 
-工作区根保存在进程内的一个状态对象中，`ChooseFolder()`、`OpenFolder()` 和 `OpenDroppedFolder()` 只替换这个状态并递增 `generation`。界面使用 `PickFolder()` → 页面对话框 → `OpenFolder()` 的顺序，所以取消确认时 Go 端根目录还没有变化。后续要加的自定义协议在启动时注册，运行时读取当前根，换工作区不重新注册任何东西（见[文件监听](#文件监听)与[架构](../architecture.md#进程和模块结构)）。
+工作区根保存在进程内的一个状态对象中，`OpenFolder()` 和 `OpenDroppedFolder()` 只替换这个状态并递增 `generation`。界面使用 `PickFolder()` → 页面对话框 → `OpenFolder()` 的顺序，所以取消确认时 Go 端根目录还没有变化。后续要加的自定义协议在启动时注册，运行时读取当前根，换工作区不重新注册任何东西（见[文件监听](#文件监听)与[架构](../architecture.md#进程和模块结构)）。
 
 ### 没有打开的根目录
 
@@ -62,7 +60,6 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/wor
 | 图片协议 | 根目录为空或 `generation` 不匹配时返回 404。 |
 | `Assets.PasteImage`、`Assets.ImportImages` | 返回“没有打开工作区”；drop token 不会被图片导入消耗。 |
 | `WorkspaceTabs.Get`、`Save` | 返回“根目录必须是当前工作区”错误，不读写任何布局。关闭前页面先保存布局，所以 `tabs.json` 保留。 |
-| `Settings.AddRecentFolder` | 返回“最近文件夹必须是当前工作区”错误。 |
 | `Recovery` 的工作区副本 | 保存、删除和丢弃工作区副本都因没有根或 `generation` 不匹配而拒绝；`List` 只返回单文件副本，其他根目录只计数。 |
 | `SingleFileService` | 不依赖根目录；已有的单文件授权继续有效，直到标签页关闭或应用退出。 |
 
@@ -170,7 +167,6 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/wor
 
 工作区之外的单个 `.md` 文件由 `SingleFileService` 读写。授权按文件进行，不代表所在文件夹：
 
-- `ChooseSingleFile()` 打开只显示 `.md` 的原生文件对话框；用户选中的文件直接授权。
 - 系统“打开方式”或双击把文件交给 `App.OnOpenFile`；Go 给每次提供记录独立的 offer ID，但**不自动授权**。页面只能确认当前仍有效的同一 offer：`AcceptSingleFile(path, offerID)` 只有在路径和 ID 都匹配时才授权；同一路径再次提供会生成新 ID，旧确认不能消费新 offer。
 - “打开所在文件夹”是一次性授权：`OpenFolder` 成功后 Go 删除该文件对应的已提供项；用户取消、对话框被关闭或打开失败时，页面调用 `DismissOfferedFile(path, offerID)`，只删除自己处理的这次 offer。较早请求的收尾不能删除同路径后来到达的新 offer。位于主目录、文件系统根目录或盘符根目录的文件不显示这个选项；当授权来源只是该文件时，Go 的 `OpenFolder` 也拒绝这些根目录。用户主动选择、当前根目录和最近列表不受这条限制。
 - 授权保存解析符号链接后的绝对路径；`ReadSingleFile(path)` 和 `WriteSingleFile(path, content)` 只接受完全相同的路径。同一目录下的其他文件、相对路径、目录和非 `.md` 文件都拒绝。同一真实文件通过 canonical/alias 再次提供时，新 offer 会使旧别名的确认失效。
@@ -201,9 +197,9 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/wor
 | `SetSlashEnabled(mode, enabled)` | 按 `live`、`immersive`、`source` 保存 slash 菜单开关；非法模式返回错误，其他两个值保持不变。 |
 | `SetSidebarWidth(width)` | 保存侧栏宽度，限制在 200–400px。 |
 | `SetExpandedFolders(root, folders)` | 按根目录保存文件树展开状态；`folders` 是相对路径，只存显示状态，不用于访问文件。 |
-| `AddRecentFolder(folder)` / `RemoveRecentFolder(folder)` | `AddRecentFolder` 只接受当前已打开的根目录，页面不能用它授权另一个目录；`Workspace.open` 成功后由 Go 写入最近列表，页面只更新本地显示。`RemoveRecentFolder` 只移除记录。 |
+| `RemoveRecentFolder(folder)` | 只移除最近文件夹记录；最近列表由 `Workspace.open` 和 `Workspace.CloseWorkspace` 写入，页面只更新本地显示。 |
 
-`settings.json` 的字段为 `theme`、`editorMode`、`outlineVisible`、`formatToolbarVisible`、`showAllFiles`、`hideMarkdownExtension`、`uiFont`、`readingFont`、`codeFont`、`slashEnabled`、`sidebarWidth`、`recentFolders`、`expandedFolders`（根目录绝对路径 → 展开的相对路径数组）、`writingPreferences` 和 `workspaceClosed`。`slashEnabled` 是包含 `live`、`immersive`、`source` 三个布尔值的对象。默认主题是 `system`，默认编辑模式是 `live`（实时预览），大纲和格式工具栏默认隐藏，`showAllFiles` 默认 `true`，`hideMarkdownExtension` 默认 `false`，三个字体字段默认为空字符串，`slashEnabled` 的三个子字段默认都为 `true`，默认宽度 252px，最近文件夹和展开状态为空，`workspaceClosed` 缺省为 `false`。`editorMode` 缺失或非法时按 `live` 读取，`outlineVisible`、`formatToolbarVisible`、`showAllFiles` 或 `hideMarkdownExtension` 缺失或类型不对时按各自默认值读取；字体字段不是字符串时按空字符串读取。`slashEnabled` 缺失或不是对象时三个模式都按开启读取；对象内每个子字段独立解析，缺失或类型不对的子字段按开启读取，合法的 `false` 不会被相邻坏值重置。这些项的容错只影响自己的值，不会把其他合法字段重置为默认值；显式保存的 `false` 照常写入并读回。读取时为缺失字段补默认值不会主动写盘。`workspaceClosed` 由 `Workspace.CloseWorkspace()` 写成 `true`，由任何一次成功打开文件夹（`ChooseFolder`、`OpenFolder`、`OpenDroppedFolder`）清除；页面只在启动时读取它来决定是否恢复上次的文件夹，没有单独写入它的接口。写入在目标目录创建临时文件后改名替换，一次只写一个完整文件；损坏的设置文件不会被部分覆盖。
+`settings.json` 的字段为 `theme`、`editorMode`、`outlineVisible`、`formatToolbarVisible`、`showAllFiles`、`hideMarkdownExtension`、`uiFont`、`readingFont`、`codeFont`、`slashEnabled`、`sidebarWidth`、`recentFolders`、`expandedFolders`（根目录绝对路径 → 展开的相对路径数组）、`writingPreferences` 和 `workspaceClosed`。`slashEnabled` 是包含 `live`、`immersive`、`source` 三个布尔值的对象。默认主题是 `system`，默认编辑模式是 `live`（实时预览），大纲和格式工具栏默认隐藏，`showAllFiles` 默认 `true`，`hideMarkdownExtension` 默认 `false`，三个字体字段默认为空字符串，`slashEnabled` 的三个子字段默认都为 `true`，默认宽度 252px，最近文件夹和展开状态为空，`workspaceClosed` 缺省为 `false`。`editorMode` 缺失或非法时按 `live` 读取，`outlineVisible`、`formatToolbarVisible`、`showAllFiles` 或 `hideMarkdownExtension` 缺失或类型不对时按各自默认值读取；字体字段不是字符串时按空字符串读取。`slashEnabled` 缺失或不是对象时三个模式都按开启读取；对象内每个子字段独立解析，缺失或类型不对的子字段按开启读取，合法的 `false` 不会被相邻坏值重置。这些项的容错只影响自己的值，不会把其他合法字段重置为默认值；显式保存的 `false` 照常写入并读回。读取时为缺失字段补默认值不会主动写盘。`workspaceClosed` 由 `Workspace.CloseWorkspace()` 写成 `true`，由任何一次成功打开文件夹（`OpenFolder`、`OpenDroppedFolder`）清除；页面只在启动时读取它来决定是否恢复上次的文件夹，没有单独写入它的接口。写入在目标目录创建临时文件后改名替换，一次只写一个完整文件；损坏的设置文件不会被部分覆盖。
 
 文件已存在但不是合法 JSON 时，读取会先把原文件重命名为 `settings.json.corrupt-<UTC 时间>`，再以默认值继续，后续设置可以正常保存；原文件保留下来供排查。备份重命名失败时返回错误，不覆盖损坏文件。启动时的主题读取也遵循这个行为，失败时保持系统外观。
 

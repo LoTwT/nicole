@@ -34,7 +34,7 @@ import {
   isInFolder,
   relativePath,
 } from "./app/paths";
-import { trashLabel, type AppPlatform } from "./app/platform";
+import { appPlatform, trashLabel, type AppPlatform } from "./app/platform";
 import { matchCommand, matchesRetiredAppShortcut } from "./commands/keybinding";
 import {
   setCommandKeybindings,
@@ -54,7 +54,6 @@ import {
 import {
   commandRegistry,
   getCommand,
-  isCommandAvailable,
   nativeAccelerator,
   slashCommands as slashCommandList,
 } from "./commands/registry";
@@ -437,7 +436,6 @@ const handledAppShortcutEvents = new WeakSet<KeyboardEvent>();
 const dialog = ref<DialogState | null>(null);
 const recoveryDialog = ref<RecoveryDialogState | null>(null);
 let dialogResolve: ((value: string) => void) | null = null;
-let dialogOpen = false;
 let slashHandledEscape = false;
 let folderOperation: Promise<boolean> | null = null;
 let recoveryChecking = false;
@@ -867,9 +865,7 @@ const imageInsertion = createImageInsertion({
 
 const platform = computed<AppPlatform>(() => {
   const os = appInfo.value?.os;
-  if (os === "darwin") return "macos";
-  if (os === "windows") return "windows";
-  if (os === "linux") return "linux";
+  if (os) return appPlatform(os);
   const guess = navigator.platform.toLowerCase();
   if (guess.includes("mac")) return "macos";
   if (guess.includes("win")) return "windows";
@@ -987,7 +983,7 @@ watch(() => [currentMarkdown.value?.id, currentMarkdown.value?.path, currentMark
 });
 
 function reorderOpenTab(sourceId: number, targetId: number, after: boolean) {
-  if (dialogOpen || recoveryDialog.value !== null) return;
+  if (dialog.value !== null || recoveryDialog.value !== null) return;
   const next = reorderTabs(tabs.value, sourceId, targetId, after);
   if (next === tabs.value) return;
   tabs.value = [...next];
@@ -1047,10 +1043,9 @@ const outlineContentWidth = computed(() => {
 const outlineWide = computed(
   () => !comparisonDisplayed.value && outlinePlacement(outlineContentWidth.value) === "fixed",
 );
-const outlineEnabled = computed(() => currentMarkdown.value !== null);
 const outlineDisplayed = computed(
   () =>
-    outlineEnabled.value &&
+    isMarkdownOpen.value &&
     (outlineWide.value ? outlineVisible.value : outlineOverlayOpen.value),
 );
 const activeEditorView = computed(() => {
@@ -1082,7 +1077,6 @@ function commandContextAllows(command: CommandDefinition): boolean {
 function buildPaletteCommands(): readonly CommandDefinition[] {
   return [...commandRegistry, ...workspaceSnippetCommands.value].filter(
     (command) =>
-      isCommandAvailable(command) &&
       commandContextAllows(command) &&
       (command.scope === "app" ||
         (command.scope === "editor" && isMarkdownOpen.value && editor !== null)),
@@ -1295,8 +1289,6 @@ const noFileState = computed(
   () => workspace.value !== null && tabs.value.length === 0,
 );
 
-const dialogActions = computed(() => dialog.value?.actions ?? []);
-
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -1351,12 +1343,7 @@ function findTab(id: number | null): TabModel | null {
   return tabs.value.find((tab) => tab.id === id) ?? null;
 }
 
-interface WorkspaceContext {
-  root: string;
-  generation: number;
-}
-
-function currentWorkspaceContext(): WorkspaceContext | null {
+function currentWorkspaceContext(): WorkspaceState | null {
   const current = workspace.value;
   return current === null
     ? null
@@ -1471,8 +1458,7 @@ function clearNotice(kind: NonNullable<Notice["kind"]>) {
 }
 
 function applyTheme() {
-  const dark =
-    theme.value === "system" ? systemPrefersDark.value : theme.value === "dark";
+  const dark = isDark.value;
   document.documentElement.classList.toggle("dark", dark);
   const favicon = document.querySelector<HTMLLinkElement>("#app-favicon");
   if (favicon !== null) {
@@ -1845,7 +1831,7 @@ function focusOutlineToggleIfInside() {
 }
 
 function toggleOutline() {
-  if (!outlineEnabled.value) {
+  if (!isMarkdownOpen.value) {
     return;
   }
   cancelPendingOutlineFocusSettlement();
@@ -1985,7 +1971,7 @@ watch(outlineWide, () => {
   closeOutlineOverlay(false);
 });
 
-watch(outlineEnabled, (enabled) => {
+watch(isMarkdownOpen, (enabled) => {
   if (!enabled) {
     focusOutlineToggleIfInside();
     closeOutlineOverlay(false);
@@ -2033,7 +2019,6 @@ function askDialog(state: DialogState): Promise<string> {
     resolveDialog("cancel");
   }
   dialog.value = state;
-  dialogOpen = true;
   return new Promise<string>((resolve) => {
     dialogResolve = resolve;
   });
@@ -2042,13 +2027,12 @@ function askDialog(state: DialogState): Promise<string> {
 function resolveDialog(value: string) {
   const resolve = dialogResolve;
   dialogResolve = null;
-  dialogOpen = false;
   dialog.value = null;
   resolve?.(value);
 }
 
 function cancelOpenDialog() {
-  if (dialogOpen) {
+  if (dialog.value !== null) {
     resolveDialog("cancel");
   }
 }
@@ -3442,7 +3426,7 @@ async function openPreviewEntry(
     name: string;
     size: number;
   },
-  options: { context?: WorkspaceContext } = {},
+  options: { context?: WorkspaceState } = {},
 ): Promise<boolean> {
   const context = options.context ?? currentWorkspaceContext();
   if (
@@ -5060,11 +5044,7 @@ function handleEditCommand(event: Event) {
 /** Runs one registered app command with the current page context. */
 function runAppCommand(id: string): boolean {
   const command = getCommand(id);
-  if (
-    command === undefined ||
-    !isCommandAvailable(command) ||
-    command.scope !== "app"
-  ) {
+  if (command === undefined || command.scope !== "app") {
     return false;
   }
   if (!commandContextAllows(command)) {
@@ -5075,7 +5055,7 @@ function runAppCommand(id: string): boolean {
 
 /** Runs a command requested by native chrome, honouring modal guards. */
 function runChromeCommand(id: string) {
-  if (dialogOpen || recoveryDialog.value !== null || documentDialogOpen()) {
+  if (dialog.value !== null || recoveryDialog.value !== null || documentDialogOpen()) {
     return;
   }
   runAppCommand(id);
@@ -5092,7 +5072,6 @@ function runToolbarCommand(id: string) {
   const command = getCommand(id);
   if (
     command === undefined ||
-    !isCommandAvailable(command) ||
     command.scope !== "editor" ||
     !commandContextAllows(command) ||
     editor === null
@@ -5160,7 +5139,7 @@ function handleDomDrop(event: DragEvent) {
 async function handleFolderDrop(drop: AssetDrop) {
   if (
     !startState.value ||
-    dialogOpen ||
+    dialog.value !== null ||
     recoveryDialog.value !== null ||
     recoveryChecking
   ) {
@@ -5527,11 +5506,6 @@ function pushNativeSettingsShortcut() {
   });
 }
 
-function activateCurrentTab() {
-  closeOverlaySidebar();
-  editor?.focus();
-}
-
 function isTextInput(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
@@ -5879,7 +5853,7 @@ function extractPaletteHeadings(): HeadingExtraction {
 
 function openCommandPalette(mode: CommandPaletteMode) {
   if (
-    dialogOpen ||
+    dialog.value !== null ||
     recoveryDialog.value !== null ||
     recoveryChecking ||
     paletteSession.value !== null ||
@@ -5974,7 +5948,7 @@ function showSidebarForSearch() {
 function openWorkspaceSearch() {
   if (
     workspace.value === null ||
-    dialogOpen ||
+    dialog.value !== null ||
     recoveryDialog.value !== null ||
     recoveryChecking
   ) {
@@ -6206,7 +6180,7 @@ async function runPaletteCommand(id: string) {
   const sourceWorkspace = workspace.value;
   closeCommandPalette();
   await nextTick();
-  if (command === undefined || !isCommandAvailable(command)) {
+  if (command === undefined) {
     return;
   }
   if (isSnippetCommand) {
@@ -6300,7 +6274,7 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) {
     return;
   }
-  if (dialogOpen || recoveryDialog.value !== null) {
+  if (dialog.value !== null || recoveryDialog.value !== null) {
     return;
   }
   if (paletteSession.value !== null) {
@@ -6422,7 +6396,7 @@ function handleLinkImageCapture(event: KeyboardEvent) {
     linkImageEditor.value === null ||
     event.isComposing ||
     event.keyCode === 229 ||
-    dialogOpen ||
+    dialog.value !== null ||
     recoveryDialog.value !== null ||
     paletteSession.value !== null
   ) {
@@ -6474,7 +6448,7 @@ function handleAppShortcutCapture(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) {
     return;
   }
-  if (dialogOpen || recoveryDialog.value !== null || paletteSession.value !== null) {
+  if (dialog.value !== null || recoveryDialog.value !== null || paletteSession.value !== null) {
     return;
   }
   runAppShortcutEvent(event);
@@ -6534,7 +6508,7 @@ async function handleEntryRenamed(
 
 async function renameWithDocumentReferences(oldPath: string, name: string, isDir: boolean): Promise<string> {
   const owner = workspace.value;
-  if (!owner || referenceRenamePhase.value !== null || dialogOpen || recoveryDialog.value !== null || editorComposing.value) throw new Error("请先结束当前操作后重试重命名。");
+  if (!owner || referenceRenamePhase.value !== null || dialog.value !== null || recoveryDialog.value !== null || editorComposing.value) throw new Error("请先结束当前操作后重试重命名。");
   const slash = oldPath.lastIndexOf("/");
   const newPath = oldPath.slice(0, slash + 1) + name;
   let releaseBarrier!: () => void;
@@ -6918,10 +6892,6 @@ function saveBeforeExit() {
   void persistTabsNow();
 }
 
-function handleWindowResize() {
-  handleResize();
-}
-
 // The native app menu reads the registry-formatted Settings shortcut from the
 // page. Re-send it when the real platform arrives after App.Info().
 watch(platform, pushNativeSettingsShortcut, { immediate: true });
@@ -6939,7 +6909,7 @@ onMounted(async () => {
   applyWritingPreferences();
   window.addEventListener("beforeunload", saveBeforeExit);
   window.addEventListener("pagehide", saveBeforeExit);
-  window.addEventListener("resize", handleWindowResize);
+  window.addEventListener("resize", handleResize);
   window.addEventListener("keydown", noteSlashEscape, true);
   window.addEventListener("keydown", handleLinkImageCapture, true);
   window.addEventListener("keydown", handleGlobalKeydown);
@@ -7017,7 +6987,7 @@ onBeforeUnmount(() => {
   }
   window.removeEventListener("beforeunload", saveBeforeExit);
   window.removeEventListener("pagehide", saveBeforeExit);
-  window.removeEventListener("resize", handleWindowResize);
+  window.removeEventListener("resize", handleResize);
   window.removeEventListener("keydown", noteSlashEscape, true);
   window.removeEventListener("keydown", handleLinkImageCapture, true);
   window.removeEventListener("keydown", handleGlobalKeydown);
@@ -7061,7 +7031,6 @@ defineExpose({
   openWorkspaceFile,
   openSingleFile,
   openCommandPalette,
-  handleWatchEvents,
 });
 </script>
 
@@ -7126,7 +7095,7 @@ defineExpose({
         :show-open-folder="!hasWorkspace && tabs.length > 0"
         :show-mode="tabs.length > 0 && currentSettings === null"
         :show-outline="!startState && currentSettings === null"
-        :outline-enabled="outlineEnabled"
+        :outline-enabled="isMarkdownOpen"
         :outline-on="outlineDisplayed"
         :comparison-available="isMarkdownOpen"
         :comparison-on="comparisonDisplayed"
@@ -7341,7 +7310,7 @@ defineExpose({
       </ul>
       <template #actions>
         <button
-          v-for="action in dialogActions"
+          v-for="action in dialog?.actions ?? []"
           :key="action.value"
           type="button"
           :data-autofocus="action.autofocus ? '' : undefined"

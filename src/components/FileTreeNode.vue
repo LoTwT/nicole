@@ -6,7 +6,6 @@ import {
   type TreeEditState,
   type TreeNode,
 } from "../app/file-tree";
-import type { AppPlatform } from "../app/platform";
 import { fileDisplayName } from "../app/settings-display";
 import AppIcon from "./AppIcon.vue";
 import InlineNameInput from "./InlineNameInput.vue";
@@ -17,7 +16,6 @@ const props = defineProps<{
   selectedPath: string | null;
   tabStopPath: string;
   editing: TreeEditState | null;
-  platform: AppPlatform;
   hideMarkdownExtension: boolean;
 }>();
 
@@ -26,7 +24,6 @@ const emit = defineEmits<{
   open: [node: TreeNode];
   menu: [node: TreeNode, event: MouseEvent];
   focus: [node: TreeNode];
-  "start-rename": [node: TreeNode];
   "update-edit": [value: string];
   "commit-edit": [source: "enter" | "blur"];
   "cancel-edit": [];
@@ -155,13 +152,11 @@ function activate() {
           :selected-path="selectedPath"
           :tab-stop-path="tabStopPath"
           :editing="editing"
-          :platform="platform"
           :hide-markdown-extension="hideMarkdownExtension"
           @toggle="emit('toggle', $event)"
           @open="emit('open', $event)"
           @menu="(childNode, event) => emit('menu', childNode, event)"
           @focus="emit('focus', $event)"
-          @start-rename="emit('start-rename', $event)"
           @update-edit="emit('update-edit', $event)"
           @commit-edit="emit('commit-edit', $event)"
           @cancel-edit="emit('cancel-edit')"

@@ -3,7 +3,6 @@
 
 @theme {
   --font-sans: var(--app-font-sans, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
-  --font-display: var(--font-sans);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-reading: var(--app-font-reading, Georgia, "Songti SC", serif);
 }

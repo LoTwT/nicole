@@ -421,8 +421,12 @@ func TestSearchBoundsLongSnippets(t *testing.T) {
 	if !result.PrefixTruncated || !result.SuffixTruncated {
 		t.Fatalf("long line truncation flags = %#v", result)
 	}
-	if utf16Length(result.Text) > searchSnippetLimit+2 {
-		t.Fatalf("snippet has %d UTF-16 units, want at most %d", utf16Length(result.Text), searchSnippetLimit+2)
+	snippetUnits, err := utf16LengthChecked(result.Text, func() bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snippetUnits > searchSnippetLimit+2 {
+		t.Fatalf("snippet has %d UTF-16 units, want at most %d", snippetUnits, searchSnippetLimit+2)
 	}
 	match := result.Matches[0]
 	if match.Column != 1500 || match.Length != 6 {

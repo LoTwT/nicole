@@ -9,8 +9,8 @@ import (
 
 // appOpenFile tells the page that the system asked Nicole to open at least one
 // file, for example from the file manager. It carries no path: the page calls
-// TakePendingOpenedFiles once per signal, so a file is delivered exactly once
-// even when the event and the pending queue overlap.
+// TakePendingOpenedFilesWithOffers once per signal, so a file is delivered
+// exactly once even when the event and the pending queue overlap.
 var appOpenFile = mygo.NewEvent[bool]("app:open-file")
 
 // PendingOpenedFile is one system-provided path and the specific offer that
@@ -54,13 +54,6 @@ func firstAppWindow() *mygo.Window {
 	return windows[0]
 }
 
-// add records a file without an offer identity. It remains for callers that
-// only need the legacy path queue; the system file-association path uses
-// addWithOffer so cleanup can identify the exact occurrence.
-func (s *OpenedFiles) add(path string) {
-	s.addWithOffer(path, "")
-}
-
 // addWithOffer records a file the system opened and notifies the main window.
 // A repeated path updates the pending entry to the newest offer instead of
 // queueing the same path twice.
@@ -84,17 +77,6 @@ func (s *OpenedFiles) addWithOffer(path, offerID string) {
 	if win := s.window(); win != nil {
 		_ = s.emit(win, true)
 	}
-}
-
-// TakePendingOpenedFiles returns the files that arrived since the last call
-// and forgets them. The returned paths are absolute.
-func (s *OpenedFiles) TakePendingOpenedFiles() []string {
-	entries := s.TakePendingOpenedFilesWithOffers()
-	paths := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		paths = append(paths, entry.Path)
-	}
-	return paths
 }
 
 // TakePendingOpenedFilesWithOffers returns each path with the offer that

@@ -2,7 +2,7 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import { frontmatterEnd } from "./markdown-context";
 
-export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
+type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
 /** The subset of a Lezer syntax node that heading extraction needs. */
 interface HeadingNode {
@@ -110,9 +110,4 @@ export function extractHeadingsWithStatus(
   });
 
   return { headings, complete: ensured !== null };
-}
-
-/** Convenience wrapper for callers that only need the heading list. */
-export function extractHeadings(state: EditorState): DocumentHeading[] {
-  return extractHeadingsWithStatus(state).headings;
 }

@@ -53,46 +53,6 @@ export function parentPath(path: string): string {
   return index === -1 ? "." : path.slice(0, index);
 }
 
-/** Returns the last component of a slash-separated workspace path. */
-export function baseName(path: string): string {
-  if (path === ".") {
-    return "";
-  }
-  const index = path.lastIndexOf("/");
-  return index === -1 ? path : path.slice(index + 1);
-}
-
-/** Returns the path with its .md suffix removed, leaving folders alone. */
-export function displayName(entry: Pick<FileEntry, "name" | "isDir">): string {
-  if (entry.isDir) {
-    return entry.name;
-  }
-  return entry.name.replace(/\.md$/i, "");
-}
-
-/** True when path is the same as, or inside, folder. */
-export function isInside(folder: string, path: string): boolean {
-  if (path === folder) {
-    return true;
-  }
-  return path.startsWith(`${folder}/`);
-}
-
-/** The visible nodes in the order the tree keyboard walks them. */
-export function flattenVisible(nodes: readonly TreeNode[]): TreeNode[] {
-  const result: TreeNode[] = [];
-  const walk = (list: readonly TreeNode[]) => {
-    for (const node of list) {
-      result.push(node);
-      if (node.isDir && node.expanded && node.children) {
-        walk(node.children);
-      }
-    }
-  };
-  walk(nodes);
-  return result;
-}
-
 /** All folder paths currently expanded, for the settings store. */
 export function expandedPaths(nodes: readonly TreeNode[]): string[] {
   const result: string[] = [];

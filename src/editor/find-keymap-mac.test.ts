@@ -66,7 +66,7 @@ describe("find shortcuts on macOS", () => {
     expect(instance.search.snapshot().replaceVisible).toBe(true);
   });
 
-  it("keeps a leftover default F3 binding from changing an invalid query", () => {
+  it("ignores F3 on macOS without opening a hidden panel or changing an invalid query", () => {
     editor = createEditor({ parent, doc: "foo", mode: "live" });
     const instance = editor;
     instance.view.dispatch({ selection: { anchor: 0, head: 3 } });
@@ -87,7 +87,7 @@ describe("find shortcuts on macOS", () => {
     });
     instance.view.contentDOM.dispatchEvent(f3);
 
-    expect(f3.defaultPrevented).toBe(true);
+    expect(f3.defaultPrevented).toBe(false);
     expect(instance.search.snapshot()).toMatchObject({
       error: "invalid-regexp",
       query: "(",

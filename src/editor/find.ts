@@ -113,10 +113,6 @@ const inertSearchPanel = () => {
 
 const searchSupport = search({ createPanel: inertSearchPanel });
 
-function currentQuery(state: EditorState): SearchQuery {
-  return getSearchQuery(state);
-}
-
 function queryUsable(query: SearchQuery): boolean {
   return query.search !== "" && query.valid;
 }
@@ -127,7 +123,6 @@ function queryUsable(query: SearchQuery): boolean {
  * it directly keeps the overlapping string semantics of findNext/findPrevious.
  */
 function unquotedSearch(query: SearchQuery): string {
-  if (query.literal) return query.search;
   return query.search.replace(/\\([nrt\\])/g, (_match, character: string) =>
     character === "n"
       ? "\n"
@@ -175,7 +170,7 @@ function buildDecorations(
   isOpen: boolean,
 ): DecorationSet {
   if (!isOpen) return Decoration.none;
-  const query = currentQuery(view.state);
+  const query = getSearchQuery(view.state);
   if (!query.valid) return Decoration.none;
 
   const matches = new Map<string, { from: number; to: number }>();
@@ -258,10 +253,20 @@ const findHighlighter = ViewPlugin.fromClass(FindHighlighter, {
   decorations: (value) => value.decorations,
 });
 
+interface RegisteredFindController {
+  controller: FindReplaceController;
+  onUpdate: (update: ViewUpdate) => void;
+}
+
+const controllers = new WeakMap<EditorView, RegisteredFindController>();
+
 export const findSearchExtension: Extension = [
   searchSupport,
   findPanelOpenField,
   findHighlighter,
+  EditorView.updateListener.of((update) => {
+    controllers.get(update.view)?.onUpdate(update);
+  }),
 ];
 
 interface Counts {
@@ -287,9 +292,6 @@ function countMatches(state: EditorState, query: SearchQuery): Counts {
   });
   return { current, total, error: null };
 }
-
-const controllers = new WeakMap<EditorView, FindReplaceController>();
-const updateListeners = new WeakMap<EditorView, (update: ViewUpdate) => void>();
 
 export function createFindReplaceController(
   view: EditorView,
@@ -365,7 +367,7 @@ export function createFindReplaceController(
   }
 
   function queryInSync(): boolean {
-    return currentQuery(view.state).eq(buildQuery());
+    return getSearchQuery(view.state).eq(buildQuery());
   }
 
   /**
@@ -452,7 +454,7 @@ export function createFindReplaceController(
     if (destroyed) return;
     if (
       searchPanelOpen(update.state) ||
-      !currentQuery(update.state).eq(buildQuery())
+      !getSearchQuery(update.state).eq(buildQuery())
     ) {
       syncSearchState();
       return;
@@ -475,7 +477,6 @@ export function createFindReplaceController(
       else focus();
       return true;
     }
-    if (!queryInSync()) return true;
     if (direction === 1) findNext(view);
     else findPrevious(view);
     if (open) refresh();
@@ -521,7 +522,7 @@ export function createFindReplaceController(
     replace() {
       if (destroyed || !open) return false;
       syncSearchState();
-      if (!queryUsable(buildQuery()) || !queryInSync()) return false;
+      if (!queryUsable(buildQuery())) return false;
       const changed = replaceNext(view);
       if (changed) refresh();
       return changed;
@@ -529,7 +530,7 @@ export function createFindReplaceController(
     replaceAll() {
       if (destroyed || !open) return false;
       syncSearchState();
-      if (!queryUsable(buildQuery()) || !queryInSync()) return false;
+      if (!queryUsable(buildQuery())) return false;
       const changed = replaceAll(view);
       if (changed) refresh();
       return changed;
@@ -540,12 +541,10 @@ export function createFindReplaceController(
       opener = null;
       listeners.clear();
       controllers.delete(view);
-      updateListeners.delete(view);
     },
   };
 
-  controllers.set(view, controller);
-  updateListeners.set(view, handleUpdate);
+  controllers.set(view, { controller, onUpdate: handleUpdate });
   view.dispatch({ effects: setSearchQuery.of(buildQuery()) });
   return controller;
 }
@@ -555,10 +554,5 @@ export function findControllerForTarget(
   target: CommandTarget | null | undefined,
 ): FindReplaceController | null {
   if (!(target instanceof EditorView)) return null;
-  return controllers.get(target) ?? null;
-}
-
-/** Forwards every editor update to its controller; the editor owns the hook. */
-export function notifyFindController(update: ViewUpdate) {
-  updateListeners.get(update.view)?.(update);
+  return controllers.get(target)?.controller ?? null;
 }

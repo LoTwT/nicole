@@ -796,7 +796,6 @@ watch(
 );
 
 defineExpose({
-  refresh: loadRoot,
   refreshFolder,
   refreshFromEvents,
   reveal,
@@ -862,7 +861,6 @@ defineExpose({
           :selected-path="selectedPath"
           :tab-stop-path="tabStopPath"
           :editing="editing"
-          :platform="platform"
           :hide-markdown-extension="hideMarkdownExtension"
           @toggle="toggleNode"
           @open="openNode"
@@ -871,7 +869,6 @@ defineExpose({
               showMenu(entry.isDir ? 'folder' : 'file', entry, event)
           "
           @focus="focusedPath = $event.path"
-          @start-rename="startRename"
           @update-edit="updateEdit"
           @commit-edit="commitEdit"
           @cancel-edit="cancelEdit"

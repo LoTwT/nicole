@@ -316,9 +316,7 @@ describe("keyboard matcher", () => {
     ).toBeNull();
   });
 
-  it("skips unavailable commands while still registering their keys", () => {
-    expect(getCommand("nav.search")?.available).not.toBe(false);
-    expect(getCommand("nav.toggle-outline")?.available).not.toBe(false);
+  it("matches search, outline and settings app shortcuts", () => {
     expect(idFor(key("f", { meta: true, shift: true }), "macos")).toBe(
       "nav.search",
     );
@@ -326,32 +324,5 @@ describe("keyboard matcher", () => {
       "nav.toggle-outline",
     );
     expect(idFor(key(",", { meta: true }), "macos")).toBe("app.settings");
-
-    const placeholder: CommandDefinition = {
-      id: "test.placeholder",
-      label: "占位",
-      group: "app",
-      scope: "app",
-      keys: [{ key: "Mod-u" }],
-      available: false,
-      run: vi.fn(() => true),
-    };
-    const available: CommandDefinition = {
-      ...placeholder,
-      id: "test.available",
-      available: true,
-      run: vi.fn(() => true),
-    };
-    expect(
-      matchCommand(
-        key("u", { meta: true }),
-        "macos",
-        [placeholder, available],
-        "app",
-      )?.id,
-    ).toBe("test.available");
-    expect(
-      matchCommand(key("u", { meta: true }), "macos", [placeholder], "app"),
-    ).toBeNull();
   });
 });

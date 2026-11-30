@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   editSelectionRange,
   expandedPaths,
-  flattenVisible,
   mergeChildren,
   parentPath,
   sortEntries,
@@ -28,18 +27,11 @@ describe("file tree helpers", () => {
     ]);
   });
 
-  it("walks only expanded descendants", () => {
+  it("collects expanded folder paths", () => {
     const nodes = toTreeNodes(entries, new Set(["Alpha"]));
     nodes[0]!.children = [
       { ...entries[0]!, children: null, expanded: false, loading: false },
     ];
-    expect(flattenVisible(nodes).map((node) => node.name)).toEqual([
-      "Alpha",
-      "第10章.md",
-      "zeta",
-      "第2章.md",
-      "第10章.md",
-    ]);
     expect(expandedPaths(nodes)).toEqual(["Alpha"]);
   });
 

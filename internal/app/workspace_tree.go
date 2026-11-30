@@ -439,9 +439,6 @@ func (w *Workspace) RevealImage(rel string, generation int) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%w: %q", errNotRegular, rel)
 	}
-	if _, ok := imageContentType(target); !ok {
-		return fmt.Errorf("%w: %q", errUnsupportedImage, rel)
-	}
 	revealWorkspaceItem(filepath.Join(root, filepath.FromSlash(target)))
 	return nil
 }

@@ -194,27 +194,3 @@ func TestOpenFolderRecordsRecentAfterSuccess(t *testing.T) {
 		t.Errorf("recent folders = %q, want [%q]", settings.RecentFolders, root)
 	}
 }
-
-func TestSettingsAddRecentFolderCannotAuthorizeAnotherFolder(t *testing.T) {
-	root := resolveTestPath(t, t.TempDir())
-	other := resolveTestPath(t, t.TempDir())
-	store := newSettingsStoreIn(filepath.Join(t.TempDir(), settingsFileName))
-	workspace := NewWorkspace()
-	workspace.useSettings(store)
-	workspace.lastPicked = root
-	if _, err := workspace.OpenFolder(root); err != nil {
-		t.Fatal(err)
-	}
-
-	settings := NewSettings(store)
-	settings.useCurrentRoot(workspace.openRoot)
-	if err := settings.AddRecentFolder(other); !errors.Is(err, errRecentFolderNotCurrent) {
-		t.Fatalf("AddRecentFolder(other) = %v, want %v", err, errRecentFolderNotCurrent)
-	}
-	if _, err := workspace.OpenFolder(other); !errors.Is(err, errFolderNotChosen) {
-		t.Errorf("OpenFolder(other) = %v, want %v", err, errFolderNotChosen)
-	}
-	if err := settings.AddRecentFolder(root); err != nil {
-		t.Errorf("AddRecentFolder(current root) = %v, want success", err)
-	}
-}

@@ -282,9 +282,6 @@ func readRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool
 		return nil, errSearchSkip
 	}
 	parts := strings.Split(rel, "/")
-	if len(parts) == 0 || parts[len(parts)-1] == "" {
-		return nil, errSearchSkip
-	}
 	current := root
 	var owned []*os.Root
 	defer func() {
@@ -296,9 +293,6 @@ func readRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool
 	for _, part := range parts[:len(parts)-1] {
 		if stop() {
 			return nil, errSearchStopped
-		}
-		if ignoredFolder(part) {
-			return nil, errSearchSkip
 		}
 		before, err := current.Lstat(part)
 		if err != nil {
@@ -528,7 +522,7 @@ func searchFile(
 			highlightStart = -1
 			highlightEnd = -1
 		} else {
-			highlightEnd = clampInt(highlightEnd, highlightStart, pendingLength)
+			highlightEnd = min(max(highlightEnd, highlightStart), pendingLength)
 		}
 		fingerprint, err := searchSignature(text[start:end], stop)
 		if err != nil {
@@ -685,14 +679,6 @@ func byteOffsetAfterUTF16(text string, offset int, stop func() bool) (int, error
 	return len(text), nil
 }
 
-func utf16Length(text string) int {
-	units := 0
-	for _, r := range text {
-		units += runeUTF16Length(r)
-	}
-	return units
-}
-
 func utf16LengthChecked(text string, stop func() bool) (int, error) {
 	units := 0
 	seen := 0
@@ -743,14 +729,4 @@ func searchSignature(text string, stop func() bool) (string, error) {
 		}
 	}
 	return fmt.Sprintf("%016x%016x", first.Sum64(), second.Sum64()), nil
-}
-
-func clampInt(value, minimum, maximum int) int {
-	if value < minimum {
-		return minimum
-	}
-	if value > maximum {
-		return maximum
-	}
-	return value
 }

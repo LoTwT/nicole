@@ -218,7 +218,7 @@ export function createWorkspaceLinkCompletionSource(
   };
 }
 
-/** basicSetup owns the completion UI; language data adds only this source. */
+/** The editor setup owns the completion UI; language data adds only this source. */
 export function workspaceLinkCompletion(
   options: WorkspaceLinkCompletionOptions,
 ): Extension {

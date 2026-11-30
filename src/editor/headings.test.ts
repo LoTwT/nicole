@@ -2,10 +2,14 @@ import { markdown } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
-import { extractHeadings, extractHeadingsWithStatus } from "./headings";
+import { extractHeadingsWithStatus } from "./headings";
 
 function state(doc: string): EditorState {
   return EditorState.create({ doc, extensions: [markdown()] });
+}
+
+function extractHeadings(docState: EditorState) {
+  return extractHeadingsWithStatus(docState).headings;
 }
 
 describe("extractHeadings", () => {

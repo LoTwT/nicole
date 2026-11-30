@@ -99,12 +99,6 @@ export interface CommandDefinition {
   /** Commands shown by the slash menu; shortcuts do not imply this. */
   inSlashMenu?: boolean;
   /**
-   * False while the feature behind the command is not implemented. The
-   * command stays registered so its shortcut has one definition, but key
-   * dispatch and future menus skip it. Defaults to true.
-   */
-  available?: boolean;
-  /**
    * True when the command needs an open workspace. The palette does not list
    * it and key dispatch does not run it while there is no root.
    */

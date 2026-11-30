@@ -303,16 +303,6 @@ export interface SingleFile {
 }
 
 /**
- * SingleFileSelection is the result of the native file dialog. Canceled is
- * true when the dialog was dismissed.
- */
-export interface SingleFileSelection {
-  path: string;
-  name: string;
-  canceled: boolean;
-}
-
-/**
  * SlashEnabledSettings is the per-mode slash menu switch. The page maps the
  * saved editor mode names to these fields.
  */
@@ -471,24 +461,12 @@ export const DocumentExports = {
  */
 export const Workspace = {
   /**
-   * ChooseFolder shows the native folder picker and makes the chosen folder
-   * the workspace. A canceled dialog returns Canceled without changing the
-   * current folder.
-   */
-  chooseFolder: bind<[], WorkspaceFolder>("Workspace.ChooseFolder", () => []),
-  /**
    * CloseWorkspace returns the app to the start page. The tab layout and
    * recovery copies stay on disk; only the in-process root and its disk hashes
    * are cleared. The recent folder is kept first and workspaceClosed makes the
    * next launch skip restoring it until a folder is opened again.
    */
   closeWorkspace: bind<[], void>("Workspace.CloseWorkspace", () => []),
-  /**
-   * ConfirmDiscard asks whether the page may throw away unsaved edits before
-   * switching files or folders. It is separate from the close confirmation so
-   * the user sees the action that will discard the edits.
-   */
-  confirmDiscard: bind<[], boolean>("Workspace.ConfirmDiscard", () => []),
   /**
    * CreateFile creates an empty Markdown file in dir. A name without an
    * extension gets ".md", as the file tree promises; other extensions are
@@ -618,10 +596,10 @@ export const Workspace = {
   watch: bind<[number, Channel<FileWatchPart>], void>("Workspace.Watch", (generation: number, parts: Channel<FileWatchPart>) => [generation, parts]),
   /**
    * WriteFile replaces a Markdown file in the open folder with content.
-   * generation is the value ChooseFolder returned for that folder; a write
-   * prepared for an earlier folder is refused. It writes a temporary file next
-   * to the target and renames it into place, so a failure leaves the original
-   * file as it was, and the bytes are written unchanged.
+   * generation is the value OpenFolder or OpenDroppedFolder returned for that
+   * folder; a write prepared for an earlier folder is refused. It writes a
+   * temporary file next to the target and renames it into place, so a failure
+   * leaves the original file as it was, and the bytes are written unchanged.
    */
   writeFile: bind<[string, string, number], void>("Workspace.WriteFile", (rel: string, content: string, generation: number) => [rel, content, generation]),
 } as const;
@@ -644,7 +622,7 @@ export const Assets = {
    * PasteImage saves an image from the system clipboard. If the clipboard
    * contains local image files, as after copying them in Finder or Explorer,
    * those files are imported instead of a bitmap representation. generation is
-   * the value ChooseFolder returned for that folder.
+   * the value OpenFolder or OpenDroppedFolder returned for that folder.
    */
   pasteImage: bind<[string, number], SavedImage[]>("Assets.PasteImage", (docPath: string, generation: number) => [docPath, generation]),
 } as const;
@@ -654,13 +632,6 @@ export const Assets = {
  * methods into functions in src/services/mygo.ts.
  */
 export const Settings = {
-  /**
-   * AddRecentFolder puts folder first in the recent folders, but only accepts
-   * the workspace that is already open. Opening a folder records it in Go; the
-   * page only updates its local display. This keeps the recent list from
-   * becoming an authorization bypass for OpenFolder.
-   */
-  addRecentFolder: bind<[string], void>("Settings.AddRecentFolder", (folder: string) => [folder]),
   /** Get returns the saved settings, or the defaults when nothing was saved. */
   get: bind<[], AppSettings>("Settings.Get", () => []),
   /**
@@ -737,8 +708,8 @@ export const WorkspaceTabs = {
 
 /**
  * SingleFileService reads and writes one Markdown file that is not in the
- * workspace. Grants are in memory and per file: a path may be granted by the
- * native file dialog or by accepting a file the system opened with Nicole.
+ * workspace. Grants are in memory and per file: a path may be granted by
+ * accepting a file the system opened with Nicole or restoring a recovery copy.
  * Reading or writing a path that was not granted, including another file in
  * the same folder, fails.
  */
@@ -750,11 +721,6 @@ export const SingleFileService = {
    * own choosing.
    */
   acceptSingleFile: bind<[string, string], SingleFile>("SingleFileService.AcceptSingleFile", (path: string, offerID: string) => [path, offerID]),
-  /**
-   * ChooseSingleFile shows a Markdown file picker and grants the choice. The
-   * returned selection is empty and Canceled when the dialog is dismissed.
-   */
-  chooseSingleFile: bind<[], SingleFileSelection>("SingleFileService.ChooseSingleFile", () => []),
   /**
    * DismissOfferedFile forgets the exact offer the page handled. A newer offer
    * for the same path keeps its own identity and remains available. It only
@@ -828,11 +794,6 @@ export const Recovery = {
  */
 export const OpenedFiles = {
   /**
-   * TakePendingOpenedFiles returns the files that arrived since the last call
-   * and forgets them. The returned paths are absolute.
-   */
-  takePendingOpenedFiles: bind<[], string[]>("OpenedFiles.TakePendingOpenedFiles", () => []),
-  /**
    * TakePendingOpenedFilesWithOffers returns each path with the offer that
    * delivered it and clears the queue.
    */
@@ -877,8 +838,8 @@ export const events = {
   /**
    * appOpenFile tells the page that the system asked Nicole to open at least one
    * file, for example from the file manager. It carries no path: the page calls
-   * TakePendingOpenedFiles once per signal, so a file is delivered exactly once
-   * even when the event and the pending queue overlap.
+   * TakePendingOpenedFilesWithOffers once per signal, so a file is delivered
+   * exactly once even when the event and the pending queue overlap.
    */
   appOpenFile: event<boolean>("app:open-file"),
   /**
