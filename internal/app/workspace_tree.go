@@ -418,27 +418,11 @@ func (w *Workspace) RevealImage(rel string, generation int) error {
 	if err != nil {
 		return err
 	}
-	target, err := resolveExistingImage(root, rel)
+	target, file, _, err := openExistingImage(root, rel)
 	if err != nil {
 		return err
 	}
-	rootFS, err := os.OpenRoot(root)
-	if err != nil {
-		return err
-	}
-	defer rootFS.Close()
-	file, err := rootFS.Open(filepath.FromSlash(target))
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: %q", errNotRegular, rel)
-	}
+	_ = file.Close()
 	revealWorkspaceItem(filepath.Join(root, filepath.FromSlash(target)))
 	return nil
 }

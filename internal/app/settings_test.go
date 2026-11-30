@@ -17,6 +17,37 @@ func newTestSettings(t *testing.T) (*settingsStore, string) {
 	return newSettingsStoreIn(filepath.Join(dir, settingsFileName)), dir
 }
 
+func writeSettingsJSON(t *testing.T, filePath string, value any) []byte {
+	t.Helper()
+	content, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content = append(content, '\n')
+	if err := os.WriteFile(filePath, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return content
+}
+
+func assertSettingsFileUnchanged(t *testing.T, filePath string, want []byte, context string) {
+	t.Helper()
+	after, err := os.ReadFile(filePath)
+	if err != nil {
+		t.Fatalf("settings file was moved or removed: %v", err)
+	}
+	if !bytes.Equal(after, want) {
+		t.Errorf("reading %s rewrote the file: %q", context, after)
+	}
+	backups, err := filepath.Glob(filePath + corruptBackupMarker + "*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(backups) != 0 {
+		t.Errorf("%s created a corrupt backup: %q", context, backups)
+	}
+}
+
 func captureThemeSource(t *testing.T) *[]string {
 	t.Helper()
 	var applied []string
@@ -174,14 +205,7 @@ func TestSettingsEditorModeToleratesWrongJSONTypes(t *testing.T) {
 				ExpandedFolders: map[string][]string{root: {"a"}},
 				WorkspaceClosed: true,
 			}
-			content, err := json.Marshal(fixture)
-			if err != nil {
-				t.Fatal(err)
-			}
-			content = append(content, '\n')
-			if err := os.WriteFile(filePath, content, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			content := writeSettingsJSON(t, filePath, fixture)
 
 			settings, err := store.get()
 			if err != nil {
@@ -200,20 +224,7 @@ func TestSettingsEditorModeToleratesWrongJSONTypes(t *testing.T) {
 				t.Errorf("ExpandedFolders = %#v, want %q: [a]", settings.ExpandedFolders, root)
 			}
 
-			after, err := os.ReadFile(filePath)
-			if err != nil {
-				t.Fatalf("settings file was moved or removed: %v", err)
-			}
-			if !bytes.Equal(after, content) {
-				t.Errorf("reading a wrong editorMode type rewrote the file: %q", after)
-			}
-			backups, err := filepath.Glob(filePath + ".corrupt-*")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(backups) != 0 {
-				t.Errorf("wrong editorMode type created a corrupt backup: %q", backups)
-			}
+			assertSettingsFileUnchanged(t, filePath, content, "a wrong editorMode type")
 		})
 	}
 }
@@ -377,14 +388,7 @@ func TestSettingsOutlineVisibleToleratesWrongJSONTypes(t *testing.T) {
 				ExpandedFolders: map[string][]string{root: {"a"}},
 				WorkspaceClosed: true,
 			}
-			content, err := json.Marshal(fixture)
-			if err != nil {
-				t.Fatal(err)
-			}
-			content = append(content, '\n')
-			if err := os.WriteFile(filePath, content, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			content := writeSettingsJSON(t, filePath, fixture)
 
 			settings, err := store.get()
 			if err != nil {
@@ -404,20 +408,7 @@ func TestSettingsOutlineVisibleToleratesWrongJSONTypes(t *testing.T) {
 				t.Errorf("ExpandedFolders[%q] = %#v, want [a]", root, got)
 			}
 
-			after, err := os.ReadFile(filePath)
-			if err != nil {
-				t.Fatalf("settings file was moved or removed: %v", err)
-			}
-			if !bytes.Equal(after, content) {
-				t.Errorf("reading a wrong outlineVisible type rewrote the file: %q", after)
-			}
-			backups, err := filepath.Glob(filePath + ".corrupt-*")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(backups) != 0 {
-				t.Errorf("wrong outlineVisible type created a corrupt backup: %q", backups)
-			}
+			assertSettingsFileUnchanged(t, filePath, content, "a wrong outlineVisible type")
 		})
 	}
 }
@@ -524,14 +515,7 @@ func TestSettingsFormatToolbarVisibleToleratesWrongJSONTypes(t *testing.T) {
 				ExpandedFolders:      map[string][]string{root: {"a"}},
 				WorkspaceClosed:      true,
 			}
-			content, err := json.Marshal(fixture)
-			if err != nil {
-				t.Fatal(err)
-			}
-			content = append(content, '\n')
-			if err := os.WriteFile(filePath, content, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			content := writeSettingsJSON(t, filePath, fixture)
 
 			settings, err := store.get()
 			if err != nil {
@@ -552,20 +536,7 @@ func TestSettingsFormatToolbarVisibleToleratesWrongJSONTypes(t *testing.T) {
 				t.Errorf("ExpandedFolders[%q] = %#v, want [a]", root, got)
 			}
 
-			after, err := os.ReadFile(filePath)
-			if err != nil {
-				t.Fatalf("settings file was moved or removed: %v", err)
-			}
-			if !bytes.Equal(after, content) {
-				t.Errorf("reading formatToolbarVisible=%q rewrote the file: %q", tc.value, after)
-			}
-			backups, err := filepath.Glob(filePath + ".corrupt-*")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(backups) != 0 {
-				t.Errorf("formatToolbarVisible=%q created a corrupt backup: %q", tc.value, backups)
-			}
+			assertSettingsFileUnchanged(t, filePath, content, "formatToolbarVisible="+tc.value)
 		})
 	}
 }
@@ -581,8 +552,8 @@ func TestSettingsFormatToolbarConcurrentWriteKeepsOtherFields(t *testing.T) {
 	group.Add(2)
 	go func() {
 		defer group.Done()
-		if err := store.setFormatToolbarVisible(true); err != nil {
-			t.Errorf("setFormatToolbarVisible: %v", err)
+		if err := NewSettings(store).SetFormatToolbarVisible(true); err != nil {
+			t.Errorf("SetFormatToolbarVisible: %v", err)
 		}
 	}()
 	go func() {

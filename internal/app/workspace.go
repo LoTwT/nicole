@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -10,20 +9,15 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/egoist/mygo"
 )
 
 const (
-	tempFilePrefix = ".nicole-"
-	tempFileSuffix = ".tmp"
-
 	// closeSaveTimeout bounds how long closing the window waits for the page
 	// to save. A page that cannot answer must not leave the window stuck.
 	closeSaveTimeout = 5 * time.Second
@@ -94,13 +88,7 @@ type Workspace struct {
 	// folderDrops keeps the paths of native folder drops until the page
 	// claims one with its one-time token. Paths never reach the page.
 	now         func() time.Time
-	dropMu      sync.Mutex
-	folderDrops map[string]folderDrop
-}
-
-type folderDrop struct {
-	path    string
-	expires time.Time
+	folderDrops *dropTokenStore[string]
 }
 
 // NewWorkspace returns a workspace with no folder open.
@@ -110,7 +98,7 @@ func NewWorkspace() *Workspace {
 		writes:      newSelfWrites(),
 		close:       newCloseCoordinator(),
 		now:         time.Now,
-		folderDrops: map[string]folderDrop{},
+		folderDrops: newDropTokenStore[string](),
 	}
 }
 
@@ -280,39 +268,15 @@ func (w *Workspace) acceptFolderDrop(paths []string) (string, bool) {
 	if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
 		return "", false
 	}
-	var random [16]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return "", false
-	}
-	token := hex.EncodeToString(random[:])
-	now := w.now()
-	w.dropMu.Lock()
-	defer w.dropMu.Unlock()
-	w.pruneFolderDropsLocked(now)
-	w.folderDrops[token] = folderDrop{path: clean, expires: now.Add(dropTokenLifetime)}
-	return token, true
+	return w.folderDrops.add(w.now(), clean)
 }
 
 func (w *Workspace) takeFolderDrop(token string) (string, error) {
-	now := w.now()
-	w.dropMu.Lock()
-	defer w.dropMu.Unlock()
-	w.pruneFolderDropsLocked(now)
-	drop, ok := w.folderDrops[token]
-	if !ok || !now.Before(drop.expires) {
-		delete(w.folderDrops, token)
+	folder, ok := w.folderDrops.take(w.now(), token)
+	if !ok {
 		return "", errFolderDrop
 	}
-	delete(w.folderDrops, token)
-	return drop.path, nil
-}
-
-func (w *Workspace) pruneFolderDropsLocked(now time.Time) {
-	for token, drop := range w.folderDrops {
-		if !now.Before(drop.expires) {
-			delete(w.folderDrops, token)
-		}
-	}
+	return folder, nil
 }
 
 // CloseWorkspace returns the app to the start page. The tab layout and
@@ -587,11 +551,7 @@ func isWorkspaceTempName(name string) bool {
 // Failures are ignored because opening a folder must work even when old
 // temporary files cannot be deleted.
 func removeTempFiles(root *os.Root) {
-	removeTempFilesBefore(root, time.Now())
-}
-
-func removeTempFilesBefore(root *os.Root, now time.Time) {
-	cutoff := now.Add(-tempFileCleanupAge)
+	cutoff := time.Now().Add(-tempFileCleanupAge)
 	_ = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || name == "." {
 			return nil
@@ -721,10 +681,11 @@ func (w *Workspace) WriteFile(rel, content string, generation int) error {
 	return nil
 }
 
-// resolveExistingFile resolves a path relative to root to an existing regular
-// Markdown file below it, after following any symlinks inside the workspace.
-func resolveExistingFile(root, rel string) (string, error) {
-	if err := validateWorkspaceFile(rel); err != nil {
+// resolveExistingPath resolves a path relative to root to an existing target
+// below it, following symlinks inside the workspace and re-validating both the
+// input and the resolved target with validate.
+func resolveExistingPath(root, rel string, validate func(string) error) (string, error) {
+	if err := validate(rel); err != nil {
 		return "", err
 	}
 	candidate := filepath.Join(root, filepath.FromSlash(rel))
@@ -736,10 +697,16 @@ func resolveExistingFile(root, rel string) (string, error) {
 	if target == "" {
 		return "", errPathOutside
 	}
-	if err := validateWorkspaceFile(target); err != nil {
+	if err := validate(target); err != nil {
 		return "", err
 	}
 	return target, nil
+}
+
+// resolveExistingFile resolves a path relative to root to an existing regular
+// Markdown file below it, after following any symlinks inside the workspace.
+func resolveExistingFile(root, rel string) (string, error) {
+	return resolveExistingPath(root, rel, validateWorkspaceFile)
 }
 
 // resolveWritableFile resolves a path relative to root to where its
@@ -783,40 +750,45 @@ func resolveWritableFile(root, rel string) (string, error) {
 	return relative, nil
 }
 
+func relWithinRoot(root, target string) (string, bool) {
+	rel, err := filepath.Rel(root, target)
+	if err != nil || filepath.IsAbs(rel) {
+		return "", false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
+}
+
 // withinRoot reports whether target is root or below it. Rel compares path
 // components, so a sibling whose name merely starts with root's name is not
 // taken for a child, and a path that differs from root only by case is
 // refused rather than guessed at: the frontend passes the names listing
 // returned, which have the case on disk.
 func withinRoot(root, target string) bool {
-	rel, err := filepath.Rel(root, target)
-	if err != nil || filepath.IsAbs(rel) {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	_, ok := relWithinRoot(root, target)
+	return ok
 }
 
 // relativeToRoot returns target relative to root in slash form, or "" when
 // target is outside root or root itself.
 func relativeToRoot(root, target string) string {
-	rel, err := filepath.Rel(root, target)
-	if err != nil || rel == "." || filepath.IsAbs(rel) {
-		return ""
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	rel, ok := relWithinRoot(root, target)
+	if !ok || rel == "." {
 		return ""
 	}
 	return filepath.ToSlash(rel)
 }
 
-// validateWorkspaceFile accepts only a Markdown file that is not in an
-// ignored folder, with the same rules listing and watching use.
-func validateWorkspaceFile(rel string) error {
+// validateVisibleWorkspacePath accepts a workspace-relative path whose file
+// name satisfies allowed and whose parent directories are not ignored folders.
+func validateVisibleWorkspacePath(rel string, allowed func(string) bool, invalidErr error) error {
 	if err := validateRelativePath(rel); err != nil {
 		return err
 	}
-	if !isMarkdownName(rel) {
-		return fmt.Errorf("%w: %q", errNotMarkdown, rel)
+	if !allowed(rel) {
+		return fmt.Errorf("%w: %q", invalidErr, rel)
 	}
 	dir := path.Dir(rel)
 	if dir == "." {
@@ -828,6 +800,12 @@ func validateWorkspaceFile(rel string) error {
 		}
 	}
 	return nil
+}
+
+// validateWorkspaceFile accepts only a Markdown file that is not in an
+// ignored folder, with the same rules listing and watching use.
+func validateWorkspaceFile(rel string) error {
+	return validateVisibleWorkspacePath(rel, isMarkdownName, errNotMarkdown)
 }
 
 // validateRelativePath accepts only a path relative to the workspace that
@@ -849,95 +827,6 @@ func validateRelativePath(rel string) error {
 		return fmt.Errorf("workspace: invalid path: %q", rel)
 	}
 	return nil
-}
-
-// writeWorkspaceFile replaces target inside root with data in one rename.
-// Until the rename succeeds, target is untouched, and a failure removes the
-// temporary file. A new file gets the process umask; an existing file keeps
-// its permission bits.
-func writeWorkspaceFile(root *os.Root, target string, data []byte, mode fs.FileMode) error {
-	return writeWorkspaceFileWith(root, target, data, mode, func(root *os.Root, oldName, newName string) error {
-		return retryRename(func() error { return root.Rename(oldName, newName) })
-	})
-}
-
-// writeWorkspaceFileWith is writeWorkspaceFile with the rename step passed
-// in, so a test can observe a failure after the new content was written.
-func writeWorkspaceFileWith(root *os.Root, target string, data []byte, mode fs.FileMode, rename func(*os.Root, string, string) error) (err error) {
-	tempName, err := newTempFileName()
-	if err != nil {
-		return err
-	}
-	dir := path.Dir(target)
-	temp := path.Join(dir, tempName)
-	tempPath := filepath.FromSlash(temp)
-	targetPath := filepath.FromSlash(target)
-
-	tmp, err := root.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = root.Remove(tempPath)
-		}
-	}()
-
-	if _, err = tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	if mode != 0 {
-		if err = root.Chmod(tempPath, mode.Perm()); err != nil {
-			return err
-		}
-	}
-	if err = rename(root, tempPath, targetPath); err != nil {
-		return err
-	}
-	return syncRootDirectory(root, dir)
-}
-
-func newTempFileName() (string, error) {
-	var random [8]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return "", err
-	}
-	return tempFilePrefix + hex.EncodeToString(random[:]) + tempFileSuffix, nil
-}
-
-// syncRootDirectory makes the rename durable. Windows has no directory fsync;
-// opening a directory for this purpose is not supported there.
-func syncRootDirectory(root *os.Root, dir string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	f, err := root.Open(filepath.FromSlash(dir))
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
-}
-
-// retryRename retries a rename while Windows reports the file in use, as
-// MyGo's own file replacement does.
-func retryRename(fn func() error) error {
-	for i := 1; ; i++ {
-		err := fn()
-		if err == nil || i == 10 || runtime.GOOS != "windows" ||
-			!errors.Is(err, syscall.Errno(32)) && !errors.Is(err, syscall.Errno(5)) {
-			return err
-		}
-		time.Sleep(time.Duration(i) * 100 * time.Millisecond)
-	}
 }
 
 // requestClose asks the page to save before its window closes. It reports

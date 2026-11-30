@@ -8,9 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 	"sync"
-	"time"
 )
 
 const (
@@ -108,19 +106,12 @@ type tabsStore struct {
 	filePath string
 }
 
-func newTabsStore() (*tabsStore, error) {
-	dir, err := userDataDir()
+func startupTabsStore() (*tabsStore, error) {
+	filePath, err := startupUserDataPath(tabsFileName)
 	if err != nil {
 		return nil, err
 	}
-	return newTabsStoreIn(filepath.Join(dir, tabsFileName)), nil
-}
-
-func startupTabsStore() (*tabsStore, error) {
-	if generatingClient() {
-		return newTabsStoreIn(filepath.Join(os.TempDir(), "nicole-generate", tabsFileName)), nil
-	}
-	return newTabsStore()
+	return newTabsStoreIn(filePath), nil
 }
 
 func newTabsStoreIn(filePath string) *tabsStore {
@@ -160,7 +151,7 @@ func (s *tabsStore) save(root string, state StoredTabs) error {
 	} else {
 		file.Roots[root] = state
 	}
-	return s.writeLocked(file)
+	return writeJSONFileAtomic(s.filePath, file)
 }
 
 func (s *tabsStore) readLocked() (tabsFile, error) {
@@ -173,7 +164,7 @@ func (s *tabsStore) readLocked() (tabsFile, error) {
 	}
 	var file tabsFile
 	if err := json.Unmarshal(data, &file); err != nil {
-		if backupErr := s.backupCorruptLocked(); backupErr != nil {
+		if backupErr := backupCorruptFile(s.filePath); backupErr != nil {
 			return tabsFile{Roots: map[string]StoredTabs{}}, fmt.Errorf("tabs: cannot read %s: %w (backup failed: %v)", s.filePath, err, backupErr)
 		}
 		return tabsFile{Roots: map[string]StoredTabs{}}, nil
@@ -182,25 +173,6 @@ func (s *tabsStore) readLocked() (tabsFile, error) {
 		file.Roots = map[string]StoredTabs{}
 	}
 	return file, nil
-}
-
-func (s *tabsStore) backupCorruptLocked() error {
-	backup := s.filePath + ".corrupt-" + time.Now().UTC().Format("20060102T150405.000000000Z")
-	if err := os.Rename(s.filePath, backup); err != nil {
-		return fmt.Errorf("rename to %s: %w", backup, err)
-	}
-	return nil
-}
-
-func (s *tabsStore) writeLocked(file tabsFile) error {
-	data, err := json.MarshalIndent(file, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(s.filePath), 0o755); err != nil {
-		return err
-	}
-	return writeFileAtomicAbs(s.filePath, append(data, '\n'))
 }
 
 // sanitizeStoredTabs keeps the layout usable while refusing paths that could
@@ -279,16 +251,7 @@ func sanitizeRecentFiles(paths []string) []string {
 }
 
 func validStoredTabPath(value string) bool {
-	if value == "" || value == "." || len(value) > 4096 {
-		return false
-	}
-	if strings.ContainsAny(value, "\\:") || strings.HasPrefix(value, "/") {
-		return false
-	}
-	if !fs.ValidPath(value) || !filepath.IsLocal(filepath.FromSlash(value)) {
-		return false
-	}
-	return path.Clean(value) == value
+	return len(value) <= 4096 && validateRelativePath(value) == nil && path.Clean(value) == value
 }
 
 func keepSnapshot(raw json.RawMessage, limit, budget int) (json.RawMessage, int) {

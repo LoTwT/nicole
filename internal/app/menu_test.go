@@ -15,20 +15,12 @@ func TestViewMenuHasNoReloadAndKeepsZoom(t *testing.T) {
 		roles = append(roles, item.Role)
 	}
 	for _, forbidden := range []mygo.MenuRole{mygo.RoleReload, mygo.RoleForceReload, mygo.RoleToggleDevTools} {
-		for _, role := range roles {
-			if role == forbidden {
-				t.Errorf("release View menu contains %q", forbidden)
-			}
+		if slices.Contains(roles, forbidden) {
+			t.Errorf("release View menu contains %q", forbidden)
 		}
 	}
 	for _, required := range []mygo.MenuRole{mygo.RoleResetZoom, mygo.RoleZoomIn, mygo.RoleZoomOut, mygo.RoleToggleFullScreen} {
-		found := false
-		for _, role := range roles {
-			if role == required {
-				found = true
-			}
-		}
-		if !found {
+		if !slices.Contains(roles, required) {
 			t.Errorf("View menu is missing %q", required)
 		}
 	}
@@ -54,13 +46,7 @@ func TestWindowMenuHasNoCloseShortcut(t *testing.T) {
 			roles = append(roles, item.Role)
 		}
 		for _, required := range []mygo.MenuRole{mygo.RoleMinimize, mygo.RoleZoom, mygo.RoleFront} {
-			found := false
-			for _, role := range roles {
-				if role == required {
-					found = true
-				}
-			}
-			if !found {
+			if !slices.Contains(roles, required) {
 				t.Errorf("Window menu is missing %q", required)
 			}
 		}

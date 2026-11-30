@@ -22,12 +22,14 @@ func TestPasteImageFallsBackWhenHardLinksAreUnsupported(t *testing.T) {
 
 	assets := testAssets(workspace, fakeClipboard{image: testPNG()})
 	assets.write = func(root *os.Root, target string, data []byte) error {
-		return writeNewWorkspaceFileWith(root, target, data, func(*os.Root, string, string) error {
+		hooks := defaultNewFileHooks()
+		hooks.link = func(*os.Root, string, string) error {
 			return syscall.ENOTSUP
-		})
+		}
+		return writeNewWorkspaceFileWithHooks(root, target, data, hooks)
 	}
 
-	images, err := assets.PasteImage("chapter.md", currentGeneration(workspace))
+	images, err := assets.PasteImage("chapter.md", workspace.openGeneration())
 	if err != nil {
 		t.Fatal(err)
 	}

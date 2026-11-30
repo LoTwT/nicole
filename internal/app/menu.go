@@ -34,7 +34,7 @@ func appMenu(dev bool) *mygo.Menu {
 		appItems = append(appItems, &mygo.MenuItem{
 			ID:    "app.settings",
 			Label: "设置",
-			Click: pageRunCommand("app.settings"),
+			Click: dispatchPageEvent("nicole:run-command", "app.settings"),
 		})
 	}
 	appItems = append(appItems, mygo.Separator())
@@ -70,13 +70,13 @@ func menuBarItems(appMenu *mygo.MenuItem, dev bool) []*mygo.MenuItem {
 // or a native accelerator that could conflict with page key dispatch.
 func fileMenuItems() []*mygo.MenuItem {
 	return []*mygo.MenuItem{
-		{Label: "关闭工作区", Click: pageRunCommand("app.close-workspace")},
+		{Label: "关闭工作区", Click: dispatchPageEvent("nicole:run-command", "app.close-workspace")},
 	}
 }
 
-// pageRunCommand asks the page to run one command from its registry. The page
-// decides whether the command exists and whether its context allows it.
-func pageRunCommand(commandID string) func(*mygo.MenuItem, *mygo.Window) {
+// dispatchPageEvent sends a CustomEvent to the menu's window (or the focused
+// window) so command registry actions and CodeMirror history run in the page.
+func dispatchPageEvent(eventName, detail string) func(*mygo.MenuItem, *mygo.Window) {
 	return func(_ *mygo.MenuItem, win *mygo.Window) {
 		if win == nil {
 			win = mygo.FocusedWindow()
@@ -86,8 +86,9 @@ func pageRunCommand(commandID string) func(*mygo.MenuItem, *mygo.Window) {
 		}
 		if page := win.Page(); page != nil {
 			script := fmt.Sprintf(
-				`window.dispatchEvent(new CustomEvent("nicole:run-command", { detail: %q }))`,
-				commandID,
+				`window.dispatchEvent(new CustomEvent(%q, { detail: %q }))`,
+				eventName,
+				detail,
 			)
 			_, _ = page.Eval(script)
 		}
@@ -112,33 +113,12 @@ func customizeEditMenu(menu *mygo.Menu) {
 			case mygo.RoleUndo:
 				item.ID = "edit.undo"
 				item.Role = ""
-				item.Click = pageCommand("undo")
+				item.Click = dispatchPageEvent("nicole:edit-command", "undo")
 			case mygo.RoleRedo:
 				item.ID = "edit.redo"
 				item.Role = ""
-				item.Click = pageCommand("redo")
+				item.Click = dispatchPageEvent("nicole:edit-command", "redo")
 			}
-		}
-	}
-}
-
-// pageCommand asks the page to run an edit command in the window the menu
-// belongs to. The page owns CodeMirror's history and can ignore the command
-// while an IME composition is active; execCommand cannot make that decision.
-func pageCommand(command string) func(*mygo.MenuItem, *mygo.Window) {
-	return func(_ *mygo.MenuItem, win *mygo.Window) {
-		if win == nil {
-			win = mygo.FocusedWindow()
-		}
-		if win == nil {
-			return
-		}
-		if page := win.Page(); page != nil {
-			script := fmt.Sprintf(
-				`window.dispatchEvent(new CustomEvent("nicole:edit-command", { detail: %q }))`,
-				command,
-			)
-			_, _ = page.Eval(script)
 		}
 	}
 }
@@ -225,21 +205,11 @@ func NewNativeMenu(menu *mygo.Menu) NativeMenu {
 	if menu == nil {
 		return NativeMenu{}
 	}
-	service := NativeMenu{settingsItem: menu.ItemByID("app.settings")}
-	for _, top := range menu.Items() {
-		if top.Role != mygo.RoleEditMenu {
-			continue
-		}
-		for _, item := range top.Submenu {
-			switch item.ID {
-			case "edit.undo":
-				service.undoItem = item
-			case "edit.redo":
-				service.redoItem = item
-			}
-		}
+	return NativeMenu{
+		settingsItem: menu.ItemByID("app.settings"),
+		undoItem:     menu.ItemByID("edit.undo"),
+		redoItem:     menu.ItemByID("edit.redo"),
 	}
-	return service
 }
 
 // SetEditAccelerators keeps native Undo/Redo in step with the page's bindings.

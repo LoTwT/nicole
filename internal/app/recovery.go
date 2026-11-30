@@ -25,11 +25,9 @@ const (
 	// One copy and the whole recovery folder are bounded so a forgotten
 	// session cannot fill the disk. Replacing a path does not count its own
 	// old copy against the folder limit.
-	maxRecoveryFileBytes    = 8 << 20
-	maxRecoveryTotalBytes   = 64 << 20
-	maxCorruptBackups       = 20
-	corruptBackupMarker     = ".corrupt-"
-	corruptBackupTimeLayout = "20060102T150405.000000000Z"
+	maxRecoveryFileBytes  = 8 << 20
+	maxRecoveryTotalBytes = 64 << 20
+	maxCorruptBackups     = 20
 
 	recoveryKindWorkspace = "workspace"
 	recoveryKindSingle    = "single"
@@ -264,7 +262,7 @@ func (r *Recovery) authorizeCopy(copy RecoveryCopy, generation int) (storedRecov
 		Version:    recoveryVersion,
 		Kind:       copy.Kind,
 		LineEnding: copy.LineEnding,
-		Text:       normalizeRecoveryText(copy.Text),
+		Text:       normalizeNewlines(copy.Text),
 		SavedAt:    time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if !validRecoveryLineEnding(entry.LineEnding) {
@@ -569,11 +567,6 @@ func (r *Recovery) RestoreSingleFile(id string) (SingleFile, error) {
 	return SingleFile{Path: clean, Name: filepath.Base(clean)}, nil
 }
 
-func normalizeRecoveryText(text string) string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	return strings.ReplaceAll(text, "\r", "\n")
-}
-
 func validRecoveryLineEnding(value string) bool {
 	return value == recoveryLineEndingLF || value == recoveryLineEndingCRLF || value == recoveryLineEndingCR
 }
@@ -602,19 +595,12 @@ type recoveryStore struct {
 	maxTotal int
 }
 
-func newRecoveryStore() (*recoveryStore, error) {
-	dir, err := userDataDir()
+func startupRecoveryStore() (*recoveryStore, error) {
+	dir, err := startupUserDataPath(recoveryDirName)
 	if err != nil {
 		return nil, err
 	}
-	return newRecoveryStoreIn(filepath.Join(dir, recoveryDirName)), nil
-}
-
-func startupRecoveryStore() (*recoveryStore, error) {
-	if generatingClient() {
-		return newRecoveryStoreIn(filepath.Join(os.TempDir(), "nicole-generate", recoveryDirName)), nil
-	}
-	return newRecoveryStore()
+	return newRecoveryStoreIn(dir), nil
 }
 
 func newRecoveryStoreIn(dir string) *recoveryStore {
@@ -713,7 +699,7 @@ func (s *recoveryStore) readLocked(id string) (storedRecovery, error) {
 		}
 		return storedRecovery{}, fs.ErrNotExist
 	}
-	entry.Text = normalizeRecoveryText(entry.Text)
+	entry.Text = normalizeNewlines(entry.Text)
 	return entry, nil
 }
 
@@ -768,9 +754,8 @@ func (s *recoveryStore) list() ([]storedRecovery, error) {
 }
 
 func (s *recoveryStore) backupCorruptLocked(filePath string) error {
-	backup := filePath + corruptBackupMarker + time.Now().UTC().Format(corruptBackupTimeLayout)
-	if err := os.Rename(filePath, backup); err != nil {
-		return fmt.Errorf("rename to %s: %w", backup, err)
+	if err := backupCorruptFile(filePath); err != nil {
+		return err
 	}
 	s.pruneCorruptLocked()
 	return nil

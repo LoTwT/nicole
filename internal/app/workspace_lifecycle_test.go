@@ -33,7 +33,7 @@ func TestCloseWorkspaceClearsRootAndDependentServices(t *testing.T) {
 	if _, err := workspace.OpenFolder(root); err != nil {
 		t.Fatal(err)
 	}
-	oldGeneration := currentGeneration(workspace)
+	oldGeneration := workspace.openGeneration()
 	if _, err := workspace.ReadFile("a.md"); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestCloseWorkspaceClearsRootAndDependentServices(t *testing.T) {
 	if got := workspace.openRoot(); got != "" {
 		t.Errorf("openRoot() after close = %q, want empty", got)
 	}
-	if got := currentGeneration(workspace); got <= oldGeneration {
+	if got := workspace.openGeneration(); got <= oldGeneration {
 		t.Errorf("generation after close = %d, want greater than %d", got, oldGeneration)
 	}
 	if _, ok := hashes.lookup(filepath.Join(root, "a.md")); ok {
@@ -349,7 +349,7 @@ func TestRecoveryListWithoutRootShowsOnlySingleFileCopies(t *testing.T) {
 	root := resolveTestPath(t, t.TempDir())
 	mustWriteFile(t, filepath.Join(root, "a.md"), []byte("# A\n"))
 	workspace, singles, recovery := newTestRecovery(t, root)
-	generation := currentGeneration(workspace)
+	generation := workspace.openGeneration()
 	if _, err := workspace.ReadFile("a.md"); err != nil {
 		t.Fatal(err)
 	}
