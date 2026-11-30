@@ -43,23 +43,28 @@ class _CoalitionInfo(ctypes.Structure):
     _fields_ = [("ids", ctypes.c_uint64 * 4), ("reserved", ctypes.c_uint64 * 3)]
 
 
+_LIBC_UNSET = object()
+_LIBC: ctypes.CDLL | None | object = _LIBC_UNSET
+
+
 def _load_libc() -> ctypes.CDLL | None:
-    lib_path = ctypes.util.find_library("c")
-    if not lib_path:
+    try:
+        lib_path = ctypes.util.find_library("c")
+        if not lib_path:
+            return None
+        libc = ctypes.CDLL(lib_path, use_errno=True)
+        proc_pidinfo = libc.proc_pidinfo
+        proc_pidinfo.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint64,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        proc_pidinfo.restype = ctypes.c_int
+        return libc
+    except (OSError, AttributeError):
         return None
-    libc = ctypes.CDLL(lib_path, use_errno=True)
-    libc.proc_pidinfo.argtypes = [
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_uint64,
-        ctypes.c_void_p,
-        ctypes.c_int,
-    ]
-    libc.proc_pidinfo.restype = ctypes.c_int
-    return libc
-
-
-_LIBC = _load_libc()
 
 
 def fail(message: str) -> None:
@@ -227,6 +232,9 @@ def process_token_state(pid: int, launch_token: str) -> str:
 
 
 def coalition_id(pid: int) -> str | None:
+    global _LIBC
+    if _LIBC is _LIBC_UNSET:
+        _LIBC = _load_libc()
     if _LIBC is None:
         return None
     info = _CoalitionInfo()
