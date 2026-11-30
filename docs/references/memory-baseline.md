@@ -3,7 +3,7 @@
 概要：记录最近一次正式归档的空载基线（2026-11-10 `main` `f5925a0`）、2026-11-12 的十标签 30 分钟前台序列（协议完成但内存验收 FAILED）、2026-11-11 的十标签静态测量、2026-11-01 的历史基线、2026-10-31 的 MyGo 模板/编辑器演示数据，以及此后各次合并后的空载记录，供[性能预算](../specs/performance.md#预算)对照。各记录只代表写明的构建与环境，不视为当前主分支的测量结果；内存工作按[执行状态](../specs/performance.md#执行状态)暂停。
 
 - 指标：`phys_footprint`，即活动监视器“内存”列使用的指标。
-- 测量：[`scripts/measure-memory.sh`](../../scripts/measure-memory.sh)；调用方式和输出格式见[性能预算与测量](../specs/performance.md#测量方法)。
+- 测量：[`scripts/measure-memory.py`](../../scripts/measure-memory.py)；调用方式和输出格式见[性能预算与测量](../specs/performance.md#测量方法)。
 - 合计：主进程与所有 WebKit 子进程的 `phys_footprint` 之和，每个进程取 `footprint` 显示的 MB 值后相加。
 
 ## 2026-11-12：冻结构建 0ffdd47 的十标签 30 分钟前台序列
@@ -73,7 +73,7 @@
 
 测量方法：
 
-- 口径同 [`scripts/measure-memory.sh`](../../scripts/measure-memory.sh)：`phys_footprint`，主进程与所有归属该实例的 WebKit 子进程逐进程取 `footprint` 显示的 MB 值后相加。
+- 口径同 [`scripts/measure-memory.py`](../../scripts/measure-memory.py)（当时为 `scripts/measure-memory.sh`）：`phys_footprint`，主进程与所有归属该实例的 WebKit 子进程逐进程取 `footprint` 显示的 MB 值后相加。
 - 临时采样脚本复用了该脚本的启动 token、可执行文件和启动时间核验，`coalition_id` 归属，`measure_pid` 解析和 GPU/WebContent/Networking 分类；差异是实例在采样之间保持运行，每次采样重新按主进程的 resource coalition 发现 WebKit 助手，而不是使用启动前的 PID 差集。
 - 每次采样都排除了 11 个其他应用的 WebKit 助手；被测实例为 1 个主进程、1 个 GPU、1 个 WebContent、1 个 Networking，没有 Other。临时脚本不加入仓库或 CI。
 

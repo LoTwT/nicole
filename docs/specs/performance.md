@@ -35,16 +35,16 @@
 
 ## 测量方法
 
-测量由 [`scripts/measure-memory.sh`](../../scripts/measure-memory.sh) 完成；启动、进程归属、取值和清理的步骤在该脚本中定义，参数和退出码见 `scripts/measure-memory.sh --help`。
+测量由 [`scripts/measure-memory.py`](../../scripts/measure-memory.py) 完成；启动、进程归属、取值和清理的步骤在该脚本中定义，参数和退出码见 `scripts/measure-memory.py --help`。
 
 ```sh
-scripts/measure-memory.sh --budget 120
+scripts/measure-memory.py --budget 120
 ```
 
 输出一张按主进程、GPU、WebContent、Networking、Other 分行的表，最后一行是 `SUMMARY key=value ...`：
 
 - `total_mb` 是与其他基线比较的数字。
-- `attribution=coalition` 表示 WebKit 进程按 resource coalition 归属；只有这种结果能记为基线。`pid-diff` 是缺少 `python3` 时的退路，可能混入其他应用的进程。
+- `attribution=coalition` 表示 WebKit 进程按 resource coalition 归属；只有这种结果能记为基线。`pid-diff` 是无法读取主进程 resource coalition 时的退路，可能混入其他应用的进程。
 - `survivor_excluded_mb` 是存活检查中被排除的进程占用；只有 `pid-diff` 模式可能非零，`coalition` 模式始终为 0。
 
 记录基线前退出其他 Nicole 实例。窗口尺寸和屏幕缩放会影响 WebContent 和 GPU 的占用，每次基线都要在[内存基线](../references/memory-baseline.md)中写明。脚本默认创建一个临时用户数据目录，通过 `NICOLE_USER_DATA_DIR` 传给被测应用，测量不会读写 `~/Library/Application Support/Nicole/`，窗口也使用默认尺寸；需要复用一个固定目录时传 `--user-data-dir DIR`（绝对路径）。临时目录在脚本退出时删除，传入的目录保留。
@@ -57,4 +57,4 @@ scripts/measure-memory.sh --budget 120
 
 ## 内存基线的更新约定
 
-仅在用户明确授权的测量范围内更新基线，不再因界面 PR 合并而自动测量。需要记录空载时，在指定构建上运行 `scripts/measure-memory.sh --budget 120`，保存 `total_mb`、`attribution`、构建提交和度量环境，与[内存基线](../references/memory-baseline.md)最近的同场景记录比较。`total_mb` 高出 10MB 或更多时，在报告中说明变化和条件差异，并由用户确认下一步；单次测量不自动扩大为优化任务。
+仅在用户明确授权的测量范围内更新基线，不再因界面 PR 合并而自动测量。需要记录空载时，在指定构建上运行 `scripts/measure-memory.py --budget 120`，保存 `total_mb`、`attribution`、构建提交和度量环境，与[内存基线](../references/memory-baseline.md)最近的同场景记录比较。`total_mb` 高出 10MB 或更多时，在报告中说明变化和条件差异，并由用户确认下一步；单次测量不自动扩大为优化任务。

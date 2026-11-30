@@ -4,7 +4,7 @@
 // docs/development.md.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -157,7 +157,7 @@ function goStandardLibrary() {
   };
 }
 
-run("bun", ["run", "build:web"]);
+run("bun", ["run", "vite", "build"]);
 
 const frontend = frontendEntries();
 const modules = goModules();
@@ -204,5 +204,5 @@ for (const file of stdlib.files) {
   lines.push(`#### ${file.name}`, "", "```text", file.text, "```", "");
 }
 
+writeFileSync(output, `${lines.join("\n").trim()}\n`);
 process.stdout.write(`Wrote ${output}\n`);
-await Bun.write(output, `${lines.join("\n").trim()}\n`);
