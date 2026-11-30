@@ -297,6 +297,6 @@ Go（internal/app/，由根目录 main.go 启动）
 | 风险 | 应对 |
 |---|---|
 | 中文输入法在 macOS WKWebView 里的表现 | 技术验证第一周就测；拼音输入过程中不能重建当前行的渲染，见[中文输入法](specs/editor-modes.md#中文输入法)。 |
-| MyGo 的 API 可能变化 | MyGo 仍处于 0.x（当前锁定 0.9.0，见[参考](references/mygo.md)）；锁定版本，并把所有调用集中在 `src/services/` 和 `internal/app/`。 |
+| MyGo 的 API 可能变化 | MyGo 仍处于 0.x（当前锁定 0.10.0，见[参考](references/mygo.md)）；锁定版本，并把所有调用集中在 `src/services/` 和 `internal/app/`。 |
 | 沉浸模式的边界情况多 | 先把实时预览做好，再逐步补齐沉浸模式，见[编辑模式](specs/editor-modes.md)。 |
 | Linux 的 WebKitGTK 能力较弱 | 平台优先级排在最后，见[平台优先级](specs/product.md#平台优先级)。 |
