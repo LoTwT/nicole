@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   copyText: vi.fn(),
 }));
 
-vi.mock("../services/files", () => ({
+vi.mock("../services/backend", () => ({
   listDirectory: mocks.listDirectory,
   createFile: mocks.createFile,
   createFolder: mocks.createFolder,
@@ -21,8 +21,6 @@ vi.mock("../services/files", () => ({
   trashEntry: mocks.trashEntry,
   openWithDefaultApp: mocks.openWithDefaultApp,
   revealEntry: mocks.revealEntry,
-}));
-vi.mock("../services/menu", () => ({
   popupNativeMenu: mocks.popupNativeMenu,
 }));
 vi.mock("../services/clipboard", () => ({

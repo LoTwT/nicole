@@ -1,7 +1,10 @@
-import { ChangeSet } from "@codemirror/state";
+import { history, historyField, isolateHistory } from "@codemirror/commands";
+import { ChangeSet, EditorState } from "@codemirror/state";
 
 import type { SavedSelection, EditorRestoreState } from "../editor";
 import type { LineEnding } from "./line-endings";
+import type { ReferenceDocumentUpdate } from "./link-references";
+import { pathBaseName } from "./paths";
 import { tabProblem, type SavePhase } from "./status";
 
 export type DocumentTabKind = "workspace" | "single" | "preview";
@@ -115,11 +118,6 @@ export function tabCloseProblems(model: DocumentTabModel): string[] {
   return problems;
 }
 
-function shortName(path: string): string {
-  const slash = path.replaceAll("\\", "/").lastIndexOf("/");
-  return slash === -1 ? path : path.slice(slash + 1);
-}
-
 function parentName(path: string): string {
   const slash = path.lastIndexOf("/");
   return slash === -1 ? "" : path.slice(0, slash);
@@ -151,7 +149,7 @@ export function distinguishingSuffixes(
       continue;
     }
     const folder = parentName(tab.path);
-    suffixes.set(tab.id, folder === "" ? rootName : shortName(folder));
+    suffixes.set(tab.id, folder === "" ? rootName : pathBaseName(folder));
   }
   return suffixes;
 }
@@ -283,5 +281,57 @@ export function mapSnapshotForReplacement(
     history: null,
     scrollTopLine,
     scrollTopOffset: snapshot.scrollTopOffset,
+  };
+}
+
+/** Reorders existing tab models without replacing their identity or active state. */
+export function reorderTabs<T extends { id: number }>(
+  tabs: readonly T[],
+  sourceId: number,
+  targetId: number,
+  after: boolean,
+): readonly T[] {
+  if (sourceId === targetId) return tabs;
+  const source = tabs.find((tab) => tab.id === sourceId);
+  if (!source || !tabs.some((tab) => tab.id === targetId)) return tabs;
+  const next = tabs.filter((tab) => tab.id !== sourceId);
+  const target = next.findIndex((tab) => tab.id === targetId);
+  next.splice(target + (after ? 1 : 0), 0, source);
+  return next;
+}
+
+/** Background tabs receive the same single history step without mounting another view. */
+export function referenceUpdatedSnapshot(
+  snapshot: EditorRestoreState | null,
+  update: ReferenceDocumentUpdate,
+): EditorRestoreState | null {
+  if (!snapshot || !update.edits.length) return snapshot;
+  const mapped = mapSnapshotForReplacement(
+    snapshot,
+    update.content,
+    update.updatedContent,
+  )!;
+  const state = EditorState.fromJSON(
+    {
+      doc: update.content,
+      ...(snapshot.selection ? { selection: snapshot.selection } : {}),
+      ...(snapshot.history ? { history: snapshot.history } : {}),
+    },
+    { extensions: [history()] },
+    { history: historyField },
+  );
+  const next = state.update({
+    changes: update.edits.map((edit) => ({
+      from: edit.from,
+      to: edit.to,
+      insert: edit.after,
+    })),
+    annotations: isolateHistory.of("full"),
+    userEvent: "input.references",
+  }).state;
+  return {
+    ...mapped,
+    selection: next.selection.toJSON(),
+    history: next.toJSON({ history: historyField }).history,
   };
 }

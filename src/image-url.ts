@@ -1,3 +1,5 @@
+import { encodePathSegment, resolveWorkspaceRelativePath } from "./app/paths";
+
 /** Custom scheme registered by Go for images of the open workspace. */
 export const IMAGE_SCHEME = "nicole-image";
 
@@ -150,34 +152,12 @@ function resolveImageSource(
   }
   // A protocol-relative URL would inherit the custom scheme and name a
   // workspace file that the document did not choose.
-  if (trimmed.startsWith("//")) return null;
+  if (trimmed.startsWith("//") || trimmed.includes("#")) return null;
   if (docPath === null || docPath === "") return null;
-  if (trimmed.includes("\\") || trimmed.includes(":") || /[?#]/.test(trimmed)) {
-    return null;
-  }
 
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(trimmed);
-  } catch {
-    return null;
-  }
-  if (decoded.includes("\\") || decoded.includes(":")) return null;
-
-  const segments = decoded.startsWith("/")
-    ? []
-    : docPath.split("/").slice(0, -1);
-  const relative = decoded.startsWith("/") ? decoded.slice(1) : decoded;
-  for (const part of relative.split("/")) {
-    if (part === "") return null;
-    if (part === ".") continue;
-    if (part === "..") {
-      if (segments.length === 0) return null;
-      segments.pop();
-      continue;
-    }
-    segments.push(part);
-  }
+  const resolved = resolveWorkspaceRelativePath(trimmed, docPath);
+  if (resolved === null) return null;
+  const segments = resolved.split("/");
 
   // The Go handler refuses hidden folders and node_modules; returning null
   // here keeps the Markdown source visible instead of showing a broken image.
@@ -188,7 +168,7 @@ function resolveImageSource(
   const name = segments[segments.length - 1];
   if (name === undefined || imageExtension(name) === null) return null;
 
-  return { kind: "local", path: segments.join("/") };
+  return { kind: "local", path: resolved };
 }
 
 /**
@@ -231,16 +211,6 @@ export function resolveLocalImagePath(
  * escapes are decoded before re-encoding, so `%20` is not doubled, while
  * query and fragment suffixes and remote URLs keep their original meaning.
  */
-function encodePathSegment(part: string): string {
-  // Match the path-segment escaping used for inserted images: parentheses,
-  // quotes, ! and * would otherwise terminate or alter a Markdown destination.
-  return encodeURIComponent(part).replace(
-    /[!'()*]/g,
-    (character) =>
-      `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-}
-
 export function formatImageDestination(raw: string): string {
   const trimmed = parseMarkdownDestination(raw);
   if (trimmed === "" || trimmed.startsWith("//") || ABSOLUTE_URL.test(trimmed)) {

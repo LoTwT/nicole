@@ -1,3 +1,4 @@
+import { scanFrontmatter } from "../editor/frontmatter";
 import type { DocumentHeading } from "../editor/headings";
 
 /** Content width at or above which the outline occupies layout on the right. */
@@ -19,15 +20,6 @@ export function outlinePlacement(contentWidth: number): OutlinePlacement {
   return contentWidth >= OUTLINE_FIXED_MIN_WIDTH ? "fixed" : "floating";
 }
 
-interface FrontmatterInfo {
-  /** 1-based line of the closing delimiter; null when there is none. */
-  endLine: number | null;
-  /** Offset just after the closing delimiter, or 0 without frontmatter. */
-  bodyStart: number;
-  /** 1-based line that contains bodyStart, or 0 at the document start. */
-  bodyStartLine: number;
-}
-
 interface LineBounds {
   end: number;
   next: number;
@@ -38,37 +30,6 @@ function lineBounds(doc: string, start: number): LineBounds {
   return end === -1
     ? { end: doc.length, next: doc.length }
     : { end, next: end + 1 };
-}
-
-/**
- * Scans only the opening lines. A whole-document split would allocate a
- * string per line before the bounded syntax-tree pass even starts.
- */
-function frontmatterInfo(doc: string): FrontmatterInfo {
-  const first = lineBounds(doc, 0);
-  const opening = doc.slice(0, first.end).replace(/^\uFEFF/, "").trimEnd();
-  if (opening !== "---") {
-    return { endLine: null, bodyStart: 0, bodyStartLine: 0 };
-  }
-  let line = 1;
-  let position = first.next;
-  while (position <= doc.length) {
-    const bounds = lineBounds(doc, position);
-    const text = doc.slice(position, bounds.end).trimEnd();
-    line += 1;
-    if (text === "---" || text === "...") {
-      return {
-        endLine: line,
-        bodyStart: bounds.next,
-        bodyStartLine: line,
-      };
-    }
-    if (bounds.end >= doc.length) {
-      break;
-    }
-    position = bounds.next;
-  }
-  return { endLine: null, bodyStart: 0, bodyStartLine: 0 };
 }
 
 function firstNonEmptyBodyLine(
@@ -103,12 +64,12 @@ export function outlineHeadings(
   doc: string,
   headings: readonly DocumentHeading[],
 ): DocumentHeading[] {
-  const frontmatter = frontmatterInfo(doc);
-  const frontmatterEnd = frontmatter.endLine;
+  const frontmatter = scanFrontmatter(doc);
+  const frontmatterEnd = frontmatter?.closed ? frontmatter.endLine : null;
   const firstBodyLine = firstNonEmptyBodyLine(
     doc,
-    frontmatter.bodyStart,
-    frontmatter.bodyStartLine,
+    frontmatter?.closed ? frontmatter.to : 0,
+    frontmatter?.closed ? frontmatter.endLine : 0,
   );
   const visible = headings.filter(
     (heading) =>

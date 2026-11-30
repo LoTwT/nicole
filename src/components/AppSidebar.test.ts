@@ -1,7 +1,7 @@
 import { createApp, defineComponent, h, nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../services/files", () => ({
+vi.mock("../services/backend", () => ({
   listDirectory: vi.fn().mockResolvedValue({ path: ".", entries: [] }),
   createFile: vi.fn(),
   createFolder: vi.fn(),
@@ -9,13 +9,12 @@ vi.mock("../services/files", () => ({
   trashEntry: vi.fn(),
   openWithDefaultApp: vi.fn(),
   revealEntry: vi.fn(),
+  popupNativeMenu: vi.fn(),
 }));
-vi.mock("../services/menu", () => ({ popupNativeMenu: vi.fn() }));
 vi.mock("../services/clipboard", () => ({ copyText: vi.fn() }));
 
 import { copyText } from "../services/clipboard";
-import { listDirectory } from "../services/files";
-import { popupNativeMenu } from "../services/menu";
+import { listDirectory, popupNativeMenu } from "../services/backend";
 import AppSidebar from "./AppSidebar.vue";
 
 let host: HTMLElement;

@@ -25,6 +25,7 @@ import type {
   CommandDefinition,
   CommandTarget,
 } from "../commands/types";
+import { placePopover, type PopoverPlacement } from "./link-editor";
 import { inExcludedContext } from "./markdown-context";
 
 export const SLASH_MENU_WIDTH = 260;
@@ -100,11 +101,7 @@ export interface SlashMenuController {
   destroy(): void;
 }
 
-export interface SlashMenuPlacement {
-  left: number;
-  top: number;
-  placement: "above" | "below";
-}
+export type SlashMenuPlacement = PopoverPlacement;
 
 interface Size {
   width: number;
@@ -118,25 +115,12 @@ export function placeSlashMenu(
   viewport: Size,
   margin = SLASH_MENU_MARGIN,
 ): SlashMenuPlacement {
-  const maxLeft = Math.max(margin, viewport.width - menu.width - margin);
-  const left = Math.min(Math.max(anchor.left, margin), maxLeft);
-
-  const below = anchor.bottom + SLASH_MENU_GAP;
-  const above = anchor.top - SLASH_MENU_GAP - menu.height;
-  let top = below;
-  let placement: "above" | "below" = "below";
-
-  if (below + menu.height > viewport.height - margin) {
-    if (above >= margin) {
-      top = above;
-      placement = "above";
-    } else {
-      top = Math.max(margin, viewport.height - menu.height - margin);
-    }
-  }
-  if (top < margin) top = margin;
-
-  return { left, top, placement };
+  return placePopover(
+    anchor,
+    menu,
+    { left: 0, top: 0, right: viewport.width, bottom: viewport.height },
+    { margin, gap: SLASH_MENU_GAP },
+  );
 }
 
 function isTriggerCharacter(text: string): text is SlashTrigger {

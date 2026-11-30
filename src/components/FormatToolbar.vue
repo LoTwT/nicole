@@ -13,6 +13,11 @@ import type { FormatToolbarState } from "../commands/format";
 import { commandShortcut, getCommand } from "../commands/registry";
 import type { CommandDefinition } from "../commands/types";
 import AppIcon from "./AppIcon.vue";
+import {
+  focusFirstMenuItem,
+  focusIsLostToPage,
+  useDropdownMenu,
+} from "./dropdown-menu";
 import KeyHint from "./KeyHint.vue";
 
 type ToolbarIconName =
@@ -294,13 +299,12 @@ function updateLayout() {
   );
 }
 
-function focusFirstItem(menu: HTMLElement | null) {
-  menu
-    ?.querySelector<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')
-    ?.focus();
-}
-
-let menuFocusRequest = 0;
+const dropdown = useDropdownMenu({
+  container: root,
+  isOpen: () => paragraphOpen.value || moreOpen.value,
+  onDismiss: () => closeMenus(),
+  onEscape: () => closeMenus(true),
+});
 
 function isMenuOpen(kind: MenuKind): boolean {
   return kind === "paragraph" ? paragraphOpen.value : moreOpen.value;
@@ -353,7 +357,7 @@ function fallbackMenuTrigger(kind: MenuKind): HTMLElement | null {
 function closeMenus(restoreFocus = false) {
   // Any close, including a new popover taking over while this menu is already
   // closed, invalidates a focus restore queued by an earlier Escape.
-  const request = ++menuFocusRequest;
+  dropdown.cancelPendingFocusRestore();
   const paragraphWasOpen = paragraphOpen.value;
   const moreWasOpen = moreOpen.value;
   paragraphOpen.value = false;
@@ -365,24 +369,11 @@ function closeMenus(restoreFocus = false) {
       ? "more"
       : null;
   if (kind === null) return;
-  void nextTick(() => {
-    if (request !== menuFocusRequest || paragraphOpen.value || moreOpen.value) {
-      return;
-    }
+  dropdown.scheduleFocusRestore(() => {
     const trigger = fallbackMenuTrigger(kind);
     if (trigger !== null) trigger.focus();
     else emit("focus-editor");
   });
-}
-
-function focusIsLostToPage(): boolean {
-  const active = document.activeElement;
-  return (
-    !(active instanceof HTMLElement) ||
-    !active.isConnected ||
-    active === document.body ||
-    active === document.documentElement
-  );
 }
 
 function closeForLayout() {
@@ -406,7 +397,7 @@ function toggleParagraphMenu() {
   closeMenus();
   emit("menus-will-open");
   paragraphOpen.value = true;
-  void nextTick(() => focusFirstItem(paragraphMenu.value));
+  void nextTick(() => focusFirstMenuItem(paragraphMenu.value));
 }
 
 function toggleMoreMenu() {
@@ -418,30 +409,13 @@ function toggleMoreMenu() {
   closeMenus();
   emit("menus-will-open");
   moreOpen.value = true;
-  void nextTick(() => focusFirstItem(moreMenu.value));
+  void nextTick(() => focusFirstMenuItem(moreMenu.value));
 }
 
 function run(commandId: string) {
   if (props.disabled) return;
   closeMenus();
   emit("run", commandId);
-}
-
-function handleKeydown(event: KeyboardEvent) {
-  if (event.key !== "Escape" || (!paragraphOpen.value && !moreOpen.value)) {
-    return;
-  }
-  event.preventDefault();
-  event.stopPropagation();
-  closeMenus(true);
-}
-
-function handleDocumentPointerDown(event: PointerEvent) {
-  if (!paragraphOpen.value && !moreOpen.value) return;
-  if (event.target instanceof Node && root.value?.contains(event.target)) {
-    return;
-  }
-  closeMenus();
 }
 
 watch(
@@ -473,7 +447,6 @@ watch(
 );
 
 onMounted(() => {
-  document.addEventListener("pointerdown", handleDocumentPointerDown, true);
   window.addEventListener("resize", updateLayout);
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(updateLayout);
@@ -484,7 +457,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  document.removeEventListener("pointerdown", handleDocumentPointerDown, true);
   window.removeEventListener("resize", updateLayout);
   resizeObserver?.disconnect();
   resizeObserver = null;
@@ -498,7 +470,7 @@ defineExpose({ closeMenus });
     ref="root"
     data-format-toolbar
     class="relative flex h-9 shrink-0 items-center justify-center border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-4"
-    @keydown="handleKeydown"
+    @keydown="dropdown.handleKeydown"
   >
     <div data-format-row class="flex h-full min-w-0 items-center gap-1">
       <template v-for="(item, index) in visibleItems" :key="item.key">

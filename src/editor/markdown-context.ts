@@ -1,5 +1,6 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
+import { scanFrontmatterLines } from "./frontmatter";
 
 // Slash-menu context intentionally keeps its original point rules: an inline
 // code delimiter is not "inside" code, and only the three block kinds below
@@ -22,16 +23,8 @@ const RANGE_EXCLUDED_NODES = new Set([
 
 /** End of a leading `---` frontmatter block, or null when there is none. */
 export function frontmatterEnd(state: EditorState): number | null {
-  if (state.doc.lines < 2 || state.doc.line(1).text.trim() !== "---") {
-    return null;
-  }
-  for (let number = 2; number <= state.doc.lines; number++) {
-    const text = state.doc.line(number).text.trim();
-    if (text === "---" || text === "...") {
-      return state.doc.line(number).to;
-    }
-  }
-  return null;
+  const block = scanFrontmatterLines(state.doc);
+  return block?.closed ? block.closingEnd : null;
 }
 
 function inExcludedNode(

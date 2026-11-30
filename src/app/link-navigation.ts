@@ -2,6 +2,7 @@ import { markdownLanguage } from "@codemirror/lang-markdown";
 
 import type { DocumentHeading } from "../editor/headings";
 import { parseMarkdownDestination } from "../image-url";
+import { resolveWorkspaceRelativePath } from "./paths";
 
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
 const CHARACTER_REFERENCE =
@@ -119,50 +120,6 @@ function isHttpDestination(value: string): boolean {
   }
 }
 
-function normalizeLocalPath(
-  rawPath: string,
-  sourcePath: string,
-): string | null {
-  if (
-    rawPath === "" ||
-    rawPath.startsWith("//") ||
-    rawPath.includes("\\") ||
-    rawPath.includes("?") ||
-    CONTROL.test(rawPath)
-  ) {
-    return null;
-  }
-  const rootRelative = rawPath.startsWith("/");
-  const rawSegments = (rootRelative ? rawPath.slice(1) : rawPath).split("/");
-  if (rawSegments.length === 0 || rawSegments.some((part) => part === "")) {
-    return null;
-  }
-  const segments = rootRelative
-    ? []
-    : sourcePath.split("/").slice(0, -1).filter(Boolean);
-  for (const part of rawSegments) {
-    if (/%2f|%5c/i.test(part)) return null;
-    const decoded = decodeOnce(part);
-    if (
-      decoded === null ||
-      decoded === "" ||
-      CONTROL.test(decoded) ||
-      decoded.includes("\\") ||
-      decoded.includes(":")
-    ) {
-      return null;
-    }
-    if (decoded === ".") continue;
-    if (decoded === "..") {
-      if (segments.length === 0) return null;
-      segments.pop();
-      continue;
-    }
-    segments.push(decoded);
-  }
-  return segments.length > 0 ? segments.join("/") : null;
-}
-
 /** Classifies a link destination without performing any navigation. */
 export function classifyLinkDestination(
   source: string,
@@ -197,7 +154,7 @@ export function classifyLinkDestination(
   const fragmentAt = value.indexOf("#");
   const rawPath = fragmentAt === -1 ? value : value.slice(0, fragmentAt);
   const rawFragment = fragmentAt === -1 ? null : value.slice(fragmentAt + 1);
-  const path = normalizeLocalPath(rawPath, sourceLink.path);
+  const path = resolveWorkspaceRelativePath(rawPath, sourceLink.path);
   if (path === null || !/\.md$/i.test(path)) {
     return {
       kind: "unsupported",

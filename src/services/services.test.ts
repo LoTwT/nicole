@@ -1,364 +1,168 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  pickFolder: vi.fn(),
-  openFolder: vi.fn(),
-  listSnippets: vi.fn(),
-  listDirectory: vi.fn(),
-  createFile: vi.fn(),
-  createFolder: vi.fn(),
-  renameEntry: vi.fn(),
-  trashEntry: vi.fn(),
-  openWithDefaultApp: vi.fn(),
-  revealEntry: vi.fn(),
-  getSettings: vi.fn(),
-  migrateLegacyTheme: vi.fn(),
-  setTheme: vi.fn(),
-  setEditorMode: vi.fn(),
-  setOutlineVisible: vi.fn(),
-  setFormatToolbarVisible: vi.fn(),
-  setFonts: vi.fn(),
-  setShowAllFiles: vi.fn(),
-  setHideMarkdownExtension: vi.fn(),
-  setSlashEnabled: vi.fn(),
-  setSidebarWidth: vi.fn(),
-  setExpandedFolders: vi.fn(),
-  removeRecentFolder: vi.fn(),
-  acceptSingleFile: vi.fn(),
-  dismissOfferedFile: vi.fn(),
-  readSingleFile: vi.fn(),
-  writeSingleFile: vi.fn(),
-  releaseSingleFile: vi.fn(),
-  popupNativeMenu: vi.fn(),
-  setSettingsAccelerator: vi.fn(),
-  takePendingOpenedFilesWithOffers: vi.fn(),
   appOpenFileOn: vi.fn(),
-  saveRecovery: vi.fn(),
-  deleteRecovery: vi.fn(),
-  discardRecovery: vi.fn(),
-  listRecovery: vi.fn(),
-  restoreRecoverySingleFile: vi.fn(),
+  assetsFileDropOn: vi.fn(),
+  saveBeforeCloseOn: vi.fn(),
+  watch: vi.fn(),
+  channels: [] as {
+    onmessage: ((part: unknown) => void) | null;
+    close: ReturnType<typeof vi.fn>;
+  }[],
+}));
+
+vi.mock("mygo-runtime", () => ({
+  Channel: class MockChannel {
+    onmessage: ((part: unknown) => void) | null = null;
+    close = vi.fn();
+    constructor() {
+      mocks.channels.push(this);
+    }
+  },
 }));
 
 vi.mock("./mygo", () => ({
   Workspace: {
-    pickFolder: mocks.pickFolder,
-    openFolder: mocks.openFolder,
-    listSnippets: mocks.listSnippets,
-    listDirectory: mocks.listDirectory,
-    createFile: mocks.createFile,
-    createFolder: mocks.createFolder,
-    renameEntry: mocks.renameEntry,
-    trashEntry: mocks.trashEntry,
-    openWithDefaultApp: mocks.openWithDefaultApp,
-    revealEntry: mocks.revealEntry,
-  },
-  Settings: {
-    get: mocks.getSettings,
-    migrateLegacyTheme: mocks.migrateLegacyTheme,
-    setTheme: mocks.setTheme,
-    setEditorMode: mocks.setEditorMode,
-    setOutlineVisible: mocks.setOutlineVisible,
-    setFormatToolbarVisible: mocks.setFormatToolbarVisible,
-    setFonts: mocks.setFonts,
-    setShowAllFiles: mocks.setShowAllFiles,
-    setHideMarkdownExtension: mocks.setHideMarkdownExtension,
-    setSlashEnabled: mocks.setSlashEnabled,
-    setSidebarWidth: mocks.setSidebarWidth,
-    setExpandedFolders: mocks.setExpandedFolders,
-    removeRecentFolder: mocks.removeRecentFolder,
-  },
-  SingleFileService: {
-    acceptSingleFile: mocks.acceptSingleFile,
-    dismissOfferedFile: mocks.dismissOfferedFile,
-    readSingleFile: mocks.readSingleFile,
-    writeSingleFile: mocks.writeSingleFile,
-    releaseSingleFile: mocks.releaseSingleFile,
-  },
-  NativeMenu: {
-    popupNativeMenu: mocks.popupNativeMenu,
-    setSettingsAccelerator: mocks.setSettingsAccelerator,
-  },
-  OpenedFiles: {
-    takePendingOpenedFilesWithOffers: mocks.takePendingOpenedFilesWithOffers,
-  },
-  Recovery: {
-    save: mocks.saveRecovery,
-    delete: mocks.deleteRecovery,
-    discard: mocks.discardRecovery,
-    list: mocks.listRecovery,
-    restoreSingleFile: mocks.restoreRecoverySingleFile,
+    watch: mocks.watch,
   },
   events: {
-    appOpenFile: {
-      on: mocks.appOpenFileOn,
-    },
+    appOpenFile: { on: mocks.appOpenFileOn },
+    assetsFileDrop: { on: mocks.assetsFileDropOn },
+    workspaceSaveBeforeClose: { on: mocks.saveBeforeCloseOn },
   },
 }));
 
-import {
-  createFile,
-  createFolder,
-  listDirectory,
-  openWithDefaultApp,
-  renameEntry,
-  revealEntry,
-  trashEntry,
-} from "./files";
-import { listSnippets, openFolder, pickFolder } from "./workspace";
-import { popupNativeMenu, setSettingsAccelerator } from "./menu";
-import {
-  onOpenFile,
-  takePendingOpenedEntries,
-} from "./open-file";
-import {
-  acceptSingleFile,
-  dismissOfferedFile,
-  readSingleFile,
-  releaseSingleFile,
-  writeSingleFile,
-} from "./single-file";
-import {
-  deleteRecovery,
-  discardRecovery,
-  listRecovery,
-  restoreRecoverySingleFile,
-  saveRecovery,
-} from "./recovery";
-import {
-  getSettings,
-  migrateLegacyTheme,
-  removeRecentFolder,
-  setEditorMode,
-  setExpandedFolders,
-  setFonts,
-  setFormatToolbarVisible,
-  setHideMarkdownExtension,
-  setOutlineVisible,
-  setShowAllFiles,
-  setSidebarWidth,
-  setSlashEnabled,
-  setTheme,
-} from "./settings";
+import { onOpenFile, onSaveBeforeClose, onWindowFileDrop } from "./backend";
+import { copyText } from "./clipboard";
+import { watchWorkspace } from "./watch";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.pickFolder.mockResolvedValue({ path: "/notes", canceled: false });
-  mocks.openFolder.mockResolvedValue({
-    root: "/notes",
-    files: [],
-    canceled: false,
-    generation: 1,
-  });
-  mocks.listSnippets.mockResolvedValue({
-    snippets: [{ id: "snippet:a.md", label: "a", body: "x" }],
-    warnings: [],
-  });
-  mocks.listDirectory.mockResolvedValue({ path: ".", entries: [] });
-  mocks.createFile.mockResolvedValue("note.md");
-  mocks.createFolder.mockResolvedValue("notes");
-  mocks.renameEntry.mockResolvedValue("renamed.md");
-  mocks.trashEntry.mockResolvedValue(undefined);
-  mocks.openWithDefaultApp.mockResolvedValue(undefined);
-  mocks.revealEntry.mockResolvedValue(undefined);
-  mocks.getSettings.mockResolvedValue({
-    theme: "system",
-    sidebarWidth: 252,
-    recentFolders: [],
-    expandedFolders: {},
-  });
-  mocks.migrateLegacyTheme.mockResolvedValue({
-    theme: "dark",
-    sidebarWidth: 252,
-    recentFolders: [],
-    expandedFolders: {},
-  });
-  mocks.setTheme.mockResolvedValue(undefined);
-  mocks.setEditorMode.mockResolvedValue(undefined);
-  mocks.setOutlineVisible.mockResolvedValue(undefined);
-  mocks.setSidebarWidth.mockResolvedValue(undefined);
-  mocks.setExpandedFolders.mockResolvedValue(undefined);
-  mocks.removeRecentFolder.mockResolvedValue(undefined);
-  mocks.acceptSingleFile.mockResolvedValue({
-    path: "/tmp/note.md",
-    name: "note.md",
-  });
-  mocks.dismissOfferedFile.mockResolvedValue(undefined);
-  mocks.readSingleFile.mockResolvedValue("text");
-  mocks.writeSingleFile.mockResolvedValue(undefined);
-  mocks.releaseSingleFile.mockResolvedValue(undefined);
-  mocks.popupNativeMenu.mockResolvedValue("new-file");
-  mocks.takePendingOpenedFilesWithOffers.mockResolvedValue([
-    { path: "/tmp/note.md", offerId: "offer-1" },
-  ]);
-  mocks.appOpenFileOn.mockReturnValue(() => {});
-  mocks.saveRecovery.mockResolvedValue("0123456789abcdef");
-  mocks.deleteRecovery.mockResolvedValue(undefined);
-  mocks.discardRecovery.mockResolvedValue(undefined);
-  mocks.listRecovery.mockResolvedValue({ items: [], otherFolders: 0 });
-  mocks.restoreRecoverySingleFile.mockResolvedValue({
-    path: "/tmp/note.md",
-    name: "note.md",
-  });
+  mocks.channels.length = 0;
 });
 
-describe("service wrappers", () => {
-  it("forwards workspace tree and file operations", async () => {
-    await expect(listDirectory("notes")).resolves.toEqual({
-      path: ".",
-      entries: [],
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("backend event adapters", () => {
+  it("returns a no-op unsubscribe when native file drop bridge is unavailable", () => {
+    mocks.assetsFileDropOn.mockImplementation(() => {
+      throw new Error("no bridge");
     });
-    await expect(createFile("notes", "note", 3)).resolves.toBe("note.md");
-    await expect(createFolder("notes", "new", 3)).resolves.toBe("notes");
-    await expect(renameEntry("note.md", "renamed.md", 3)).resolves.toBe(
-      "renamed.md",
-    );
-    await trashEntry("note.md", 3);
-    await openWithDefaultApp("image.png", 3);
-    await revealEntry("notes", 3);
-
-    expect(mocks.listDirectory).toHaveBeenCalledWith("notes");
-    expect(mocks.createFile).toHaveBeenCalledWith("notes", "note", 3);
-    expect(mocks.createFolder).toHaveBeenCalledWith("notes", "new", 3);
-    expect(mocks.renameEntry).toHaveBeenCalledWith(
-      "note.md",
-      "renamed.md",
-      3,
-    );
-    expect(mocks.trashEntry).toHaveBeenCalledWith("note.md", 3);
-    expect(mocks.openWithDefaultApp).toHaveBeenCalledWith("image.png", 3);
-    expect(mocks.revealEntry).toHaveBeenCalledWith("notes", 3);
+    const off = onWindowFileDrop(vi.fn());
+    expect(() => off()).not.toThrow();
   });
 
-  it("picks and opens folders without bypassing the backend guard", async () => {
-    await expect(pickFolder()).resolves.toEqual({
-      path: "/notes",
-      canceled: false,
-    });
-    await expect(openFolder("/notes")).resolves.toEqual({
-      root: "/notes",
-      files: [],
-      canceled: false,
-      generation: 1,
-    });
-    expect(mocks.pickFolder).toHaveBeenCalledOnce();
-    expect(mocks.openFolder).toHaveBeenCalledWith("/notes");
-  });
-
-  it("reads user templates by generation only", async () => {
-    await expect(listSnippets(3)).resolves.toEqual({
-      snippets: [{ id: "snippet:a.md", label: "a", body: "x" }],
-      warnings: [],
-    });
-    expect(mocks.listSnippets).toHaveBeenCalledWith(3);
-  });
-
-  it("forwards settings calls", async () => {
-    await getSettings();
-    await migrateLegacyTheme("dark");
-    await setTheme("light");
-    await setEditorMode("source");
-    await setOutlineVisible(true);
-    await setFormatToolbarVisible(true);
-    await setFonts("Interface", "Reading", "Code");
-    await setShowAllFiles(false);
-    await setHideMarkdownExtension(true);
-    await setSlashEnabled("immersive", false);
-    await setSidebarWidth(300);
-    await setExpandedFolders("/notes", ["a"]);
-    await removeRecentFolder("/notes");
-
-    expect(mocks.getSettings).toHaveBeenCalledOnce();
-    expect(mocks.migrateLegacyTheme).toHaveBeenCalledWith("dark");
-    expect(mocks.setTheme).toHaveBeenCalledWith("light");
-    expect(mocks.setEditorMode).toHaveBeenCalledWith("source");
-    expect(mocks.setOutlineVisible).toHaveBeenCalledWith(true);
-    expect(mocks.setFormatToolbarVisible).toHaveBeenCalledWith(true);
-    expect(mocks.setFonts).toHaveBeenCalledWith("Interface", "Reading", "Code");
-    expect(mocks.setShowAllFiles).toHaveBeenCalledWith(false);
-    expect(mocks.setHideMarkdownExtension).toHaveBeenCalledWith(true);
-    expect(mocks.setSlashEnabled).toHaveBeenCalledWith("immersive", false);
-    expect(mocks.setSidebarWidth).toHaveBeenCalledWith(300);
-    expect(mocks.setExpandedFolders).toHaveBeenCalledWith("/notes", ["a"]);
-    expect(mocks.removeRecentFolder).toHaveBeenCalledWith("/notes");
-  });
-
-  it("forwards single-file calls", async () => {
-    await acceptSingleFile("/tmp/note.md", "offer-1");
-    await dismissOfferedFile("/tmp/note.md", "offer-1");
-    await expect(readSingleFile("/tmp/note.md")).resolves.toBe("text");
-    await writeSingleFile("/tmp/note.md", "new");
-    await releaseSingleFile("/tmp/note.md");
-
-    expect(mocks.acceptSingleFile).toHaveBeenCalledWith(
-      "/tmp/note.md",
-      "offer-1",
-    );
-    expect(mocks.dismissOfferedFile).toHaveBeenCalledWith(
-      "/tmp/note.md",
-      "offer-1",
-    );
-    expect(mocks.readSingleFile).toHaveBeenCalledWith("/tmp/note.md");
-    expect(mocks.writeSingleFile).toHaveBeenCalledWith("/tmp/note.md", "new");
-    expect(mocks.releaseSingleFile).toHaveBeenCalledWith("/tmp/note.md");
-  });
-
-  it("forwards native menus and the open-file event", async () => {
-    const request = {
-      x: 4,
-      y: 8,
-      items: [{ id: "new-file", label: "新建文件" }],
-    };
-    await expect(popupNativeMenu(request)).resolves.toBe("new-file");
-    expect(mocks.popupNativeMenu).toHaveBeenCalledWith(request);
-    await setSettingsAccelerator("Cmd+,");
-    expect(mocks.setSettingsAccelerator).toHaveBeenCalledWith("Cmd+,");
-
+  it("forwards native file drops when the bridge is active", () => {
+    const off = vi.fn();
+    mocks.assetsFileDropOn.mockReturnValue(off);
     const handler = vi.fn();
-    const off = onOpenFile(handler);
-    expect(mocks.appOpenFileOn).toHaveBeenCalledOnce();
+    const unsubscribe = onWindowFileDrop(handler);
+    expect(mocks.assetsFileDropOn).toHaveBeenCalledWith(handler);
+    unsubscribe();
+    expect(off).toHaveBeenCalledOnce();
+  });
+
+  it("drops the raw signal payload when forwarding app:open-file", () => {
+    const off = vi.fn();
+    mocks.appOpenFileOn.mockReturnValue(off);
+    const handler = vi.fn();
+    const unsubscribe = onOpenFile(handler);
     const registered = mocks.appOpenFileOn.mock.calls[0]?.[0] as (
       signal: boolean,
     ) => void;
     registered(true);
     expect(handler).toHaveBeenCalledOnce();
     expect(handler).toHaveBeenCalledWith();
-    off();
+    unsubscribe();
+    expect(off).toHaveBeenCalledOnce();
+  });
 
-    await expect(takePendingOpenedEntries()).resolves.toEqual([
-      { path: "/tmp/note.md", offerId: "offer-1" },
-    ]);
-    expect(mocks.takePendingOpenedFilesWithOffers).toHaveBeenCalledOnce();
+  it("forwards the close token to the async save-before-close handler", () => {
+    const off = vi.fn();
+    mocks.saveBeforeCloseOn.mockReturnValue(off);
+    const handler = vi.fn().mockResolvedValue(undefined);
+    const unsubscribe = onSaveBeforeClose(handler);
+    const registered = mocks.saveBeforeCloseOn.mock.calls[0]?.[0] as (
+      token: number,
+    ) => void;
+    registered(42);
+    expect(handler).toHaveBeenCalledWith(42);
+    unsubscribe();
+    expect(off).toHaveBeenCalledOnce();
   });
 });
 
-describe("recovery wrappers", () => {
-  it("forwards copy lifecycle calls", async () => {
-    const copy = {
-      kind: "workspace",
-      root: "/notes",
-      path: "a.md",
-      lineEnding: "\n",
-      text: "text",
-    };
-    await expect(saveRecovery(copy, 3)).resolves.toBe("0123456789abcdef");
-    await deleteRecovery("0123456789abcdef", 3);
-    await discardRecovery(["1111111111111111"], 3);
-    await expect(listRecovery(3)).resolves.toEqual({ items: [], otherFolders: 0 });
-    await expect(restoreRecoverySingleFile("2222222222222222")).resolves.toEqual({
-      path: "/tmp/note.md",
-      name: "note.md",
+describe("copyText", () => {
+  it("uses navigator.clipboard.writeText when available", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
     });
+    await expect(copyText("/notes/a.md")).resolves.toBe(true);
+    expect(writeText).toHaveBeenCalledWith("/notes/a.md");
+  });
 
-    expect(mocks.saveRecovery).toHaveBeenCalledWith(copy, 3);
-    expect(mocks.deleteRecovery).toHaveBeenCalledWith("0123456789abcdef", 3);
-    expect(mocks.discardRecovery).toHaveBeenCalledWith(
-      ["1111111111111111"],
-      3,
+  it("falls back to textarea + execCommand when async clipboard fails", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+      configurable: true,
+    });
+    const execCommand = vi.fn().mockReturnValue(true);
+    Object.defineProperty(document, "execCommand", {
+      value: execCommand,
+      configurable: true,
+    });
+    await expect(copyText("hello")).resolves.toBe(true);
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(document.querySelector("textarea")).toBeNull();
+  });
+
+  it("returns false when neither clipboard API nor execCommand is available", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: undefined,
+      configurable: true,
+    });
+    Object.defineProperty(document, "execCommand", {
+      value: undefined,
+      configurable: true,
+    });
+    await expect(copyText("hello")).resolves.toBe(false);
+  });
+});
+
+describe("watchWorkspace", () => {
+  it("resolves ready, streams event batches, and closes the channel on finish", async () => {
+    let finish!: () => void;
+    mocks.watch.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
     );
-    expect(mocks.listRecovery).toHaveBeenCalledWith(3);
-    expect(mocks.restoreRecoverySingleFile).toHaveBeenCalledWith(
-      "2222222222222222",
-    );
+    const received: unknown[] = [];
+    const watcher = watchWorkspace(3, (events) => received.push(events));
+    expect(mocks.watch).toHaveBeenCalledWith(3, mocks.channels[0]);
+    const channel = mocks.channels[0]!;
+
+    channel.onmessage?.({ type: "ready" });
+    await expect(watcher.ready).resolves.toBeUndefined();
+
+    const batch = [{ op: "write", path: "a.md", isDir: false }];
+    channel.onmessage?.({ type: "events", events: batch });
+    expect(received).toEqual([batch]);
+
+    finish();
+    await expect(watcher.closed).resolves.toBeUndefined();
+    expect(channel.close).toHaveBeenCalledOnce();
+  });
+
+  it("rejects both ready and closed when the backend watch fails", async () => {
+    mocks.watch.mockRejectedValue(new Error("watch failed"));
+    const watcher = watchWorkspace(1, vi.fn());
+    await expect(watcher.ready).rejects.toThrow("watch failed");
+    await expect(watcher.closed).rejects.toThrow("watch failed");
+    expect(mocks.channels[0]!.close).toHaveBeenCalledOnce();
   });
 });

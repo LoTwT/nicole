@@ -2,24 +2,30 @@ const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hang
 const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
 const COMBINING_MARK = /\p{M}/u;
 
+export interface WordCountBreakdown {
+  readonly words: number;
+  readonly cjk: number;
+}
+
 /**
- * Counts words with the rule the recovery dialog and, later, the status bar
- * share: every CJK character counts once; other letters and digits count once
- * per uninterrupted run; whitespace and punctuation do not count. Markdown
- * markup is not stripped.
+ * Counts words and CJK characters in one pass: every CJK character counts once;
+ * other letters and digits count once per uninterrupted run; whitespace and
+ * punctuation do not count. Markdown markup is not stripped.
  */
-export function countWords(text: string): number {
-  let count = 0;
+export function countWordsWithBreakdown(text: string): WordCountBreakdown {
+  let words = 0;
+  let cjk = 0;
   let inRun = false;
   for (const char of text) {
     if (CJK.test(char)) {
-      count += 1;
+      words += 1;
+      cjk += 1;
       inRun = false;
       continue;
     }
     if (LETTER_OR_NUMBER.test(char)) {
       if (!inRun) {
-        count += 1;
+        words += 1;
         inRun = true;
       }
       continue;
@@ -30,7 +36,17 @@ export function countWords(text: string): number {
     }
     inRun = false;
   }
-  return count;
+  return { words, cjk };
+}
+
+/**
+ * Counts words with the rule the recovery dialog and, later, the status bar
+ * share: every CJK character counts once; other letters and digits count once
+ * per uninterrupted run; whitespace and punctuation do not count. Markdown
+ * markup is not stripped.
+ */
+export function countWords(text: string): number {
+  return countWordsWithBreakdown(text).words;
 }
 
 /** Describes the copy's word count relative to the disk version. */

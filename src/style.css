@@ -118,7 +118,8 @@ body {
   box-shadow: var(--shadow-lg);
 }
 
-.app-modal-scrim::before {
+.app-modal-scrim::before,
+.command-palette-scrim::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -126,18 +127,11 @@ body {
   opacity: 0.55;
 }
 
-.app-modal-scrim > * {
-  position: relative;
-}
-
 .command-palette-scrim::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--surface-canvas);
   opacity: 0.45;
 }
 
+.app-modal-scrim > *,
 .command-palette-scrim > * {
   position: relative;
 }

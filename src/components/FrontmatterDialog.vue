@@ -15,11 +15,18 @@ function apply() {
   try { emit("apply", applyFrontmatter(props.draft, fields.value)); }
   catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
 }
+function handleKeydown(event: KeyboardEvent) {
+  if (composing.value || event.isComposing || event.keyCode === 229) return;
+  if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    event.preventDefault();
+    apply();
+  }
+}
 </script>
 
 <template>
   <AppDialog :open="true" title="编辑 Frontmatter" :width="700" :composition-active="composing" @cancel="!composing && emit('cancel')">
-    <div data-frontmatter-dialog @compositionstart="composing = true" @compositionend="composing = false" @keydown.stop="!$event.isComposing && ($event.metaKey || $event.ctrlKey) && $event.key === 'Enter' && ($event.preventDefault(), apply())">
+    <div data-frontmatter-dialog @compositionstart="composing = true" @compositionend="composing = false" @keydown.stop="handleKeydown">
       <p class="mt-0 text-[12px]">编辑文档开头的 YAML 字段。应用后只更新元数据块，可一次撤销；复杂值可选择 YAML。</p>
       <div class="max-h-[55vh] space-y-3 overflow-auto pr-1">
         <div v-for="(field, index) in fields" :key="field.id" class="flex flex-wrap items-start gap-2 rounded border border-[var(--border-subtle)] p-2">

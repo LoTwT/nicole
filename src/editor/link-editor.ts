@@ -53,13 +53,23 @@ export function intersectPopoverBounds(
   return { left, right, top, bottom };
 }
 
-/** The fixed 340px dialog flips above its target when the lower edge is short. */
-export function placeLinkImagePopover(
-  anchor: PopoverAnchor,
+export interface PopoverPlacementOptions {
+  margin?: number;
+  gap?: number;
+}
+
+/**
+ * Places a fixed popover below `anchor`, flipping above when there is not
+ * enough room below, and clamping within `bounds` minus `margin`.
+ */
+export function placePopover(
+  anchor: Pick<PopoverAnchor, "left" | "top" | "bottom">,
   size: { width: number; height: number },
   bounds: PopoverBounds,
-  margin = LINK_IMAGE_POPOVER_MARGIN,
+  options: PopoverPlacementOptions = {},
 ): PopoverPlacement {
+  const margin = options.margin ?? LINK_IMAGE_POPOVER_MARGIN;
+  const gap = options.gap ?? LINK_IMAGE_POPOVER_GAP;
   const leftLimit = bounds.left + margin;
   const rightLimit = bounds.right - margin;
   const topLimit = bounds.top + margin;
@@ -68,8 +78,8 @@ export function placeLinkImagePopover(
   const maxLeft = Math.max(leftLimit, rightLimit - width);
   const left = Math.min(Math.max(anchor.left, leftLimit), maxLeft);
 
-  const below = anchor.bottom + LINK_IMAGE_POPOVER_GAP;
-  const above = anchor.top - LINK_IMAGE_POPOVER_GAP - size.height;
+  const below = anchor.bottom + gap;
+  const above = anchor.top - gap - size.height;
   let top = below;
   let placement: PopoverPlacement["placement"] = "below";
 
@@ -84,6 +94,19 @@ export function placeLinkImagePopover(
   if (top < topLimit) top = topLimit;
 
   return { left, top, placement };
+}
+
+/** The fixed 340px dialog flips above its target when the lower edge is short. */
+export function placeLinkImagePopover(
+  anchor: PopoverAnchor,
+  size: { width: number; height: number },
+  bounds: PopoverBounds,
+  margin = LINK_IMAGE_POPOVER_MARGIN,
+): PopoverPlacement {
+  return placePopover(anchor, size, bounds, {
+    margin,
+    gap: LINK_IMAGE_POPOVER_GAP,
+  });
 }
 
 interface InlineLinkTarget {

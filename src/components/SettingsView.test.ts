@@ -153,15 +153,15 @@ describe("SettingsView", () => {
     expect(next.textContent).toContain("⌃Tab");
     expect(next.textContent).toContain("⇧⌘]");
     expect(host.querySelector('[data-shortcut-id="app.settings"]')).not.toBeNull();
-    expect(host.querySelector('[data-shortcut-id="editor.undo"]')).not.toBeNull();
+    expect(host.querySelector('[data-shortcut-id="edit.undo"]')).not.toBeNull();
     expect(host.querySelector('[data-shortcut-id="general.escape"]')).not.toBeNull();
     const headings = [...host.querySelectorAll("h3")].map((item) =>
       item.textContent?.trim(),
     );
-    for (const label of ["文件", "导航", "标签页", "查找", "格式", "段落"]) {
+    for (const label of ["编辑", "文件", "导航", "标签页", "查找", "格式", "段落"]) {
       expect(headings).toContain(label);
     }
-    const sections = shortcutSections(commandRegistry.filter((command) => command.id !== "edit.undo" && command.id !== "edit.redo"), "macos");
+    const sections = shortcutSections(commandRegistry, "macos");
     const expected = sections.flatMap((section) =>
       section.entries.map((entry) => entry.id),
     );
@@ -169,7 +169,7 @@ describe("SettingsView", () => {
       ...host.querySelectorAll<HTMLElement>("[data-shortcut-id]"),
     ]
       .map((item) => item.dataset.shortcutId)
-      .filter((id) => id !== "editor.undo" && id !== "editor.redo" && id !== "general.escape");
+      .filter((id) => id !== "general.escape");
     expect(rendered).toEqual(expected);
   });
 });

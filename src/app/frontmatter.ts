@@ -10,6 +10,7 @@ import {
   parseDocument,
   type Node,
 } from "yaml";
+import { scanFrontmatter } from "../editor/frontmatter";
 
 export type FrontmatterValueKind = "text" | "boolean" | "number" | "yaml";
 export interface FrontmatterField {
@@ -57,23 +58,19 @@ function parseMapping(source: string): Document {
 
 /** Read only the leading YAML block. A form never guesses at an unclosed block. */
 export function readFrontmatter(source: string): FrontmatterDraft {
-  const opening = /^(\uFEFF?---[ \t]*)(\r\n|\n|\r)/.exec(source);
-  const newline = opening?.[2] ?? /\r\n|\n|\r/.exec(source)?.[0] ?? "\n";
+  const block = scanFrontmatter(source, { requireOpeningNewline: true });
+  const newline = block?.newline || /\r\n|\n|\r/.exec(source)?.[0] || "\n";
   let yaml = "",
     from = source.startsWith("\uFEFF") ? 1 : 0,
     to = from,
     closing = "---";
-  if (opening) {
-    const bodyStart = opening[0].length;
-    const end = /^(---|\.\.\.)[ \t]*(?:\r\n|\n|\r|$)/gm;
-    end.lastIndex = bodyStart;
-    const match = end.exec(source);
-    if (!match)
+  if (block) {
+    if (!block.closed)
       throw new Error("Frontmatter 缺少结束标记，请先在源码中补上 ---。");
-    yaml = source.slice(bodyStart, match.index);
+    yaml = source.slice(block.bodyStart, block.closingStart);
     from = 0;
-    to = match.index + match[0].length;
-    closing = match[1]!;
+    to = block.to;
+    closing = block.closing!;
   }
   if (yaml.length > 64 * 1024)
     throw new Error("Frontmatter 较大，请直接编辑源码。");
@@ -367,11 +364,13 @@ export function applyFrontmatter(
       draft.newline +
       draft.newline;
   } else {
-    const opening = /^(\uFEFF?---[ \t]*)(\r\n|\n|\r)/.exec(draft.source)!;
+    const block = scanFrontmatter(draft.source, {
+      requireOpeningNewline: true,
+    })!;
     insert =
-      draft.source.slice(draft.from, opening[0].length) +
+      draft.source.slice(draft.from, block.bodyStart) +
       yaml +
-      draft.source.slice(opening[0].length + draft.yaml.length, draft.to);
+      draft.source.slice(block.closingStart, draft.to);
   }
   return { from: draft.from, to: draft.to, insert };
 }
