@@ -776,9 +776,9 @@ async function withViewportWidth<T>(
   }
 }
 
-async function openFolder(files = tree, generation = 1) {
-  mocks.pickFolder.mockResolvedValue({ path: "/notes", canceled: false });
-  mocks.openFolder.mockResolvedValue(folder("/notes", generation));
+async function openFolder(root = "/notes", generation = 1) {
+  mocks.pickFolder.mockResolvedValue({ path: root, canceled: false });
+  mocks.openFolder.mockResolvedValue(folder(root, generation));
   button("打开文件夹").click();
   await settle();
 }
@@ -808,10 +808,58 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function mountAppWithApi() {
+function defaultSettings(overrides: Record<string, unknown> = {}) {
+  return {
+    theme: "system",
+    sidebarWidth: 252,
+    recentFolders: [] as string[],
+    expandedFolders: {} as Record<string, string[]>,
+    ...overrides,
+  };
+}
+
+function pressWindowKey(init: KeyboardEventInit) {
+  const event = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  window.dispatchEvent(event);
+  return event;
+}
+
+function recentOpenButton(): HTMLButtonElement {
+  const found = host.querySelector<HTMLButtonElement>(
+    '[data-recent-item] button[aria-label^="打开 "]',
+  );
+  if (!found) throw new Error("recent folder open button not found");
+  return found;
+}
+
+async function closeSettingsTab() {
+  settingsTabs()[0]!
+    .querySelector<HTMLButtonElement>('button[aria-label^="关闭"]')!
+    .click();
   await settle();
-  app?.unmount();
-  app = null;
+}
+
+async function mountApp() {
+  if (app) {
+    app.unmount();
+    app = null;
+  }
+  exposedApp = null;
+  app = createApp(App);
+  app.mount(host);
+  await settle();
+}
+
+async function mountAppWithApi() {
+  if (app) {
+    await settle();
+    app.unmount();
+    app = null;
+  }
   exposedApp = null;
   const Wrapper = defineComponent({
     setup() {
@@ -825,17 +873,98 @@ async function mountAppWithApi() {
   await settle();
 }
 
-async function remountWithSettings(overrides: Record<string, unknown> = {}) {
-  app?.unmount();
-  mocks.getSettings.mockResolvedValue({
-    theme: "system",
-    sidebarWidth: 252,
-    recentFolders: [],
-    expandedFolders: {},
-    ...overrides,
-  });
-  app = createApp(App);
-  app.mount(host);
+async function mountWithSettings(overrides: Record<string, unknown> = {}) {
+  mocks.getSettings.mockResolvedValue(defaultSettings(overrides));
+  await mountApp();
+}
+
+async function setupWorkspace(
+  files: Record<string, string>,
+  root = "/notes",
+): Promise<void> {
+  tree = Object.keys(files).map((path) => entry(path.split("/").at(-1)!, path));
+  mocks.listFiles.mockResolvedValue(Object.keys(files));
+  mocks.readFile.mockImplementation(async (path: string) => files[path] ?? "");
+  mocks.listDirectory.mockImplementation(async (path: string) => ({
+    path,
+    entries: path === "." ? tree : [],
+  }));
+  await openFolder(root);
+}
+
+async function openPath(path: string, offerId?: string): Promise<void> {
+  pendingFiles = [offerId === undefined ? path : { path, offerId }];
+  openHandler?.();
+  await settle();
+}
+
+function tabElements(): HTMLElement[] {
+  return [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
+}
+
+function tabNamed(name: string): HTMLElement {
+  const found = tabElements().find((tab) =>
+    tab.textContent?.replace(/\s+/g, "").includes(name),
+  );
+  if (!found) throw new Error(`tab ${name} not found`);
+  return found;
+}
+
+function settingsTabs(): HTMLElement[] {
+  return tabElements().filter((tab) =>
+    (tab.textContent ?? "").replace(/\s+/g, "").startsWith("设置"),
+  );
+}
+
+function settingsView(): HTMLElement | null {
+  return host.querySelector<HTMLElement>("[data-settings-view]");
+}
+
+async function openSettingsFromShortcut() {
+  pressAppShortcut(",");
+  await settle();
+}
+
+function settingsCheckbox(group: string, index: number): HTMLInputElement {
+  const boxes = host.querySelectorAll<HTMLInputElement>(
+    `[data-settings-group="${group}"] input[type=checkbox]`,
+  );
+  const box = boxes[index];
+  if (!box) throw new Error(`settings checkbox ${group}[${index}] not found`);
+  return box;
+}
+
+function settingsFontInput(name: "ui" | "reading" | "code"): HTMLInputElement {
+  const input = host.querySelector<HTMLInputElement>(
+    `#settings-${name}-font`,
+  );
+  if (!input) throw new Error(`${name} font input not found`);
+  return input;
+}
+
+function typeSettingsFont(
+  name: "ui" | "reading" | "code",
+  value: string,
+): void {
+  const input = settingsFontInput(name);
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+async function closeTabNamed(name: string): Promise<void> {
+  const tab = tabNamed(name);
+  const close = tab.querySelector<HTMLButtonElement>("button:not([role])");
+  if (close) {
+    close.click();
+  } else {
+    tab.dispatchEvent(
+      new MouseEvent("auxclick", {
+        button: 1,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }
   await settle();
 }
 
@@ -851,7 +980,7 @@ function dialogButton(label: string): HTMLButtonElement {
   return found;
 }
 
-beforeEach(async () => {
+beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div>';
   document.documentElement.classList.remove("dark");
   localStorage.clear();
@@ -906,18 +1035,8 @@ beforeEach(async () => {
   mocks.revealImage.mockResolvedValue(undefined);
   mocks.popupNativeMenu.mockResolvedValue("");
   mocks.copyText.mockResolvedValue(true);
-  mocks.getSettings.mockResolvedValue({
-    theme: "system",
-    sidebarWidth: 252,
-    recentFolders: [],
-    expandedFolders: {},
-  });
-  mocks.migrateLegacyTheme.mockResolvedValue({
-    theme: "system",
-    sidebarWidth: 252,
-    recentFolders: [],
-    expandedFolders: {},
-  });
+  mocks.getSettings.mockResolvedValue(defaultSettings());
+  mocks.migrateLegacyTheme.mockResolvedValue(defaultSettings());
   mocks.setTheme.mockResolvedValue(undefined);
   mocks.setEditorMode.mockResolvedValue(undefined);
   mocks.setOutlineVisible.mockResolvedValue(undefined);
@@ -1014,18 +1133,6 @@ beforeEach(async () => {
 
   exposedApp = null;
   host = document.querySelector<HTMLElement>("#app")!;
-  app = createApp(App);
-  app.mount(host);
-  // Startup ends with a pending-opened-files drain. Waiting for it here keeps
-  // the real-clock startup out of tests that then install fake timers or swap
-  // the mocks; otherwise the old instance keeps reading the new values.
-  await vi.waitFor(
-    () =>
-      expect(
-        mocks.takePendingOpenedEntries.mock.calls.length,
-      ).toBeGreaterThan(0),
-    { interval: 1, timeout: 4000 },
-  );
 });
 
 afterEach(() => {
@@ -1041,6 +1148,7 @@ afterEach(() => {
 
 describe("application shell", () => {
   it("starts with the empty workspace and opens a folder", async () => {
+    await mountApp();
     await settle();
     expect(host.textContent).toContain("开始写作");
     expect(host.textContent).toContain("打开一个文件夹作为工作区");
@@ -1056,38 +1164,20 @@ describe("application shell", () => {
   });
 
   it("shows the last folder as missing only for the fixed missing-folder error", async () => {
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: ["/gone"],
-      expandedFolders: {},
-    });
+    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/gone"] }));
     mocks.openFolder.mockRejectedValue(
       new Error("workspace: folder does not exist"),
     );
-    await settle();
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
     expect(mocks.openFolder).toHaveBeenCalledWith("/gone");
     expect(host.textContent).toContain("上次打开的文件夹“gone”已不存在");
     expect(host.textContent).not.toContain("workspace: folder does not exist");
   });
 
   it("does not mark the last folder missing for other startup failures", async () => {
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: ["/blocked"],
-      expandedFolders: {},
-    });
+    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/blocked"] }));
     mocks.openFolder.mockRejectedValue(new Error("open /blocked: permission denied"));
-    await settle();
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     const open = host.querySelector<HTMLButtonElement>(
       '[data-recent-item] button[aria-label^="打开 "]',
@@ -1105,17 +1195,11 @@ describe("application shell", () => {
   });
 
   it("maps every folder-open failure to Chinese and keeps the raw error", async () => {
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/blocked"],
-      expandedFolders: {},
       workspaceClosed: true,
-    });
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    }));
+    await mountApp();
 
     const cases = [
       ['workspace: not a folder: "/blocked"', "所选项目不是文件夹"],
@@ -1151,18 +1235,12 @@ describe("application shell", () => {
 
   it("keeps a folder-open detail notice visible for eight seconds", async () => {
     vi.useFakeTimers();
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/blocked"],
-      expandedFolders: {},
       workspaceClosed: true,
-    });
+    }));
     mocks.openFolder.mockRejectedValue(new Error("permission denied"));
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     host
       .querySelector<HTMLButtonElement>(
@@ -1182,6 +1260,7 @@ describe("application shell", () => {
   });
 
   it("does not show a notice when there is nothing to reopen", async () => {
+    await mountApp();
     await openFolder();
     const reopen = pressAppShortcut("T", true);
     await settle();
@@ -1191,32 +1270,21 @@ describe("application shell", () => {
 
   it("clears an open-failure notice when the retry succeeds", async () => {
     vi.useFakeTimers();
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/blocked"],
-      expandedFolders: {},
       workspaceClosed: true,
-    });
+    }));
     mocks.openFolder.mockRejectedValueOnce(new Error("permission denied"));
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
-    const recentOpen = () =>
-      host.querySelector<HTMLButtonElement>(
-        '[data-recent-item] button[aria-label^="打开 "]',
-      )!;
-
-    recentOpen().click();
+    recentOpenButton().click();
     await settle();
     expect(host.textContent).toContain("没有权限打开这个文件夹");
 
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
     mocks.openFolder.mockResolvedValueOnce(folder("/blocked"));
-    recentOpen().click();
+    recentOpenButton().click();
     await settle();
 
     expect(host.querySelector("aside")).not.toBeNull();
@@ -1230,25 +1298,14 @@ describe("application shell", () => {
 
   it("keeps an unrelated notice that replaces an open failure", async () => {
     vi.useFakeTimers();
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/blocked"],
-      expandedFolders: {},
       workspaceClosed: true,
-    });
+    }));
     mocks.openFolder.mockRejectedValueOnce(new Error("permission denied"));
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
-    const recentOpen = () =>
-      host.querySelector<HTMLButtonElement>(
-        '[data-recent-item] button[aria-label^="打开 "]',
-      )!;
-
-    recentOpen().click();
+    recentOpenButton().click();
     await settle();
     expect(host.textContent).toContain("没有权限打开这个文件夹");
 
@@ -1258,7 +1315,7 @@ describe("application shell", () => {
     expect(host.textContent).not.toContain("没有权限打开这个文件夹");
 
     mocks.openFolder.mockResolvedValueOnce(folder("/blocked"));
-    recentOpen().click();
+    recentOpenButton().click();
     await settle();
     expect(host.querySelector("aside")).not.toBeNull();
     expect(host.textContent).toContain("只能拖入一个文件夹");
@@ -1273,18 +1330,12 @@ describe("application shell", () => {
 
   it("clears the old notice timer when a later notice is shown", async () => {
     vi.useFakeTimers();
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/blocked"],
-      expandedFolders: {},
       workspaceClosed: true,
-    });
+    }));
     mocks.openFolder.mockRejectedValueOnce(new Error("permission denied"));
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     host
       .querySelector<HTMLButtonElement>(
@@ -1326,6 +1377,7 @@ describe("application shell", () => {
   });
 
   it("keeps an open-failure notice when the switch dialog is cancelled", async () => {
+    await mountApp();
     await openFile();
     mocks.pickFolder.mockRejectedValueOnce(
       new Error("dialog: native picker failed"),
@@ -1346,6 +1398,7 @@ describe("application shell", () => {
   });
 
   it("clears a drag-open failure when a later drag succeeds", async () => {
+    await mountApp();
     await settle();
     mocks.openDroppedFolder.mockRejectedValueOnce(
       new Error('workspace: folder cannot be opened as a workspace: "/"'),
@@ -1376,6 +1429,7 @@ describe("application shell", () => {
   });
 
   it("clears a picker failure when the picker later succeeds", async () => {
+    await mountApp();
     await settle();
     mocks.pickFolder.mockRejectedValueOnce(
       new Error("dialog: native picker failed"),
@@ -1397,6 +1451,7 @@ describe("application shell", () => {
   });
 
   it("confirms a folder switch and keeps the current file on cancel", async () => {
+    await mountApp();
     await openFile();
     expect(host.textContent).toContain("a.md");
 
@@ -1418,6 +1473,7 @@ describe("application shell", () => {
   });
 
   it("switches folders without confirmation when no tabs will close", async () => {
+    await mountApp();
     await openFolder();
     mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
     mocks.openFolder.mockResolvedValue(folder("/second", 2));
@@ -1431,6 +1487,7 @@ describe("application shell", () => {
   });
 
   it("switches folders without confirmation when only a single-file tab is open", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/tmp/single.md");
     dialogButton("只打开这个文件").click();
@@ -1449,6 +1506,7 @@ describe("application shell", () => {
   });
 
   it("opens a non-Markdown file as a placeholder with system actions", async () => {
+    await mountApp();
     tree = [
       entry("cover.png", "assets/cover.png", {
         isMarkdown: false,
@@ -1487,6 +1545,7 @@ describe("application shell", () => {
   });
 
   it("does not open two folder pickers at once", async () => {
+    await mountApp();
     const pick = deferred<{ path: string; canceled: boolean }>();
     mocks.pickFolder.mockImplementation(() => pick.promise);
     button("打开文件夹").click();
@@ -1499,6 +1558,7 @@ describe("application shell", () => {
   });
 
   it("keeps edits when the folder picker is canceled after a failed save", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     mocks.writeFile.mockRejectedValue(new Error("read-only"));
@@ -1516,6 +1576,7 @@ describe("application shell", () => {
   });
 
   it("saves edits typed while the folder picker is open", async () => {
+    await mountApp();
     await openFile();
     const pick = deferred<{ path: string; canceled: boolean }>();
     mocks.pickFolder.mockImplementation(() => pick.promise);
@@ -1539,6 +1600,7 @@ describe("application shell", () => {
   });
 
   it("uses a single document tab and switches modes", async () => {
+    await mountApp();
     await openFile();
     expect(host.querySelector('[role="tablist"]')?.textContent).toContain("a.md");
     expect(host.querySelectorAll('[role="tab"]').length).toBe(1);
@@ -1560,7 +1622,7 @@ describe("editor mode settings", () => {
     ["source", "源码"],
   ] as const) {
     it(`restores ${stored} before the editor is created`, async () => {
-      await remountWithSettings({ editorMode: stored });
+      await mountWithSettings({ editorMode: stored });
       await openFile("a.md", modeDoc);
 
       expect(
@@ -1584,7 +1646,7 @@ describe("editor mode settings", () => {
     ["invalid", { editorMode: "sepia" }],
   ] as const) {
     it(`starts live when the stored mode is ${name}`, async () => {
-      await remountWithSettings(overrides);
+      await mountWithSettings(overrides);
       await openFile("a.md", modeDoc);
 
       expect(
@@ -1601,17 +1663,10 @@ describe("editor mode settings", () => {
 
   it("applies the mode returned by legacy theme migration", async () => {
     localStorage.setItem("nicole-theme", "dark");
-    mocks.migrateLegacyTheme.mockResolvedValue({
-      theme: "dark",
-      editorMode: "source",
-      sidebarWidth: 252,
-      recentFolders: [],
-      expandedFolders: {},
-    });
-    app?.unmount();
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    mocks.migrateLegacyTheme.mockResolvedValue(
+      defaultSettings({ theme: "dark", editorMode: "source" }),
+    );
+    await mountApp();
 
     await openFile("a.md", modeDoc);
     expect(
@@ -1641,13 +1696,7 @@ describe("editor mode settings", () => {
     expect(document.activeElement).toBe(otherControl);
     expect(document.activeElement).not.toBe(view.contentDOM);
 
-    settings.resolve({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: [],
-      expandedFolders: {},
-      editorMode: "immersive",
-    });
+    settings.resolve(defaultSettings({ editorMode: "immersive" }));
     await settle();
 
     expect(editorView()).toBe(view);
@@ -1709,6 +1758,7 @@ describe("editor mode settings", () => {
   });
 
   it("keeps the new mode when saving it fails", async () => {
+    await mountApp();
     await openFile("a.md", modeDoc);
     mocks.setEditorMode.mockRejectedValue(new Error("disk full"));
 
@@ -1724,6 +1774,7 @@ describe("editor mode settings", () => {
   });
 
   it("saves once from the compact mode menu", async () => {
+    await mountApp();
     await openFile("a.md", modeDoc);
     await withViewportWidth(700, async () => {
       const toggle = host.querySelector<HTMLButtonElement>(
@@ -1746,6 +1797,7 @@ describe("editor mode settings", () => {
   });
 
   it("saves once from the mode shortcut", async () => {
+    await mountApp();
     await openFile("a.md", modeDoc);
     window.dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -1763,6 +1815,7 @@ describe("editor mode settings", () => {
   });
 
   it("saves once from the command palette", async () => {
+    await mountApp();
     await openFile("a.md", modeDoc);
     pressPaletteShortcut("P");
     await settle();
@@ -1805,7 +1858,7 @@ describe("fixed format toolbar", () => {
   }
 
   it("keeps the global choice while non-Markdown panes hide the toolbar", async () => {
-    await remountWithSettings();
+    await mountWithSettings();
     expect(toolbar()).toBeNull();
 
     // The app command works without an editor instance and only remembers the
@@ -1857,6 +1910,7 @@ describe("fixed format toolbar", () => {
   });
 
   it("writes repeated toggles in order and keeps the last intent", async () => {
+    await mountApp();
     await openFile("a.md", "hello\n");
     const first = deferred<void>();
     mocks.setFormatToolbarVisible
@@ -1882,7 +1936,7 @@ describe("fixed format toolbar", () => {
   });
 
   it("runs the live selection, keeps focus and refreshes highlights and undo", async () => {
-    await remountWithSettings({ formatToolbarVisible: true });
+    await mountWithSettings({ formatToolbarVisible: true });
     await openFile("a.md", "hello\n");
     const view = editorView();
     view.dispatch({ selection: { anchor: 0, head: 5 } });
@@ -1915,7 +1969,7 @@ describe("fixed format toolbar", () => {
   });
 
   it("disables every toolbar action during an IME composition", async () => {
-    await remountWithSettings({ formatToolbarVisible: true });
+    await mountWithSettings({ formatToolbarVisible: true });
     await openFile("a.md", "hello\n");
     const view = editorView();
     view.dispatch({ selection: { anchor: 0, head: 5 } });
@@ -1945,7 +1999,7 @@ describe("fixed format toolbar", () => {
   });
 
   it("E3 R1: clears the bold highlight after a full pointer toggle-off", async () => {
-    await remountWithSettings({ formatToolbarVisible: true });
+    await mountWithSettings({ formatToolbarVisible: true });
     await openFile("a.md", "hello\n");
     const view = editorView();
     view.focus();
@@ -1970,7 +2024,7 @@ describe("fixed format toolbar", () => {
   });
 
   it("E3 R1: highlights an existing link from the live caret", async () => {
-    await remountWithSettings({ formatToolbarVisible: true });
+    await mountWithSettings({ formatToolbarVisible: true });
     await openFile("a.md", "[hello](https://example.com)\n");
     editorView().dispatch({ selection: { anchor: 3 } });
     await settle();
@@ -1981,7 +2035,7 @@ describe("fixed format toolbar", () => {
   });
 
   it("E3 R1: lets the keyboard-opened floating outline replace the toolbar menu", async () => {
-    await remountWithSettings({ formatToolbarVisible: true });
+    await mountWithSettings({ formatToolbarVisible: true });
     await openFile("a.md", "# A\n\n## B\n");
     await withViewportWidth(800, async () => {
       const trigger = toolbar()!.querySelector<HTMLButtonElement>(
@@ -2013,7 +2067,7 @@ describe("fixed format toolbar", () => {
   });
 
   it("closes toolbar menus on tab switches and when another popover opens", async () => {
-    await remountWithSettings({ formatToolbarVisible: true });
+    await mountWithSettings({ formatToolbarVisible: true });
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
     await settle();
@@ -2049,7 +2103,7 @@ describe("fixed format toolbar", () => {
   });
 
   it("executes a command moved into More in the narrow real DOM", async () => {
-    await remountWithSettings({ formatToolbarVisible: true });
+    await mountWithSettings({ formatToolbarVisible: true });
     await openFile("a.md", "hello\n");
     await settle();
 
@@ -2105,6 +2159,8 @@ describe("fixed format toolbar", () => {
 });
 
 describe("saving and status", () => {
+  beforeEach(mountApp);
+
   it("shows editing, delays saving, and then shows saved", async () => {
     vi.useFakeTimers();
     await openFile();
@@ -2191,6 +2247,7 @@ describe("autosave during IME composition", () => {
   }
 
   it("holds a due save while composing and restarts the delay after it ends", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     startComposition();
@@ -2217,6 +2274,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("does not save when a cancelled composition restores the disk text", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     const view = startComposition();
@@ -2243,6 +2301,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("only holds the composing tab, not another tab's autosave", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
@@ -2269,6 +2328,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("resumes saving after a tab switch when compositionend never arrives", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
@@ -2290,6 +2350,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("resumes saving after the editor loses focus without compositionend", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     const view = startComposition();
@@ -2304,6 +2365,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("saves the composing text when the tab closes", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     startComposition();
@@ -2320,6 +2382,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("saves the composing text when switching folders", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     startComposition();
@@ -2342,6 +2405,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("saves the composing text when the page hides", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     startComposition();
@@ -2355,6 +2419,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("saves the composing text when the window close is requested", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     startComposition();
@@ -2369,6 +2434,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("keeps writing recovery copies with the composing text", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     startComposition();
@@ -2382,6 +2448,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("keeps external-modification pausing in effect across a composition", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     startComposition();
@@ -2400,6 +2467,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("leaves the global shortcut behavior during composition unchanged", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     startComposition();
@@ -2420,6 +2488,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("holds a timer that was armed before the composition started", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     replaceEditorText("# 已上屏\n");
@@ -2433,6 +2502,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("rechecks composition before a second write in the same save", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     const first = deferred<void>();
@@ -2463,6 +2533,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("rechecks composition when an autosave was queued behind another tab", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
@@ -2498,6 +2569,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("treats a plain key as the end of a stale composition", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     const view = startComposition();
@@ -2528,6 +2600,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("resumes after refocus with a key and starts a new composition fresh", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     const view = startComposition();
@@ -2568,6 +2641,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("waits for a real pause across back-to-back compositions", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     startComposition();
@@ -2592,6 +2666,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("keeps refreshing recovery copies during a long composition", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     startComposition();
@@ -2609,6 +2684,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("keeps failed and mixed save states when a composition ends unchanged", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n", "mixed.md": "a\r\nb\nc\r\n" });
     await openPath("/notes/a.md");
@@ -2641,6 +2717,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("does not retry a failed save when a composition ends without changes", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     mocks.writeFile.mockRejectedValueOnce(new Error("permission denied"));
@@ -2660,6 +2737,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("treats window blur as the end of a composition", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     startComposition();
@@ -2675,6 +2753,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("resumes a queued autosave after a composition with no document change", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
@@ -2711,6 +2790,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("keeps a failed save failed when a queued autosave is blocked", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/b.md");
@@ -2741,15 +2821,8 @@ describe("autosave during IME composition", () => {
   });
 
   it("keeps a restored paused tab paused after a composition ends", async () => {
-    app?.unmount();
-    app = null;
     vi.useFakeTimers();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: ["/notes"],
-      expandedFolders: {},
-    });
+    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     mocks.listRecovery.mockResolvedValue({
       items: [
@@ -2769,8 +2842,7 @@ describe("autosave during IME composition", () => {
       ],
       otherFolders: 0,
     });
-    app = createApp(App);
-    app.mount(host);
+    await mountApp();
     // vi.waitFor advances fake timers by its interval on every check, so
     // queued editor timers run while the condition is being awaited.
     await vi.waitFor(
@@ -2799,6 +2871,7 @@ describe("autosave during IME composition", () => {
   }, 15000);
 
   it("does not let one tab's invalidation release another tab's composition", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
@@ -2822,6 +2895,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("follows the measured WKWebView sequence without writing pinyin", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     const view = editorView();
@@ -2901,6 +2975,8 @@ describe("autosave during IME composition", () => {
 });
 
 describe("external changes", () => {
+  beforeEach(mountApp);
+
   it("reloads an unedited file and ignores image create events for the document", async () => {
     mocks.listDirectory.mockImplementation(async (path: string) => ({
       path,
@@ -3164,6 +3240,8 @@ describe("external changes", () => {
 });
 
 describe("writing feature completion", () => {
+  beforeEach(mountApp);
+
   it("applies Frontmatter as one undo step, and cancels stale or composition-owned drafts", async () => {
     const source = "---\ntitle: 原文\nextra: [a, b]\n---\n\n正文\n";
     await setupWorkspace({ "a.md": source });
@@ -3341,6 +3419,8 @@ describe("writing feature completion", () => {
 });
 
 describe("renames", () => {
+  beforeEach(mountApp);
+
   it("keeps a folder rename from looking like an external deletion", async () => {
     mocks.listFiles.mockResolvedValue(["notes/a.md", "root.md"]);
     tree = [
@@ -3400,6 +3480,7 @@ describe("renames", () => {
     );
   });
   it("prunes deleted and non-markdown renamed files from recent files", async () => {
+    vi.useFakeTimers();
     await setupWorkspace({
       "a.md": "# A\n",
       "b.md": "# B\n",
@@ -3410,46 +3491,46 @@ describe("renames", () => {
     await openPath("/notes/b.md");
     await openPath("/notes/notes/c.md");
     await openPath("/notes/notes-old/a.md");
-    await vi.waitFor(() => {
-      expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
-        "notes-old/a.md",
-        "notes/c.md",
-        "b.md",
-        "a.md",
-      ]);
-    });
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
+      "notes-old/a.md",
+      "notes/c.md",
+      "b.md",
+      "a.md",
+    ]);
 
     watchEvents?.([{ op: "remove", path: "notes", isDir: true }]);
     await settle();
-    await vi.waitFor(() => {
-      expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
-        "notes-old/a.md",
-        "b.md",
-        "a.md",
-      ]);
-    });
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
+      "notes-old/a.md",
+      "b.md",
+      "a.md",
+    ]);
 
     watchEvents?.([
       { op: "rename", oldPath: "a.md", path: "a.txt", isDir: false },
     ]);
     await settle();
-    await vi.waitFor(() => {
-      expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
-        "notes-old/a.md",
-        "b.md",
-      ]);
-    });
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
+      "notes-old/a.md",
+      "b.md",
+    ]);
 
     watchEvents?.([
       { op: "rename", oldPath: "b.md", path: "d.md", isDir: false },
     ]);
     await settle();
-    await vi.waitFor(() => {
-      expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
-        "notes-old/a.md",
-        "d.md",
-      ]);
-    });
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
+      "notes-old/a.md",
+      "d.md",
+    ]);
   });
 
   it("clears the expected rename when RenameEntry fails", async () => {
@@ -3503,10 +3584,39 @@ describe("renames", () => {
       "notes/notes2/a.md",
     );
   });
+
+  it("saves to the new path when a rename lands during a write", async () => {
+    vi.useFakeTimers();
+    await setupWorkspace({ "a.md": "# A\n" });
+    await openPath("/notes/a.md");
+    replaceEditorText("# Edited\n");
+
+    const firstWrite = deferred<void>();
+    let held = true;
+    mocks.writeFile.mockImplementation(() => {
+      if (held) {
+        held = false;
+        return firstWrite.promise;
+      }
+      return Promise.resolve();
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# Edited\n", 1);
+
+    watchEvents?.([{ op: "rename", oldPath: "a.md", path: "b.md", isDir: false }]);
+    await settle();
+    firstWrite.resolve();
+    await settle();
+
+    expect(mocks.writeFile).toHaveBeenCalledWith("b.md", "# Edited\n", 1);
+    expect(host.querySelector("footer")?.textContent).toContain("已保存");
+    expect(tabNamed("b.md").getAttribute("title")).toBe("notes/b.md");
+  });
 });
 
 describe("single files and dialogs", () => {
   it("opens a single file as a tab without discarding the workspace tab", async () => {
+    await mountApp();
     await openFile();
     replaceEditorText("# Edited\n");
 
@@ -3526,6 +3636,7 @@ describe("single files and dialogs", () => {
   });
 
   it("dismisses a system-opened file when the dialog is canceled", async () => {
+    await mountApp();
     await settle();
     pendingFiles = ["/tmp/single.md"];
     openHandler?.();
@@ -3538,6 +3649,7 @@ describe("single files and dialogs", () => {
   });
 
   it("opens a file outside the workspace after confirmation and saves it", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await settle();
     pendingFiles = ["/tmp/single.md"];
@@ -3561,6 +3673,7 @@ describe("single files and dialogs", () => {
   });
 
   it("toggles the outline from the registered macOS shortcut", async () => {
+    await mountApp();
     await openFile("a.md", "# A\n\n## 一\n");
     const first = new KeyboardEvent("keydown", {
       key: "o",
@@ -3590,6 +3703,7 @@ describe("single files and dialogs", () => {
   });
 
   it("keeps the outline toggle and close-tab command for a single-file tab", async () => {
+    await mountApp();
     await settle();
     expect(
       host.querySelector('button[aria-label^="显示或隐藏大纲"]'),
@@ -3638,6 +3752,7 @@ describe("single files and dialogs", () => {
   });
 
   it("opens a single-file tab even when another tab has a save failure", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     mocks.writeFile.mockRejectedValue(new Error("read-only"));
@@ -3658,6 +3773,7 @@ describe("single files and dialogs", () => {
   });
 
   it("keeps a single-file tab when another folder opens", async () => {
+    await mountApp();
     await settle();
     pendingFiles = ["/tmp/single.md"];
     openHandler?.();
@@ -3675,6 +3791,7 @@ describe("single files and dialogs", () => {
   });
 
   it("closes a mixed-ending tab only after confirmation", async () => {
+    await mountApp();
     await openFile("mixed.md", "a\r\nb\n");
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true }),
@@ -3695,6 +3812,7 @@ describe("single files and dialogs", () => {
   });
 
   it("closes an open page dialog before a window close request", async () => {
+    await mountApp();
     await openFile();
     mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
     sidebarButton("切换文件夹").click();
@@ -3706,10 +3824,45 @@ describe("single files and dialogs", () => {
     expect(dialog()).toBeNull();
     expect(mocks.finishClose).toHaveBeenCalledWith(7, true);
   });
+
+  it("opens one single-file tab for concurrent requests", async () => {
+    await mountAppWithApi();
+    const read = deferred<string>();
+    mocks.readSingleFile.mockImplementation(() => read.promise);
+
+    const first = exposedApp!.value.openSingleFile("/tmp/single.md", "single.md");
+    const second = exposedApp!.value.openSingleFile("/tmp/single.md", "single.md");
+    await settle();
+    expect(mocks.acceptSingleFile).toHaveBeenCalledTimes(1);
+    expect(mocks.readSingleFile).toHaveBeenCalledTimes(1);
+
+    read.resolve("# Single\n");
+    await Promise.all([first, second]);
+    await settle();
+    expect(tabElements().length).toBe(1);
+    expect(editorView().state.doc.toString()).toBe("# Single\n");
+  });
+
+  it("releases a single-file grant when the read fails", async () => {
+    await mountAppWithApi();
+    mocks.readSingleFile.mockRejectedValue(new Error("gone"));
+
+    const opened = await exposedApp!.value.openSingleFile(
+      "/tmp/single.md",
+      "single.md",
+    );
+    await settle();
+
+    expect(opened).toBe(false);
+    expect(host.textContent).toContain("读取失败：gone");
+    expect(mocks.releaseSingleFile).toHaveBeenCalledWith("/tmp/single.md");
+    expect(tabElements().length).toBe(0);
+  });
 });
 
 describe("theme and accessibility", () => {
   it("keeps exactly one theme toggle as the sidebar shows and hides", async () => {
+    await mountApp();
     const themeToggles = () =>
       [
         ...host.querySelectorAll<HTMLButtonElement>(
@@ -3774,6 +3927,7 @@ describe("theme and accessibility", () => {
   });
 
   it("puts the only theme toggle in the status bar for a single-file tab", async () => {
+    await mountApp();
     await settle();
     pendingFiles = ["/tmp/single.md"];
     openHandler?.();
@@ -3793,6 +3947,7 @@ describe("theme and accessibility", () => {
   });
 
   it("keeps the sidebar theme toggle on a non-Markdown placeholder", async () => {
+    await mountApp();
     tree = [
       entry("cover.png", "cover.png", { isMarkdown: false, size: 2048 }),
     ];
@@ -3806,7 +3961,6 @@ describe("theme and accessibility", () => {
   });
 
   it("follows the system appearance while the theme stays system", async () => {
-    app?.unmount();
     const listeners: ((event: MediaQueryListEvent) => void)[] = [];
     const state = { matches: false };
     const media = {
@@ -3824,9 +3978,7 @@ describe("theme and accessibility", () => {
       dispatchEvent: () => false,
     } as unknown as MediaQueryList;
     vi.spyOn(window, "matchMedia").mockReturnValue(media);
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     state.matches = true;
     listeners[0]?.({ matches: true } as MediaQueryListEvent);
@@ -3836,6 +3988,7 @@ describe("theme and accessibility", () => {
   });
 
   it("toggles the sidebar with Ctrl+Cmd+S instead of saving", async () => {
+    await mountApp();
     await openFile();
     window.dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -3851,6 +4004,7 @@ describe("theme and accessibility", () => {
   });
 
   it("dispatches open-folder and new-file from the registry", async () => {
+    await mountApp();
     window.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "o",
@@ -3878,6 +4032,7 @@ describe("theme and accessibility", () => {
   });
 
   it("saves immediately with the registry shortcut", async () => {
+    await mountApp();
     await openFile();
     replaceEditorText("# Saved now\n");
     window.dispatchEvent(
@@ -3893,6 +4048,7 @@ describe("theme and accessibility", () => {
   });
 
   it("switches modes with registry shortcuts", async () => {
+    await mountApp();
     await openFile();
     const press = (key: string) =>
       window.dispatchEvent(
@@ -3923,6 +4079,7 @@ describe("theme and accessibility", () => {
   });
 
   it("does not run editor shortcuts while the file tree has focus", async () => {
+    await mountApp();
     await openFile();
     const row = host.querySelector<HTMLElement>('[data-tree-path="a.md"]');
     expect(row).not.toBeNull();
@@ -3941,6 +4098,7 @@ describe("theme and accessibility", () => {
   });
 
   it("opens the settings tab from Mod-, without an editor command", async () => {
+    await mountApp();
     await openFile();
     const settings = new KeyboardEvent("keydown", {
       key: ",",
@@ -3957,6 +4115,7 @@ describe("theme and accessibility", () => {
   });
 
   it("swallows tab shortcuts when their commands cannot run", async () => {
+    await mountApp();
     await settle();
     const startClose = pressAppShortcut("w");
     const startReopen = pressAppShortcut("T", true);
@@ -3973,6 +4132,7 @@ describe("theme and accessibility", () => {
   });
 
   it("ignores Escape during composition when the sidebar is an overlay", async () => {
+    await mountApp();
     await openFile();
     const originalWidth = window.innerWidth;
     try {
@@ -4004,6 +4164,7 @@ describe("theme and accessibility", () => {
   });
 
   it("keeps the overlay sidebar beneath a dialog and restores focus after cancel", async () => {
+    await mountApp();
     await openFile();
     const originalWidth = window.innerWidth;
     try {
@@ -4036,6 +4197,7 @@ describe("theme and accessibility", () => {
   });
 
   it("restores focus to the file tree after cancelling folder deletion", async () => {
+    await mountApp();
     tree = [entry("old", "old", { isDir: true })];
     mocks.listDirectory.mockImplementation(async (path: string) => ({
       path,
@@ -4078,6 +4240,7 @@ describe("theme and accessibility", () => {
   });
 
   it("isolates CodeMirror layers inside the editor host", async () => {
+    await mountApp();
     await openFile();
     const editorHost = host.querySelector<HTMLElement>("[data-editor-host]");
     expect(editorHost).not.toBeNull();
@@ -4085,6 +4248,7 @@ describe("theme and accessibility", () => {
   });
 
   it("ignores app shortcuts while a dialog is open", async () => {
+    await mountApp();
     await openFile();
     mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
     sidebarButton("切换文件夹").click();
@@ -4107,7 +4271,6 @@ describe("theme and accessibility", () => {
   });
 
   it("closes only the tab with Ctrl+W on Windows", async () => {
-    app?.unmount();
     mocks.getAppInfo.mockResolvedValue({
       version: "0.0.1",
       os: "windows",
@@ -4115,9 +4278,7 @@ describe("theme and accessibility", () => {
       goVersion: "go1.27",
       homeDir: "C:\\Users\\tester",
     });
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
     await openFile();
 
     window.dispatchEvent(
@@ -4134,6 +4295,7 @@ describe("theme and accessibility", () => {
   });
 
   it("runs native Undo through CodeMirror and ignores it during composition", async () => {
+    await mountApp();
     await openFile();
     const view = editorView();
     view.focus();
@@ -4164,6 +4326,7 @@ describe("theme and accessibility", () => {
   });
 
   it("has named icon-only buttons and a tree", async () => {
+    await mountApp();
     await openFile();
     const tree = host.querySelector('[role="tree"]');
     expect(tree).not.toBeNull();
@@ -4181,6 +4344,8 @@ describe("theme and accessibility", () => {
 });
 
 describe("sidebar focus", () => {
+  beforeEach(mountApp);
+
   it("swaps focus between the theme toggles as the sidebar shows and hides", async () => {
     await openFile();
     themeToggle("sidebar").focus();
@@ -4572,83 +4737,9 @@ describe("sidebar focus", () => {
   });
 });
 
-async function setupWorkspace(
-  files: Record<string, string>,
-  root = "/notes",
-): Promise<void> {
-  tree = Object.keys(files).map((path) => entry(path.split("/").at(-1)!, path));
-  mocks.listFiles.mockResolvedValue(Object.keys(files));
-  mocks.readFile.mockImplementation(async (path: string) => files[path] ?? "");
-  mocks.listDirectory.mockImplementation(async (path: string) => ({
-    path,
-    entries: path === "." ? tree : [],
-  }));
-  mocks.pickFolder.mockResolvedValue({ path: root, canceled: false });
-  mocks.openFolder.mockResolvedValue(folder(root));
-  await openFolder();
-}
-
-async function openPath(path: string, offerId?: string): Promise<void> {
-  pendingFiles = [offerId === undefined ? path : { path, offerId }];
-  openHandler?.();
-  await settle();
-}
-
-function tabElements(): HTMLElement[] {
-  return [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
-}
-
-function tabNamed(name: string): HTMLElement {
-  const found = tabElements().find((tab) =>
-    tab.textContent?.replace(/\s+/g, "").includes(name),
-  );
-  if (!found) throw new Error(`tab ${name} not found`);
-  return found;
-}
-
-function settingsTabs(): HTMLElement[] {
-  return tabElements().filter((tab) =>
-    (tab.textContent ?? "").replace(/\s+/g, "").startsWith("设置"),
-  );
-}
-
-function settingsView(): HTMLElement | null {
-  return host.querySelector<HTMLElement>("[data-settings-view]");
-}
-
-async function openSettingsFromShortcut() {
-  pressAppShortcut(",");
-  await settle();
-}
-
-function settingsCheckbox(group: string, index: number): HTMLInputElement {
-  const boxes = host.querySelectorAll<HTMLInputElement>(
-    `[data-settings-group="${group}"] input[type=checkbox]`,
-  );
-  const box = boxes[index];
-  if (!box) throw new Error(`settings checkbox ${group}[${index}] not found`);
-  return box;
-}
-
-function settingsFontInput(name: "ui" | "reading" | "code"): HTMLInputElement {
-  const input = host.querySelector<HTMLInputElement>(
-    `#settings-${name}-font`,
-  );
-  if (!input) throw new Error(`${name} font input not found`);
-  return input;
-}
-
-function typeSettingsFont(
-  name: "ui" | "reading" | "code",
-  value: string,
-): void {
-  const input = settingsFontInput(name);
-  input.value = value;
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-}
-
 describe("multi-tab shell", () => {
   it("distinguishes same-name files in the comparison document selector", async () => {
+    await mountApp();
     await setupWorkspace({ "a/README.md": "# First\n", "b/README.md": "# Second\n" });
     await openPath("/notes/a/README.md");
     await openPath("/notes/b/README.md");
@@ -4660,6 +4751,7 @@ describe("multi-tab shell", () => {
   });
 
   it("keeps table drafts in charge of shortcuts and native undo", async () => {
+    await mountApp();
     await openFile("a.md", "# Title\n\n| A | B |\n| --- | --- |\n| one | two |\n");
     const view = editorView();
     view.dispatch({ changes: { from: 2, insert: "Edited " } });
@@ -4692,6 +4784,7 @@ describe("multi-tab shell", () => {
   });
 
   it("reorders tabs and opens read-only comparison without replacing the active editor", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
     await openPath("/notes/b.md");
@@ -4726,6 +4819,7 @@ describe("multi-tab shell", () => {
   });
 
   it("keeps one editor view, restores selection and undo history", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "one\ntwo\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
     await openPath("/notes/b.md");
@@ -4760,6 +4854,7 @@ describe("multi-tab shell", () => {
   });
 
   it("restores the scroll position of a background tab", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "one\ntwo\nthree\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
     await openPath("/notes/b.md");
@@ -4820,6 +4915,7 @@ describe("multi-tab shell", () => {
   });
 
   it("saves the model's own path while another tab is active", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
@@ -4845,6 +4941,7 @@ describe("multi-tab shell", () => {
   });
 
   it("saves a background tab to its own path when its autosave fires", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
@@ -4867,6 +4964,7 @@ describe("multi-tab shell", () => {
   });
 
   it("confirms closing a failed tab from the dot, shortcut, middle click and menu", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
@@ -4936,6 +5034,7 @@ describe("multi-tab shell", () => {
   });
 
   it("confirms closing a tab from the deletion banner", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     watchEvents?.([{ op: "remove", path: "a.md", isDir: false }]);
@@ -4949,6 +5048,7 @@ describe("multi-tab shell", () => {
   });
 
   it("confirms a batch close that contains a failed tab", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({
       "a.md": "# A\n",
@@ -5002,6 +5102,7 @@ describe("multi-tab shell", () => {
   });
 
   it("remembers tabs per root and restores the active selection", async () => {
+    await mountApp();
     const stored = new Map<
       string,
       { tabs: import("./services/backend").StoredTab[]; active: string }
@@ -5054,14 +5155,7 @@ describe("multi-tab shell", () => {
   });
 
   it("restores tabs and selection after a restart", async () => {
-    app?.unmount();
-    app = null;
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: ["/notes"],
-      expandedFolders: {},
-    });
+    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     mocks.readFile.mockImplementation(async (path: string) =>
       path === "a.md" ? "alpha\nbeta\n" : "one\ntwo\n",
@@ -5080,9 +5174,7 @@ describe("multi-tab shell", () => {
       active: "b.md",
     });
 
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     expect(tabElements().length).toBe(2);
     expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
@@ -5090,6 +5182,7 @@ describe("multi-tab shell", () => {
   });
 
   it("keeps single-file tabs out of the remembered workspace layout", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     await openPath("/tmp/single.md");
@@ -5121,6 +5214,7 @@ describe("multi-tab shell", () => {
   });
 
   it("follows an external rename of a background tab and saves to the new path", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
@@ -5138,6 +5232,7 @@ describe("multi-tab shell", () => {
   });
 
   it("loads an external change into a background tab and marks deletion", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "one\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
     await openPath("/notes/b.md");
@@ -5162,6 +5257,7 @@ describe("multi-tab shell", () => {
   });
 
   it("pauses a dirty background tab on an external change", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
@@ -5182,6 +5278,7 @@ describe("multi-tab shell", () => {
   });
 
   it("keeps the top bar usable with fifteen tabs", async () => {
+    await mountApp();
     const files: Record<string, string> = {};
     for (let index = 0; index < 15; index++) {
       files[`note-${index}.md`] = `# ${index}\n`;
@@ -5216,6 +5313,7 @@ describe("multi-tab shell", () => {
   });
 
   it("moves tab focus with the arrow keys and activates with Enter", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
     await openPath("/notes/b.md");
@@ -5243,6 +5341,7 @@ describe("multi-tab shell", () => {
   });
 
   it("shows the same-name disambiguation suffix", async () => {
+    await mountApp();
     tree = [
       entry("essay", "essay", { isDir: true }),
       entry("travel", "travel", { isDir: true }),
@@ -5279,88 +5378,9 @@ describe("multi-tab shell", () => {
     );
     expect(labels).toEqual(["README.md essay", "README.md travel"]);
   });
-});
 
-async function closeTabNamed(name: string): Promise<void> {
-  const tab = tabNamed(name);
-  const close = tab.querySelector<HTMLButtonElement>("button:not([role])");
-  if (close) {
-    close.click();
-  } else {
-    tab.dispatchEvent(
-      new MouseEvent("auxclick", {
-        button: 1,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-  }
-  await settle();
-}
-
-describe("tab persistence on close", () => {
-  it("writes the active tab and selection before finishing a window close", async () => {
-    let savedLayout:
-      | {
-          root: string;
-          tabs: import("./services/backend").StoredTab[];
-          active: string;
-        }
-      | undefined;
-    mocks.getWorkspaceTabs.mockResolvedValue({ tabs: [], active: "" });
-    mocks.saveWorkspaceTabs.mockImplementation(
-      async (
-        root: string,
-        tabs: import("./services/backend").StoredTab[],
-        active: string,
-      ) => {
-        savedLayout = { root, tabs, active };
-      },
-    );
-    await setupWorkspace({ "a.md": "# A\n", "b.md": "one\ntwo\n" });
-    await openPath("/notes/a.md");
-    await openPath("/notes/b.md");
-    editorView().dispatch({ selection: { anchor: 1, head: 4 } });
-    await settle();
-
-    await closeHandler?.(9);
-    await settle();
-
-    expect(mocks.finishClose).toHaveBeenCalledWith(9, true);
-    expect(savedLayout?.root).toBe("/notes");
-    expect(savedLayout?.active).toBe("b.md");
-    expect(savedLayout?.tabs.map((tab) => tab.path)).toEqual(["a.md", "b.md"]);
-    expect(savedLayout?.tabs[1]?.selection).toEqual({
-      ranges: [{ anchor: 1, head: 4 }],
-      main: 0,
-    });
-  });
-});
-
-describe("folder switch with problem tabs", () => {
-  it("lists save failures and uses the discard label", async () => {
-    vi.useFakeTimers();
-    await setupWorkspace({ "a.md": "# A\n" });
-    await openPath("/notes/a.md");
-    mocks.writeFile.mockRejectedValue(new Error("read-only"));
-    replaceEditorText("# Unsaved\n");
-    await vi.advanceTimersByTimeAsync(1000);
-    await settle();
-
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
-    sidebarButton("切换文件夹").click();
-    await settle();
-    expect(dialog()?.textContent).toContain("放弃更改并切换");
-    expect(dialog()?.textContent).toContain("a.md：保存失败");
-    dialogButton("取消").click();
-    await settle();
-    expect(mocks.openFolder).toHaveBeenCalledTimes(1);
-    expect(editorView().state.doc.toString()).toBe("# Unsaved\n");
-  });
-});
-
-describe("review round 1 fixes", () => {
   it("opens one workspace tab when the same file is clicked twice during a read", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     const read = deferred<string>();
     mocks.readFile.mockImplementation((path: string) =>
@@ -5378,25 +5398,8 @@ describe("review round 1 fixes", () => {
     expect(editorView().state.doc.toString()).toBe("# A\n");
   });
 
-  it("opens one single-file tab for concurrent requests", async () => {
-    await mountAppWithApi();
-    const read = deferred<string>();
-    mocks.readSingleFile.mockImplementation(() => read.promise);
-
-    const first = exposedApp!.value.openSingleFile("/tmp/single.md", "single.md");
-    const second = exposedApp!.value.openSingleFile("/tmp/single.md", "single.md");
-    await settle();
-    expect(mocks.acceptSingleFile).toHaveBeenCalledTimes(1);
-    expect(mocks.readSingleFile).toHaveBeenCalledTimes(1);
-
-    read.resolve("# Single\n");
-    await Promise.all([first, second]);
-    await settle();
-    expect(tabElements().length).toBe(1);
-    expect(editorView().state.doc.toString()).toBe("# Single\n");
-  });
-
   it("does not reuse an old root's read for the same path in a new root", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# Old\n" });
     mocks.openFolder.mockImplementation(async (path: string) =>
       folder(path, path === "/notes" ? 1 : 2),
@@ -5433,6 +5436,7 @@ describe("review round 1 fixes", () => {
   });
 
   it("drops a workspace read that finishes after the folder changed", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     mocks.openFolder.mockImplementation(async (path: string) =>
       folder(path, path === "/notes" ? 1 : 2),
@@ -5456,6 +5460,7 @@ describe("review round 1 fixes", () => {
   });
 
   it("does not show a read error from a folder that is no longer current", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     mocks.openFolder.mockImplementation(async (path: string) =>
       folder(path, path === "/notes" ? 1 : 2),
@@ -5478,6 +5483,7 @@ describe("review round 1 fixes", () => {
   });
 
   it("drops a reopened read that finishes after the folder changed", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     await closeTabNamed("a.md");
@@ -5509,43 +5515,8 @@ describe("review round 1 fixes", () => {
     expect(host.textContent).toContain("选择一个文件开始写作");
   });
 
-  it("saves to the new path when a rename lands during a write", async () => {
-    vi.useFakeTimers();
-    await setupWorkspace({ "a.md": "# A\n" });
-    await openPath("/notes/a.md");
-    replaceEditorText("# Edited\n");
-
-    const firstWrite = deferred<void>();
-    let held = true;
-    mocks.writeFile.mockImplementation(() => {
-      if (held) {
-        held = false;
-        return firstWrite.promise;
-      }
-      return Promise.resolve();
-    });
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# Edited\n", 1);
-
-    watchEvents?.([{ op: "rename", oldPath: "a.md", path: "b.md", isDir: false }]);
-    await settle();
-    firstWrite.resolve();
-    await settle();
-
-    expect(mocks.writeFile).toHaveBeenCalledWith("b.md", "# Edited\n", 1);
-    expect(host.querySelector("footer")?.textContent).toContain("已保存");
-    expect(tabNamed("b.md").getAttribute("title")).toBe("notes/b.md");
-  });
-
   it("does not persist an empty layout while restoring tabs", async () => {
-    app?.unmount();
-    app = null;
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: ["/notes"],
-      expandedFolders: {},
-    });
+    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     mocks.getWorkspaceTabs.mockResolvedValue({
       tabs: [
@@ -5559,9 +5530,7 @@ describe("review round 1 fixes", () => {
       path === "a.md" ? first.promise : Promise.resolve("# B\n"),
     );
 
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     const hidden = vi
       .spyOn(document, "visibilityState", "get")
@@ -5582,78 +5551,6 @@ describe("review round 1 fixes", () => {
     await settle();
     expect(tabElements().length).toBe(2);
     expect(tabNamed("a.md").getAttribute("aria-selected")).toBe("true");
-  });
-
-  it("serializes startup restore with a folder operation", async () => {
-    app?.unmount();
-    app = null;
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: ["/notes"],
-      expandedFolders: {},
-    });
-    const opening = deferred<ReturnType<typeof folder>>();
-    mocks.openFolder.mockReturnValue(opening.promise);
-
-    app = createApp(App);
-    app.mount(host);
-    await settle();
-    button("打开文件夹").click();
-    await settle();
-    expect(mocks.pickFolder).not.toHaveBeenCalled();
-
-    opening.resolve(folder("/notes"));
-    await settle();
-    expect(host.querySelector("aside")).not.toBeNull();
-  });
-
-  it("saves every dirty tab before finishing a window close", async () => {
-    vi.useFakeTimers();
-    await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
-    await openPath("/notes/a.md");
-    await openPath("/notes/b.md");
-
-    tabNamed("a.md").click();
-    await settle();
-    replaceEditorText("# A edited\n");
-    tabNamed("b.md").click();
-    await settle();
-    replaceEditorText("# B edited\n");
-
-    await openPath("/tmp/single.md");
-    dialogButton("只打开这个文件").click();
-    await settle();
-    replaceEditorText("# Single edited\n");
-
-    await closeHandler?.(55);
-    await settle();
-
-    expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# A edited\n", 1);
-    expect(mocks.writeFile).toHaveBeenCalledWith("b.md", "# B edited\n", 1);
-    expect(mocks.writeSingleFile).toHaveBeenCalledWith(
-      "/tmp/single.md",
-      "# Single edited\n",
-    );
-    expect(mocks.finishClose).toHaveBeenCalledWith(55, true);
-  });
-});
-
-describe("review round 2 fixes", () => {
-  it("releases a single-file grant when the read fails", async () => {
-    await mountAppWithApi();
-    mocks.readSingleFile.mockRejectedValue(new Error("gone"));
-
-    const opened = await exposedApp!.value.openSingleFile(
-      "/tmp/single.md",
-      "single.md",
-    );
-    await settle();
-
-    expect(opened).toBe(false);
-    expect(host.textContent).toContain("读取失败：gone");
-    expect(mocks.releaseSingleFile).toHaveBeenCalledWith("/tmp/single.md");
-    expect(tabElements().length).toBe(0);
   });
 
   it("reuses the single-file tab when the same file is opened as a workspace file", async () => {
@@ -5695,14 +5592,7 @@ describe("review round 2 fixes", () => {
   });
 
   it("does not duplicate a file opened while its tab is being restored", async () => {
-    app?.unmount();
-    app = null;
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: ["/notes"],
-      expandedFolders: {},
-    });
+    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     const stored = deferred<{
       tabs: import("./services/backend").StoredTab[];
@@ -5732,9 +5622,7 @@ describe("review round 2 fixes", () => {
     expect(tabNamed("a.md").getAttribute("aria-selected")).toBe("true");
     expect(editorView().state.doc.toString()).toBe("# A\n");
   });
-});
 
-describe("review round 3 fixes", () => {
   it("restores a single-file tab instead of a duplicate workspace tab", async () => {
     await mountAppWithApi();
     const opened = exposedApp!.value.openSingleFile("/notes/sub/s.md", "s.md");
@@ -5801,14 +5689,7 @@ describe("review round 3 fixes", () => {
   });
 
   it("keeps a tab opened during restore active when nothing is remembered", async () => {
-    app?.unmount();
-    app = null;
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: ["/notes"],
-      expandedFolders: {},
-    });
+    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     const stored = deferred<{
       tabs: import("./services/backend").StoredTab[];
@@ -5835,14 +5716,7 @@ describe("review round 3 fixes", () => {
   });
 
   it("keeps a tab opened during restore active when another tab is remembered", async () => {
-    app?.unmount();
-    app = null;
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: ["/notes"],
-      expandedFolders: {},
-    });
+    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     const stored = deferred<{
       tabs: import("./services/backend").StoredTab[];
@@ -5874,8 +5748,104 @@ describe("review round 3 fixes", () => {
   });
 });
 
+describe("tab persistence on close", () => {
+  beforeEach(mountApp);
+
+  it("writes the active tab and selection before finishing a window close", async () => {
+    let savedLayout:
+      | {
+          root: string;
+          tabs: import("./services/backend").StoredTab[];
+          active: string;
+        }
+      | undefined;
+    mocks.getWorkspaceTabs.mockResolvedValue({ tabs: [], active: "" });
+    mocks.saveWorkspaceTabs.mockImplementation(
+      async (
+        root: string,
+        tabs: import("./services/backend").StoredTab[],
+        active: string,
+      ) => {
+        savedLayout = { root, tabs, active };
+      },
+    );
+    await setupWorkspace({ "a.md": "# A\n", "b.md": "one\ntwo\n" });
+    await openPath("/notes/a.md");
+    await openPath("/notes/b.md");
+    editorView().dispatch({ selection: { anchor: 1, head: 4 } });
+    await settle();
+
+    await closeHandler?.(9);
+    await settle();
+
+    expect(mocks.finishClose).toHaveBeenCalledWith(9, true);
+    expect(savedLayout?.root).toBe("/notes");
+    expect(savedLayout?.active).toBe("b.md");
+    expect(savedLayout?.tabs.map((tab) => tab.path)).toEqual(["a.md", "b.md"]);
+    expect(savedLayout?.tabs[1]?.selection).toEqual({
+      ranges: [{ anchor: 1, head: 4 }],
+      main: 0,
+    });
+  });
+
+  it("saves every dirty tab before finishing a window close", async () => {
+    vi.useFakeTimers();
+    await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
+    await openPath("/notes/a.md");
+    await openPath("/notes/b.md");
+
+    tabNamed("a.md").click();
+    await settle();
+    replaceEditorText("# A edited\n");
+    tabNamed("b.md").click();
+    await settle();
+    replaceEditorText("# B edited\n");
+
+    await openPath("/tmp/single.md");
+    dialogButton("只打开这个文件").click();
+    await settle();
+    replaceEditorText("# Single edited\n");
+
+    await closeHandler?.(55);
+    await settle();
+
+    expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# A edited\n", 1);
+    expect(mocks.writeFile).toHaveBeenCalledWith("b.md", "# B edited\n", 1);
+    expect(mocks.writeSingleFile).toHaveBeenCalledWith(
+      "/tmp/single.md",
+      "# Single edited\n",
+    );
+    expect(mocks.finishClose).toHaveBeenCalledWith(55, true);
+  });
+});
+
+describe("folder switch with problem tabs", () => {
+  beforeEach(mountApp);
+
+  it("lists save failures and uses the discard label", async () => {
+    vi.useFakeTimers();
+    await setupWorkspace({ "a.md": "# A\n" });
+    await openPath("/notes/a.md");
+    mocks.writeFile.mockRejectedValue(new Error("read-only"));
+    replaceEditorText("# Unsaved\n");
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+
+    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
+    sidebarButton("切换文件夹").click();
+    await settle();
+    expect(dialog()?.textContent).toContain("放弃更改并切换");
+    expect(dialog()?.textContent).toContain("a.md：保存失败");
+    dialogButton("取消").click();
+    await settle();
+    expect(mocks.openFolder).toHaveBeenCalledTimes(1);
+    expect(editorView().state.doc.toString()).toBe("# Unsaved\n");
+  });
+});
+
 describe("outline panel", () => {
   it("enables the outline only for an active Markdown tab", async () => {
+    await mountApp();
     await settle();
     expect(outlineToggle()).toBeNull();
     pressPaletteShortcut("P");
@@ -5916,7 +5886,7 @@ describe("outline panel", () => {
 
   it("restores a fixed outline and persists wide-layout toggles", async () => {
     await withViewportWidth(1100, async () => {
-      await remountWithSettings({ outlineVisible: true });
+      await mountWithSettings({ outlineVisible: true });
       await openFile("a.md", "# 文章\n\n## 一\n\n### 二\n");
 
       const toggle = outlineToggle()!;
@@ -5942,7 +5912,7 @@ describe("outline panel", () => {
 
   it("refreshes a remounted fixed outline after a real dead-key composition", async () => {
     await withViewportWidth(1100, async () => {
-      await remountWithSettings({ outlineVisible: true });
+      await mountWithSettings({ outlineVisible: true });
       await openFile("a.md", "# 文章\n\n## 第一节\n");
       expect(outlineHeadingTexts()).toEqual(["第一节"]);
 
@@ -5978,7 +5948,7 @@ describe("outline panel", () => {
 
   it("keeps a fixed outline open beside find", async () => {
     await withViewportWidth(1100, async () => {
-      await remountWithSettings({ outlineVisible: true });
+      await mountWithSettings({ outlineVisible: true });
       await openFile("a.md", "# 文章\n\n## 一\n");
       expect(outlinePanel()?.dataset.placement).toBe("fixed");
 
@@ -6003,6 +5973,7 @@ describe("outline panel", () => {
   });
 
   it("keeps the floating outline and find mutually exclusive", async () => {
+    await mountApp();
     await openFile("a.md", "# A\n\n## 一\n");
     await withViewportWidth(800, async () => {
       editorView().focus();
@@ -6050,6 +6021,7 @@ describe("outline panel", () => {
   });
 
   it("hands Esc from slash to find without reopening the floating outline", async () => {
+    await mountApp();
     await openFile("a.md", "hello\n");
     await withViewportWidth(800, async () => {
       outlineToggle()!.click();
@@ -6096,7 +6068,7 @@ describe("outline panel", () => {
 
   it("uses content width for the breakpoint and keeps the overlay temporary", async () => {
     await withViewportWidth(1100, async () => {
-      await remountWithSettings();
+      await mountWithSettings();
       await openFile("a.md", "# 文章\n\n## 一\n\n### 二\n");
 
       outlineToggle()!.click();
@@ -6165,6 +6137,7 @@ describe("outline panel", () => {
   });
 
   it("keeps the compact mode menu and floating outline mutually exclusive", async () => {
+    await mountApp();
     await openFile("a.md", "# A\n\n## 一\n");
     await withViewportWidth(700, async () => {
       const modeButton = host.querySelector<HTMLButtonElement>(
@@ -6240,6 +6213,7 @@ describe("outline panel", () => {
   });
 
   it("settles focus after the full outside mouse sequence", async () => {
+    await mountApp();
     await openFile("a.md", "# A\n\n## 一\n");
 
     const footer = host.querySelector("footer")!;
@@ -6321,6 +6295,7 @@ describe("outline panel", () => {
   });
 
   it("cancels a pending focus restore when another owner appears", async () => {
+    await mountApp();
     await openFile("a.md", "# A\n\n## 一\n");
     const footer = host.querySelector("footer")!;
 
@@ -6392,6 +6367,7 @@ describe("outline panel", () => {
   });
 
   it("jumps from the temporary outline and closes it", async () => {
+    await mountApp();
     const doc = "# 文章\n\n## 第一节\n\n正文\n\n### 第二节\n";
     await openFile("a.md", doc);
     outlineToggle()!.click();
@@ -6415,6 +6391,7 @@ describe("outline panel", () => {
   });
 
   it("refreshes on tab switches and external loads without stale timers", async () => {
+    await mountApp();
     await setupWorkspace({
       "a.md": "# A\n\n## A1\n",
       "b.md": "# B\n\n## B1\n",
@@ -6463,6 +6440,7 @@ describe("outline panel", () => {
   });
 
   it("closes the temporary outline before other overlays and dialogs", async () => {
+    await mountApp();
     await openFile("a.md", "# A\n\n## 一\n");
     await withViewportWidth(800, async () => {
       outlineToggle()!.click();
@@ -6564,7 +6542,7 @@ describe("outline panel", () => {
       goVersion: "go1.27",
       homeDir: "C:\\Users\\tester",
     });
-    await remountWithSettings();
+    await mountWithSettings();
     await openFile("a.md", "alpha alpha\n\n## 一\n");
 
     window.dispatchEvent(
@@ -6619,6 +6597,8 @@ describe("outline panel", () => {
 });
 
 describe("command palette", () => {
+  beforeEach(mountApp);
+
   it("runs a pinyin command against the saved selection and remembers it", async () => {
     await openFile("a.md", "Alpha selection here\n");
     const view = editorView();
@@ -6805,6 +6785,7 @@ describe("command palette", () => {
   });
 
   it("lists markdown files with recent ones first and reuses an open tab", async () => {
+    vi.useFakeTimers();
     await setupWorkspace({
       "a.md": "# A\n",
       "b.md": "# B\n",
@@ -6839,14 +6820,15 @@ describe("command palette", () => {
     expect(tabElements().length).toBe(2);
     expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
 
-    await vi.waitFor(() => {
-      const latest = mocks.saveWorkspaceTabs.mock.calls.at(-1);
-      expect(latest?.[0]).toBe("/notes");
-      expect(latest?.[3]).toEqual(["b.md", "a.md"]);
-    });
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    const latest = mocks.saveWorkspaceTabs.mock.calls.at(-1);
+    expect(latest?.[0]).toBe("/notes");
+    expect(latest?.[3]).toEqual(["b.md", "a.md"]);
   });
 
   it("restores the recent file order from tabs.json after switching roots", async () => {
+    vi.useFakeTimers();
     const stored = new Map<
       string,
       {
@@ -6878,12 +6860,12 @@ describe("command palette", () => {
     );
     await openPath("/notes/a.md");
     await openPath("/notes/b.md");
-    await vi.waitFor(() => {
-      expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
-        "b.md",
-        "a.md",
-      ]);
-    });
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
+      "b.md",
+      "a.md",
+    ]);
 
     mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
     sidebarButton("切换文件夹").click();
@@ -7181,6 +7163,8 @@ describe("command palette", () => {
 });
 
 describe("find and replace", () => {
+  beforeEach(mountApp);
+
   it("opens only the find row, reveals replace and saves the replaced model", async () => {
     vi.useFakeTimers();
     await openFile("a.md", "foo foo\n");
@@ -7531,6 +7515,8 @@ describe("find and replace", () => {
 });
 
 describe("slash menu with tabs", () => {
+  beforeEach(mountApp);
+
   it("destroys the previous slash controller when switching tabs", async () => {
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
@@ -7626,6 +7612,8 @@ describe("slash menu with tabs", () => {
 });
 
 describe("workspace user templates", () => {
+  beforeEach(mountApp);
+
   it("loads a template from slash and saves the document as one undo step", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 10, 9, 12, 0));
@@ -8238,19 +8226,12 @@ describe("crash recovery", () => {
     items: import("./services/mygo").RecoveryItem[],
     otherFolders = 0,
   ) {
-    app?.unmount();
-    app = null;
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: ["/notes"],
-      expandedFolders: {},
-    });
+    mocks.getSettings.mockResolvedValue(
+      defaultSettings({ recentFolders: ["/notes"] }),
+    );
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     mocks.listRecovery.mockResolvedValue({ items, otherFolders });
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
   }
 
   it("shows copies at startup without writing the files", async () => {
@@ -8276,19 +8257,10 @@ describe("crash recovery", () => {
   });
 
   it("ignores a folder drop while startup recovery is still checking", async () => {
-    app?.unmount();
     const listing = deferred<{ items: unknown[]; otherFolders: number }>();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: [],
-      expandedFolders: {},
-      workspaceClosed: true,
-    });
+    mocks.getSettings.mockResolvedValue(defaultSettings({ workspaceClosed: true }));
     mocks.listRecovery.mockReturnValue(listing.promise);
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     dropHandler?.({
       token: "image",
@@ -8304,18 +8276,9 @@ describe("crash recovery", () => {
   });
 
   it("ignores a folder drop while the recovery dialog is open", async () => {
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: [],
-      expandedFolders: {},
-      workspaceClosed: true,
-    });
+    mocks.getSettings.mockResolvedValue(defaultSettings({ workspaceClosed: true }));
     mocks.listRecovery.mockResolvedValue({ items: [recoveryItem()], otherFolders: 0 });
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
     expect(dialog()?.textContent).toContain("发现未保存的内容");
     dropHandler?.({
       token: "image",
@@ -8340,20 +8303,11 @@ describe("crash recovery", () => {
     expect(tabElements()).toHaveLength(2);
     expect(tabNamed("a.md").getAttribute("aria-selected")).toBe("true");
 
-    const press = (init: KeyboardEventInit) => {
-      const event = new KeyboardEvent("keydown", {
-        bubbles: true,
-        cancelable: true,
-        ...init,
-      });
-      window.dispatchEvent(event);
-      return event;
-    };
-    const close = press({ key: "w", metaKey: true });
-    const open = press({ key: "o", metaKey: true });
-    const create = press({ key: "n", metaKey: true });
-    const save = press({ key: "s", metaKey: true });
-    const next = press({ key: "Tab", ctrlKey: true });
+    const close = pressWindowKey({ key: "w", metaKey: true });
+    const open = pressWindowKey({ key: "o", metaKey: true });
+    const create = pressWindowKey({ key: "n", metaKey: true });
+    const save = pressWindowKey({ key: "s", metaKey: true });
+    const next = pressWindowKey({ key: "Tab", ctrlKey: true });
     await settle();
 
     expect(close.defaultPrevented).toBe(false);
@@ -8375,18 +8329,9 @@ describe("crash recovery", () => {
     await mountWithRecovery([recoveryItem()]);
     expect(dialog()?.textContent).toContain("发现未保存的内容");
 
-    const press = (init: KeyboardEventInit) => {
-      const event = new KeyboardEvent("keydown", {
-        bubbles: true,
-        cancelable: true,
-        ...init,
-      });
-      window.dispatchEvent(event);
-      return event;
-    };
-    const quickOpen = press({ key: "p", metaKey: true });
-    const command = press({ key: "P", metaKey: true, shiftKey: true });
-    const heading = press({ key: "O", metaKey: true, shiftKey: true });
+    const quickOpen = pressWindowKey({ key: "p", metaKey: true });
+    const command = pressWindowKey({ key: "P", metaKey: true, shiftKey: true });
+    const heading = pressWindowKey({ key: "O", metaKey: true, shiftKey: true });
     await settle();
 
     expect(quickOpen.defaultPrevented).toBe(false);
@@ -8422,12 +8367,7 @@ describe("crash recovery", () => {
   });
 
   it("does not open the palette while recovery is being listed", async () => {
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: ["/notes"],
-      expandedFolders: {},
-    });
+    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     const pending = deferred<{
       items: import("./services/mygo").RecoveryItem[];
@@ -8643,6 +8583,7 @@ describe("crash recovery", () => {
   });
 
   it("writes a copy two seconds after becoming dirty, then every five seconds", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     // Keep the model dirty without an autosave success so the timer can be
@@ -8673,6 +8614,7 @@ describe("crash recovery", () => {
   });
 
   it("writes a copy immediately when a save fails", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     mocks.writeFile.mockRejectedValueOnce(new Error("read-only"));
@@ -8684,6 +8626,7 @@ describe("crash recovery", () => {
   });
 
   it("removes the copy after the user discards changes on close", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     mocks.writeFile.mockRejectedValue(new Error("read-only"));
@@ -8703,6 +8646,7 @@ describe("crash recovery", () => {
   });
 
   it("shows the dialog again after opening a folder that has copies", async () => {
+    await mountApp();
     await openFile();
     mocks.listRecovery.mockImplementation(async (generation: number) =>
       generation === 2
@@ -8729,6 +8673,7 @@ describe("crash recovery", () => {
   });
 
   it("keeps the copy when the close save fails and the user still closes", async () => {
+    await mountApp();
     await openFile();
     mocks.writeFile.mockRejectedValue(new Error("read-only"));
     replaceEditorText("# Changed\n");
@@ -8940,6 +8885,7 @@ describe("crash recovery", () => {
   });
 
   it("rewrites a copy when only the baseline flag changes", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     mocks.writeFile.mockImplementation(() => new Promise<void>(() => {}));
@@ -8964,6 +8910,7 @@ describe("crash recovery", () => {
   });
 
   it("moves a dirty tab's copy when its path changes", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     mocks.writeFile.mockImplementation(() => new Promise<void>(() => {}));
@@ -9049,6 +8996,7 @@ describe("crash recovery", () => {
   });
 
   it("waits for recovery writes before completing the close", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     replaceEditorText("# Changed\n");
@@ -9066,6 +9014,7 @@ describe("crash recovery", () => {
   });
 
   it("bounds the wait for a stuck recovery write", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     replaceEditorText("# Changed\n");
@@ -9093,6 +9042,7 @@ describe("crash recovery", () => {
   });
 
   it("does not delete a copy when new input follows a successful save", async () => {
+    await mountApp();
     vi.useFakeTimers();
     await openFile();
     const first = deferred<void>();
@@ -9121,6 +9071,7 @@ describe("crash recovery", () => {
 
 describe("start page and workspace lifecycle", () => {
   it("saves, closes the workspace and returns to the start page", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
     await settle();
@@ -9151,6 +9102,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("waits for recovery deletes before closing the workspace", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
     await settle();
@@ -9180,6 +9132,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("waits for recovery deletes before switching folders", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
     await settle();
@@ -9206,6 +9159,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("keeps single-file grants until the workspace close succeeds", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     pendingFiles = ["/tmp/single.md"];
     openHandler?.();
@@ -9234,6 +9188,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("restarts recovery copies when the workspace close fails", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
     await settle();
@@ -9256,6 +9211,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("cancels a workspace close when recovery operations exceed the timeout", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
     await settle();
@@ -9293,6 +9249,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("cancels a folder switch when recovery operations exceed the timeout", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
     await settle();
@@ -9325,6 +9282,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("restores dirty recovery copies when opening the next folder fails", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
     await settle();
@@ -9351,20 +9309,14 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("marks a recent folder missing for Go's fixed missing-folder error", async () => {
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/gone"],
-      expandedFolders: {},
       workspaceClosed: true,
-    });
+    }));
     mocks.openFolder.mockRejectedValue(
       new Error("workspace: folder does not exist"),
     );
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     host.querySelector<HTMLButtonElement>("[data-recent-item] button")!.click();
     await settle();
@@ -9378,20 +9330,14 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("clears the missing marker after a successful retry", async () => {
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/gone"],
-      expandedFolders: {},
       workspaceClosed: true,
-    });
+    }));
     mocks.openFolder
       .mockRejectedValueOnce(new Error("workspace: folder does not exist"))
       .mockResolvedValueOnce(folder("/gone"));
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     const open = host.querySelector<HTMLButtonElement>(
       "[data-recent-item] button",
@@ -9421,20 +9367,14 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("keeps the missing marker and focus when retry still finds no folder", async () => {
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/gone"],
-      expandedFolders: {},
       workspaceClosed: true,
-    });
+    }));
     mocks.openFolder.mockRejectedValue(
       new Error("workspace: folder does not exist"),
     );
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     host.querySelector<HTMLButtonElement>("[data-recent-item] button")!.click();
     await settle();
@@ -9455,20 +9395,14 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("keeps an existing missing marker for other retry errors", async () => {
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/gone"],
-      expandedFolders: {},
       workspaceClosed: true,
-    });
+    }));
     mocks.openFolder
       .mockRejectedValueOnce(new Error("workspace: folder does not exist"))
       .mockRejectedValueOnce(new Error("permission denied"));
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     host.querySelector<HTMLButtonElement>("[data-recent-item] button")!.click();
     await settle();
@@ -9491,18 +9425,12 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("does not mark a localized not-found message or other open failures", async () => {
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/blocked"],
-      expandedFolders: {},
       workspaceClosed: true,
-    });
+    }));
     mocks.openFolder.mockRejectedValue(new Error("系统找不到指定的文件。"));
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     const open = host.querySelector<HTMLButtonElement>(
       '[data-recent-item] button[aria-label^="打开 "]',
@@ -9516,6 +9444,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("keeps the workspace when the close confirmation is cancelled", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
     await settle();
@@ -9544,6 +9473,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("omits the workspace tab count when only a single-file tab needs confirmation", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/tmp/single.md");
     dialogButton("只打开这个文件").click();
@@ -9567,6 +9497,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("closes after the user gives up a failed save", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
     await settle();
@@ -9588,6 +9519,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("offers close workspace only while a folder is open", async () => {
+    await mountApp();
     window.dispatchEvent(
       new CustomEvent("nicole:run-command", {
         detail: "app.close-workspace",
@@ -9623,17 +9555,11 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("starts on the start page when the workspace was closed before exit", async () => {
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/notes"],
-      expandedFolders: {},
       workspaceClosed: true,
-    });
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    }));
+    await mountApp();
 
     expect(mocks.openFolder).not.toHaveBeenCalled();
     expect(host.textContent).toContain("开始写作");
@@ -9641,24 +9567,17 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("still restores the last folder when the workspace was not closed", async () => {
-    app?.unmount();
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
+    mocks.getSettings.mockResolvedValue(defaultSettings({
       recentFolders: ["/notes"],
-      expandedFolders: {},
       workspaceClosed: false,
-    });
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    }));
+    await mountApp();
 
     expect(mocks.openFolder).toHaveBeenCalledWith("/notes");
     expect(host.querySelector("aside")).not.toBeNull();
   });
 
   it("shows five recent folders on the start page while storing ten", async () => {
-    app?.unmount();
     mocks.getSettings.mockResolvedValue({
       theme: "system",
       sidebarWidth: 252,
@@ -9677,9 +9596,7 @@ describe("start page and workspace lifecycle", () => {
       expandedFolders: {},
       workspaceClosed: true,
     });
-    app = createApp(App);
-    app.mount(host);
-    await settle();
+    await mountApp();
 
     expect(host.querySelectorAll("[data-recent-item]")).toHaveLength(5);
     expect(host.textContent).toContain("a");
@@ -9688,6 +9605,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("reveals the workspace root from the palette", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     pressPaletteShortcut("P");
     await settle();
@@ -9703,6 +9621,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("collapses folders through settings when the sidebar is hidden", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     const originalWidth = window.innerWidth;
     window.innerWidth = 700;
@@ -9724,6 +9643,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("runs the collapse-all command from the palette", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     pressPaletteShortcut("P");
     await settle();
@@ -9740,6 +9660,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("opens the file palette from the empty folder state", async () => {
+    await mountApp();
     await openFolder();
     const quick = button("快速打开");
     expect(quick.querySelector("kbd")).toBeNull();
@@ -9755,6 +9676,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("toggles the theme from the start page", async () => {
+    await mountApp();
     await settle();
     const theme = host.querySelector<HTMLButtonElement>(
       'button[aria-label="切换到暗色主题"]',
@@ -9770,6 +9692,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("opens a single dropped folder and rejects other drops", async () => {
+    await mountApp();
     await settle();
     dropHandler?.({ token: "image", x: 10, y: 10 });
     await settle();
@@ -9790,6 +9713,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("ignores a dropped folder while a workspace is open", async () => {
+    await mountApp();
     await openFile();
     dropHandler?.({
       token: "image",
@@ -9802,6 +9726,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("ignores a dropped folder while a page dialog is open", async () => {
+    await mountApp();
     pendingFiles = ["/tmp/note.md"];
     openHandler?.();
     await settle();
@@ -9817,6 +9742,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("shows the folder drop hint while dragging files", async () => {
+    await mountApp();
     await settle();
     const root = host.firstElementChild as HTMLElement;
     const dragEvent = new Event("dragenter", {
@@ -9840,6 +9766,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("shows shortcuts as plain text in menus and the palette", async () => {
+    await mountApp();
     await openFile();
     pressPaletteShortcut("P");
     await settle();
@@ -9905,10 +9832,26 @@ describe("start page and workspace lifecycle", () => {
       await settle();
     }
   });
+
+  it("serializes startup restore with a folder operation", async () => {
+    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
+    const opening = deferred<ReturnType<typeof folder>>();
+    mocks.openFolder.mockReturnValue(opening.promise);
+
+    await mountApp();
+    button("打开文件夹").click();
+    await settle();
+    expect(mocks.pickFolder).not.toHaveBeenCalled();
+
+    opening.resolve(folder("/notes"));
+    await settle();
+    expect(host.querySelector("aside")).not.toBeNull();
+  });
 });
 
 describe("workspace search", () => {
   it("opens from the sidebar, yields the tree on Escape, and restores focus", async () => {
+    await mountApp();
     await openFile();
     const searchButton = [
       ...host.querySelectorAll<HTMLButtonElement>("aside button"),
@@ -9961,6 +9904,7 @@ describe("workspace search", () => {
   });
 
   it("opens from the command palette", async () => {
+    await mountApp();
     await openFolder();
     pressPaletteShortcut("P");
     await settle();
@@ -9982,6 +9926,7 @@ describe("workspace search", () => {
   });
 
   it("streams results and opens the matching UTF-16 range centered", async () => {
+    await mountApp();
     await openFile("a.md", "中文😀foo\r\nnext\r\n");
     pressAppShortcut("f", true);
     await settle();
@@ -10012,6 +9957,7 @@ describe("workspace search", () => {
   });
 
   it("keeps a dirty tab and relocates a moved match; reports a stale result", async () => {
+    await mountApp();
     await openFile("a.md", "first\nfoo here\n");
     pressAppShortcut("f", true);
     await settle();
@@ -10040,6 +9986,7 @@ describe("workspace search", () => {
   });
 
   it("ignores a search result that finishes after another file is opened", async () => {
+    await mountApp();
     const files = {
       "a.md": "# A\n",
       "b.md": "# B\n",
@@ -10100,6 +10047,7 @@ describe("workspace search", () => {
   });
 
   it("honors a newer click on the same pending search result", async () => {
+    await mountApp();
     const files = {
       "a.md": "# A\n",
       "b.md": "# B\n",
@@ -10147,6 +10095,7 @@ describe("workspace search", () => {
   });
 
   it("lets a newer search result supersede a pending older result", async () => {
+    await mountApp();
     const files = {
       "a.md": "# A\n",
       "c.md": "foo\n",
@@ -10200,6 +10149,7 @@ describe("workspace search", () => {
   });
 
   it("reads a changed disk file without selecting an old offset", async () => {
+    await mountApp();
     tree = [entry("b.md", "b.md")];
     mocks.readFile.mockResolvedValue("different text\n");
     await openFolder();
@@ -10218,6 +10168,7 @@ describe("workspace search", () => {
   });
 
   it("reports a missing file instead of opening an empty tab", async () => {
+    await mountApp();
     tree = [entry("gone.md", "gone.md")];
     mocks.readFile.mockRejectedValue(new Error("ENOENT"));
     await openFolder();
@@ -10267,6 +10218,7 @@ describe("workspace search", () => {
   });
 
   it("works in the narrow overlay sidebar and dismisses the overlay first", async () => {
+    await mountApp();
     await withViewportWidth(800, async () => {
       await openFolder();
       expect(host.querySelector("aside")).toBeNull();
@@ -10311,6 +10263,7 @@ describe("workspace search", () => {
   });
 
   it("leaves search and mounts the tree before creating a file", async () => {
+    await mountApp();
     await openFile();
     pressAppShortcut("f", true);
     await settle();
@@ -10328,6 +10281,7 @@ describe("workspace search", () => {
   });
 
   it("leaves the narrow search overlay in the tree before creating a file", async () => {
+    await mountApp();
     await openFile();
     await withViewportWidth(800, async () => {
       pressAppShortcut("f", true);
@@ -10354,6 +10308,7 @@ describe("workspace search", () => {
   });
 
   it("lets a slash menu own Escape without closing search", async () => {
+    await mountApp();
     await openFile("a.md", "# A\n");
     pressAppShortcut("f", true);
     await settle();
@@ -10386,6 +10341,7 @@ describe("workspace search", () => {
   });
 
   it("closes a floating outline before search from the search input", async () => {
+    await mountApp();
     await openFile("a.md", "# 文章\n\n## 一\n");
     await withViewportWidth(800, async () => {
       pressAppShortcut("f", true);
@@ -10415,7 +10371,7 @@ describe("workspace search", () => {
 
   it("keeps a fixed outline while find closes before search", async () => {
     await withViewportWidth(1100, async () => {
-      await remountWithSettings({ outlineVisible: true });
+      await mountWithSettings({ outlineVisible: true });
       await openFile("a.md", "# 文章\n\n## 一\n");
       expect(outlinePanel()?.dataset.placement).toBe("fixed");
       pressAppShortcut("f", true);
@@ -10447,6 +10403,7 @@ describe("workspace search", () => {
   });
 
   it("lets a slash menu and find panel each consume Escape before search", async () => {
+    await mountApp();
     await openFile("a.md", "# A\n");
     pressAppShortcut("f", true);
     await settle();
@@ -10503,6 +10460,7 @@ describe("workspace search", () => {
   });
 
   it("does not treat IME keys as search exit or navigation", async () => {
+    await mountApp();
     await openFile();
     pressAppShortcut("f", true);
     await settle();
@@ -10535,7 +10493,7 @@ describe("workspace search", () => {
   it.each(["popup-cycle", "source-edit", "source-rebuild"] as const)(
     "drops a pending search result when its source changes: %s",
     async (change) => {
-      await remountWithSettings({ editorMode: "source" });
+      await mountWithSettings({ editorMode: "source" });
       const target = "prefix\n\n# 目标\n\nend\n";
       await setupWorkspace({ "a.md": "source\n", "b.md": target });
       await openPath("/notes/a.md");
@@ -10580,7 +10538,7 @@ describe("workspace search", () => {
   );
 
   it("keeps a pending search result when its source remains current", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     const target = "prefix\n\n# 目标\n\nend\n";
     await setupWorkspace({ "a.md": "source\n", "b.md": target });
     await openPath("/notes/a.md");
@@ -10604,7 +10562,7 @@ describe("workspace search", () => {
   });
 
   it("opens a search result from the start page without a source tab", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     const target = "prefix\n\n# 目标\n\nend\n";
     await setupWorkspace({ "b.md": target });
     expect(tabElements()).toHaveLength(0);
@@ -10625,6 +10583,7 @@ describe("workspace search", () => {
   });
 
   it("opens a search result from a preview tab without an editor", async () => {
+    await mountApp();
     await setupWorkspace({
       "b.md": "prefix\n\n# 目标\n\nend\n",
       "cover.png": "png",
@@ -10649,6 +10608,7 @@ describe("workspace search", () => {
   });
 
   it("closes the search channel when the page is destroyed", async () => {
+    await mountApp();
     await openFolder();
     pressAppShortcut("f", true);
     await settle();
@@ -10664,7 +10624,7 @@ describe("workspace search", () => {
 describe("link and image editing", () => {
   it("opens a new link from Mod-K in all three modes and cancels with Escape", async () => {
     for (const stored of ["live", "immersive", "source"] as const) {
-      await remountWithSettings({ editorMode: stored });
+      await mountWithSettings({ editorMode: stored });
       await openFile("a.md", "text\n");
       const view = editorView();
       view.dispatch({ selection: { anchor: view.state.doc.length } });
@@ -10685,7 +10645,7 @@ describe("link and image editing", () => {
   });
 
   it("opens an immersive [ dialog and restores selected text on Escape", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await openFile("a.md", "文字\n");
     const view = editorView();
     view.dispatch({ selection: { anchor: 0, head: 2 } });
@@ -10704,6 +10664,7 @@ describe("link and image editing", () => {
   });
 
   it("completes a new link once and undoes it as one step", async () => {
+    await mountApp();
     await openFile("a.md", "text\n");
     const view = editorView();
     view.dispatch({ selection: { anchor: view.state.doc.length } });
@@ -10725,7 +10686,7 @@ describe("link and image editing", () => {
   });
 
   it("keeps body focus on an immersive click and enters the dialog with Tab", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await openFile("a.md", "[文字](url)\n");
     const view = editorView();
     view.focus();
@@ -10754,7 +10715,7 @@ describe("link and image editing", () => {
 
   it("does not open the dialog from a click in live or source mode", async () => {
     for (const stored of ["live", "source"] as const) {
-      await remountWithSettings({ editorMode: stored });
+      await mountWithSettings({ editorMode: stored });
       await openFile("a.md", "[文字](url)\n");
       const view = editorView();
       view.focus();
@@ -10765,7 +10726,7 @@ describe("link and image editing", () => {
   });
 
   it("leaves modifier-click link behavior pending without opening the dialog", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await openFile("a.md", "[文字](url)\n");
     const view = editorView();
     view.focus();
@@ -10777,7 +10738,7 @@ describe("link and image editing", () => {
   });
 
   it("keeps body edits across Esc, undo and redo while a draft stays virtual", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await openFile("a.md", "[文字](url)\nend\n");
     const view = editorView();
     view.focus();
@@ -10831,7 +10792,7 @@ describe("link and image editing", () => {
   });
 
   it("closes the dialog when a body edit invalidates its target", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await openFile("a.md", "before [文字](url) after\n");
     const view = editorView();
     view.focus();
@@ -10850,7 +10811,7 @@ describe("link and image editing", () => {
   });
 
   it("closes the dialog when the target tab is switched", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await setupWorkspace({
       "a.md": "[文字](url)\n",
       "b.md": "second\n",
@@ -10869,7 +10830,7 @@ describe("link and image editing", () => {
   });
 
   it("closes the dialog when an external replacement changes the active document", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await openFile("a.md", "[文字](url)\n");
     const view = editorView();
     view.focus();
@@ -10886,7 +10847,7 @@ describe("link and image editing", () => {
   });
 
   it("lets the slash menu replace the link dialog without stacking popovers", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await openFile("a.md", "[文字](url)\n");
     const view = editorView();
     view.focus();
@@ -10901,7 +10862,7 @@ describe("link and image editing", () => {
   });
 
   it("reports a rejected image reveal without closing the dialog", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await openFile("a.md", "![图](assets/a.png)\n");
     const view = editorView();
     view.focus();
@@ -10920,7 +10881,7 @@ describe("link and image editing", () => {
   });
 
   it("edits multiple immersive link drafts in one atomic dialog", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await openFile("a.md", "甲 乙");
     const view = editorView();
     view.dispatch({
@@ -10969,7 +10930,7 @@ describe("link and image editing", () => {
   });
 
   it("lets the focused find input consume Escape while the link draft remains", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await openFile("a.md", "[文字](url)\n");
     const view = editorView();
     view.focus();
@@ -10996,7 +10957,7 @@ describe("link and image editing", () => {
   });
 
   it("closes the link dialog when the command palette opens", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     await openFile("a.md", "[文字](url)\n");
     const view = editorView();
     view.focus();
@@ -11011,7 +10972,7 @@ describe("link and image editing", () => {
   });
 
   it("reveals only images the current workspace can resolve", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     const doc =
       "![图](assets/a.png)\n\n![远程](https://example.com/a.png)\n";
     await openFile("a.md", doc);
@@ -11048,7 +11009,7 @@ describe("link and image editing", () => {
   });
 
   it("keeps the link dialog inside the editor host beside a fixed outline", async () => {
-    await remountWithSettings({ editorMode: "source", outlineVisible: true });
+    await mountWithSettings({ editorMode: "source", outlineVisible: true });
     await openFile("a.md", "# Heading\n[文字](url)\n");
     await withViewportWidth(1200, async () => {
       const view = editorView();
@@ -11109,7 +11070,7 @@ describe("link and image editing", () => {
   it("opens HTTP(S) links from a full Mod-click gesture in every mode without adding a selection", async () => {
     const doc = "[链接](https://example.com/a?x=1&amp;y=2)\n";
     for (const editorMode of ["source", "live", "immersive"] as const) {
-      await remountWithSettings({ editorMode });
+      await mountWithSettings({ editorMode });
       await openFile("a.md", doc);
       const view = editorView();
       view.dispatch({ selection: { anchor: 0 } });
@@ -11128,7 +11089,7 @@ describe("link and image editing", () => {
   });
 
   it("opens the current link field without committing the draft", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     const doc = "[链接](https://example.com/a)\n";
     await openFile("a.md", doc);
     const view = editorView();
@@ -11150,7 +11111,7 @@ describe("link and image editing", () => {
   });
 
   it("jumps to a current-document heading from the link dialog", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     const doc = "# 第一节\n\n[跳](#第一节)\n";
     await openFile("a.md", doc);
     const view = editorView();
@@ -11168,7 +11129,7 @@ describe("link and image editing", () => {
   });
 
   it("jumps to a workspace heading from the link dialog", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     await setupWorkspace({
       "a.md": "prefix [跳](b.md#目标) end\n",
       "b.md": "prefix\n\n# 目标\n\nend\n",
@@ -11192,7 +11153,7 @@ describe("link and image editing", () => {
   });
 
   it("does not open an empty link field", async () => {
-    await remountWithSettings({ editorMode: "immersive" });
+    await mountWithSettings({ editorMode: "immersive" });
     const doc = "[链接](https://example.com/a)\n";
     await openFile("a.md", doc);
     clickEditorAt(doc.indexOf("链接"));
@@ -11209,7 +11170,7 @@ describe("link and image editing", () => {
   });
 
   it("does not open a link during composition and retries after it ends", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     const doc = "[链接](https://example.com/a)\n";
     await openFile("a.md", doc);
     const view = editorView();
@@ -11229,7 +11190,7 @@ describe("link and image editing", () => {
   });
 
   it("keeps a missing-heading dialog open with a clear notice", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     const doc = "# 目标\n\n[跳](#不存在)\n";
     await openFile("a.md", doc);
     const view = editorView();
@@ -11247,7 +11208,7 @@ describe("link and image editing", () => {
   });
 
   it("keeps a dialog open when heading parsing remains incomplete", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     const doc = "# 目标\n\n[跳](#目标)\n";
     await openFile("a.md", doc);
     const view = editorView();
@@ -11269,7 +11230,7 @@ describe("link and image editing", () => {
   });
 
   it("keeps a full modifier-click gesture on ordinary prose as a multi-selection", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     await openFile("a.md", "alpha beta\n");
     const view = editorView();
     view.dispatch({ selection: { anchor: 0 } });
@@ -11282,6 +11243,7 @@ describe("link and image editing", () => {
   });
 
   it("drops a late workspace link result after the source document changes", async () => {
+    await mountApp();
     await setupWorkspace({
       "a.md": "[去](b.md)\n",
       "b.md": "# B\n",
@@ -11304,6 +11266,7 @@ describe("link and image editing", () => {
   });
 
   it("opens a workspace Markdown target and its heading", async () => {
+    await mountApp();
     await setupWorkspace({
       "a.md": "[去](b.md#目标)\n",
       "b.md": "# 目标\n\nold\n",
@@ -11319,6 +11282,7 @@ describe("link and image editing", () => {
   });
 
   it("reuses a dirty target tab and finds the heading in its in-memory document", async () => {
+    await mountApp();
     await setupWorkspace({
       "a.md": "[去](b.md#目标)\n",
       "b.md": "# 目标\n\nold\n",
@@ -11341,6 +11305,7 @@ describe("link and image editing", () => {
   });
 
   it("reuses an authorized dirty single target and finds its heading", async () => {
+    await mountApp();
     mocks.acceptSingleFile.mockResolvedValue({
       path: "/notes/b.md",
       name: "b.md",
@@ -11373,6 +11338,7 @@ describe("link and image editing", () => {
   });
 
   it("does not activate a pending workspace link after the dialog is cancelled", async () => {
+    await mountApp();
     await setupWorkspace({
       "a.md": "[去](b.md)\n",
       "b.md": "# B\n",
@@ -11404,6 +11370,7 @@ describe("link and image editing", () => {
   });
 
   it("does not activate a pending workspace link after its dialog field changes", async () => {
+    await mountApp();
     await setupWorkspace({
       "a.md": "[去](b.md)\n",
       "b.md": "# B\n",
@@ -11433,6 +11400,7 @@ describe("link and image editing", () => {
   });
 
   it("does not close a replacement dialog when an older pending link resolves", async () => {
+    await mountApp();
     await setupWorkspace({
       "a.md": "[去](b.md)\n",
       "b.md": "# B\n",
@@ -11460,6 +11428,7 @@ describe("link and image editing", () => {
   });
 
   it("does not publish a stale external-link error after tab navigation", async () => {
+    await mountApp();
     await setupWorkspace({
       "a.md": "[去](https://example.com)\n",
       "b.md": "# B\n",
@@ -11481,6 +11450,7 @@ describe("link and image editing", () => {
   });
 
   it("does not activate an older pending link after a newer navigation", async () => {
+    await mountApp();
     await setupWorkspace({
       "a.md": "[旧](b.md) [新](https://example.com)\n",
       "b.md": "# B\n",
@@ -11511,6 +11481,7 @@ describe("link and image editing", () => {
   });
 
   it("does not publish a stale external-link error after the root changes", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "[去](https://example.com)\n" });
     await openPath("/notes/a.md");
     const view = editorView();
@@ -11529,7 +11500,7 @@ describe("link and image editing", () => {
   });
 
   it("does not move the caret after cancelling a heading retry", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     const doc = "# 目标\n\n[跳](#目标)\n";
     await openFile("a.md", doc);
     const view = editorView();
@@ -11553,7 +11524,7 @@ describe("link and image editing", () => {
   });
 
   it("keeps a replacement popup and caret after a non-dialog heading retry", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     const doc = "# 目标\n\n[跳](#目标)\n";
     await openFile("a.md", doc);
     const view = editorView();
@@ -11580,6 +11551,7 @@ describe("link and image editing", () => {
   });
 
   it("drops a non-dialog file read after the source editor view is rebuilt", async () => {
+    await mountApp();
     await setupWorkspace({
       "a.md": "[去](b.md)\n",
       "b.md": "# B\n",
@@ -11606,7 +11578,7 @@ describe("link and image editing", () => {
   });
 
   it("completes an owned deferred heading handoff", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     const target = "prefix\n\n# 目标\n\nend\n";
     await setupWorkspace({
       "a.md": "[去](b.md#目标)\n",
@@ -11624,7 +11596,7 @@ describe("link and image editing", () => {
   });
 
   it("preserves ordinary open selection with one shared read", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     const target = "prefix\n\n# 目标\n\nend\n";
     await setupWorkspace({
       "a.md": "source\n",
@@ -11649,7 +11621,7 @@ describe("link and image editing", () => {
   it.each(["popup-cycle", "source-rebuild"])(
     "drops a stale heading intent when an ordinary open joins its pending read: %s",
     async (invalidate) => {
-      await remountWithSettings({ editorMode: "source" });
+      await mountWithSettings({ editorMode: "source" });
       const target = "prefix\n\n# 目标\n\nend\n";
       await setupWorkspace({
         "a.md": "[去](b.md#目标)\n",
@@ -11698,7 +11670,7 @@ describe("link and image editing", () => {
   it.each(["existing", "pending"] as const)(
     "allows an owned deferred heading handoff: %s",
     async (mode) => {
-      await remountWithSettings({ editorMode: "source" });
+      await mountWithSettings({ editorMode: "source" });
       const target = "prefix\n\n# 目标\n\nend\n";
       await setupWorkspace({
         "a.md": "[去](b.md#目标)\n",
@@ -11725,7 +11697,7 @@ describe("link and image editing", () => {
   it.each(["existing", "pending"] as const)(
     "keeps a newer ordinary same-file open after handoff: %s",
     async (mode) => {
-      await remountWithSettings({ editorMode: "source" });
+      await mountWithSettings({ editorMode: "source" });
       const target = "prefix\n\n# 目标\n\nend\n";
       await setupWorkspace({
         "a.md": "[去](b.md#目标)\n",
@@ -11758,7 +11730,7 @@ describe("link and image editing", () => {
   it.each(["popup-cycle", "view-rebuild", "target-edit"] as const)(
     "drops a changed target after handoff: %s",
     async (change) => {
-      await remountWithSettings({ editorMode: "source" });
+      await mountWithSettings({ editorMode: "source" });
       const target = "prefix\n\n# 目标\n\nend\n";
       await setupWorkspace({
         "a.md": "[去](b.md#目标)\n",
@@ -11791,7 +11763,7 @@ describe("link and image editing", () => {
   it.each([false, true] as const)(
     "keeps a normal search handoff while ignoring a newer ordinary open: %s",
     async (ordinary) => {
-      await remountWithSettings({ editorMode: "source" });
+      await mountWithSettings({ editorMode: "source" });
       const target = "prefix\n\n# 目标\n\nend\n";
       await setupWorkspace({
         "a.md": "source\n",
@@ -11822,7 +11794,7 @@ describe("link and image editing", () => {
   );
 
   it("retries an incomplete heading parse once before declaring it missing", async () => {
-    await remountWithSettings({ editorMode: "source" });
+    await mountWithSettings({ editorMode: "source" });
     const doc = "# 目标\n\n[跳](#目标)\n";
     await openFile("a.md", doc);
     const view = editorView();
@@ -11849,6 +11821,7 @@ describe("link and image editing", () => {
 
 describe("settings tab", () => {
   it("writing preferences allow an editor command to reuse a replaced application key", async () => {
+    await mountApp();
     await openFile("a.md","hello\n");await openSettingsFromShortcut();
     const save=host.querySelector<HTMLInputElement>('[aria-label="立即保存快捷键"]')!;
     save.value="Mod-Alt-s";save.dispatchEvent(new Event("change"));await settle();
@@ -11861,6 +11834,7 @@ describe("settings tab", () => {
   });
 
   it("writing preferences update existing shortcut hints and retain Settings access", async () => {
+    await mountApp();
     await openFile();
     expect(sidebarToggle("hide").title).not.toContain("⌥⌘S");
     await openSettingsFromShortcut();
@@ -11875,6 +11849,8 @@ describe("settings tab", () => {
   });
 
   it("writing preferences preserve the saved baseline and apply after returning to the document", async () => {
+    await mountApp();
+    vi.useFakeTimers();
     await setupWorkspace({"a.md":"你好 hello world\n"});
     await openPath("/notes/a.md");
     typeIntoEditor("新增");
@@ -11884,26 +11860,35 @@ describe("settings tab", () => {
     focus.checked=true;focus.dispatchEvent(new Event("change"));
     const size=section.querySelector<HTMLInputElement>('input[type="number"]')!;
     size.value="24";size.dispatchEvent(new Event("change"));
-    await vi.waitFor(()=>expect(mocks.setWritingPreferences).toHaveBeenCalledWith(expect.objectContaining({focusMode:true,fontSize:24,lineHeight:1.7,contentWidth:65})));
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(mocks.setWritingPreferences).toHaveBeenCalledWith(expect.objectContaining({focusMode:true,fontSize:24,lineHeight:1.7,contentWidth:65}));
     pressAppShortcut("w");await settle();
     expect(editorView().dom.classList.contains("cm-nicole-focus")).toBe(true);
     expect(document.documentElement.style.getPropertyValue("--reading-font-size")).toBe("24px");
     expect(editorView().state.doc.toString()).toContain("新增");
     pressMod("z","KeyZ","macos");await settle();
     expect(editorView().state.doc.toString()).toBe("你好 hello world\n");
-    await vi.waitFor(()=>expect(host.querySelector("[data-writing-statistics]")?.textContent).toContain("4 字"));
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(host.querySelector("[data-writing-statistics]")?.textContent).toContain("4 字");
   });
 
   it("writing preferences wait for initial settings without issuing a competing read", async () => {
+    vi.useFakeTimers();
     const loaded=deferred<any>();mocks.getSettings.mockReturnValue(loaded.promise);
     await mountAppWithApi();await openSettingsFromShortcut();
     const reads=mocks.getSettings.mock.calls.length;
     const focus=host.querySelector<HTMLInputElement>('[data-writing-settings] input[type="checkbox"]')!;
     focus.checked=true;focus.dispatchEvent(new Event("change"));
-    await new Promise((resolve)=>setTimeout(resolve,400));
+    await vi.advanceTimersByTimeAsync(400);
+    await settle();
     expect(mocks.getSettings).toHaveBeenCalledTimes(reads);expect(mocks.setWritingPreferences).not.toHaveBeenCalled();
-    loaded.resolve({theme:"system",sidebarWidth:252,recentFolders:[],expandedFolders:{},writingPreferences:{fontSize:26,lineHeight:2,contentWidth:80,keybindings:{},customCss:"",focusMode:false,typewriterMode:false}});
-    await settle();await vi.waitFor(()=>expect(mocks.setWritingPreferences).toHaveBeenCalledWith(expect.objectContaining({focusMode:true,fontSize:26,lineHeight:2,contentWidth:80})));
+    loaded.resolve(defaultSettings({writingPreferences:{fontSize:26,lineHeight:2,contentWidth:80,keybindings:{},customCss:"",focusMode:false,typewriterMode:false}}));
+    await settle();
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(mocks.setWritingPreferences).toHaveBeenCalledWith(expect.objectContaining({focusMode:true,fontSize:26,lineHeight:2,contentWidth:80}));
   });
 
   it("opens one global settings tab from every entry without a workspace", async () => {
@@ -11942,6 +11927,7 @@ describe("settings tab", () => {
   });
 
   it("orders settings with Ctrl+Tab and includes it in close-other tabs", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     await openSettingsFromShortcut();
@@ -11973,6 +11959,7 @@ describe("settings tab", () => {
   });
 
   it("keeps settings across root switches and closing the workspace while filtering saved layouts", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     await openSettingsFromShortcut();
@@ -12011,6 +11998,7 @@ describe("settings tab", () => {
   });
 
   it("hides editor chrome and leaves the background document untouched", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     const view = editorView();
@@ -12041,6 +12029,8 @@ describe("settings tab", () => {
   });
 
   it("applies font text immediately and keeps selection and undo history", async () => {
+    await mountApp();
+    vi.useFakeTimers();
     await setupWorkspace({ "a.md": "hello\n" });
     await openPath("/notes/a.md");
     typeIntoEditor("X");
@@ -12052,9 +12042,9 @@ describe("settings tab", () => {
     expect(
       document.documentElement.style.getPropertyValue("--app-font-reading"),
     ).toContain('"Songti SC"');
-    await vi.waitFor(() =>
-      expect(mocks.setFonts).toHaveBeenCalledWith("", "Songti SC", ""),
-    );
+    await vi.advanceTimersByTimeAsync(400);
+    await settle();
+    expect(mocks.setFonts).toHaveBeenCalledWith("", "Songti SC", "");
 
     pressAppShortcut("w");
     await settle();
@@ -12068,6 +12058,7 @@ describe("settings tab", () => {
   });
 
   it("closes the slash menu for a disabled mode without affecting another mode", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "\n" });
     await openPath("/notes/a.md");
     await openSettingsFromShortcut();
@@ -12098,6 +12089,7 @@ describe("settings tab", () => {
   });
 
   it("keeps late init from replacing user choices and writes the last font intent", async () => {
+    vi.useFakeTimers();
     const loaded = deferred<Record<string, unknown>>();
     mocks.getSettings.mockImplementation(() => loaded.promise);
     await mountAppWithApi();
@@ -12112,17 +12104,13 @@ describe("settings tab", () => {
     typeSettingsFont("reading", "First");
     typeSettingsFont("reading", "Second");
 
-    loaded.resolve({
-      theme: "system",
+    loaded.resolve(defaultSettings({
       editorMode: "source",
-      sidebarWidth: 252,
-      recentFolders: [],
-      expandedFolders: {},
       showAllFiles: true,
       hideMarkdownExtension: true,
       readingFont: "Stale",
       slashEnabled: { live: false, immersive: true, source: true },
-    });
+    }));
     await settle();
     expect(theme.value).toBe("dark");
     expect(showAll.checked).toBe(false);
@@ -12132,17 +12120,20 @@ describe("settings tab", () => {
       host.querySelector<HTMLInputElement>('[data-slash-mode="live"]')!.checked,
     ).toBe(false);
 
-    await vi.waitFor(() =>
-      expect(mocks.setFonts).toHaveBeenCalledWith("", "Second", ""),
-    );
+    await vi.advanceTimersByTimeAsync(400);
+    await settle();
+    expect(mocks.setFonts).toHaveBeenCalledWith("", "Second", "");
     const fontCalls = mocks.setFonts.mock.calls.length;
     typeSettingsFont("reading", "Third");
     typeSettingsFont("reading", "Fourth");
-    await vi.waitFor(() => expect(mocks.setFonts).toHaveBeenCalledTimes(fontCalls + 1));
+    await vi.advanceTimersByTimeAsync(400);
+    await settle();
+    expect(mocks.setFonts).toHaveBeenCalledTimes(fontCalls + 1);
     expect(mocks.setFonts).toHaveBeenLastCalledWith("", "Fourth", "");
   });
 
   it("does not let an older failed write undo a newer preference intent", async () => {
+    await mountApp();
     await openSettingsFromShortcut();
     const showAll = settingsCheckbox("file-tree", 0);
     mocks.setShowAllFiles
@@ -12159,6 +12150,7 @@ describe("settings tab", () => {
   });
 
   it("reverts a failed settings write and reports it once", async () => {
+    await mountApp();
     await openSettingsFromShortcut();
     const showAll = settingsCheckbox("file-tree", 0);
     mocks.setShowAllFiles.mockRejectedValueOnce(new Error("readonly"));
@@ -12173,6 +12165,7 @@ describe("settings tab", () => {
   });
 
   it("cancels a batch close atomically with settings and dirty documents", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     typeIntoEditor("dirty");
@@ -12199,6 +12192,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R1 fix: keeps cross-control writes and the toolbar command in queue order", async () => {
+    await mountApp();
     await openSettingsFromShortcut();
     const gate = deferred<void>();
     const effects: string[] = [];
@@ -12240,6 +12234,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R1 fix: keeps a background external read behind settings", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# Before\n" });
     await openPath("/notes/a.md");
     const read = deferred<string>();
@@ -12260,44 +12255,44 @@ describe("settings tab", () => {
   });
 
   it("E4 R1 fix: waits for initial settings before saving an edited font", async () => {
+    vi.useFakeTimers();
     const loaded = deferred<Record<string, unknown>>();
     mocks.getSettings.mockImplementation(() => loaded.promise);
     await mountAppWithApi();
     await openSettingsFromShortcut();
 
     typeSettingsFont("ui", "New UI");
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 420));
+    await vi.advanceTimersByTimeAsync(420);
+    await settle();
     expect(mocks.setFonts).not.toHaveBeenCalled();
 
-    loaded.resolve({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: [],
-      expandedFolders: {},
+    loaded.resolve(defaultSettings({
       uiFont: "Old UI",
       readingFont: "Old Reading",
       codeFont: "Old Code",
-    });
+    }));
     await settle();
     expect(settingsFontInput("ui").value).toBe("New UI");
     expect(settingsFontInput("reading").value).toBe("Old Reading");
     expect(settingsFontInput("code").value).toBe("Old Code");
-    await vi.waitFor(() =>
-      expect(mocks.setFonts).toHaveBeenLastCalledWith(
-        "New UI",
-        "Old Reading",
-        "Old Code",
-      ),
+    await vi.advanceTimersByTimeAsync(420);
+    await settle();
+    expect(mocks.setFonts).toHaveBeenLastCalledWith(
+      "New UI",
+      "Old Reading",
+      "Old Code",
     );
   });
 
   it("E4 R1 fix: never writes unknown font fields after the initial read fails", async () => {
+    vi.useFakeTimers();
     mocks.getSettings.mockRejectedValue(new Error("unreadable"));
     await mountAppWithApi();
     await openSettingsFromShortcut();
 
     typeSettingsFont("ui", "New UI");
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 420));
+    await vi.advanceTimersByTimeAsync(420);
+    await settle();
     expect(mocks.setFonts).not.toHaveBeenCalled();
     expect(settingsFontInput("ui").value).toBe("New UI");
     expect(host.textContent).toContain("保存设置失败");
@@ -12312,15 +12307,11 @@ describe("settings tab", () => {
     await openSettingsFromShortcut();
 
     typeSettingsFont("ui", "New UI");
-    loaded.resolve({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: [],
-      expandedFolders: {},
+    loaded.resolve(defaultSettings({
       uiFont: "Old UI",
       readingFont: "Old Reading",
       codeFont: "Old Code",
-    });
+    }));
     await settle();
     await vi.waitFor(() => expect(mocks.setFonts).toHaveBeenCalled());
     write.reject(new Error("readonly"));
@@ -12344,12 +12335,7 @@ describe("settings tab", () => {
 
     select.value = "light";
     select.dispatchEvent(new Event("change"));
-    loaded.resolve({
-      theme: "dark",
-      sidebarWidth: 252,
-      recentFolders: [],
-      expandedFolders: {},
-    });
+    loaded.resolve(defaultSettings({ theme: "dark" }));
     await settle();
     expect(select.value).toBe("light");
     await vi.waitFor(() =>
@@ -12378,12 +12364,7 @@ describe("settings tab", () => {
     await vi.waitFor(() =>
       expect(mocks.setTheme).toHaveBeenCalledWith("light"),
     );
-    loaded.resolve({
-      theme: "dark",
-      sidebarWidth: 252,
-      recentFolders: [],
-      expandedFolders: {},
-    });
+    loaded.resolve(defaultSettings({ theme: "dark" }));
     await settle();
     select.value = "system";
     select.dispatchEvent(new Event("change"));
@@ -12405,13 +12386,7 @@ describe("settings tab", () => {
 
     showAll.checked = false;
     showAll.dispatchEvent(new Event("change"));
-    loaded.resolve({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: [],
-      expandedFolders: {},
-      showAllFiles: false,
-    });
+    loaded.resolve(defaultSettings({ showAllFiles: false }));
     await settle();
     await vi.waitFor(() =>
       expect(mocks.setShowAllFiles).toHaveBeenCalledWith(false),
@@ -12425,6 +12400,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R1 fix: keeps settings when an earlier ordinary file read returns", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
     const read = deferred<string>();
@@ -12446,6 +12422,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R1 fix: lets a new ordinary open join the read started before settings", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
     const read = deferred<string>();
@@ -12465,6 +12442,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R1 fix: opens a workspace search result from settings", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "foo\nnext\n" });
     await openSettingsFromShortcut();
     sidebarButton("搜索工作区").click();
@@ -12489,6 +12467,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R1 fix: revokes a settings-source search after the tab changes", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "foo\n" });
     await openPath("/notes/a.md");
     await openSettingsFromShortcut();
@@ -12514,6 +12493,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R1 fix: cycles tabs from a focused settings select", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     await openSettingsFromShortcut();
@@ -12533,6 +12513,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R1 fix: closes settings with ModW from a focused font input", async () => {
+    await mountApp();
     await openSettingsFromShortcut();
     const input = settingsFontInput("ui");
     input.focus();
@@ -12600,15 +12581,12 @@ describe("settings tab", () => {
     expect(mocks.getSettings).toHaveBeenCalledTimes(2);
     expect(mocks.setFonts).not.toHaveBeenCalled();
 
-    retry.resolve({
-      theme: "system",
-      sidebarWidth: 252,
+    retry.resolve(defaultSettings({
       recentFolders: ["/should-not-open"],
-      expandedFolders: {},
       uiFont: "Saved UI",
       readingFont: "Saved Reading",
       codeFont: "Saved Code",
-    });
+    }));
     await settle();
     expect(mocks.setFonts).toHaveBeenLastCalledWith(
       "First UI",
@@ -12644,15 +12622,11 @@ describe("settings tab", () => {
     await settle();
     expect(host.textContent).toContain("保存设置失败");
 
-    mocks.getSettings.mockResolvedValueOnce({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: [],
-      expandedFolders: {},
+    mocks.getSettings.mockResolvedValueOnce(defaultSettings({
       uiFont: "Saved UI",
       readingFont: "Saved Reading",
       codeFont: "Saved Code",
-    });
+    }));
     typeSettingsFont("ui", "Retry UI");
     await settle();
     expect(mocks.getSettings).toHaveBeenCalledTimes(3);
@@ -12664,6 +12638,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R2 fix: keeps settings when a confirmed external single-file read returns", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     const read = deferred<string>();
@@ -12691,6 +12666,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R2 fix: releases a confirmed single-file authorization when accept returns after settings", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     const accept = deferred<{ path: string; name: string }>();
@@ -12716,6 +12692,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R2 fix: opens a new single file normally after settings", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     await openSettingsFromShortcut();
@@ -12728,6 +12705,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R2 fix: lets a newer single-file open join the pending read", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     const read = deferred<string>();
@@ -12754,6 +12732,7 @@ describe("settings tab", () => {
   it.each([true, false])(
     "E4 R3 fix: preserves a newer same-path system offer after stale cleanup (during release: %s)",
     async (duringRelease) => {
+      await mountApp();
       await setupWorkspace({ "a.md": "# A\n" });
       await openPath("/notes/a.md");
       const path = "/elsewhere/b.md";
@@ -12848,6 +12827,7 @@ describe("settings tab", () => {
   it.each([false, true])(
     "E4 R4 fix: settles restored tabs when Settings is retained or closed during restore (closed: %s)",
     async (closeSettings) => {
+      await mountApp();
       await setupWorkspace({ "a.md": "# A\n", "b.md": "# Restored\n" });
       await openSettingsFromShortcut();
       const stored = deferred<{
@@ -12864,10 +12844,7 @@ describe("settings tab", () => {
       expect(settingsView()).not.toBeNull();
 
       if (closeSettings) {
-        settingsTabs()[0]!
-          .querySelector<HTMLButtonElement>('button[aria-label^="关闭"]')!
-          .click();
-        await settle();
+        await closeSettingsTab();
         expect(settingsTabs()).toHaveLength(0);
       }
 
@@ -12885,10 +12862,7 @@ describe("settings tab", () => {
       } else {
         expect(settingsView()).not.toBeNull();
         expect(settingsTabs()[0]!.getAttribute("aria-selected")).toBe("true");
-        settingsTabs()[0]!
-          .querySelector<HTMLButtonElement>('button[aria-label^="关闭"]')!
-          .click();
-        await settle();
+        await closeSettingsTab();
         expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
         expect(editorView().state.doc.toString()).toBe("# Restored\n");
       }
@@ -12896,6 +12870,7 @@ describe("settings tab", () => {
   );
 
   it("E4 R4 fix: keeps a tab selected during restore in front", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/tmp/single.md");
     dialogButton("只打开这个文件").click();
@@ -12930,6 +12905,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R4 fix: restores the remembered document when Settings was in the background", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# Restored\n" });
     await openPath("/notes/a.md");
     await openSettingsFromShortcut();
@@ -12963,6 +12939,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R4 fix: shows the empty workspace after an empty restore", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openSettingsFromShortcut();
     const stored = deferred<{
@@ -12975,10 +12952,7 @@ describe("settings tab", () => {
     mocks.openFolder.mockResolvedValue(folder("/other", 2));
     pressAppShortcut("o");
     await settle();
-    settingsTabs()[0]!
-      .querySelector<HTMLButtonElement>('button[aria-label^="关闭"]')!
-      .click();
-    await settle();
+    await closeSettingsTab();
 
     stored.resolve({ tabs: [], active: "", recentFiles: [] });
     await settle();
@@ -12990,6 +12964,7 @@ describe("settings tab", () => {
   });
 
   it("E4 R4 fix: does not revive Settings closed while closing the workspace", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openSettingsFromShortcut();
     const closing = deferred<void>();
@@ -13001,10 +12976,7 @@ describe("settings tab", () => {
     );
     await vi.waitFor(() => expect(mocks.closeWorkspace).toHaveBeenCalled());
 
-    settingsTabs()[0]!
-      .querySelector<HTMLButtonElement>('button[aria-label^="关闭"]')!
-      .click();
-    await settle();
+    await closeSettingsTab();
     expect(settingsTabs()).toHaveLength(0);
 
     closing.resolve();
@@ -13016,131 +12988,130 @@ describe("settings tab", () => {
     expect(host.textContent).toContain("打开文件夹");
   });
 
-  describe("E4 R5 fix: explicit Settings entry during restore", () => {
-    type RestoredLayout = {
-      tabs: import("./services/backend").StoredTab[];
-      active: string;
-      recentFiles: string[];
-    };
+  type RestoredLayout = {
+    tabs: import("./services/backend").StoredTab[];
+    active: string;
+    recentFiles: string[];
+  };
 
-    function beginRestore() {
-      const stored = deferred<RestoredLayout>();
-      mocks.getWorkspaceTabs.mockImplementationOnce(() => stored.promise);
-      mocks.pickFolder.mockResolvedValue({ path: "/other", canceled: false });
-      mocks.openFolder.mockResolvedValue(folder("/other", 2));
-      pressAppShortcut("o");
-      return stored;
-    }
+  function beginRestore() {
+    const stored = deferred<RestoredLayout>();
+    mocks.getWorkspaceTabs.mockImplementationOnce(() => stored.promise);
+    mocks.pickFolder.mockResolvedValue({ path: "/other", canceled: false });
+    mocks.openFolder.mockResolvedValue(folder("/other", 2));
+    pressAppShortcut("o");
+    return stored;
+  }
 
-    function finishRestore(stored: ReturnType<typeof deferred<RestoredLayout>>) {
-      stored.resolve({
-        tabs: [{ kind: "markdown", path: "b.md" }],
-        active: "b.md",
-        recentFiles: [],
-      });
-    }
-
-    async function switchFromOpenDocument(): Promise<
-      ReturnType<typeof deferred<RestoredLayout>>
-    > {
-      await setupWorkspace({ "a.md": "# A\n", "b.md": "# Restored\n" });
-      await openPath("/notes/a.md");
-      await openSettingsFromShortcut();
-      tabNamed("a.md").click();
-      await settle();
-      const stored = beginRestore();
-      await settle();
-      dialogButton("切换").click();
-      await settle();
-      expect(mocks.getWorkspaceTabs).toHaveBeenLastCalledWith("/other");
-      expect(settingsView()).not.toBeNull();
-      return stored;
-    }
-
-    it.each(["none", "shortcut", "tab-click"] as const)(
-      "keeps only an explicit Settings intent in front (entry: %s)",
-      async (entry) => {
-        const stored = await switchFromOpenDocument();
-        if (entry === "shortcut") {
-          await openSettingsFromShortcut();
-        } else if (entry === "tab-click") {
-          settingsTabs()[0]!.click();
-          await settle();
-        }
-
-        finishRestore(stored);
-        await settle();
-
-        if (entry === "none") {
-          expect(settingsView()).toBeNull();
-          expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
-          expect(editorView().state.doc.toString()).toBe("# Restored\n");
-        } else {
-          expect(settingsView()).not.toBeNull();
-          expect(settingsTabs()[0]!.getAttribute("aria-selected")).toBe("true");
-          expect(host.querySelector(".cm-editor")).toBeNull();
-          expect(tabNamed("b.md").getAttribute("aria-selected")).not.toBe(
-            "true",
-          );
-          if (entry === "shortcut") {
-            expect(document.activeElement).toBe(
-              host.querySelector("#settings-theme"),
-            );
-          }
-        }
-      },
-    );
-
-    it("keeps a document selected after the explicit Settings entry", async () => {
-      await setupWorkspace({ "a.md": "# A\n", "b.md": "# Restored\n" });
-      await openPath("/tmp/single.md");
-      dialogButton("只打开这个文件").click();
-      await settle();
-      await openPath("/notes/a.md");
-      await openSettingsFromShortcut();
-      tabNamed("a.md").click();
-      await settle();
-      const stored = beginRestore();
-      await settle();
-      dialogButton("切换").click();
-      await settle();
-      expect(settingsView()).not.toBeNull();
-
-      await openSettingsFromShortcut();
-      tabNamed("single.md").click();
-      await settle();
-      expect(tabNamed("single.md").getAttribute("aria-selected")).toBe("true");
-
-      finishRestore(stored);
-      await settle();
-
-      expect(tabNamed("single.md").getAttribute("aria-selected")).toBe("true");
-      expect(editorView().state.doc.toString()).toBe("# Single\n");
-      expect(editorView().hasFocus).toBe(true);
-      expect(tabNamed("b.md").getAttribute("aria-selected")).not.toBe("true");
-      expect(settingsView()).toBeNull();
+  function finishRestore(stored: ReturnType<typeof deferred<RestoredLayout>>) {
+    stored.resolve({
+      tabs: [{ kind: "markdown", path: "b.md" }],
+      active: "b.md",
+      recentFiles: [],
     });
+  }
 
-    it("does not revive Settings closed after the explicit entry", async () => {
+  async function switchFromOpenDocument(): Promise<
+    ReturnType<typeof deferred<RestoredLayout>>
+  > {
+    await setupWorkspace({ "a.md": "# A\n", "b.md": "# Restored\n" });
+    await openPath("/notes/a.md");
+    await openSettingsFromShortcut();
+    tabNamed("a.md").click();
+    await settle();
+    const stored = beginRestore();
+    await settle();
+    dialogButton("切换").click();
+    await settle();
+    expect(mocks.getWorkspaceTabs).toHaveBeenLastCalledWith("/other");
+    expect(settingsView()).not.toBeNull();
+    return stored;
+  }
+
+  it.each(["none", "shortcut", "tab-click"] as const)(
+    "keeps only an explicit Settings intent in front (entry: %s)",
+    async (entry) => {
+      await mountApp();
       const stored = await switchFromOpenDocument();
-      await openSettingsFromShortcut();
-      settingsTabs()[0]!
-        .querySelector<HTMLButtonElement>('button[aria-label^="关闭"]')!
-        .click();
-      await settle();
-      expect(settingsTabs()).toHaveLength(0);
+      if (entry === "shortcut") {
+        await openSettingsFromShortcut();
+      } else if (entry === "tab-click") {
+        settingsTabs()[0]!.click();
+        await settle();
+      }
 
       finishRestore(stored);
       await settle();
 
-      expect(settingsTabs()).toHaveLength(0);
-      expect(settingsView()).toBeNull();
-      expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
-      expect(editorView().state.doc.toString()).toBe("# Restored\n");
-    });
+      if (entry === "none") {
+        expect(settingsView()).toBeNull();
+        expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
+        expect(editorView().state.doc.toString()).toBe("# Restored\n");
+      } else {
+        expect(settingsView()).not.toBeNull();
+        expect(settingsTabs()[0]!.getAttribute("aria-selected")).toBe("true");
+        expect(host.querySelector(".cm-editor")).toBeNull();
+        expect(tabNamed("b.md").getAttribute("aria-selected")).not.toBe(
+          "true",
+        );
+        if (entry === "shortcut") {
+          expect(document.activeElement).toBe(
+            host.querySelector("#settings-theme"),
+          );
+        }
+      }
+    },
+  );
+
+  it("keeps a document selected after the explicit Settings entry", async () => {
+    await mountApp();
+    await setupWorkspace({ "a.md": "# A\n", "b.md": "# Restored\n" });
+    await openPath("/tmp/single.md");
+    dialogButton("只打开这个文件").click();
+    await settle();
+    await openPath("/notes/a.md");
+    await openSettingsFromShortcut();
+    tabNamed("a.md").click();
+    await settle();
+    const stored = beginRestore();
+    await settle();
+    dialogButton("切换").click();
+    await settle();
+    expect(settingsView()).not.toBeNull();
+
+    await openSettingsFromShortcut();
+    tabNamed("single.md").click();
+    await settle();
+    expect(tabNamed("single.md").getAttribute("aria-selected")).toBe("true");
+
+    finishRestore(stored);
+    await settle();
+
+    expect(tabNamed("single.md").getAttribute("aria-selected")).toBe("true");
+    expect(editorView().state.doc.toString()).toBe("# Single\n");
+    expect(editorView().hasFocus).toBe(true);
+    expect(tabNamed("b.md").getAttribute("aria-selected")).not.toBe("true");
+    expect(settingsView()).toBeNull();
+  });
+
+  it("does not revive Settings closed after the explicit entry", async () => {
+    await mountApp();
+    const stored = await switchFromOpenDocument();
+    await openSettingsFromShortcut();
+    await closeSettingsTab();
+    expect(settingsTabs()).toHaveLength(0);
+
+    finishRestore(stored);
+    await settle();
+
+    expect(settingsTabs()).toHaveLength(0);
+    expect(settingsView()).toBeNull();
+    expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
+    expect(editorView().state.doc.toString()).toBe("# Restored\n");
   });
 
   it("filters the tree and hides labels without changing paths or open previews", async () => {
+    await mountApp();
     await setupWorkspace({ "a.md": "# A\n", "cover.png": "png" });
     await openPath("/notes/a.md");
     await openPath("/notes/cover.png");
