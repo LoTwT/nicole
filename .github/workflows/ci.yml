@@ -1,6 +1,7 @@
-# Lightweight checks for every pull request and push to main: type checking,
-# Vitest, gofmt, go vet and go test on all three target platforms. Packaging,
-# signing, publishing and auto-updates belong to a separate workflow.
+# Lightweight checks for every pull request and push to main: OS-independent
+# frontend, license and formatting checks run once on Ubuntu, while Go vet and
+# tests run across all three target platforms. Packaging, signing, publishing
+# and auto-updates belong to separate workflows.
 name: CI
 
 on:
@@ -16,30 +17,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: Check (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - macos-latest # Apple Silicon (arm64)
-          - windows-latest
-          - ubuntu-latest
+  checks:
+    name: Frontend, licenses & format
+    runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
       - name: Type check
         run: bun run typecheck
       - name: Test frontend
@@ -47,7 +32,6 @@ jobs:
       - name: Check generated third-party licenses
         # Runs once: the generated file covers all release targets, and the
         # same commit must produce the same bytes on every runner.
-        if: runner.os == 'Linux'
         run: |
           bun run licenses
           git diff --exit-code
@@ -60,6 +44,24 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+
+  go:
+    name: Go (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest # Apple Silicon (arm64)
+          - windows-latest
+          - ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: ./.github/actions/setup-toolchain
+        with:
+          bun: "false"
       - name: Vet
         run: go vet ./...
       - name: Test backend

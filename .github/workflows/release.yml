@@ -57,11 +57,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        uses: ./.github/actions/setup-toolchain
         with:
-          bun-version: 1.4.4
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+          go: "false"
       - name: Validate the tag, the changelog and the update configuration
         id: validate
         # Fail before anything is built when the tag is malformed, its
@@ -190,17 +188,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
       - name: Build the universal app, the DMG and the signed update, and upload
         # MYGO_UPDATER_PRIVATE_KEY signs the update archive and manifest;
         # without it `-upload` stops before building, and installed apps
@@ -289,17 +278,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
       - name: Install NSIS and 7-Zip
         # MyGo only makes the Windows installer where makensis is available
         # (or on Windows, where it downloads NSIS); without it the build
@@ -373,17 +353,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
       - name: Build the app, the Debian package and the signed update, and upload
         env:
           NICOLE_RELEASE_VERSION: ${{ needs.draft-release.outputs.version }}
@@ -463,14 +434,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.draft-release.outputs.version }}
+          RELEASE_TAG_PREFIX: ${{ needs.draft-release.outputs.tag_prefix }}
         run: |
           set -eu
           set -o pipefail
           tag="${GITHUB_REF_NAME}"
-          case "$tag" in
-            test-v*) channel="test" ;;
-            v*) channel="stable" ;;
-            *) echo "ERROR: unexpected tag $tag (the workflow triggers on test-v* and v*)"; exit 1 ;;
+          case "$RELEASE_TAG_PREFIX" in
+            test-v) channel="test" ;;
+            v) channel="stable" ;;
+            *) echo "ERROR: unexpected tag prefix $RELEASE_TAG_PREFIX"; exit 1 ;;
           esac
           repo="${GITHUB_REPOSITORY}"
           platform_job() {
