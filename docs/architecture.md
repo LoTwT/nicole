@@ -111,12 +111,16 @@ src/
     KeyHint.vue           浅色纯文字的快捷键提示
   editor/                 纯 TypeScript，不依赖 Vue 和 MyGo
     index.ts              createEditor、三种模式、widgets、核心命令、图片插入
+    checkbox-focus.ts     任务框聚焦时的键盘、编辑与选区拦截及焦点恢复
+    code-block.ts         代码块整块背景层、选区裁剪与可见块收集
     find.ts               CodeMirror 查询状态、查找/替换控制器、匹配高亮
     frontmatter.ts        纯字符串与按行文档的前置元数据边界扫描
     headings.ts           Lezer 语法树的 ATX/Setext 标题提取，供命令面板与大纲复用
+    immersive-guard.ts    沉浸模式块首边界、选区保护、分片解析与按键行为
     link-editor.ts        链接/图片目标、纯 UI 草稿会话、宿主边界与共用弹框定位
     link-completion.ts    工作区文件候选与标准链接补全
     markdown-context.ts   代码、HTML、前置元数据的公共上下文判断
+    theme.ts              编辑器语法高亮与 CSS 变量主题
     whitespace.ts         标记外首尾 Unicode 空白的统一切分
     wrap.ts               直接键入标记字符时的选区包裹规则
     rendering/            公式/图表/Callout、语言高亮、安全的只读 Markdown 预览
