@@ -38,12 +38,7 @@ import {
   setCommandKeybindings,
   validatedKeybindings,
 } from "./commands/keybinding-settings";
-import {
-  compileReadingCSS,
-  useWritingPreferences,
-  writingStatistics,
-  type WritingPreferences,
-} from "./app/writing-preferences";
+import { writingStatistics } from "./app/writing-preferences";
 import {
   EMPTY_FORMAT_TOOLBAR_STATE,
   formatToolbarStateFor,
@@ -62,11 +57,10 @@ import {
 } from "./commands/search";
 import type { CommandContext, CommandDefinition } from "./commands/types";
 import {
-  createRecoveryTimers,
-  formatRecoveryTime,
-  type RecoveryDialogItem,
-} from "./app/recovery";
-import { describeWordDifference } from "./app/word-count";
+  RECOVERY_OPERATION_TIMEOUT_MS,
+  useCrashRecovery,
+} from "./app/use-crash-recovery";
+import { useSettingsStore } from "./app/use-settings-store";
 import {
   detectLineEndings,
   normalizeLineEndings,
@@ -95,15 +89,7 @@ import {
   type SettingsTabModel,
   type TabModel,
 } from "./app/tabs";
-import {
-  customFontStack,
-  CODE_FONT_FALLBACK,
-  READING_FONT_FALLBACK,
-  UI_FONT_FALLBACK,
-  fileDisplayName,
-  type FontField,
-  type SlashMode,
-} from "./app/settings-display";
+import { fileDisplayName } from "./app/settings-display";
 import { ESCAPE_HELP } from "./commands/shortcuts";
 import { classifyWatchEvents } from "./app/watch-events";
 import {
@@ -111,8 +97,6 @@ import {
   type SearchOpenTarget,
 } from "./app/workspace-search";
 import type { TreeNode } from "./app/file-tree";
-import darkIcon from "./assets/icon-dark.png";
-import lightIcon from "./assets/icon-light.png";
 import AppBanner from "./components/AppBanner.vue";
 import AppDialog from "./components/AppDialog.vue";
 import RecoveryDialog from "./components/RecoveryDialog.vue";
@@ -162,18 +146,13 @@ import {
   chooseDocumentExport,
   closeWorkspace as closeWorkspaceInGo,
   copyRichDocument,
-  deleteRecovery,
-  discardRecovery,
   dismissOfferedFile,
   finishClose,
   getAppInfo,
-  getSettings,
   getWorkspaceTabs,
   listDirectory,
   listFiles,
-  listRecovery,
   listSnippets,
-  migrateLegacyTheme,
   onOpenFile,
   onSaveBeforeClose,
   onWindowFileDrop,
@@ -189,38 +168,23 @@ import {
   releaseSingleFile,
   removeRecentFolder,
   renameEntryWithReferences,
-  restoreRecoverySingleFile,
   revealEntry,
   revealImage,
   revealSingleFile,
   saveHTMLExport,
   savePDFExport,
-  saveRecovery,
   saveWorkspaceTabs as saveTabsForRoot,
   setEditAccelerators,
-  setEditorMode,
   setExpandedFolders,
-  setFonts,
-  setFormatToolbarVisible as persistFormatToolbarVisible,
-  setHideMarkdownExtension,
-  setOutlineVisible,
   setSettingsAccelerator,
-  setShowAllFiles,
   setSidebarWidth,
-  setSlashEnabled,
-  setTheme,
-  setWritingPreferences,
   takePendingOpenedEntries,
   trashEntry,
   writeFile,
   writeSingleFile,
   type AppInfo,
-  type AppSettings,
   type AssetDrop,
-  type RecoveryCopy,
-  type RecoveryItem,
   type StoredTab,
-  type ThemeSetting,
 } from "./services/backend";
 import { copyText } from "./services/clipboard";
 import {
@@ -234,8 +198,6 @@ const SAVING_DISPLAY_DELAY_MS = 300;
 const NOTICE_DURATION_MS = 3000;
 const NOTICE_DETAIL_DURATION_MS = 8000;
 const PERSIST_TABS_DELAY_MS = 400;
-// Keep close/switch inside the same five-second budget as the window-close path.
-const RECOVERY_OPERATION_TIMEOUT_MS = 5000;
 const MISSING_FOLDER_ERROR = "workspace: folder does not exist";
 
 interface WorkspaceState {
@@ -286,24 +248,11 @@ interface PaletteSession {
   recentCommandIds: string[];
 }
 
-interface RecoveryDialogState {
-  items: RecoveryDialogItem[];
-  raw: RecoveryItem[];
-  otherFolders: number;
-}
-
 interface LinkImageEditorState {
   id: number;
   session: LinkImageEditorSession;
   initialFields: readonly LinkImageFieldValues[];
   fieldRevision: number;
-}
-
-interface RecoveryWriteState {
-  written: string | null;
-  writtenBaselineUnconfirmed: boolean | null;
-  writing: boolean;
-  queued: boolean;
 }
 
 const editorHost = ref<HTMLElement | null>(null);
@@ -317,7 +266,6 @@ const tabs = ref<TabModel[]>([]);
 const activeTabId = ref<number | null>(null);
 const closedTabs = ref<ClosedTab[]>([]);
 const notice = ref<Notice | null>(null);
-const mode = ref<EditorMode>("live");
 const comparisonOpen = ref(false);
 const comparisonTabId = ref<number | null>(null);
 let comparisonNavigationSequence = 0;
@@ -348,7 +296,6 @@ watch(() => [workspace.value?.root, workspace.value?.generation] as const, () =>
   void refreshLinkCompletionFiles();
 });
 
-const theme = ref<ThemeSetting>("system");
 const sidebarWidth = ref(252);
 const recentFolders = ref<string[]>([]);
 const missingRecent = ref<string[]>([]);
@@ -363,29 +310,14 @@ let paletteReturnFocus: HTMLElement | null = null;
 const searchOpen = ref(false);
 let searchReturnFocus: HTMLElement | null = null;
 
-const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
-const systemPrefersDark = ref(systemTheme.matches);
-
 const viewportWidth = ref(window.innerWidth);
 const isWide = computed(() => viewportWidth.value >= 960);
 const isCompactTopBar = computed(() => viewportWidth.value < 760);
 const sidebarOpen = ref(true);
 const overlaySidebar = ref(false);
 
-const outlineVisible = ref(false);
 const outlineOverlayOpen = ref(false);
 const outlinePanel = ref<InstanceType<typeof Outline> | null>(null);
-const formatToolbarVisible = ref(false);
-const showAllFiles = ref(true);
-const hideMarkdownExtension = ref(false);
-const uiFont = ref("");
-const readingFont = ref("");
-const codeFont = ref("");
-const slashEnabled = ref<Record<SlashMode, boolean>>({
-  live: true,
-  immersive: true,
-  source: true,
-});
 const formatToolbarState = shallowRef<FormatToolbarState>(
   EMPTY_FORMAT_TOOLBAR_STATE,
 );
@@ -394,94 +326,82 @@ const editorComposing = ref(false);
 // `editor` is intentionally not reactive: only a changed view should rebuild
 // the outline, not every transaction.
 const editorRevision = ref(0);
-let outlineChosen = false;
-let formatToolbarChosen = false;
-let themeChosen = false;
-let showAllFilesChosen = false;
-let hideMarkdownExtensionChosen = false;
-const fontChosen: Record<FontField, boolean> = {
-  ui: false,
-  reading: false,
-  code: false,
-};
-const slashModeChosen: Record<SlashMode, boolean> = {
-  live: false,
-  immersive: false,
-  source: false,
-};
-let settingsWriteQueue: Promise<void> = Promise.resolve();
-let fontWriteTimer: ReturnType<typeof setTimeout> | null = null;
-const preferenceRevisions = new Map<string, number>();
-// A preference has a saved baseline once the initial read or a successful
-// write supplies one. A failed write before that can only restore after the
-// read arrives, because the startup defaults are not the stored values.
-const preferenceBaselines = new Set<string>();
-const pendingPreferenceRestores = new Map<
-  string,
-  { revision: number; restore: () => void }
->();
-let fontsBaselineReady = false;
-let fontWritePending = false;
-let fontBaselineFailureReported = false;
-let initialSettingsLoadFinished = false;
-let settingsBaselineRetry: Promise<boolean> | null = null;
 let lastActiveDocumentId: number | null = null;
-let lastSavedFonts = { ui: "", reading: "", code: "" };
-let fontRevision = 0;
-let savedPreferences = {
-  theme: "system" as ThemeSetting,
-  showAllFiles: true,
-  hideMarkdownExtension: false,
-  formatToolbarVisible: false,
-  slashEnabled: { live: true, immersive: true, source: true },
-};
 let outlineOverlayReturnFocus: HTMLElement | null = null;
 let outlineFocusSettlement: (() => void) | null = null;
 const handledAppShortcutEvents = new WeakSet<KeyboardEvent>();
 
 const dialog = ref<DialogState | null>(null);
-const recoveryDialog = ref<RecoveryDialogState | null>(null);
 let dialogResolve: ((value: string) => void) | null = null;
 let slashHandledEscape = false;
 let folderOperation: Promise<boolean> | null = null;
-let recoveryChecking = false;
 
 let editor: EditorHandle | null = null;
-const writing = useWritingPreferences({
-  load: async () => {
-    const retry = retrySettingsBaseline();
-    if (retry !== null) {
-      if (!(await retry)) throw new Error("设置尚未加载");
-      return writingPreference.value;
-    }
-    const loaded = await getSettings();
-    applySettings(loaded, { startup: false });
-    return loaded.writingPreferences;
+let slashMenu: SlashMenuController | null = null;
+
+const settings = useSettingsStore({
+  onStartupSettings(loaded) {
+    sidebarWidth.value = Math.min(
+      400,
+      Math.max(200, loaded.sidebarWidth || 252),
+    );
+    recentFolders.value = [...loaded.recentFolders].slice(0, 10);
+    expandedByRoot.value = { ...loaded.expandedFolders };
+    workspaceClosed.value = loaded.workspaceClosed === true;
   },
-  save: setWritingPreferences,
-  canRetry: () => initialSettingsLoadFinished,
-  onError: (error) => showNotice("保存写作偏好失败", "danger", undefined, String(error)),
+  onModeApplied(next) {
+    editor?.setMode(next);
+  },
+  onSlashDisabledForActiveMode() {
+    slashMenu?.close();
+  },
+  onFormatToolbarShown() {
+    refreshFormatToolbarState();
+  },
+  onError(message, detail) {
+    showNotice(message, "danger", undefined, detail);
+  },
 });
-const writingPreference = writing.value;
+
+const {
+  theme,
+  isDark,
+  mode,
+  outlineVisible,
+  formatToolbarVisible,
+  showAllFiles,
+  hideMarkdownExtension,
+  effectiveHideMarkdownExtension,
+  uiFont,
+  readingFont,
+  codeFont,
+  slashEnabled,
+  writingPreference,
+  loadSettings,
+  retrySettingsBaseline,
+  chooseTheme,
+  toggleTheme,
+  setOutlineVisiblePreference,
+  setFormatToolbarVisible,
+  setShowAllFilesPreference,
+  setHideMarkdownExtensionPreference,
+  setSlashEnabledPreference,
+  setFontPreference,
+  updateWritingPreference,
+} = settings;
+
+function setMode(next: EditorMode) {
+  settings.setMode(next);
+  editor?.focus();
+}
+
 const shortcutRevision = ref(0);
 setCommandKeybindings({}, () => { void shortcutRevision.value; });
 const statistics = ref<ReturnType<typeof writingStatistics> | null>(null);
 let statisticsTimer: ReturnType<typeof setTimeout> | null = null;
 let lastKeybindings = "";
-let readingStyle: HTMLStyleElement | null = null;
-function applyWritingPreferences() {
+function syncWritingEditorAndKeybindings() {
   const value = writingPreference.value;
-  const rootStyle = document.documentElement.style;
-  rootStyle.setProperty("--reading-font-size", `${value.fontSize}px`);
-  rootStyle.setProperty("--reading-line-height", String(value.lineHeight));
-  rootStyle.setProperty("--reading-measure", `${value.contentWidth}ch`);
-  const css = compileReadingCSS(value.customCss);
-  if (readingStyle === null) {
-    readingStyle = document.createElement("style");
-    readingStyle.dataset.nicoleCustomReading = "";
-    document.head.append(readingStyle);
-  }
-  readingStyle.textContent = css.css;
   editor?.setWritingPreferences?.(value);
   const keys = validatedKeybindings(value.keybindings, commandRegistry, platform.value);
   const signature = JSON.stringify(keys);
@@ -493,10 +413,7 @@ function applyWritingPreferences() {
     pushNativeSettingsShortcut();
   }
 }
-watch(writingPreference, applyWritingPreferences, { deep: true });
-function updateWritingPreference(patch: Partial<WritingPreferences>) {
-  writing.update(patch);
-}
+watch(writingPreference, syncWritingEditorAndKeybindings, { deep: true });
 function refreshWritingStatistics() {
   if (statisticsTimer !== null) clearTimeout(statisticsTimer);
   statisticsTimer = setTimeout(() => {
@@ -543,7 +460,6 @@ watch(
 );
 
 let lastWorkspaceActivePath: string | null = null;
-let slashMenu: SlashMenuController | null = null;
 const slashState = shallowRef<SlashMenuSnapshot>(null);
 const linkImageEditor = shallowRef<LinkImageEditorState | null>(null);
 const linkImageEditorPanel = ref<InstanceType<typeof LinkImageEditor> | null>(
@@ -839,13 +755,6 @@ const invalidatedCompositions = new Set<number>();
 const savingTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const writesInFlight = new Map<number, number>();
 const externalReadSequence = new Map<number, number>();
-const recoveryWrites = new Map<number, RecoveryWriteState>();
-const recoveryEpoch = new Map<number, number>();
-const pendingRecoveryOperations = new Set<Promise<unknown>>();
-const recoveryTicker = createRecoveryTimers((id) => onRecoveryDue(id));
-let recoveryClosed: Promise<void> | null = null;
-let resolveRecoveryClosed: (() => void) | null = null;
-let recoveryApplying = false;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
 let watcher: WorkspaceWatcher | null = null;
@@ -855,9 +764,6 @@ let offFileDrop: (() => void) | null = null;
 let openedFilesQueue: Promise<void> = Promise.resolve();
 let appReady = false;
 let pendingOpenSignal = false;
-// A startup settings response must not replace a mode or outline choice the
-// user picked while that response was still pending.
-let editorModeChosen = false;
 
 const imageInsertion = createImageInsertion({
   getEditor: () => editor,
@@ -879,10 +785,6 @@ const platform = computed<AppPlatform>(() => {
 });
 const homeDir = computed(() => appInfo.value?.homeDir ?? "");
 
-const isDark = computed(() =>
-  theme.value === "system" ? systemPrefersDark.value : theme.value === "dark",
-);
-
 const hasWorkspace = computed(() => workspace.value !== null);
 const currentTab = computed<TabModel | null>(
   () => tabs.value.find((tab) => tab.id === activeTabId.value) ?? null,
@@ -900,6 +802,66 @@ const currentSettings = computed<SettingsTabModel | null>(() => {
   return tab?.kind === "settings" ? tab : null;
 });
 const isMarkdownOpen = computed(() => currentMarkdown.value !== null);
+
+const recovery = useCrashRecovery({
+  tabs,
+  activeTabId,
+  currentMarkdown,
+  workspace,
+  findTab,
+  findOpenTabForWorkspacePath: (root, path) =>
+    findOpenTabForWorkspacePathIn(tabs.value, root, path),
+  makeMarkdownTab,
+  insertTab,
+  activateTab,
+  clearTabSaveTimers(tabId) {
+    clearTabSaveTimer(tabId);
+    clearSavingDisplay(tabId);
+  },
+  scheduleAutosave,
+  rescheduleDirtyTabs,
+  saveTab,
+  replaceActiveEditorDocument(text) {
+    if (editor === null) return;
+    applyingExternal = true;
+    try {
+      closeLinkImageEditor({ restoreFocus: false });
+      editor.replaceDocument(text);
+    } finally {
+      applyingExternal = false;
+    }
+  },
+  focusEditor() {
+    editor?.focus();
+  },
+  onBeforeShowDialog() {
+    closeCommandPalette();
+    closePopoverMenus();
+  },
+  showNotice(text, tone) {
+    showNotice(text, tone);
+  },
+});
+
+const {
+  recoveryDialog,
+  recoveryChecking,
+  needsRecoveryCopy,
+  waitForRecoveryOperations,
+  waitForDialogClosed,
+  tabInRecoveryDialog,
+  startRecoveryTimer,
+  stopAllRecoveryTimers,
+  forgetRecoveryForTab,
+  writeRecoveryCopy,
+  writeAllRecoveryCopies,
+  resumeRecoveryCopies,
+  resumeRecoveryCopiesAfterPending,
+  maybeShowRecoveryDialog,
+  discardRecoveryCopies,
+  finishRecovery,
+  keepRestoredContent,
+} = recovery;
 const comparisonDocuments = computed<ComparisonDocument[]>(() => tabs.value
   .filter((tab): tab is DocumentTabModel => isEditableTab(tab))
   .map((tab) => ({
@@ -1029,9 +991,6 @@ async function openComparisonLink(href: string, id: number) {
   // backslashes through the source-address decoder used by editor navigation.
   await openLinkAddress(href.replace(/&/g, "&amp;").replace(/\\/g, "\\\\"));
 }
-const effectiveHideMarkdownExtension = computed(
-  () => !showAllFiles.value && hideMarkdownExtension.value,
-);
 
 /**
  * The content area is the editor-side region to the right of the sidebar. Its
@@ -1463,221 +1422,6 @@ function clearNotice(kind: NonNullable<Notice["kind"]>) {
   notice.value = null;
 }
 
-function applyTheme() {
-  const dark = isDark.value;
-  document.documentElement.classList.toggle("dark", dark);
-  const favicon = document.querySelector<HTMLLinkElement>("#app-favicon");
-  if (favicon !== null) {
-    favicon.href = dark ? darkIcon : lightIcon;
-  }
-}
-
-applyTheme();
-
-/**
- * Font preferences only update inherited CSS variables. The editor theme
- * already reads them, so a change never rebuilds the view or touches its
- * selection and undo history.
- */
-function applyFontPreferences() {
-  const root = document.documentElement;
-  const fonts: [string, string, string][] = [
-    ["--app-font-sans", uiFont.value, UI_FONT_FALLBACK],
-    ["--app-font-reading", readingFont.value, READING_FONT_FALLBACK],
-    ["--app-font-mono", codeFont.value, CODE_FONT_FALLBACK],
-  ];
-  for (const [property, name, fallback] of fonts) {
-    const stack = customFontStack(name, fallback);
-    if (stack === null) {
-      root.style.removeProperty(property);
-    } else {
-      root.style.setProperty(property, stack);
-    }
-  }
-}
-
-function isEditorMode(value: unknown): value is EditorMode {
-  return value === "live" || value === "immersive" || value === "source";
-}
-
-function applySettings(
-  loaded: AppSettings,
-  options: { startup?: boolean } = {},
-) {
-  writing.hydrate(loaded.writingPreferences);
-  const normalizedTheme: ThemeSetting =
-    loaded.theme === "light" || loaded.theme === "dark"
-      ? loaded.theme
-      : "system";
-  if (!themeChosen) {
-    theme.value = normalizedTheme;
-  }
-  if (!editorModeChosen) {
-    const restored = isEditorMode(loaded.editorMode) ? loaded.editorMode : "live";
-    mode.value = restored;
-    editor?.setMode(restored);
-  }
-  if (!outlineChosen) {
-    outlineVisible.value = loaded.outlineVisible === true;
-  }
-  if (!formatToolbarChosen) {
-    formatToolbarVisible.value = loaded.formatToolbarVisible === true;
-  }
-  if (!showAllFilesChosen) {
-    showAllFiles.value = loaded.showAllFiles !== false;
-  }
-  if (!hideMarkdownExtensionChosen) {
-    hideMarkdownExtension.value = loaded.hideMarkdownExtension === true;
-  }
-  if (!fontChosen.ui) uiFont.value = loaded.uiFont ?? "";
-  if (!fontChosen.reading) readingFont.value = loaded.readingFont ?? "";
-  if (!fontChosen.code) codeFont.value = loaded.codeFont ?? "";
-  const slash = loaded.slashEnabled;
-  if (!slashModeChosen.live) slashEnabled.value.live = slash?.live !== false;
-  if (!slashModeChosen.immersive) {
-    slashEnabled.value.immersive = slash?.immersive !== false;
-  }
-  if (!slashModeChosen.source) slashEnabled.value.source = slash?.source !== false;
-  if (!slashEnabled.value[mode.value]) {
-    slashMenu?.close();
-  }
-  if (!fontsBaselineReady) {
-    lastSavedFonts = {
-      ui: loaded.uiFont ?? "",
-      reading: loaded.readingFont ?? "",
-      code: loaded.codeFont ?? "",
-    };
-    fontsBaselineReady = true;
-  }
-  if (!preferenceBaselines.has("theme")) {
-    savedPreferences.theme = normalizedTheme;
-  }
-  if (!preferenceBaselines.has("showAllFiles")) {
-    savedPreferences.showAllFiles = loaded.showAllFiles !== false;
-  }
-  if (!preferenceBaselines.has("hideMarkdownExtension")) {
-    savedPreferences.hideMarkdownExtension =
-      loaded.hideMarkdownExtension === true;
-  }
-  if (!preferenceBaselines.has("formatToolbarVisible")) {
-    savedPreferences.formatToolbarVisible =
-      loaded.formatToolbarVisible === true;
-  }
-  if (!preferenceBaselines.has("slash:live")) {
-    savedPreferences.slashEnabled.live = slash?.live !== false;
-  }
-  if (!preferenceBaselines.has("slash:immersive")) {
-    savedPreferences.slashEnabled.immersive = slash?.immersive !== false;
-  }
-  if (!preferenceBaselines.has("slash:source")) {
-    savedPreferences.slashEnabled.source = slash?.source !== false;
-  }
-  for (const key of [
-    "theme",
-    "showAllFiles",
-    "hideMarkdownExtension",
-    "formatToolbarVisible",
-    "slash:live",
-    "slash:immersive",
-    "slash:source",
-  ]) {
-    preferenceBaselines.add(key);
-  }
-  for (const [key, pending] of pendingPreferenceRestores) {
-    if (!preferenceRevisionCurrent(key, pending.revision)) {
-      pendingPreferenceRestores.delete(key);
-      continue;
-    }
-    pending.restore();
-    pendingPreferenceRestores.delete(key);
-  }
-  fontBaselineFailureReported = false;
-  if (options.startup !== false) {
-    sidebarWidth.value = Math.min(
-      400,
-      Math.max(200, loaded.sidebarWidth || 252),
-    );
-    recentFolders.value = [...loaded.recentFolders].slice(0, 10);
-    expandedByRoot.value = { ...loaded.expandedFolders };
-    workspaceClosed.value = loaded.workspaceClosed === true;
-  }
-  applyTheme();
-  applyFontPreferences();
-  if (fontWritePending) flushFontPreferences();
-}
-
-async function loadSettings() {
-  try {
-    const legacy = localStorage.getItem("nicole-theme");
-    if (legacy !== null) {
-      try {
-        applySettings(await migrateLegacyTheme(legacy));
-        if (themeChosen) {
-          // Migration may have applied the legacy native appearance after the
-          // user already chose another theme in this session.
-          chooseTheme(theme.value, false);
-        }
-        localStorage.removeItem("nicole-theme");
-        return;
-      } catch {
-        // Keep the legacy value for the next launch.
-      }
-    }
-    try {
-      applySettings(await getSettings());
-    } catch {
-      reportUnavailableFontBaseline();
-    }
-  } finally {
-    initialSettingsLoadFinished = true;
-  }
-}
-
-/**
- * A failed startup read leaves the font baseline unknown. A later explicit
- * Settings open or font edit gets one bounded retry; repeated user intent while
- * it is in flight shares that promise, and no workspace startup runs again.
- */
-function retrySettingsBaseline(): Promise<boolean> | null {
-  if (fontsBaselineReady || !initialSettingsLoadFinished) return null;
-  if (settingsBaselineRetry !== null) return settingsBaselineRetry;
-  if (fontWritePending) fontBaselineFailureReported = false;
-  let task: Promise<boolean> | null = null;
-  const started = (async () => {
-    try {
-      applySettings(await getSettings(), { startup: false });
-      return true;
-    } catch {
-      reportUnavailableFontBaseline();
-      return false;
-    } finally {
-      if (settingsBaselineRetry === task) {
-        settingsBaselineRetry = null;
-      }
-    }
-  })();
-  task = started;
-  settingsBaselineRetry = started;
-  return started;
-}
-
-function reportUnavailableFontBaseline() {
-  if (!fontWritePending || fontBaselineFailureReported) return;
-  fontBaselineFailureReported = true;
-  showNotice("保存设置失败", "danger", undefined, "设置尚未加载");
-}
-
-function handleSystemThemeChange(event: MediaQueryListEvent) {
-  systemPrefersDark.value = event.matches;
-  if (theme.value === "system") {
-    applyTheme();
-  }
-}
-
-function toggleTheme() {
-  chooseTheme(isDark.value ? "light" : "dark", false);
-}
-
 function rememberRecent(folder: string) {
   const next = [folder, ...recentFolders.value.filter((item) => item !== folder)]
     .slice(0, 10);
@@ -1850,20 +1594,16 @@ function toggleOutline() {
   slashMenu?.close();
   closeLinkImageEditor({ restoreFocus: false });
   if (outlineWide.value) {
-    outlineChosen = true;
     const next = !outlineVisible.value;
     const panelElement = document.querySelector<HTMLElement>(
       "[data-outline-panel]",
     );
     const focusWasInside =
       panelElement?.contains(document.activeElement) ?? false;
-    outlineVisible.value = next;
+    setOutlineVisiblePreference(next);
     if (!next && focusWasInside) {
       void nextTick().then(() => outlineToggleElement()?.focus());
     }
-    void setOutlineVisible(next).catch(() => {
-      // Keep this session's choice if the write fails.
-    });
     return;
   }
   if (outlineOverlayOpen.value) {
@@ -2059,120 +1799,6 @@ function clearSavingDisplay(id: number) {
   }
 }
 
-function recoveryKindFor(tab: TabModel): "workspace" | "single" | null {
-  if (tab.kind === "workspace") {
-    return "workspace";
-  }
-  if (tab.kind === "single") {
-    return "single";
-  }
-  return null;
-}
-
-/**
- * A clean tab normally needs no copy, because its text is still on disk. An
- * externally deleted file is the exception: the only remaining copy of the
- * content lives in the tab until the user saves or closes it.
- */
-function needsRecoveryCopy(tab: TabModel): boolean {
-  if (!isDocumentTab(tab)) return false;
-  return (
-    recoveryKindFor(tab) !== null &&
-    (isDirty(tab) || tab.externalState === "deleted")
-  );
-}
-
-function recoveryPayload(tab: TabModel): RecoveryCopy | null {
-  if (!isDocumentTab(tab)) return null;
-  const kind = recoveryKindFor(tab);
-  if (kind === null) {
-    return null;
-  }
-  const root = kind === "workspace" ? workspace.value?.root ?? "" : "";
-  if (kind === "workspace" && root === "") {
-    return null;
-  }
-  return {
-    kind,
-    root,
-    path: tab.path,
-    lineEnding: tab.lineEnding,
-    text: tab.text,
-    baselineUnconfirmed: tab.externalState !== "none" || tab.restored,
-  };
-}
-
-/**
- * Tracks recovery writes and deletes so the close handshake can wait for them
- * before telling Go the window is ready to close.
- */
-function trackRecovery<T>(promise: Promise<T>): Promise<T> {
-  pendingRecoveryOperations.add(promise);
-  void promise
-    .finally(() => {
-      pendingRecoveryOperations.delete(promise);
-    })
-    .catch(() => {});
-  return promise;
-}
-
-async function waitForRecoveryOperations(
-  timeoutMs = Number.POSITIVE_INFINITY,
-): Promise<boolean> {
-  if (timeoutMs <= 0) {
-    return pendingRecoveryOperations.size === 0;
-  }
-  const deadline = Number.isFinite(timeoutMs)
-    ? Date.now() + timeoutMs
-    : Number.POSITIVE_INFINITY;
-  while (pendingRecoveryOperations.size > 0) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      return false;
-    }
-    const pending = [...pendingRecoveryOperations];
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    try {
-      const settled = Promise.allSettled(pending).then(() => undefined);
-      if (deadline === Number.POSITIVE_INFINITY) {
-        await settled;
-      } else {
-        await Promise.race([
-          settled,
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, remaining);
-          }),
-        ]);
-      }
-    } finally {
-      if (timer !== null) {
-        clearTimeout(timer);
-      }
-    }
-  }
-  return true;
-}
-
-function tabInRecoveryDialog(tab: TabModel): boolean {
-  const state = recoveryDialog.value;
-  if (state === null) {
-    return false;
-  }
-  if (tab.kind === "workspace") {
-    const root = workspace.value?.root ?? "";
-    return state.raw.some(
-      (item) =>
-        item.kind === "workspace" && item.root === root && item.path === tab.path,
-    );
-  }
-  if (tab.kind === "single") {
-    return state.raw.some(
-      (item) => item.kind === "single" && sameFilePath(item.path, tab.path),
-    );
-  }
-  return false;
-}
-
 function rescheduleDirtyTabs() {
   for (const tab of tabs.value) {
     if (
@@ -2188,456 +1814,6 @@ function rescheduleDirtyTabs() {
     }
     scheduleAutosave(tab.id);
   }
-}
-
-function closeRecoveryDialog() {
-  recoveryDialog.value = null;
-  const resolve = resolveRecoveryClosed;
-  resolveRecoveryClosed = null;
-  recoveryClosed = null;
-  resolve?.();
-  rescheduleDirtyTabs();
-}
-
-/** Called every five seconds by the per-tab copy timer after the first copy. */
-function onRecoveryDue(tabId: number): boolean {
-  const tab = findTab(tabId);
-  if (tab === null || !needsRecoveryCopy(tab)) {
-    return false;
-  }
-  writeRecoveryCopy(tabId);
-  return true;
-}
-
-function startRecoveryTimer(tabId: number) {
-  recoveryTicker.start(tabId);
-}
-
-function deleteRecoveryForTab(tab: TabModel) {
-  if (!isDocumentTab(tab)) return;
-  const id = tab.recoveryId;
-  tab.recoveryId = null;
-  if (id === null) {
-    return;
-  }
-  void trackRecovery(
-    deleteRecovery(id, tab.kind === "workspace" ? tab.generation : 0),
-  ).catch((error) => {
-    console.warn("recovery: could not remove copy", error);
-  });
-}
-
-/**
- * Stops the copy timer for a tab and removes its copy. It is used when the
- * text returns to the disk baseline, a tab closes, or a dialog discards the
- * changes. An in-flight write deletes its own result when it finds the tab
- * clean or gone.
- */
-function forgetRecoveryForTab(tab: TabModel) {
-  if (!isDocumentTab(tab)) return;
-  recoveryTicker.stop(tab.id);
-  recoveryWrites.delete(tab.id);
-  recoveryEpoch.set(tab.id, (recoveryEpoch.get(tab.id) ?? 0) + 1);
-  deleteRecoveryForTab(tab);
-}
-
-function writeRecoveryCopy(tabId: number) {
-  const tab = findTab(tabId);
-  if (tab === null || !isDocumentTab(tab) || !needsRecoveryCopy(tab)) {
-    return;
-  }
-  const payload = recoveryPayload(tab);
-  if (payload === null) {
-    return;
-  }
-  let state = recoveryWrites.get(tabId);
-  if (state === undefined) {
-    state = {
-      written: null,
-      writtenBaselineUnconfirmed: null,
-      writing: false,
-      queued: false,
-    };
-    recoveryWrites.set(tabId, state);
-  }
-  if (state.writing) {
-    state.queued = true;
-    return;
-  }
-  const baselineUnconfirmed = payload.baselineUnconfirmed === true;
-  if (
-    state.written === payload.text &&
-    state.writtenBaselineUnconfirmed === baselineUnconfirmed
-  ) {
-    return;
-  }
-  state.writing = true;
-  const captured = { ...payload };
-  const generation = tab.kind === "workspace" ? tab.generation : 0;
-  const epoch = recoveryEpoch.get(tabId) ?? 0;
-  void trackRecovery(saveRecovery(captured, generation))
-    .then((id) => {
-      const current = findTab(tabId);
-      if (
-        (recoveryEpoch.get(tabId) ?? 0) !== epoch ||
-        current === null ||
-        !isDocumentTab(current) ||
-        current.kind !== tab.kind ||
-        current.path !== captured.path ||
-        !needsRecoveryCopy(current)
-      ) {
-        if (
-          current === null ||
-          !isDocumentTab(current) ||
-          current.recoveryId !== id
-        ) {
-          void trackRecovery(deleteRecovery(id, generation)).catch(() => {});
-        }
-        return;
-      }
-      current.recoveryId = id;
-      const currentState = recoveryWrites.get(tabId);
-      if (currentState !== undefined) {
-        currentState.written = captured.text;
-        currentState.writtenBaselineUnconfirmed =
-          captured.baselineUnconfirmed === true;
-      }
-    })
-    .catch((error) => {
-      // A failed copy only goes to the log; the editor keeps working.
-      console.warn("recovery: could not write copy", error);
-    })
-    .finally(() => {
-      const currentState = recoveryWrites.get(tabId);
-      if (currentState === undefined) {
-        return;
-      }
-      currentState.writing = false;
-      const current = findTab(tabId);
-      if (
-        currentState.queued &&
-        current !== null &&
-        isDocumentTab(current) &&
-        isDirty(current)
-      ) {
-        currentState.queued = false;
-        writeRecoveryCopy(tabId);
-      } else {
-        currentState.queued = false;
-      }
-    });
-}
-
-function writeAllRecoveryCopies() {
-  for (const tab of tabs.value) {
-    if (needsRecoveryCopy(tab)) {
-      writeRecoveryCopy(tab.id);
-    }
-  }
-}
-
-function presentRecoveryItem(item: RecoveryItem): RecoveryDialogItem {
-  let note: string;
-  if (!item.restorable) {
-    note = item.reason ? `无法恢复（${item.reason}）` : "无法恢复";
-  } else if (item.diskState === "changed") {
-    note = "磁盘上的文件已更改";
-  } else if (item.diskState === "missing") {
-    note = "文件已不存在";
-  } else {
-    note = describeWordDifference(item.text, item.diskText);
-  }
-  return {
-    id: item.id,
-    name: item.name,
-    location: item.path,
-    time: formatRecoveryTime(item.savedAt),
-    note,
-    unable: !item.restorable,
-  };
-}
-
-function recoveryGeneration(): number {
-  return workspace.value?.generation ?? 0;
-}
-
-async function maybeShowRecoveryDialog() {
-  if (recoveryChecking || recoveryDialog.value !== null) {
-    return;
-  }
-  recoveryChecking = true;
-  const generation = recoveryGeneration();
-  try {
-    const listing = await listRecovery(generation);
-    if (recoveryGeneration() !== generation) {
-      return;
-    }
-    if (listing.items.length === 0) {
-      return;
-    }
-    recoveryClosed = new Promise<void>((resolve) => {
-      resolveRecoveryClosed = resolve;
-    });
-    closeCommandPalette();
-    closePopoverMenus();
-    recoveryDialog.value = {
-      items: listing.items.map(presentRecoveryItem),
-      raw: listing.items,
-      otherFolders: listing.otherFolders,
-    };
-  } catch (error) {
-    console.warn("recovery: could not list copies", error);
-  } finally {
-    recoveryChecking = false;
-  }
-}
-
-async function discardRecoveryCopies() {
-  const state = recoveryDialog.value;
-  if (state === null || recoveryApplying) {
-    return;
-  }
-  recoveryApplying = true;
-  try {
-    await trackRecovery(
-      discardRecovery(
-        state.raw.map((item) => item.id),
-        recoveryGeneration(),
-      ),
-    );
-    closeRecoveryDialog();
-  } catch (error) {
-    showNotice(`无法丢弃恢复内容：${errorText(error)}`, "danger");
-  } finally {
-    recoveryApplying = false;
-  }
-}
-
-function asLineEnding(value: string): LineEnding {
-  return value === "\r\n" || value === "\r" ? value : "\n";
-}
-
-/**
- * Puts recovered text into a tab without writing anything. The copy id stays
- * attached so saving, loading the disk version or closing the tab removes it.
- */
-function setRecoveredContent(
-  tab: DocumentTabModel,
-  item: RecoveryItem,
-  mode: "review" | "restore",
-  existing: boolean,
-) {
-  clearTabSaveTimer(tab.id);
-  clearSavingDisplay(tab.id);
-  recoveryTicker.stop(tab.id);
-  recoveryWrites.delete(tab.id);
-  recoveryEpoch.set(tab.id, (recoveryEpoch.get(tab.id) ?? 0) + 1);
-
-  const text = normalizeLineEndings(item.text);
-  // The copy on disk already has this text. Remember it so a later
-  // save-before-close pass does not rewrite the copy and lose its diskHash.
-  recoveryWrites.set(tab.id, {
-    written: text,
-    // A review copy was written before the page could confirm a baseline, so
-    // an untouched tab does not need an identical rewrite on close. Any edit
-    // or external state change compares against the actual current flag.
-    writtenBaselineUnconfirmed: mode === "review",
-    writing: false,
-    queued: false,
-  });
-
-  // An existing tab may have received a newer disk baseline from the watcher
-  // while the dialog was open. Never replace it with the older List snapshot.
-  const itemDiskText =
-    item.diskState === "missing" ? "" : normalizeLineEndings(item.diskText);
-  const diskText = existing ? tab.originalText : itemDiskText;
-  let diskState: "same" | "changed" | "missing";
-  if (!existing) {
-    diskState =
-      item.diskState === "missing"
-        ? "missing"
-        : item.diskState === "same"
-          ? "same"
-          : "changed";
-  } else if (item.diskState === "missing") {
-    diskState = "missing";
-  } else if (itemDiskText === diskText) {
-    diskState = item.diskState === "same" ? "same" : "changed";
-  } else if (tab.externalState === "none" && !isDirty(tab)) {
-    // The tab's baseline is current disk content, newer than the snapshot.
-    diskState = text === diskText ? "same" : "changed";
-  } else {
-    diskState = "changed";
-  }
-  const detected = existing
-    ? { ending: tab.lineEnding, mixed: tab.mixedLineEndings }
-    : item.diskState === "missing"
-      ? { ending: asLineEnding(item.lineEnding), mixed: false }
-      : detectLineEndings(item.diskText);
-
-  const active = tab.id === activeTabId.value;
-  if (active) {
-    applyingExternal = true;
-  }
-  tab.text = text;
-  tab.originalText = diskText;
-  tab.lineEnding = detected.ending;
-  tab.mixedLineEndings = detected.mixed;
-  tab.saveError = null;
-  tab.saveErrorDetail = null;
-  tab.externalState =
-    diskState === "missing"
-      ? "deleted"
-      : diskState === "changed"
-        ? "modified"
-        : "none";
-  tab.revision += 1;
-  tab.restored = mode === "review";
-  tab.savePhase = tab.restored
-    ? "paused"
-    : detected.mixed
-      ? "mixed"
-      : "editing";
-  tab.recoveryId = item.id;
-  if (!active) {
-    tab.snapshot = null;
-  }
-  if (active && editor !== null) {
-    closeLinkImageEditor({ restoreFocus: false });
-    editor.replaceDocument(text);
-  }
-  applyingExternal = false;
-}
-
-/**
- * Opens one recovered document. With mode "review" it stays paused behind the
- * recovery banner; with "restore" unchanged disk content is queued for the
- * normal autosave. Returns null when the item cannot be used, typically a
- * single-file path that no longer resolves safely.
- */
-async function applyRecoveryItem(
-  item: RecoveryItem,
-  mode: "review" | "restore",
-): Promise<TabModel | null> {
-  if (!item.restorable) {
-    return null;
-  }
-  if (item.kind === "workspace") {
-    const current = workspace.value;
-    if (current === null || current.root !== item.root) {
-      return null;
-    }
-    const existing = findOpenTabForWorkspacePathIn(
-      tabs.value,
-      current.root,
-      item.path,
-    );
-    if (existing !== undefined) {
-      if (isDirty(existing) && existing.recoveryId === null) {
-        return null;
-      }
-      setRecoveredContent(existing, item, mode, true);
-      await activateTab(existing.id, false);
-      return existing;
-    }
-    const tab = makeMarkdownTab(
-      "workspace",
-      item.path,
-      item.name,
-      item.text,
-      { generation: current.generation },
-    );
-    setRecoveredContent(tab, item, mode, false);
-    insertTab(tab);
-    await activateTab(tab.id, false);
-    return tab;
-  }
-
-  try {
-    await restoreRecoverySingleFile(item.id);
-  } catch {
-    return null;
-  }
-  const existing = tabs.value.find(
-    (tab): tab is DocumentTabModel =>
-      isDocumentTab(tab) &&
-      tab.kind === "single" &&
-      sameFilePath(tab.path, item.path),
-  );
-  if (existing !== undefined) {
-    if (isDirty(existing) && existing.recoveryId === null) {
-      return null;
-    }
-    setRecoveredContent(existing, item, mode, true);
-    await activateTab(existing.id, false);
-    return existing;
-  }
-  const tab = makeMarkdownTab("single", item.path, item.name, item.text);
-  setRecoveredContent(tab, item, mode, false);
-  insertTab(tab);
-  await activateTab(tab.id, false);
-  return tab;
-}
-
-async function finishRecovery(mode: "review" | "restore") {
-  const state = recoveryDialog.value;
-  if (state === null || recoveryApplying) {
-    return;
-  }
-  recoveryApplying = true;
-  const generation = recoveryGeneration();
-  const autosave: number[] = [];
-  const skipped: string[] = [];
-  try {
-    // The dialog can stay open for a long time. Re-read the disk state so a
-    // sync client or `git pull` cannot be mistaken for the version the user
-    // saw when the dialog opened.
-    let listing;
-    try {
-      listing = await listRecovery(generation);
-    } catch (error) {
-      showNotice(`无法确认恢复内容：${errorText(error)}`, "danger");
-      return;
-    }
-    if (recoveryGeneration() !== generation) {
-      return;
-    }
-    const latest = new Map(listing.items.map((item) => [item.id, item]));
-    for (const original of state.raw) {
-      const item = latest.get(original.id);
-      if (item === undefined) {
-        skipped.push(original.name);
-        continue;
-      }
-      const tab = await applyRecoveryItem(item, mode);
-      if (tab === null) {
-        skipped.push(item.name);
-        continue;
-      }
-      if (mode === "restore" && item.diskState === "same") {
-        autosave.push(tab.id);
-      }
-    }
-  } finally {
-    recoveryApplying = false;
-  }
-  closeRecoveryDialog();
-  for (const id of autosave) {
-    const tab = findTab(id);
-    if (
-      tab !== null &&
-      isDocumentTab(tab) &&
-      isDirty(tab) &&
-      !tab.restored
-    ) {
-      scheduleAutosave(id);
-    }
-  }
-  if (skipped.length > 0) {
-    showNotice(`有 ${skipped.length} 个文件无法恢复`, "danger");
-  }
-  await nextTick();
-  editor?.focus();
 }
 
 function markExternalState(tab: TabModel, next: "none" | "modified" | "deleted") {
@@ -4001,38 +3177,6 @@ async function closeWorkspace() {
   });
 }
 
-/** Re-protects tabs whose copies were removed before a failed close. */
-function resumeRecoveryCopies(closing: readonly TabModel[]) {
-  for (const tab of closing) {
-    const current = findTab(tab.id);
-    if (current === null || !needsRecoveryCopy(current)) {
-      continue;
-    }
-    startRecoveryTimer(current.id);
-    writeRecoveryCopy(current.id);
-  }
-}
-
-/**
- * A timed-out close/switch may leave an old delete in flight. Recovery ids are
- * deterministic per kind/root/path, and the write cache suppresses identical
- * text, so rewriting before that delete settles could lose the new copy. Wait
- * for the old operations, reset the cache, then write again.
- */
-async function resumeRecoveryCopiesAfterPending(closing: readonly TabModel[]) {
-  while (pendingRecoveryOperations.size > 0) {
-    await Promise.allSettled([...pendingRecoveryOperations]);
-  }
-  for (const tab of closing) {
-    const state = recoveryWrites.get(tab.id);
-    if (state !== undefined) {
-      state.written = null;
-      state.writtenBaselineUnconfirmed = null;
-    }
-  }
-  resumeRecoveryCopies(closing);
-}
-
 async function restoreLastWorkspace() {
   if (workspaceClosed.value) {
     return;
@@ -4380,84 +3524,6 @@ function keepMyVersion() {
   const revision = tab.revision;
   tab.externalState = "none";
   tab.restored = false;
-  void saveTab(tab.id, true, revision);
-}
-
-async function latestRecoveryItem(
-  id: string,
-  generation: number,
-): Promise<RecoveryItem | null> {
-  const listing = await listRecovery(generation);
-  return listing.items.find((item) => item.id === id) ?? null;
-}
-
-/** Updates only the disk baseline and external state; the text stays put. */
-function applyRecoveryDiskChange(tab: TabModel, item: RecoveryItem) {
-  if (!isDocumentTab(tab)) return;
-  clearTabSaveTimer(tab.id);
-  clearSavingDisplay(tab.id);
-  recoveryTicker.stop(tab.id);
-  const missing = item.diskState === "missing";
-  const detected = missing
-    ? { ending: tab.lineEnding, mixed: false }
-    : detectLineEndings(item.diskText);
-  tab.originalText = missing ? "" : normalizeLineEndings(item.diskText);
-  tab.lineEnding = detected.ending;
-  tab.mixedLineEndings = detected.mixed;
-  tab.externalState = missing ? "deleted" : "modified";
-  tab.restored = false;
-  tab.revision += 1;
-  tab.savePhase = detected.mixed ? "mixed" : "editing";
-}
-
-async function keepRestoredContent() {
-  const tab = currentMarkdown.value;
-  if (tab === null) {
-    return;
-  }
-  const revision = tab.revision;
-  const recoveryId = tab.recoveryId;
-  if (recoveryId !== null) {
-    const generation = recoveryGeneration();
-    let item: RecoveryItem | null;
-    try {
-      item = await latestRecoveryItem(recoveryId, generation);
-    } catch (error) {
-      showNotice(`无法确认磁盘状态：${errorText(error)}`, "danger");
-      return;
-    }
-    const current = findTab(tab.id);
-    if (current === null || !isDocumentTab(current) || current.recoveryId !== recoveryId) {
-      return;
-    }
-    if (current.revision !== revision || current.externalState !== "none") {
-      // A watcher update landed while List was running. Its revision bump
-      // makes the force save fail, but do not keep offering a stale decision.
-      current.restored = false;
-      return;
-    }
-    if (item !== null) {
-      if (!item.restorable) {
-        applyRecoveryDiskChange(current, item);
-        return;
-      }
-      if (item.diskState === "missing") {
-        applyRecoveryDiskChange(current, item);
-        return;
-      }
-      // The page may have rewritten this copy without a disk hash after an
-      // edit, so List reports "changed" even when the disk text is unchanged.
-      // originalText is the baseline the user saw when reviewing the copy.
-      if (normalizeLineEndings(item.diskText) !== current.originalText) {
-        applyRecoveryDiskChange(current, item);
-        return;
-      }
-    }
-  }
-  tab.restored = false;
-  if (tab.savePhase === "paused") {
-    tab.savePhase = tab.saveError === null ? "editing" : "failed";
-  }
   void saveTab(tab.id, true, revision);
 }
 
@@ -4987,13 +4053,7 @@ async function receiveOpenedFiles() {
     .then(async () => {
       // The recovery decision comes first; otherwise askOpenSingleFile could
       // stack another modal on top of it.
-      while (recoveryDialog.value !== null) {
-        const wait = recoveryClosed;
-        if (wait === null) {
-          return;
-        }
-        await wait;
-      }
+      await waitForDialogClosed();
       const entries = await runAfterReferenceRename(takePendingOpenedEntries);
       const last = entries.at(-1);
       if (last) {
@@ -5142,7 +4202,7 @@ async function handleFolderDrop(drop: AssetDrop) {
     !startState.value ||
     dialog.value !== null ||
     recoveryDialog.value !== null ||
-    recoveryChecking
+    recoveryChecking.value
   ) {
     return;
   }
@@ -5167,19 +4227,6 @@ async function handleFolderDrop(drop: AssetDrop) {
   });
 }
 
-function setMode(next: EditorMode) {
-  editorModeChosen = true;
-  mode.value = next;
-  editor?.setMode(next);
-  if (!slashEnabled.value[next]) {
-    slashMenu?.close();
-  }
-  editor?.focus();
-  void setEditorMode(next).catch(() => {
-    // Keep this session's choice if the write fails.
-  });
-}
-
 /**
  * The toolbar highlights follow the live editor selection. This runs from the
  * editor's selection-change signal, not from render or pointer movement.
@@ -5189,283 +4236,6 @@ function refreshFormatToolbarState() {
     editor === null
       ? EMPTY_FORMAT_TOOLBAR_STATE
       : formatToolbarStateFor(editor.view.state);
-}
-
-/**
- * Serializes every preference write from the settings page and the format
- * toolbar command. A failed write is reported once; the control returns to
- * the last saved value unless the user already made a newer choice.
- */
-function enqueueSettingsWrite(
-  persist: () => Promise<unknown>,
-  handlers: { onSuccess?: () => void; onError: (error: unknown) => void },
-) {
-  settingsWriteQueue = settingsWriteQueue
-    .catch(() => {})
-    .then(async () => {
-      try {
-        await persist();
-        handlers.onSuccess?.();
-      } catch (error) {
-        handlers.onError(error);
-      }
-    });
-}
-
-function reportSettingsFailure(error: unknown) {
-  showNotice("保存设置失败", "danger", undefined, errorText(error));
-}
-
-function nextPreferenceRevision(key: string): number {
-  pendingPreferenceRestores.delete(key);
-  const next = (preferenceRevisions.get(key) ?? 0) + 1;
-  preferenceRevisions.set(key, next);
-  return next;
-}
-
-function preferenceRevisionCurrent(key: string, revision: number): boolean {
-  return (preferenceRevisions.get(key) ?? 0) === revision;
-}
-
-function markPreferenceBaseline(key: string) {
-  preferenceBaselines.add(key);
-}
-
-/**
- * A failure can only restore a known saved value. Before the initial read
- * establishes that value, keep the user's preview and finish the rollback when
- * applySettings receives the stored baseline.
- */
-function settlePreferenceFailure(
-  key: string,
-  revision: number,
-  stillShowsFailedValue: () => boolean,
-  restore: () => void,
-) {
-  const run = () => {
-    if (!preferenceRevisionCurrent(key, revision)) return;
-    if (!stillShowsFailedValue()) return;
-    restore();
-  };
-  if (preferenceBaselines.has(key)) {
-    run();
-  } else {
-    pendingPreferenceRestores.set(key, { revision, restore: run });
-  }
-}
-
-function chooseTheme(next: ThemeSetting, reportFailure = true) {
-  themeChosen = true;
-  theme.value = next;
-  applyTheme();
-  const revision = nextPreferenceRevision("theme");
-  enqueueSettingsWrite(
-    () => setTheme(next),
-    {
-      onSuccess: () => {
-        savedPreferences.theme = next;
-        markPreferenceBaseline("theme");
-      },
-      onError: (error) => {
-        if (reportFailure) {
-          settlePreferenceFailure(
-            "theme",
-            revision,
-            () => theme.value === next,
-            () => {
-              theme.value = savedPreferences.theme;
-              applyTheme();
-            },
-          );
-          reportSettingsFailure(error);
-        }
-      },
-    },
-  );
-}
-
-function setShowAllFilesPreference(value: boolean) {
-  showAllFilesChosen = true;
-  if (showAllFiles.value === value) return;
-  showAllFiles.value = value;
-  const revision = nextPreferenceRevision("showAllFiles");
-  enqueueSettingsWrite(
-    () => setShowAllFiles(value),
-    {
-      onSuccess: () => {
-        savedPreferences.showAllFiles = value;
-        markPreferenceBaseline("showAllFiles");
-      },
-      onError: (error) => {
-        settlePreferenceFailure(
-          "showAllFiles",
-          revision,
-          () => showAllFiles.value === value,
-          () => {
-            showAllFiles.value = savedPreferences.showAllFiles;
-          },
-        );
-        reportSettingsFailure(error);
-      },
-    },
-  );
-}
-
-function setHideMarkdownExtensionPreference(value: boolean) {
-  hideMarkdownExtensionChosen = true;
-  if (hideMarkdownExtension.value === value) return;
-  hideMarkdownExtension.value = value;
-  const revision = nextPreferenceRevision("hideMarkdownExtension");
-  enqueueSettingsWrite(
-    () => setHideMarkdownExtension(value),
-    {
-      onSuccess: () => {
-        savedPreferences.hideMarkdownExtension = value;
-        markPreferenceBaseline("hideMarkdownExtension");
-      },
-      onError: (error) => {
-        settlePreferenceFailure(
-          "hideMarkdownExtension",
-          revision,
-          () => hideMarkdownExtension.value === value,
-          () => {
-            hideMarkdownExtension.value =
-              savedPreferences.hideMarkdownExtension;
-          },
-        );
-        reportSettingsFailure(error);
-      },
-    },
-  );
-}
-
-function setSlashEnabledPreference(modeToChange: SlashMode, value: boolean) {
-  slashModeChosen[modeToChange] = true;
-  if (slashEnabled.value[modeToChange] === value) return;
-  slashEnabled.value = { ...slashEnabled.value, [modeToChange]: value };
-  if (!value && mode.value === modeToChange) {
-    slashMenu?.close();
-  }
-  const revisionKey = `slash:${modeToChange}`;
-  const revision = nextPreferenceRevision(revisionKey);
-  enqueueSettingsWrite(
-    () => setSlashEnabled(modeToChange, value),
-    {
-      onSuccess: () => {
-        savedPreferences.slashEnabled = {
-          ...savedPreferences.slashEnabled,
-          [modeToChange]: value,
-        };
-        markPreferenceBaseline(revisionKey);
-      },
-      onError: (error) => {
-        settlePreferenceFailure(
-          revisionKey,
-          revision,
-          () => slashEnabled.value[modeToChange] === value,
-          () => {
-            slashEnabled.value = {
-              ...slashEnabled.value,
-              [modeToChange]: savedPreferences.slashEnabled[modeToChange],
-            };
-          },
-        );
-        reportSettingsFailure(error);
-      },
-    },
-  );
-}
-
-/**
- * Applies font text immediately for preview and writes the last snapshot
- * after a short pause. Continuous typing therefore produces one write.
- */
-function setFontPreference(field: FontField, value: string) {
-  fontChosen[field] = true;
-  fontRevision += 1;
-  fontWritePending = true;
-  if (field === "ui") uiFont.value = value;
-  else if (field === "reading") readingFont.value = value;
-  else codeFont.value = value;
-  applyFontPreferences();
-  void retrySettingsBaseline();
-  if (fontWriteTimer !== null) {
-    clearTimeout(fontWriteTimer);
-  }
-  fontWriteTimer = setTimeout(() => {
-    fontWriteTimer = null;
-    flushFontPreferences();
-  }, 350);
-}
-
-function flushFontPreferences() {
-  if (fontWriteTimer !== null) {
-    clearTimeout(fontWriteTimer);
-    fontWriteTimer = null;
-  }
-  fontWritePending = true;
-  if (!fontsBaselineReady) {
-    return;
-  }
-  fontWritePending = false;
-  const revision = fontRevision;
-  const snapshot = {
-    ui: uiFont.value,
-    reading: readingFont.value,
-    code: codeFont.value,
-  };
-  enqueueSettingsWrite(
-    () => setFonts(snapshot.ui, snapshot.reading, snapshot.code),
-    {
-      onSuccess: () => {
-        lastSavedFonts = snapshot;
-      },
-      onError: (error) => {
-        if (revision !== fontRevision) {
-          return;
-        }
-        uiFont.value = lastSavedFonts.ui;
-        readingFont.value = lastSavedFonts.reading;
-        codeFont.value = lastSavedFonts.code;
-        applyFontPreferences();
-        reportSettingsFailure(error);
-      },
-    },
-  );
-}
-
-/**
- * Applies the global toolbar preference immediately and writes through the
- * shared preference queue. An older failed or slow write cannot make a newer
- * toggle lose the persisted value.
- */
-function setFormatToolbarVisible(visible: boolean) {
-  formatToolbarChosen = true;
-  if (formatToolbarVisible.value === visible) return;
-  formatToolbarVisible.value = visible;
-  if (visible) refreshFormatToolbarState();
-  const revision = nextPreferenceRevision("formatToolbarVisible");
-  enqueueSettingsWrite(
-    () => persistFormatToolbarVisible(visible),
-    {
-      onSuccess: () => {
-        savedPreferences.formatToolbarVisible = visible;
-        markPreferenceBaseline("formatToolbarVisible");
-      },
-      onError: (error) => {
-        settlePreferenceFailure(
-          "formatToolbarVisible",
-          revision,
-          () => formatToolbarVisible.value === visible,
-          () => {
-            formatToolbarVisible.value =
-              savedPreferences.formatToolbarVisible;
-          },
-        );
-        reportSettingsFailure(error);
-      },
-    },
-  );
 }
 
 function findSettingsTab(): SettingsTabModel | null {
@@ -5856,7 +4626,7 @@ function openCommandPalette(mode: CommandPaletteMode) {
   if (
     dialog.value !== null ||
     recoveryDialog.value !== null ||
-    recoveryChecking ||
+    recoveryChecking.value ||
     paletteSession.value !== null ||
     document.querySelector('[role="dialog"][aria-modal="true"]') !== null
   ) {
@@ -5951,7 +4721,7 @@ function openWorkspaceSearch() {
     workspace.value === null ||
     dialog.value !== null ||
     recoveryDialog.value !== null ||
-    recoveryChecking
+    recoveryChecking.value
   ) {
     return;
   }
@@ -6876,9 +5646,9 @@ async function openTabMenu(id: number, x: number, y: number) {
 }
 
 function handleVisibilityChange() {
-  void writing.flush();
+  void settings.flushWriting();
   if (document.visibilityState === "hidden") {
-    if (fontWriteTimer !== null) flushFontPreferences();
+    settings.flushScheduledFonts();
     writeAllRecoveryCopies();
     void saveAllTabs();
     void persistTabsNow();
@@ -6886,8 +5656,8 @@ function handleVisibilityChange() {
 }
 
 function saveBeforeExit() {
-  void writing.flush();
-  if (fontWriteTimer !== null) flushFontPreferences();
+  void settings.flushWriting();
+  settings.flushScheduledFonts();
   writeAllRecoveryCopies();
   void saveAllTabs();
   void persistTabsNow();
@@ -6896,7 +5666,7 @@ function saveBeforeExit() {
 // The native app menu reads the registry-formatted Settings shortcut from the
 // page. Re-send it when the real platform arrives after App.Info().
 watch(platform, pushNativeSettingsShortcut, { immediate: true });
-watch(platform, applyWritingPreferences);
+watch(platform, syncWritingEditorAndKeybindings);
 watch([platform, shortcutRevision], () => {
   const undo = getCommand("edit.undo")!;
   const redo = getCommand("edit.redo")!;
@@ -6907,7 +5677,8 @@ watch([platform, shortcutRevision], () => {
 });
 
 onMounted(async () => {
-  applyWritingPreferences();
+  settings.mount();
+  syncWritingEditorAndKeybindings();
   window.addEventListener("beforeunload", saveBeforeExit);
   window.addEventListener("pagehide", saveBeforeExit);
   window.addEventListener("resize", handleResize);
@@ -6918,7 +5689,6 @@ onMounted(async () => {
   window.addEventListener(TABLE_DIALOG_EVENT, handleTableDialogChange);
   document.addEventListener("pointerdown", handleOutlinePointerDown, true);
   document.addEventListener("visibilitychange", handleVisibilityChange);
-  systemTheme.addEventListener("change", handleSystemThemeChange);
   window.addEventListener("nicole:edit-command", handleEditCommand);
   window.addEventListener("nicole:run-command", handleRunCommand);
   offOpenFile = onOpenFile(() => {
@@ -6939,7 +5709,7 @@ onMounted(async () => {
     writeAllRecoveryCopies();
     await nextTick();
     const saved = await saveAllTabs();
-    await writing.flush();
+    await settings.flushWriting();
     await persistTabsNow();
     // Give the copy writes and deletes a short window to finish, while
     // keeping room inside Go's five-second close timeout.
@@ -6977,15 +5747,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   abortDocumentExport();
-  void writing.flush();
-  if (statisticsTimer!==null) clearTimeout(statisticsTimer);
-  readingStyle?.remove();
+  if (statisticsTimer !== null) clearTimeout(statisticsTimer);
+  settings.dispose();
   setCommandKeybindings({});
-  for (const variable of ["--reading-font-size","--reading-line-height","--reading-measure"]) document.documentElement.style.removeProperty(variable);
   cancelPendingOutlineFocusSettlement();
-  if (fontWriteTimer !== null) {
-    flushFontPreferences();
-  }
   window.removeEventListener("beforeunload", saveBeforeExit);
   window.removeEventListener("pagehide", saveBeforeExit);
   window.removeEventListener("resize", handleResize);
@@ -6996,7 +5761,6 @@ onBeforeUnmount(() => {
   window.removeEventListener(TABLE_DIALOG_EVENT, handleTableDialogChange);
   document.removeEventListener("pointerdown", handleOutlinePointerDown, true);
   document.removeEventListener("visibilitychange", handleVisibilityChange);
-  systemTheme.removeEventListener("change", handleSystemThemeChange);
   window.removeEventListener("nicole:edit-command", handleEditCommand);
   window.removeEventListener("nicole:run-command", handleRunCommand);
   offOpenFile?.();
@@ -7015,7 +5779,7 @@ onBeforeUnmount(() => {
   for (const id of [...savingTimers.keys()]) {
     clearSavingDisplay(id);
   }
-  recoveryTicker.stopAll();
+  stopAllRecoveryTimers();
   if (noticeTimer !== null) {
     clearTimeout(noticeTimer);
     noticeTimer = null;
