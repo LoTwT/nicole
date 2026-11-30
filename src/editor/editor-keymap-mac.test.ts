@@ -26,12 +26,20 @@ const doc = `# 标题
 let parent: HTMLElement;
 let editor: EditorHandle;
 
-function pressMod(view: EditorView, key: string, code: string) {
+function pressMod(
+  view: EditorView,
+  key: string,
+  code: string,
+  shiftKey = false,
+  keyCode?: number,
+) {
   view.contentDOM.dispatchEvent(
     new KeyboardEvent("keydown", {
       key,
       code,
+      keyCode,
       metaKey: true,
+      shiftKey,
       bubbles: true,
       cancelable: true,
     }),
@@ -86,5 +94,26 @@ describe("editor command keymap on macOS", () => {
     pressMod(view, "i", "KeyI");
 
     expect(view.state.doc.toString()).toBe(`I${doc}`);
+  });
+
+  it("preserves Mod-d and Mod-Shift-l multi-occurrence selection bindings under editorSetup", () => {
+    const repeated = "alpha beta alpha gamma alpha";
+    editor = createEditor({ parent, doc: repeated, platform: "macos" });
+    const view = editor.view;
+
+    view.dispatch({ selection: { anchor: 0, head: 5 } });
+    pressMod(view, "d", "KeyD");
+    expect(view.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+      [0, 5],
+      [11, 16],
+    ]);
+
+    view.dispatch({ selection: { anchor: 0, head: 5 } });
+    pressMod(view, "L", "KeyL", true, 76);
+    expect(view.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+      [0, 5],
+      [11, 16],
+      [23, 28],
+    ]);
   });
 });

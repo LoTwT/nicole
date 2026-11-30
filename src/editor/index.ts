@@ -36,6 +36,7 @@ import { languages } from "@codemirror/language-data";
 import {
   highlightSelectionMatches,
   selectNextOccurrence,
+  selectSelectionMatches,
 } from "@codemirror/search";
 import {
   ChangeSet,
@@ -165,6 +166,7 @@ const editorSetup: Extension = [
     ...defaultKeymap,
     ...historyKeymap,
     ...completionKeymap,
+    { key: "Mod-Shift-l", run: selectSelectionMatches },
     { key: "Mod-d", run: selectNextOccurrence, preventDefault: true },
   ]),
 ];
