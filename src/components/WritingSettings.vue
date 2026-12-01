@@ -105,6 +105,23 @@ const numericFields = [
         "
       />打字机模式：输入位置保持居中</label
     >
+    <div>
+      <label class="flex items-center gap-2"
+        ><input
+          type="checkbox"
+          data-cjk-typography
+          :checked="value.cjkTypography"
+          @change="
+            emit('update', {
+              cjkTypography: ($event.target as HTMLInputElement).checked,
+            })
+          "
+        />中文排版优化</label
+      >
+      <p class="mb-0 mt-1 pl-5 text-[12px] text-[var(--text-secondary)]">
+        在只读对照预览和导出 HTML/PDF 中启用中英文视觉间距与上下文标点挤压，不改写 Markdown 源码
+      </p>
+    </div>
     <label
       v-for="field in numericFields"
       :key="field.key"

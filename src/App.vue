@@ -674,7 +674,12 @@ async function exportCurrentDocument(format: "html" | "pdf" | "rich") {
     showNotice("正在准备导出，按 Esc 可取消", "muted");
     const { prepareDocumentExport, captureExportReadingStyle } = await import("./app/document-export");
     if (!current()) return;
-    const style = { ...captureExportReadingStyle(view.contentDOM), ...writingPreference.value, css: writingPreference.value.customCss };
+    const style = {
+      ...captureExportReadingStyle(view.contentDOM),
+      ...writingPreference.value,
+      cjkTypography: format !== "rich" && writingPreference.value.cjkTypography,
+      css: writingPreference.value.customCss,
+    };
     const prepared = await prepareDocumentExport({
       source: doc.toString(), title: tab.name.replace(/\.md$/i, ""),
       resolveImage: (source) => tab.kind === "workspace" ? resolveImageUrl(source, path, generation) : null,
@@ -4623,6 +4628,7 @@ defineExpose({
           :resolve-image="resolveComparisonImage"
           :editor-view="activeEditorView"
           :active-document-id="currentMarkdown?.id"
+          :cjk-typography="writingPreference.cjkTypography"
           @select="comparisonTabId = $event"
           @close="closeComparison"
           @open-link="openComparisonLink"

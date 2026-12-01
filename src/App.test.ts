@@ -11891,6 +11891,60 @@ describe("settings tab", () => {
     expect(mocks.setWritingPreferences).toHaveBeenCalledWith(expect.objectContaining({focusMode:true,fontSize:26,lineHeight:2,contentWidth:80}));
   });
 
+  it("toggles CJK visual typography for read-only comparison preview without mutating source or editor, and rolls back on failure", async () => {
+    await mountApp();
+    vi.useFakeTimers();
+    const originalSource = "中文English「标点」\n";
+    await setupWorkspace({ "a.md": originalSource });
+    await openPath("/notes/a.md");
+    host.querySelector<HTMLButtonElement>("[data-comparison-toggle]")!.click();
+    await vi.advanceTimersByTimeAsync(200);
+    await settle();
+    expect(
+      host
+        .querySelector("#comparison-pane .nicole-reading-preview")
+        ?.getAttribute("data-nicole-cjk-typography"),
+    ).toBe("true");
+    expect(
+      editorView().contentDOM.hasAttribute("data-nicole-cjk-typography"),
+    ).toBe(false);
+
+    await openSettingsFromShortcut();
+    const toggle = host.querySelector<HTMLInputElement>(
+      "[data-writing-settings] input[data-cjk-typography]",
+    )!;
+    expect(toggle.checked).toBe(true);
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event("change"));
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(mocks.setWritingPreferences).toHaveBeenCalledWith(
+      expect.objectContaining({ cjkTypography: false }),
+    );
+    pressAppShortcut("w");
+    await vi.advanceTimersByTimeAsync(200);
+    await settle();
+    expect(
+      host
+        .querySelector("#comparison-pane .nicole-reading-preview")
+        ?.hasAttribute("data-nicole-cjk-typography"),
+    ).toBe(false);
+    expect(editorView().state.doc.toString()).toBe(originalSource);
+
+    // Failed write rolls back to last saved value (false).
+    mocks.setWritingPreferences.mockRejectedValueOnce(new Error("disk full"));
+    await openSettingsFromShortcut();
+    const retryToggle = host.querySelector<HTMLInputElement>(
+      "[data-writing-settings] input[data-cjk-typography]",
+    )!;
+    expect(retryToggle.checked).toBe(false);
+    retryToggle.checked = true;
+    retryToggle.dispatchEvent(new Event("change"));
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(retryToggle.checked).toBe(false);
+  });
+
   it("opens one global settings tab from every entry without a workspace", async () => {
     await mountAppWithApi();
     await openSettingsFromShortcut();

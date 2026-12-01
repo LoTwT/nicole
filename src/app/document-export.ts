@@ -22,6 +22,7 @@ export interface ExportReadingStyle {
   fontSize?: number;
   lineHeight?: number;
   contentWidth?: number;
+  cjkTypography?: boolean;
   fontFamily?: string;
   codeFontFamily?: string;
   variables?: Readonly<Record<string, string>>;
@@ -213,7 +214,10 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
     check();
     if (options.expandCallouts) fragment.content.querySelectorAll("details").forEach((element) => { element.open = true; });
     const style = exportStyle(readingStyle);
-    const html = `<!doctype html>\n<html lang="zh-CN"${readingStyle.theme === "dark" ? ' class="dark"' : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"><title>${escapeHtml(options.title)}</title><style>${style}\n${mathCSS}</style></head><body data-nicole-reading><main class="nicole-reading-preview">${fragment.innerHTML}</main></body></html>`;
+    const previewAttrs = readingStyle.cjkTypography !== false
+      ? 'class="nicole-reading-preview" data-nicole-cjk-typography="true"'
+      : 'class="nicole-reading-preview"';
+    const html = `<!doctype html>\n<html lang="zh-CN"${readingStyle.theme === "dark" ? ' class="dark"' : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"><title>${escapeHtml(options.title)}</title><style>${style}\n${mathCSS}</style></head><body data-nicole-reading><main ${previewAttrs}>${fragment.innerHTML}</main></body></html>`;
     if (new TextEncoder().encode(html).byteLength > MAX_DOCUMENT_BYTES) throw new Error("导出文档不能超过 48 MB");
     return { html, plainText: documentExportPlainText(fragment.content), warnings: [...warnings] };
   } finally {

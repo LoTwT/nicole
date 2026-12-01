@@ -16,7 +16,7 @@ func TestWritingPreferencesDecodeAndPersist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !value.WritingPreferences.FocusMode || value.WritingPreferences.TypewriterMode || value.WritingPreferences.FontSize != 24 || value.WritingPreferences.LineHeight != 1.7 || value.Theme != "dark" || value.UIFont != "Test Font" {
+	if !value.WritingPreferences.FocusMode || value.WritingPreferences.TypewriterMode || !value.WritingPreferences.CJKTypography || value.WritingPreferences.FontSize != 24 || value.WritingPreferences.LineHeight != 1.7 || value.Theme != "dark" || value.UIFont != "Test Font" {
 		t.Fatalf("unexpected settings: %#v", value)
 	}
 	value.WritingPreferences.TypewriterMode = true

@@ -18,6 +18,7 @@ const props = defineProps<{
   resolveImage: (source: string, documentId: number) => string | null;
   editorView?: EditorView | null;
   activeDocumentId?: number | null;
+  cjkTypography?: boolean;
 }>();
 const emit = defineEmits<{
   select: [id: number];
@@ -123,7 +124,7 @@ onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
         <pre class="whitespace-pre-wrap break-words text-[13px]">{{ selected?.text }}</pre>
       </template>
       <!-- Both renderers and all generated SVG/HTML are sanitized at the shared boundary. -->
-      <div v-else class="nicole-reading-preview" @click="handleLink" @auxclick="handleLink" v-html="html"></div>
+      <div v-else class="nicole-reading-preview" :data-nicole-cjk-typography="cjkTypography !== false ? 'true' : undefined" @click="handleLink" @auxclick="handleLink" v-html="html"></div>
     </div>
   </aside>
 </template>

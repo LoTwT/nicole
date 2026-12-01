@@ -44,10 +44,11 @@
 
 ### 写作偏好
 
-设置页的“长文写作”提供专注模式、打字机模式、正文字号、行距、正文宽度、自定义快捷键和阅读 CSS。偏好保存在 `settings.json` 的 `writingPreferences` 组中，与工作区无关。
+设置页的“长文写作”提供专注模式、打字机模式、中文排版优化、正文字号、行距、正文宽度、自定义快捷键和阅读 CSS。偏好保存在 `settings.json` 的 `writingPreferences` 组中，与工作区无关。
 
-- 默认值沿用主题：字号 18px、行距 1.7、宽度 65ch；范围分别为 12–36px、1.2–2.4、40–100ch。专注与打字机默认关闭，快捷键覆盖和 CSS 默认为空。
+- 默认值沿用主题：字号 18px、行距 1.7、宽度 65ch；范围分别为 12–36px、1.2–2.4、40–100ch。专注与打字机默认关闭，中文排版优化（`cjkTypography`）默认开启（旧配置缺失该字段或字段损坏时回退为开启，显式 `false` 照常保存），快捷键覆盖和 CSS 默认为空。
 - 字号、行距和宽度分别更新 `--reading-font-size`、`--reading-line-height`、`--reading-measure`；模式通过同一 `EditorView` 的 Compartment 更新，不重建视图或清空撤销历史。初始设置尚未读取时只保留修改字段的意图，不以默认值覆盖未知字段；写入失败回到最近已保存的一组，较早失败不会倒退较新意图。
+- 中文排版优化属于纯显示排版，绝不改写 `.md` 源码，且只作用于只读阅读面（只读文档对照的 `.nicole-reading-preview` 与 HTML/PDF 导出），不施加于 CodeMirror 的 `.cm-content` 编辑区，以保护 WKWebView 光标命中与中文输入法组合稳定。开启时在预览容器挂载 `data-nicole-cjk-typography="true"`，启用 `text-autospace: normal`、`text-spacing-trim: trim-start` 与上下文 `font-feature-settings: "chws"`（不使用无条件 `"halt"`），并在 `pre`、`code`、`.katex`、`.nicole-math-block` 与 `.nicole-mermaid` 内恢复字面排版（`text-autospace: no-autospace`、`text-spacing-trim: space-all`、`font-feature-settings: normal`）；不支持 CSS Text 4 或无 `chws` 特性的字体自然降级。
 - 专注模式淡化当前 Markdown 段落之外的正文；非空选区所在行保持清晰。打字机模式只在输入或选择变化后把光标附近滚到中部，组合输入期间不主动滚动；手动滚动、触摸和点击后暂时让出滚动控制。
 - 阅读 CSS 只作用于带 `data-nicole-reading` 的正文与对照区后代，设置页始终在作用域之外。支持平面的标签/类名/ID/后代规则及文字、颜色、边框、间距属性；禁止 `@import` 等 at-rule、外部 URL、转义、嵌套和定位布局属性。无效内容明确显示错误，不应用；“清除 CSS”和“恢复写作偏好默认值”始终位于作用域之外。
 - 自定义快捷键使用 CodeMirror 的 `Mod-Alt-b` 等格式，`Mod` 表示当前平台的主修饰键；冲突、非法键名和系统剪贴板/退出等保留组合不会写入。设置入口、关闭与切换标签保留默认键位。留空可停用可自定义命令的快捷键，单项或全部重置可恢复默认。命令执行、提示、原生菜单（含撤销/重做）和快捷键帮助使用同一覆盖来源；撤销重做的默认值继续取自 `historyKeymap`。

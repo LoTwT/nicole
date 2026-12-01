@@ -481,4 +481,53 @@ describe("useSettingsStore", () => {
       document.documentElement.style.getPropertyValue("--reading-font-size"),
     ).toBe("");
   });
+
+  it("persists, preserves pre-hydration intent, and rolls back cjkTypography writing preference", async () => {
+    vi.useFakeTimers();
+    const loadGate = deferred<AppSettings>();
+    const setWritingPreferences = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("disk full"));
+    const { store, onError } = createStore({
+      backend: {
+        getSettings: vi.fn(() => loadGate.promise),
+        setWritingPreferences,
+      },
+    });
+
+    expect(store.writingPreference.value.cjkTypography).toBe(true);
+    const loading = store.loadSettings();
+    store.updateWritingPreference({ cjkTypography: false });
+    loadGate.resolve(
+      makeSettings({
+        writingPreferences: {
+          focusMode: false,
+          typewriterMode: false,
+          cjkTypography: true,
+          fontSize: 20,
+          lineHeight: 1.8,
+          contentWidth: 70,
+          keybindings: {},
+          customCss: "",
+        },
+      }),
+    );
+    await loading;
+    await vi.advanceTimersByTimeAsync(400);
+    await flushMicrotasks();
+
+    expect(store.writingPreference.value.cjkTypography).toBe(false);
+    expect(setWritingPreferences).toHaveBeenCalledWith(
+      expect.objectContaining({ cjkTypography: false, fontSize: 20 }),
+    );
+
+    // Failed subsequent toggle rolls back to last saved baseline (false).
+    store.updateWritingPreference({ cjkTypography: true });
+    await vi.advanceTimersByTimeAsync(400);
+    await flushMicrotasks();
+
+    expect(store.writingPreference.value.cjkTypography).toBe(false);
+    expect(onError).toHaveBeenCalledWith("保存写作偏好失败", expect.stringContaining("disk full"));
+  });
 });

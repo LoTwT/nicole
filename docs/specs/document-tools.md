@@ -16,7 +16,7 @@
 
 命令分别为“导出 HTML”（`document.export-html`）、“导出 PDF”（`document.export-pdf`）、“复制为富文本”（`document.copy-rich-text`），均要求活动标签是 Markdown。执行时读取当前编辑文本，包含尚未保存的内容，不强制保存源文件。
 
-- HTML 复用正文预览的安全渲染，包含 GFM、语言高亮、公式、Mermaid 和 Callout。样式使用当前已解析主题、正文字体、字号、行距、宽度和受限 CSS；导出文件自行携带 CSS、KaTeX WOFF2、图表 SVG 与已授权本地图片，不依赖应用私有图片协议或 CDN。
+- HTML 复用正文预览的安全渲染，包含 GFM、语言高亮、公式、Mermaid 和 Callout。样式使用当前已解析主题、正文字体、字号、行距、宽度、中文排版优化（`cjkTypography`）和受限 CSS；启用中文排版优化时，HTML 与 PDF 导出在 `.nicole-reading-preview` 上启用中英文视觉间距与上下文标点挤压，同时排除代码块、公式与 Mermaid 图表。导出文件自行携带 CSS、KaTeX WOFF2、图表 SVG 与已授权本地图片，不依赖应用私有图片协议或 CDN。
 - 远程图片不请求、不嵌入，以替代文字保留并提示；当前权限无法解析的图片同样提示。已经获得授权、但读取或内嵌失败的本地图片会使整次导出失败，不保存破图版本。单个资源最多 16 MiB，最终 HTML 最多 48 MiB。
 - PDF 在独立、隐藏、临时会话的 WebView 内加载自包含 HTML，等待字体和图片就绪后调用 MyGo `Page.PrintToPDF`。A4 竖版、0.5 英寸边距、保留背景；打印样式允许代码换行、表头重复，并尽量避免拆分表格行、图片和图表。PDF 与富文本展开折叠 Callout 的正文；HTML 保留其初始展开语义。
 - 富文本通过原生剪贴板的同一个 item 同时提供 `text/html` 与 `text/plain`，目标应用按自身能力选择。纯文本保留表格分隔，公式只保留一份文字表示，避免把 MathML 与可见排版重复拼接。

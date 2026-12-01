@@ -18,22 +18,24 @@ async function settle() {
   for (let n = 0; n < 4; n++) await nextTick();
 }
 
-function mount() {
+function mount(initialCjkTypography?: boolean) {
   const selectedId = ref(1);
   const available = ref(documents);
+  const cjkTypography = ref(initialCjkTypography);
   const events = { close: vi.fn(), open: vi.fn() };
   app = createApp(defineComponent({
     setup: () => () => h(ComparisonPane, {
       documents: available.value,
       selectedId: selectedId.value,
       resolveImage: (source: string) => `nicole-image://localhost/1/${source}`,
+      cjkTypography: cjkTypography.value,
       onSelect: (id: number) => { selectedId.value = id; },
       onClose: events.close,
       onOpenLink: events.open,
     }),
   }));
   app.mount(host);
-  return { selectedId, events, available };
+  return { selectedId, events, available, cjkTypography };
 }
 
 beforeEach(() => {
@@ -111,5 +113,19 @@ describe("read-only document comparison", () => {
     app!.unmount();
     app = null;
     expect(signal.aborted).toBe(true);
+  });
+
+  it("toggles data-nicole-cjk-typography on the read-only preview container", async () => {
+    render.mockResolvedValue("<p>中文English「标点」</p>");
+    const { cjkTypography } = mount();
+    await settle();
+    const preview = host.querySelector<HTMLElement>(".nicole-reading-preview")!;
+    expect(preview.getAttribute("data-nicole-cjk-typography")).toBe("true");
+    cjkTypography.value = false;
+    await nextTick();
+    expect(preview.hasAttribute("data-nicole-cjk-typography")).toBe(false);
+    cjkTypography.value = true;
+    await nextTick();
+    expect(preview.getAttribute("data-nicole-cjk-typography")).toBe("true");
   });
 });

@@ -53,6 +53,8 @@ function mount(overrides: Record<string, unknown> = {}) {
             calls.push(["slash-enabled", mode, value]),
           "onUpdate:slash-enabled": (mode: unknown, value: unknown) =>
             calls.push(["slash-enabled", mode, value]),
+          "onUpdate:writing-preferences": (patch: unknown) =>
+            calls.push(["writing-preferences", patch]),
         });
     },
   });
@@ -171,5 +173,27 @@ describe("SettingsView", () => {
       .map((item) => item.dataset.shortcutId)
       .filter((id) => id !== "general.escape");
     expect(rendered).toEqual(expected);
+  });
+
+  it("renders the CJK visual typography toggle with scope description and emits updates", async () => {
+    const { calls } = mount();
+    await settle();
+    const checkbox = host.querySelector<HTMLInputElement>(
+      "[data-writing-settings] input[data-cjk-typography]",
+    )!;
+    expect(checkbox).not.toBeNull();
+    expect(checkbox.checked).toBe(true);
+    const sectionText =
+      host.querySelector("[data-writing-settings]")?.textContent ?? "";
+    expect(sectionText).toContain("中文排版优化");
+    expect(sectionText).toContain(
+      "在只读对照预览和导出 HTML/PDF 中启用中英文视觉间距与上下文标点挤压，不改写 Markdown 源码",
+    );
+    checkbox.checked = false;
+    checkbox.dispatchEvent(new Event("change"));
+    expect(calls).toContainEqual([
+      "writing-preferences",
+      { cjkTypography: false },
+    ]);
   });
 });
