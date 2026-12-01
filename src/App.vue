@@ -14,13 +14,18 @@ import {
 } from "vue";
 
 import {
+  createBacklinksIndex,
+  type BacklinkGroup,
+  type BacklinkMatch,
+} from "./app/backlinks";
+import {
   normalizeRecentFiles,
   rememberRecentFilePath,
   type CommandPaletteMode,
 } from "./app/command-palette";
 import { buildContextMenu } from "./app/context-menu";
 import { classifyLinkDestination, findHeadingByFragment } from "./app/link-navigation";
-import { outlinePlacement } from "./app/outline";
+import { OUTLINE_PANEL_WIDTH, outlinePlacement } from "./app/outline";
 import { planLinkReferenceUpdates } from "./app/link-references";
 import { readFrontmatter, type FrontmatterDraft } from "./app/frontmatter";
 import { isolateHistory } from "@codemirror/commands";
@@ -104,6 +109,7 @@ import AppBanner from "./components/AppBanner.vue";
 import AppDialog from "./components/AppDialog.vue";
 import RecoveryDialog from "./components/RecoveryDialog.vue";
 import AppSidebar from "./components/AppSidebar.vue";
+import BacklinksPanel from "./components/BacklinksPanel.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import ComparisonPane, { type ComparisonDocument } from "./components/ComparisonPane.vue";
 import EmptyState from "./components/EmptyState.vue";
@@ -165,6 +171,7 @@ import {
   openWithDefaultApp,
   pickFolder,
   popupNativeMenu,
+  readBacklinkCandidates,
   readFile,
   readReferenceSnapshot,
   readSingleFile,
@@ -186,6 +193,7 @@ import {
   type AppInfo,
   type AssetDrop,
   type StoredTab,
+  type WorkspaceBacklinkSnapshot,
 } from "./services/backend";
 import { copyText } from "./services/clipboard";
 import {
@@ -289,7 +297,35 @@ const viewportWidth = ref(window.innerWidth);
 const isWide = computed(() => viewportWidth.value >= 960);
 const isCompactTopBar = computed(() => viewportWidth.value < 760);
 
+type RightPanelTab = "outline" | "backlinks";
+const BACKLINKS_REFRESH_DEBOUNCE_MS = 180;
+
 const outlinePanel = ref<InstanceType<typeof Outline> | null>(null);
+const backlinksPanel = ref<InstanceType<typeof BacklinksPanel> | null>(null);
+const rightPanelAside = ref<HTMLElement | null>(null);
+const rightPanelTab = ref<RightPanelTab>("outline");
+const backlinksGroups = ref<BacklinkGroup[]>([]);
+const backlinksTotalCount = ref(0);
+const backlinksSkippedCount = ref(0);
+const backlinksTruncated = ref(false);
+const backlinksLoading = ref(false);
+const backlinksLoaded = ref(false);
+const backlinksError = ref<string | null>(null);
+const backlinksIndex = createBacklinksIndex();
+let backlinksSnapshot: {
+  root: string;
+  generation: number;
+  data: WorkspaceBacklinkSnapshot;
+} | null = null;
+let backlinksRenderedTarget: {
+  root: string;
+  generation: number;
+  path: string;
+} | null = null;
+let backlinksRequestSeq = 0;
+let backlinksRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let backlinksPendingForceDisk = false;
+let backlinksNavigationSeq = 0;
 const formatToolbarState = shallowRef<FormatToolbarState>(
   EMPTY_FORMAT_TOOLBAR_STATE,
 );
@@ -532,6 +568,9 @@ const tabSaving = useTabSaving({
   },
   onAfterExitSave: () => {
     void persistTabsNow();
+  },
+  onWorkspaceTabSaved: () => {
+    invalidateBacklinksDiskSnapshot();
   },
 });
 
@@ -813,6 +852,8 @@ const {
   handleContentPointerDown,
   closeOutlineOverlay,
   toggleOutline,
+  openRightPanel,
+  closeRightPanel,
   handleOutlineNavigate,
   openWorkspaceSearch,
   closeWorkspaceSearch,
@@ -857,6 +898,321 @@ const outlineDisplayed = computed(
   () =>
     isMarkdownOpen.value &&
     (outlineWide.value ? outlineVisible.value : outlineOverlayOpen.value),
+);
+const isBacklinksVisible = computed(
+  () => outlineDisplayed.value && rightPanelTab.value === "backlinks",
+);
+
+function clearBacklinksTimer() {
+  if (backlinksRefreshTimer !== null) {
+    clearTimeout(backlinksRefreshTimer);
+    backlinksRefreshTimer = null;
+  }
+  backlinksPendingForceDisk = false;
+}
+
+function resetBacklinksDisplay() {
+  backlinksRenderedTarget = null;
+  backlinksGroups.value = [];
+  backlinksTotalCount.value = 0;
+  backlinksSkippedCount.value = 0;
+  backlinksTruncated.value = false;
+  backlinksLoading.value = false;
+  backlinksLoaded.value = false;
+  backlinksError.value = null;
+}
+
+function resetBacklinksState(clearCache = true) {
+  clearBacklinksTimer();
+  backlinksRequestSeq += 1;
+  resetBacklinksDisplay();
+  if (clearCache) {
+    backlinksSnapshot = null;
+    backlinksIndex.clear();
+  }
+}
+
+function invalidateBacklinksDiskSnapshot() {
+  backlinksSnapshot = null;
+  if (isBacklinksVisible.value) {
+    scheduleBacklinksRefresh({ forceDisk: true });
+  }
+}
+
+function dirtyWorkspaceTabDocuments() {
+  return tabs.value
+    .filter(
+      (tab): tab is DocumentTabModel =>
+        tab.kind === "workspace" && isDirty(tab),
+    )
+    .map((tab) => ({ path: tab.path, content: tab.text }));
+}
+
+function applyBacklinksSnapshot(
+  root: string,
+  generation: number,
+  targetPath: string,
+  snapshot: WorkspaceBacklinkSnapshot,
+) {
+  const result = backlinksIndex.findBacklinks({
+    targetPath,
+    diskCandidates: snapshot.candidates,
+    allMarkdownPaths: snapshot.allMarkdownPaths,
+    dirtyTabs: dirtyWorkspaceTabDocuments(),
+  });
+  backlinksRenderedTarget = { root, generation, path: targetPath };
+  backlinksGroups.value = result.groups;
+  backlinksTotalCount.value = result.totalMatches;
+  backlinksSkippedCount.value = snapshot.skippedCount;
+  backlinksTruncated.value = snapshot.truncated;
+  backlinksLoaded.value = true;
+  backlinksLoading.value = false;
+  backlinksError.value = null;
+}
+
+async function refreshBacklinksNow(
+  options: { forceDisk?: boolean; targetChanged?: boolean } = {},
+) {
+  const forceDisk = backlinksPendingForceDisk || Boolean(options.forceDisk);
+  clearBacklinksTimer();
+  if (!isBacklinksVisible.value) {
+    return;
+  }
+  const tab = currentMarkdown.value;
+  if (tab === null || tab.kind !== "workspace") {
+    backlinksRequestSeq += 1;
+    resetBacklinksDisplay();
+    return;
+  }
+  const current = workspace.value;
+  if (current === null || current.generation !== tab.generation) {
+    backlinksRequestSeq += 1;
+    resetBacklinksDisplay();
+    return;
+  }
+  const { root, generation } = current;
+  const targetPath = tab.path;
+
+  if (
+    !forceDisk &&
+    backlinksSnapshot !== null &&
+    backlinksSnapshot.root === root &&
+    backlinksSnapshot.generation === generation
+  ) {
+    applyBacklinksSnapshot(root, generation, targetPath, backlinksSnapshot.data);
+    return;
+  }
+
+  const targetDiffers =
+    Boolean(options.targetChanged) ||
+    backlinksRenderedTarget === null ||
+    backlinksRenderedTarget.root !== root ||
+    backlinksRenderedTarget.generation !== generation ||
+    backlinksRenderedTarget.path !== targetPath;
+  if (targetDiffers) {
+    resetBacklinksDisplay();
+  }
+
+  const seq = ++backlinksRequestSeq;
+  backlinksLoading.value = true;
+  backlinksError.value = null;
+  try {
+    const snapshot = await readBacklinkCandidates(generation);
+    if (
+      seq !== backlinksRequestSeq ||
+      !isBacklinksVisible.value ||
+      !isCurrentWorkspace(root, generation) ||
+      currentMarkdown.value?.kind !== "workspace" ||
+      currentMarkdown.value.path !== targetPath
+    ) {
+      return;
+    }
+    backlinksSnapshot = { root, generation, data: snapshot };
+    applyBacklinksSnapshot(root, generation, targetPath, snapshot);
+  } catch (error) {
+    if (
+      seq !== backlinksRequestSeq ||
+      !isBacklinksVisible.value ||
+      !isCurrentWorkspace(root, generation) ||
+      currentMarkdown.value?.kind !== "workspace" ||
+      currentMarkdown.value.path !== targetPath
+    ) {
+      return;
+    }
+    backlinksLoading.value = false;
+    backlinksError.value = `无法加载反向链接：${errorText(error)}`;
+  }
+}
+
+function scheduleBacklinksRefresh(
+  options: { forceDisk?: boolean; immediate?: boolean } = {},
+) {
+  if (!isBacklinksVisible.value) {
+    return;
+  }
+  const forceDisk = backlinksPendingForceDisk || Boolean(options.forceDisk);
+  clearBacklinksTimer();
+  if (options.immediate) {
+    void refreshBacklinksNow({ forceDisk });
+    return;
+  }
+  backlinksPendingForceDisk = forceDisk;
+  backlinksRefreshTimer = setTimeout(() => {
+    const shouldFetch = backlinksPendingForceDisk;
+    backlinksRefreshTimer = null;
+    backlinksPendingForceDisk = false;
+    void refreshBacklinksNow({ forceDisk: shouldFetch });
+  }, BACKLINKS_REFRESH_DEBOUNCE_MS);
+}
+
+function focusBacklinksContent() {
+  if (backlinksPanel.value !== null) {
+    backlinksPanel.value.focusFirstMatch();
+    return;
+  }
+  rightPanelAside.value?.focus();
+}
+
+function handleToggleOutline() {
+  if (!outlineDisplayed.value) {
+    rightPanelTab.value = "outline";
+  }
+  toggleOutline();
+}
+
+function toggleBacklinks() {
+  if (!isMarkdownOpen.value) {
+    return;
+  }
+  if (outlineDisplayed.value && rightPanelTab.value === "backlinks") {
+    closeRightPanel();
+    return;
+  }
+  rightPanelTab.value = "backlinks";
+  openRightPanel(focusBacklinksContent);
+}
+
+function selectRightPanelTab(nextTab: RightPanelTab) {
+  if (rightPanelTab.value === nextTab) {
+    return;
+  }
+  rightPanelTab.value = nextTab;
+}
+
+function handleRightPanelTabKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  const nextTab: RightPanelTab =
+    rightPanelTab.value === "outline" ? "backlinks" : "outline";
+  rightPanelTab.value = nextTab;
+  void nextTick(() => {
+    rightPanelAside.value
+      ?.querySelector<HTMLButtonElement>(
+        `[data-right-panel-tab-button="${nextTab}"]`,
+      )
+      ?.focus();
+  });
+}
+
+async function openBacklinkMatch(match: BacklinkMatch) {
+  const current = workspace.value;
+  if (current === null) return;
+  const { root, generation } = current;
+  const navigationIntent = beginWorkspaceNavigationIntent();
+  const source = captureNavigationSource(navigationIntent);
+  const sequence = ++backlinksNavigationSeq;
+  const isRequestCurrent = () =>
+    sequence === backlinksNavigationSeq && navigationSourceCurrent(source);
+  const handoff: { activation: WorkspaceActivation | null } = {
+    activation: null,
+  };
+  const opened = await openWorkspaceFile(match.sourcePath, undefined, {
+    reveal: false,
+    isRequestCurrent,
+    navigationIntent,
+    onHandoff: (granted) => {
+      handoff.activation = granted;
+    },
+  });
+  const activation = handoff.activation;
+  if (
+    !opened ||
+    activation === null ||
+    !workspaceActivationCurrent(activation) ||
+    sequence !== backlinksNavigationSeq ||
+    !isCurrentWorkspace(root, generation) ||
+    !isTabForWorkspacePath(activation, root, match.sourcePath)
+  ) {
+    return;
+  }
+  const doc = activation.view.state.doc;
+  const targetLine = Math.max(1, Math.min(doc.lines, match.line));
+  const lineInfo = doc.line(targetLine);
+  activation.view.dispatch({
+    selection: { anchor: lineInfo.from },
+    effects: EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
+  });
+  activation.view.focus();
+  if (!outlineWide.value) {
+    handleOutlineNavigate();
+  }
+}
+
+watch(
+  () =>
+    [
+      isBacklinksVisible.value,
+      workspace.value?.root ?? null,
+      workspace.value?.generation ?? 0,
+      currentMarkdown.value?.id ?? null,
+      currentMarkdown.value?.kind ?? null,
+      currentMarkdown.value?.path ?? null,
+    ] as const,
+  (next, prev) => {
+    const [visible, root, generation, tabId, tabKind, tabPath] = next;
+    const wasVisible = prev?.[0] ?? false;
+    const workspaceChanged =
+      prev !== undefined && (root !== prev[1] || generation !== prev[2]);
+    const targetChanged =
+      prev === undefined ||
+      workspaceChanged ||
+      tabId !== prev[3] ||
+      tabKind !== prev[4] ||
+      tabPath !== prev[5];
+
+    if (!visible) {
+      if (wasVisible || workspaceChanged) {
+        resetBacklinksState(true);
+      }
+      return;
+    }
+
+    if (!wasVisible || workspaceChanged) {
+      backlinksSnapshot = null;
+      if (workspaceChanged) {
+        backlinksIndex.clear();
+      }
+      void refreshBacklinksNow({ forceDisk: true, targetChanged: true });
+      return;
+    }
+
+    void refreshBacklinksNow({ forceDisk: false, targetChanged });
+  },
+);
+
+watch(
+  () =>
+    tabs.value
+      .filter((tab): tab is DocumentTabModel => tab.kind === "workspace")
+      .map((tab) => `${tab.id}:${tab.path}:${tab.revision}`)
+      .join("|"),
+  () => {
+    if (!isBacklinksVisible.value) {
+      return;
+    }
+    scheduleBacklinksRefresh({ forceDisk: false });
+  },
 );
 const activeEditorView = computed(() => {
   // The editor handle is not reactive; bumping the revision after creating or
@@ -2403,6 +2759,7 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
   if (events.length === 0) {
     return;
   }
+  invalidateBacklinksDiskSnapshot();
   await sidebar.value?.refreshFromEvents(events);
   if (!isCurrentWorkspace(owner.root, owner.generation)) return;
   if (referenceRenamePhase.value !== null) { referenceRenameEvents.push(...events); return; }
@@ -3791,7 +4148,8 @@ function commandContext(view: CommandContext["view"]): CommandContext {
         }
       },
       toggleSidebar,
-      toggleOutline,
+      toggleOutline: handleToggleOutline,
+      toggleBacklinks,
       toggleComparison,
       toggleFocusMode: () => updateWritingPreference({ focusMode: !writingPreference.value.focusMode }),
       toggleTypewriterMode: () => updateWritingPreference({ typewriterMode: !writingPreference.value.typewriterMode }),
@@ -3969,6 +4327,7 @@ async function handleEntryRenamed(
     recentSelfRename.at = Date.now();
   }
   renameTabPaths(oldPath, newPath, isDir);
+  invalidateBacklinksDiskSnapshot();
   schedulePersistTabs();
 }
 
@@ -4069,6 +4428,9 @@ async function renameWithDocumentReferences(oldPath: string, name: string, isDir
     releaseBarrier();
     rescheduleDirtyTabs();
     void refreshLinkCompletionFiles();
+    if (executionStarted) {
+      invalidateBacklinksDiskSnapshot();
+    }
     const events = referenceRenameEvents.splice(0);
     if (currentOwner() && events.length) void handleWatchEvents(events);
     if (pendingOpenSignal) { pendingOpenSignal = false; void receiveOpenedFiles(); }
@@ -4114,6 +4476,7 @@ async function requestTrash(entry: TreeNode) {
     return;
   }
   await sidebar.value?.removePath(entry.path);
+  invalidateBacklinksDiskSnapshot();
   const affected = tabs.value.filter(
     (tab): tab is DocumentTabModel =>
       isDocumentTab(tab) &&
@@ -4150,6 +4513,7 @@ async function countFiles(path: string): Promise<number> {
 }
 
 async function handleEntryCreated(path: string, isDir: boolean) {
+  invalidateBacklinksDiskSnapshot();
   if (isDir) {
     return;
   }
@@ -4436,6 +4800,7 @@ onBeforeUnmount(() => {
   offSaveBeforeClose?.();
   offSaveBeforeClose = null;
   closeWorkspaceSearch({ restoreFocus: false });
+  resetBacklinksState(true);
   stopWatch();
   cancelPersistTimer();
   writeAllRecoveryCopies();
@@ -4530,7 +4895,7 @@ defineExpose({
         @tab-menu="openTabMenu"
         @set-mode="setMode"
         @toggle-sidebar="toggleSidebar"
-        @toggle-outline="toggleOutline"
+        @toggle-outline="handleToggleOutline"
         @open-folder="chooseFolder"
         @mode-menu-will-open="handleModeMenuWillOpen"
         @reorder-tab="reorderOpenTab"
@@ -4633,15 +4998,116 @@ defineExpose({
           @close="closeComparison"
           @open-link="openComparisonLink"
         />
-        <Outline
+        <aside
           v-if="outlineDisplayed && activeEditorView && currentMarkdown"
-          :key="outlinePanelKey"
-          ref="outlinePanel"
-          :view="activeEditorView"
-          :text="currentMarkdown.text"
-          :fixed="outlineWide"
-          @navigate="handleOutlineNavigate"
-        />
+          id="outline-panel"
+          ref="rightPanelAside"
+          data-outline-panel
+          :data-placement="outlineWide ? 'fixed' : 'floating'"
+          :data-right-panel-tab="rightPanelTab"
+          :style="{ width: `${OUTLINE_PANEL_WIDTH}px` }"
+          tabindex="-1"
+          role="navigation"
+          :aria-label="rightPanelTab === 'backlinks' ? '反向链接' : '大纲'"
+          class="focus-ring flex min-h-0 flex-col overflow-hidden"
+          :class="
+            outlineWide
+              ? 'h-full shrink-0 bg-[var(--reading-bg)]'
+              : 'absolute right-2 top-2 z-[var(--z-popover)] max-h-[calc(100%-1rem)] rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[13px] shadow-[var(--shadow-lg)]'
+          "
+        >
+          <div
+            class="flex shrink-0 items-center gap-1 px-2 pb-2 pt-3"
+            role="tablist"
+            aria-label="右侧面板"
+            @keydown="handleRightPanelTabKeydown"
+          >
+            <button
+              id="right-panel-tab-outline"
+              type="button"
+              role="tab"
+              data-right-panel-tab-button="outline"
+              :aria-selected="rightPanelTab === 'outline'"
+              aria-controls="right-panel-body-outline"
+              :tabindex="rightPanelTab === 'outline' ? 0 : -1"
+              class="focus-ring rounded-[var(--radius-control)] px-2 py-1 text-[12px] font-semibold transition-colors"
+              :class="
+                rightPanelTab === 'outline'
+                  ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]'
+              "
+              @click="selectRightPanelTab('outline')"
+            >
+              大纲
+            </button>
+            <button
+              id="right-panel-tab-backlinks"
+              type="button"
+              role="tab"
+              data-right-panel-tab-button="backlinks"
+              :aria-selected="rightPanelTab === 'backlinks'"
+              aria-controls="right-panel-body-backlinks"
+              :tabindex="rightPanelTab === 'backlinks' ? 0 : -1"
+              class="focus-ring flex items-center gap-1 rounded-[var(--radius-control)] px-2 py-1 text-[12px] font-semibold transition-colors"
+              :class="
+                rightPanelTab === 'backlinks'
+                  ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]'
+              "
+              @click="selectRightPanelTab('backlinks')"
+            >
+              <span>反向链接</span>
+              <span
+                v-if="
+                  rightPanelTab === 'backlinks' &&
+                  backlinksLoaded &&
+                  backlinksError === null &&
+                  currentMarkdown.kind === 'workspace'
+                "
+                data-backlinks-count
+                class="text-[11px] font-normal tabular-nums text-[var(--text-muted)]"
+              >
+                {{ backlinksTotalCount }}
+              </span>
+            </button>
+          </div>
+          <div
+            v-if="rightPanelTab === 'outline'"
+            id="right-panel-body-outline"
+            role="tabpanel"
+            aria-labelledby="right-panel-tab-outline"
+            class="flex min-h-0 flex-1 flex-col overflow-hidden"
+          >
+            <Outline
+              :key="outlinePanelKey"
+              ref="outlinePanel"
+              :view="activeEditorView"
+              :text="currentMarkdown.text"
+              :fixed="outlineWide"
+              embedded
+              @navigate="handleOutlineNavigate"
+            />
+          </div>
+          <div
+            v-else
+            id="right-panel-body-backlinks"
+            role="tabpanel"
+            aria-labelledby="right-panel-tab-backlinks"
+            class="flex min-h-0 flex-1 flex-col overflow-hidden"
+          >
+            <BacklinksPanel
+              ref="backlinksPanel"
+              :is-single-file="currentMarkdown.kind === 'single'"
+              :loading="backlinksLoading"
+              :error="backlinksError"
+              :groups="backlinksGroups"
+              :skipped-count="backlinksSkippedCount"
+              :truncated="backlinksTruncated"
+              :hide-markdown-extension="hideMarkdownExtension"
+              @navigate="openBacklinkMatch"
+            />
+          </div>
+        </aside>
       </div>
 
       <StatusBar

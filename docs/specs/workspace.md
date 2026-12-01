@@ -31,6 +31,7 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/wor
 | `CreateFile(dir, name, generation)` | 在目录中新建 Markdown 文件；见[文件操作](#文件操作)。 |
 | `CreateFolder(dir, name, generation)` | 在目录中新建文件夹。 |
 | `RenameEntry(path, name, generation)` | 重命名文件或文件夹，返回新路径。 |
+| `ReadBacklinkCandidates(generation)` | 在既有工作区根与 `generation` 边界内容错读取含潜在链接标记的 Markdown 候选文件及全部可见 `.md` 路径，供反向链接面板按需解析；见[反向链接候选读取](#反向链接候选读取)。 |
 | `ReadReferenceSnapshot(generation)` | 返回当前可见 Markdown 文件的有界、完整原始内容快照，供重命名引用预检。 |
 | `RenameEntryWithReferences(request)` | 对完整快照做清单和字节预检，备份并执行重命名及语法引用更新；失败保留恢复材料，见[重命名与引用更新](#重命名与引用更新)。 |
 | `TrashEntry(path, generation)` | 移到废纸篓或回收站。 |
@@ -53,7 +54,7 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/wor
 
 | 服务 | 无根状态 |
 |---|---|
-| `ListFiles`、`ListSnippets`、`ReadFile`、`WriteFile` | 返回 `workspace: no folder is open`；写入不会再落到上一个根。 |
+| `ListFiles`、`ListSnippets`、`ReadBacklinkCandidates`、`ReadFile`、`WriteFile` | 返回 `workspace: no folder is open`；写入不会再落到上一个根。 |
 | `ListDirectory`、`CreateFile`、`CreateFolder`、`RenameEntry`、`TrashEntry`、`OpenWithDefaultApp`、`RevealEntry` | 返回同一个“没有打开工作区”错误；没有任何路径能被解析。 |
 | `Watch` | 返回“没有打开工作区”，不启动 watcher；旧 watcher 在下一批事件前结束。 |
 | `Search` | 返回“没有打开工作区”，不扫描磁盘。`generation` 与当前根不一致时返回“工作区已切换”。 |
@@ -138,6 +139,15 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/wor
 实际的文件打开、读取、创建、改名、删除和 chmod 都通过 `os.OpenRoot` / `os.Root` 完成，保证操作不越出工作区根；`filepath.EvalSymlinks` 只用于在操作前确定并检查目标。仍有两个限制：检查和实际打开之间路径组件可能被替换，从而绕过隐藏目录或 `node_modules` 规则；工作区根目录本身被替换时，后续操作会落到新目录上。
 
 工作区根在打开时解析符号链接并保存为绝对路径。包含判断按路径分段（`filepath.Rel`）而不是字符串前缀，因此 `notes-other` 不会被当成 `notes` 的子目录。大小写不敏感的文件系统上，父目录路径必须使用磁盘上的实际大小写；不同大小写的路径按工作区外处理（fail closed）。前端只使用 `ListFiles()` 返回的路径，因此不受影响。
+
+## 反向链接候选读取
+
+`Workspace.ReadBacklinkCandidates(generation)` 供反向链接面板在用户主动切换到“反向链接”标签页时按需调用，关闭面板或停留在“大纲”标签页时不触发任何 IPC：
+
+- 严格沿用[列文件规则](#列文件规则)与[路径守卫](#路径守卫)：锁定读锁校验当前根目录非空与 `generation` 匹配，经 `os.OpenRoot` 和 `listMarkdownFiles` 遍历，跳过隐藏目录、`node_modules`、符号链接与非普通文件。
+- **容错读取**：单个不可读、非常规、非 UTF-8 或超过 2 MiB 的文件不会中断整次扫描，而是静默跳过并累加 `skippedCount`；扫描文件数超过 2000 或返回总字节超过 20 MiB 时停止继续读取并标记 `truncated: true`，而非报错。
+- **零漏报语法预筛**：原始字节中同时不包含 `](`、`]:` 和 `[[` 的文件直接略过（不计入 `skippedCount` 和返回字节上限），确保百分号编码、反斜杠转义和 HTML 字符实体形式的目标地址零漏报。
+- 同时返回 `allMarkdownPaths`（当前工作区全部可见 `.md` 相对路径），供前端在无额外 IPC 往返的情况下按同目录 → 工作区根 → 唯一同名文件的严格优先级解析无路径的 `[[名称]]` 链接，并避免同名歧义误报。
 
 ## 写入保证
 

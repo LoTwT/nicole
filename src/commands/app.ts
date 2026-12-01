@@ -303,6 +303,19 @@ export const appCommands: readonly CommandDefinition[] = [
     },
   },
   {
+    id: "app.toggle-backlinks",
+    label: "反向链接",
+    pinyin: "fanxianglianjie backlinks links yinyong",
+    group: "app",
+    scope: "app",
+    requiresActiveMarkdown: true,
+    run: ({ app }) => {
+      if (!app?.toggleBacklinks) return false;
+      void app.toggleBacklinks();
+      return true;
+    },
+  },
+  {
     id: "nav.toggle-comparison",
     label: "显示或隐藏文档对照",
     pinyin: "duizhao compare split preview",

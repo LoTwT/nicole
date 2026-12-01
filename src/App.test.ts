@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   createFolder: vi.fn(),
   renameEntry: vi.fn(),
   readReferenceSnapshot: vi.fn(),
+  readBacklinkCandidates: vi.fn(),
   renameEntryWithReferences: vi.fn(),
   chooseDocumentExport: vi.fn(),
   saveHTMLExport: vi.fn(),
@@ -117,6 +118,7 @@ vi.mock("./services/backend", () => ({
   setSettingsAccelerator: mocks.setSettingsAccelerator,
   setEditAccelerators: mocks.setEditAccelerators,
   readReferenceSnapshot: mocks.readReferenceSnapshot,
+  readBacklinkCandidates: mocks.readBacklinkCandidates,
   renameEntryWithReferences: mocks.renameEntryWithReferences,
   chooseDocumentExport: mocks.chooseDocumentExport,
   saveHTMLExport: mocks.saveHTMLExport,
@@ -1012,6 +1014,12 @@ beforeEach(() => {
   mocks.listSnippets.mockResolvedValue({ snippets: [], warnings: [] });
   mocks.writeFile.mockResolvedValue(undefined);
   mocks.readReferenceSnapshot.mockImplementation(async () => ({ files: await Promise.all((await mocks.listFiles()).map(async (path: string) => ({ path, content: await mocks.readFile(path) }))) }));
+  mocks.readBacklinkCandidates.mockResolvedValue({
+    candidates: [],
+    allMarkdownPaths: [],
+    skippedCount: 0,
+    truncated: false,
+  });
   mocks.renameEntryWithReferences.mockImplementation(async (request) => ({ path: await mocks.renameEntry(request.source, request.name, request.generation), updatedFiles: request.updates.map((item: { path: string }) => item.path) }));
   mocks.chooseDocumentExport.mockResolvedValue({ token: "export-token", canceled: false });
   mocks.prepareDocumentExport.mockResolvedValue({ html: "<html><body>导出</body></html>", plainText: "导出", warnings: [] });
@@ -13197,5 +13205,439 @@ describe("settings tab", () => {
     expect(host.querySelector('[data-tree-path="a.md"]')?.textContent?.trim()).toBe(
       "a.md",
     );
+  });
+});
+
+describe("Backlinks panel", () => {
+  function rightPanelTabButton(tab: "outline" | "backlinks") {
+    return host.querySelector<HTMLButtonElement>(
+      `[data-right-panel-tab-button="${tab}"]`,
+    );
+  }
+
+  it("stays completely lazy while closed or on the Outline tab, and loads when switching to Backlinks", async () => {
+    await withViewportWidth(1100, async () => {
+      await mountWithSettings({ outlineVisible: true });
+      await setupWorkspace({
+        "target.md": "# Target\n\n## Section\n",
+        "source.md": "# Source\n\nLine 3 links to [Target](target.md).\n",
+      });
+      mocks.readBacklinkCandidates.mockResolvedValue({
+        candidates: [
+          {
+            path: "source.md",
+            content: "# Source\n\nLine 3 links to [Target](target.md).\n",
+          },
+        ],
+        allMarkdownPaths: ["source.md", "target.md"],
+        skippedCount: 0,
+        truncated: false,
+      });
+
+      host.querySelector<HTMLElement>('[data-tree-path="target.md"]')!.click();
+      await settle();
+
+      // Right panel is open on Outline by default -> ZERO backlink IPC calls!
+      expect(outlinePanel()?.getAttribute("aria-label")).toBe("大纲");
+      expect(rightPanelTabButton("outline")?.getAttribute("aria-selected")).toBe("true");
+      expect(rightPanelTabButton("backlinks")?.getAttribute("aria-selected")).toBe("false");
+      expect(mocks.readBacklinkCandidates).not.toHaveBeenCalled();
+
+      // Switch to Backlinks tab -> lazy loads once and shows match + count.
+      rightPanelTabButton("backlinks")!.click();
+      await settle();
+
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledWith(1);
+      expect(outlinePanel()?.getAttribute("aria-label")).toBe("反向链接");
+      expect(host.querySelector("[data-backlinks-count]")?.textContent?.trim()).toBe("1");
+      expect(host.querySelectorAll("[data-backlink-match]")).toHaveLength(1);
+      expect(host.querySelector("[data-backlink-match]")?.textContent).toContain(
+        "[Target](target.md)",
+      );
+
+      // Switching back to Outline unmounts Backlinks and stops scanning.
+      rightPanelTabButton("outline")!.click();
+      await settle();
+      expect(host.querySelector("[data-backlinks-panel]")).toBeNull();
+      expect(outlinePanel()?.getAttribute("aria-label")).toBe("大纲");
+    });
+  });
+
+  it("shows empty state with zero IPC calls for workspace-external single files", async () => {
+    await withViewportWidth(1100, async () => {
+      await mountAppWithApi();
+      mocks.readSingleFile.mockResolvedValue("# External\n\nBody\n");
+      await exposedApp!.value.openSingleFile("/tmp/external.md", "external.md");
+      await settle();
+
+      outlineToggle()!.click();
+      await settle();
+      rightPanelTabButton("backlinks")!.click();
+      await settle();
+
+      expect(mocks.readBacklinkCandidates).not.toHaveBeenCalled();
+      expect(
+        host.querySelector('[data-backlinks-empty="single-file"]')?.textContent?.trim(),
+      ).toBe("工作区外的单个文件无法查看反向链接");
+    });
+  });
+
+  it("opens the source file, jumps to the 1-based line, and closes narrow overlay on click", async () => {
+    await mountApp();
+    const sourceText = "Line 1\nLine 2\nSee [[target]] on line 3\nLine 4\n";
+    await setupWorkspace({
+      "target.md": "# Target\n",
+      "source.md": sourceText,
+    });
+    mocks.readBacklinkCandidates.mockResolvedValue({
+      candidates: [{ path: "source.md", content: sourceText }],
+      allMarkdownPaths: ["source.md", "target.md"],
+      skippedCount: 0,
+      truncated: false,
+    });
+
+    host.querySelector<HTMLElement>('[data-tree-path="target.md"]')!.click();
+    await settle();
+
+    await withViewportWidth(800, async () => {
+      // Open narrow floating panel and switch to Backlinks.
+      outlineToggle()!.click();
+      await settle();
+      expect(outlinePanel()?.dataset.placement).toBe("floating");
+      rightPanelTabButton("backlinks")!.click();
+      await settle();
+
+      const matchButton = host.querySelector<HTMLButtonElement>("[data-backlink-match]")!;
+      expect(matchButton).not.toBeNull();
+      expect(matchButton.dataset.line).toBe("3");
+
+      matchButton.click();
+      await settle();
+
+      // Source document opened, cursor jumped to start of line 3, floating overlay closed.
+      const view = editorView();
+      expect(view.state.doc.toString()).toBe(sourceText);
+      expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(3);
+      expect(view.state.selection.main.head).toBe(view.state.doc.line(3).from);
+      expect(outlinePanel()).toBeNull();
+    });
+  });
+
+  it("supports app.toggle-backlinks command from the palette to open, switch, and close", async () => {
+    await withViewportWidth(1100, async () => {
+      await mountWithSettings({ outlineVisible: false });
+      await setupWorkspace({
+        "a.md": "# A\n",
+        "b.md": "Link to [A](a.md)\n",
+      });
+      mocks.readBacklinkCandidates.mockResolvedValue({
+        candidates: [{ path: "b.md", content: "Link to [A](a.md)\n" }],
+        allMarkdownPaths: ["a.md", "b.md"],
+        skippedCount: 0,
+        truncated: false,
+      });
+
+      // Disabled when no Markdown document is active.
+      pressPaletteShortcut("P");
+      await settle();
+      expect(paletteOffers("反向链接")).toBe(false);
+      await closePalette();
+
+      host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
+      await settle();
+
+      // Run app.toggle-backlinks when closed -> opens directly to Backlinks tab.
+      pressPaletteShortcut("P");
+      await settle();
+      typePalette("反向链接");
+      await settle();
+      const command = paletteOptions().find((item) =>
+        item.textContent?.includes("反向链接"),
+      );
+      expect(command).toBeDefined();
+      command!.click();
+      await settle();
+
+      expect(outlinePanel()?.dataset.rightPanelTab).toBe("backlinks");
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
+      expect(host.querySelectorAll("[data-backlink-match]")).toHaveLength(1);
+
+      // Switch to Outline tab, then run app.toggle-backlinks -> switches back to Backlinks without closing.
+      rightPanelTabButton("outline")!.click();
+      await settle();
+      expect(outlinePanel()?.dataset.rightPanelTab).toBe("outline");
+
+      pressPaletteShortcut("P");
+      await settle();
+      typePalette("反向链接");
+      await settle();
+      paletteOptions()
+        .find((item) => item.textContent?.includes("反向链接"))!
+        .click();
+      await settle();
+      expect(outlinePanel()?.dataset.rightPanelTab).toBe("backlinks");
+
+      // Run app.toggle-backlinks when already open on Backlinks -> closes right panel.
+      pressPaletteShortcut("P");
+      await settle();
+      typePalette("反向链接");
+      await settle();
+      paletteOptions()
+        .find((item) => item.textContent?.includes("反向链接"))!
+        .click();
+      await settle();
+      expect(outlinePanel()).toBeNull();
+    });
+  });
+
+  it("overlays unsaved open workspace tabs and discards stale async responses", async () => {
+    await withViewportWidth(1100, async () => {
+      await mountWithSettings({ outlineVisible: true });
+      await setupWorkspace({
+        "a.md": "# A\n",
+        "b.md": "# B without disk links\n",
+      });
+
+      // Open b.md and type an unsaved link to a.md.
+      host.querySelector<HTMLElement>('[data-tree-path="b.md"]')!.click();
+      await settle();
+      const bView = editorView();
+      bView.dispatch({
+        changes: { from: bView.state.doc.length, insert: "\nSee [A](a.md)\n" },
+      });
+      await settle();
+
+      // Switch to a.md without saving b.md.
+      host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
+      await settle();
+
+      // Disk snapshot has NO candidates (b.md had no links on disk!), but dirty overlay finds b.md!
+      const slow = deferred<{
+        candidates: { path: string; content: string }[];
+        allMarkdownPaths: string[];
+        skippedCount: number;
+        truncated: boolean;
+      }>();
+      mocks.readBacklinkCandidates.mockReturnValueOnce(slow.promise);
+
+      rightPanelTabButton("backlinks")!.click();
+      await settle();
+      expect(host.querySelector("[data-backlinks-loading]")).not.toBeNull();
+
+      // Switch to Outline before slow IPC finishes, then resolve -> stale result ignored!
+      rightPanelTabButton("outline")!.click();
+      await settle();
+      slow.resolve({
+        candidates: [],
+        allMarkdownPaths: ["a.md", "b.md"],
+        skippedCount: 0,
+        truncated: false,
+      });
+      await settle();
+      expect(host.querySelector("[data-backlinks-panel]")).toBeNull();
+
+      // Re-enter Backlinks with fresh response -> dirty tab b.md link appears immediately!
+      mocks.readBacklinkCandidates.mockResolvedValueOnce({
+        candidates: [],
+        allMarkdownPaths: ["a.md", "b.md"],
+        skippedCount: 0,
+        truncated: false,
+      });
+      rightPanelTabButton("backlinks")!.click();
+      await settle();
+
+      const matches = host.querySelectorAll("[data-backlink-match]");
+      expect(matches).toHaveLength(1);
+      expect(matches[0]!.getAttribute("data-source-path")).toBe("b.md");
+      expect(matches[0]!.textContent).toContain("[A](a.md)");
+    });
+  });
+
+  it("reuses cached snapshot on same-workspace tab switches without extra IPC, keeps pending disk refreshes, and hides count on error", async () => {
+    await withViewportWidth(1100, async () => {
+      await mountWithSettings({ outlineVisible: true });
+      const files = {
+        "a.md": "# A\n\nLinks to [B](b.md)\n",
+        "b.md": "# B\n\nLinks to [A](a.md)\n",
+        "c.md": "# C\n\nNo incoming links\n",
+      };
+      await setupWorkspace(files);
+      mocks.readBacklinkCandidates.mockResolvedValue({
+        candidates: [
+          { path: "a.md", content: files["a.md"] },
+          { path: "b.md", content: files["b.md"] },
+        ],
+        allMarkdownPaths: ["a.md", "b.md", "c.md"],
+        skippedCount: 0,
+        truncated: false,
+      });
+
+      host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
+      await settle();
+      rightPanelTabButton("backlinks")!.click();
+      await settle();
+
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
+      expect(host.querySelector("[data-backlinks-count]")?.textContent?.trim()).toBe("1");
+      expect(host.querySelector("[data-backlink-match]")?.getAttribute("data-source-path")).toBe("b.md");
+
+      // Switching tabs within the same workspace reuses the cached snapshot: 0 extra IPC calls!
+      host.querySelector<HTMLElement>('[data-tree-path="b.md"]')!.click();
+      await settle();
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
+      expect(host.querySelector("[data-backlinks-count]")?.textContent?.trim()).toBe("1");
+      expect(host.querySelector("[data-backlink-match]")?.getAttribute("data-source-path")).toBe("a.md");
+
+      // Trigger a debounced disk refresh via watch event, then immediately switch to c.md before debounce fires:
+      // pending forceDisk must be preserved, stale previous-tab results must be cleared while awaiting IPC,
+      // and a failed refresh must hide the count badge.
+      vi.useFakeTimers();
+      const failingRefresh = deferred<{
+        candidates: { path: string; content: string }[];
+        allMarkdownPaths: string[];
+        skippedCount: number;
+        truncated: boolean;
+      }>();
+      mocks.readBacklinkCandidates.mockReturnValueOnce(failingRefresh.promise);
+
+      watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
+      await settle();
+
+      host.querySelector<HTMLElement>('[data-tree-path="c.md"]')!.click();
+      await settle();
+
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(2);
+      // Stale previous document (b.md) backlinks & count must NOT remain visible while loading c.md.
+      expect(host.querySelectorAll("[data-backlink-match]")).toHaveLength(0);
+      expect(host.querySelector("[data-backlinks-count]")).toBeNull();
+      expect(host.querySelector("[data-backlinks-loading]")).not.toBeNull();
+
+      failingRefresh.reject(new Error("disk read failed"));
+      await settle();
+      expect(host.querySelector("[data-backlinks-error]")?.textContent).toContain("disk read failed");
+      expect(host.querySelector("[data-backlinks-count]")).toBeNull();
+    });
+  });
+
+  it("fires at most one ReadBacklinkCandidates IPC when leaving Settings for a Markdown document with Backlinks active", async () => {
+    await withViewportWidth(1100, async () => {
+      await mountWithSettings({ outlineVisible: true });
+      const files = {
+        "a.md": "# A\n",
+        "b.md": "See [A](a.md)\n",
+      };
+      await setupWorkspace(files);
+      mocks.readBacklinkCandidates.mockResolvedValue({
+        candidates: [{ path: "b.md", content: files["b.md"] }],
+        allMarkdownPaths: ["a.md", "b.md"],
+        skippedCount: 0,
+        truncated: false,
+      });
+
+      host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
+      await settle();
+      rightPanelTabButton("backlinks")!.click();
+      await settle();
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
+
+      // Switch to Settings tab (isBacklinksVisible becomes false).
+      await openSettingsFromShortcut();
+      expect(outlinePanel()).toBeNull();
+
+      mocks.readBacklinkCandidates.mockClear();
+
+      // Leave Settings back to a.md: isBacklinksVisible flips false -> true in the same flush as currentMarkdown changing.
+      tabNamed("a.md").click();
+      await settle();
+
+      expect(outlinePanel()?.dataset.rightPanelTab).toBe("backlinks");
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
+      expect(host.querySelectorAll("[data-backlink-match]")).toHaveLength(1);
+    });
+  });
+
+  it("refreshes Backlinks after in-app renames and invalidates cached snapshot when hidden", async () => {
+    await withViewportWidth(1100, async () => {
+      await mountWithSettings({ outlineVisible: true });
+      const files: Record<string, string> = {
+        "target.md": "# Target\n",
+        "source.md": "See [Target](target.md)\n",
+      };
+      await setupWorkspace(files);
+      mocks.readBacklinkCandidates.mockResolvedValue({
+        candidates: [{ path: "source.md", content: files["source.md"] }],
+        allMarkdownPaths: ["source.md", "target.md"],
+        skippedCount: 0,
+        truncated: false,
+      });
+
+      host.querySelector<HTMLElement>('[data-tree-path="target.md"]')!.click();
+      await settle();
+      rightPanelTabButton("backlinks")!.click();
+      await settle();
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
+      expect(host.querySelector("[data-backlink-match]")?.getAttribute("data-source-path")).toBe("source.md");
+
+      // 1. In-app plain rename (handleEntryRenamed) with suppressed self-rename watch event refreshes Backlinks.
+      vi.useFakeTimers();
+      mocks.readBacklinkCandidates.mockResolvedValueOnce({
+        candidates: [{ path: "source-renamed.md", content: files["source.md"] }],
+        allMarkdownPaths: ["source-renamed.md", "target.md"],
+        skippedCount: 0,
+        truncated: false,
+      });
+      await appSetupState().handleEntryRenamed("source.md", "source-renamed.md", false);
+      await vi.advanceTimersByTimeAsync(200);
+      await settle();
+
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(2);
+      expect(host.querySelector("[data-backlink-match]")?.getAttribute("data-source-path")).toBe("source-renamed.md");
+
+      // 2. Reference-updating rename (renameWithDocumentReferences) refreshes Backlinks after commit.
+      vi.useRealTimers();
+      const refFiles: Record<string, string> = {
+        "target.md": "# Target\n",
+        "source-renamed.md": "See [Target](target.md)\n",
+      };
+      mocks.listFiles.mockResolvedValue(Object.keys(refFiles));
+      mocks.readFile.mockImplementation(async (path: string) => refFiles[path] ?? "");
+      mocks.readBacklinkCandidates.mockResolvedValueOnce({
+        candidates: [{ path: "source-renamed.md", content: "See [Target](renamed-target.md)\n" }],
+        allMarkdownPaths: ["renamed-target.md", "source-renamed.md"],
+        skippedCount: 0,
+        truncated: false,
+      });
+
+      const renameTask = appSetupState().renameWithDocumentReferences("target.md", "renamed-target.md", false);
+      await settle();
+      dialogButton("重命名并更新").click();
+      await renameTask;
+      await settle();
+
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(3);
+      expect(host.querySelector("[data-backlink-match]")?.textContent).toContain("[Target](renamed-target.md)");
+
+      // 3. When switched back to Outline (hidden), an in-app rename makes 0 idle IPC calls
+      // and invalidates the cache so re-opening Backlinks fetches fresh disk data.
+      rightPanelTabButton("outline")!.click();
+      await settle();
+      mocks.readBacklinkCandidates.mockClear();
+
+      await appSetupState().handleEntryRenamed("source-renamed.md", "source-v3.md", false);
+      await settle();
+      expect(mocks.readBacklinkCandidates).not.toHaveBeenCalled();
+
+      mocks.readBacklinkCandidates.mockResolvedValueOnce({
+        candidates: [{ path: "source-v3.md", content: "See [Target](renamed-target.md)\n" }],
+        allMarkdownPaths: ["renamed-target.md", "source-v3.md"],
+        skippedCount: 0,
+        truncated: false,
+      });
+      rightPanelTabButton("backlinks")!.click();
+      await settle();
+      expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
+      expect(host.querySelector("[data-backlink-match]")?.getAttribute("data-source-path")).toBe("source-v3.md");
+    });
   });
 });
