@@ -75,7 +75,7 @@ MyGo 0.10.0 的文件名都不含空格（与 0.9.0 / 0.7.3 相同；youkai 的 
 
 Release 说明按“下载安装 → 更新内容”排列。顶部三平台下载表突出系统名称和下载链接，直接链接该版本的 macOS 通用 DMG、Windows x64 EXE 和 Debian / Ubuntu x64 DEB；表后保留 Linux tar.gz 安装版及两种 Linux 安装方式的升级区别。系统安全提示、`SHA256SUMS` 链接和其他 Assets 说明收进“安装提示与文件校验”折叠区，使用 GitHub 支持的 `<details>` / `<summary>`，并保留标签与 Markdown 正文之间的空行。README 引导用户进入最新正式版的下载表。
 
-`v0.0.1` 已于 2026-11-15 同步该下载表，五个资产链接均返回 HTTP 200；回读确认原有更新说明、12 份资产与 Release 属性保留，latest 仍为 `v0.0.1`。
+`v0.0.1` 已于 2026-11-15 同步该下载表，五个资产链接均返回 HTTP 200；回读确认原有更新说明、12 份资产与 Release 属性保留，latest 仍为 `v0.0.1`。`v0.0.2` 已于 2026-12-01 由修复后的发布 job 自动生成该下载入口，五个资产链接均返回 HTTP 200 且不含 `/untagged-` 链接，详见[发布后验证](#发布后验证)。
 
 [`scripts/generate-release-downloads.mjs`](../scripts/generate-release-downloads.mjs) 读取 GitHub Release API 的 JSON，用资产的 `browser_download_url` 生成下载入口；缺少安装包、Linux 归档或校验文件时失败。发布 job 在资产与校验和核对完成并发布草稿后，从已发布 Release 读取最终资产 URL 调用它，再用 `gh release edit --notes-file` 保存说明。`<!-- nicole-downloads:start -->` / `<!-- nicole-downloads:end -->` 之间的内容由脚本维护，重跑时替换，原有更新说明保留；测试渠道的警示始终位于下载表之前，且不会因重跑而重复。
 
@@ -101,7 +101,7 @@ Nicole 同时发布 `.deb` 与 `.tar.gz`；发布说明必须写清两种安装�
 
 ## 发布后验证
 
-以下清单在**真实发布之后**执行。`test-v0.0.1` 与 `test-v0.0.2` 已于 2026-11-01 发布并完成 macOS（Apple Silicon）安装与升级实测；首个正式版 `v0.0.1` 已于 2026-11-15 发布并完成资产、包内容和 latest 核对。正式版的原生安装、应用内更新、Windows/Linux 实机交互和签名拒绝仍待实测。
+以下清单在**真实发布之后**执行。`test-v0.0.1` 与 `test-v0.0.2` 已于 2026-11-01 发布并完成 macOS（Apple Silicon）安装与升级实测；首个正式版 `v0.0.1` 已于 2026-11-15 发布并完成资产、包内容和 latest 核对；`v0.0.2` 已于 2026-12-01 发布并完成资产、差量包、下载入口、签名清单、包内容与 latest 的只读核对。正式版的原生安装、应用内更新、Windows/Linux 实机交互和签名拒绝仍待实测。
 
 已发布版本（各次 Release workflow 全部成功；均非草稿、非预发布，只有正式版设为 latest）：
 
@@ -110,16 +110,19 @@ Nicole 同时发布 `.deb` 与 `.tar.gz`；发布说明必须写清两种安装�
 | `test-v0.0.1` | [test-v0.0.1](https://github.com/LoTwT/nicole/releases/tag/test-v0.0.1) | `b2fac4f` | 41259415237 |
 | `test-v0.0.2` | [test-v0.0.2](https://github.com/LoTwT/nicole/releases/tag/test-v0.0.2) | `545fb54` | 41262115772 |
 | `v0.0.1` | [v0.0.1](https://github.com/LoTwT/nicole/releases/tag/v0.0.1) | `a8279a8` | [43677184066](https://github.com/LoTwT/nicole/actions/runs/43677184066) |
+| `v0.0.2` | [v0.0.2](https://github.com/LoTwT/nicole/releases/tag/v0.0.2) | `7e9c310` | [46601904519](https://github.com/LoTwT/nicole/actions/runs/46601904519) |
 
-2026-11-01 的安装与升级实测环境：macOS（Apple Silicon），使用 `darwin/universal` 的 DMG。2026-11-15 在 macOS 上只读检查实际下载的正式版产物，未启动或安装应用，也未扩展 Windows/Linux 实机验证。
+2026-11-01 的安装与升级实测环境：macOS（Apple Silicon），使用 `darwin/universal` 的 DMG。2026-11-15 在 macOS 上只读检查实际下载的正式版产物，未启动或安装应用，也未扩展 Windows/Linux 实机验证。2026-12-01 同样在 macOS（Apple Silicon）上只读检查实际下载的 `v0.0.2` 产物，未执行原生安装、应用内升级、Windows/Linux 实机交互和签名拒绝测试。
 
 `v0.0.1` 发布后核对结果（2026-11-15）：12 份资产齐全，`SHA256SUMS` 覆盖的 8 份安装包、归档和脚本全部匹配；三份更新清单的版本为 `0.0.1`、URL 指向 `v0.0.1`，说明与该标签的 CHANGELOG 小节一致，三个更新归档均通过内置公钥的 Ed25519 验签。三平台二进制的 Go 构建信息均指向 `a8279a8`，且 `vcs.modified=false`；macOS DMG 的版本、arm64/x86_64 通用架构和 ad-hoc 签名检查通过，Debian 包的版本与 amd64 架构正确。三平台更新归档、macOS DMG 和 Debian 包中的第三方声明与标签源码一致。安装脚本均指向正式 latest；API 确认 latest 为 `v0.0.1`，按测试前缀筛选的最新版本仍为 `test-v0.0.2`，未改动既有测试 Release。
+
+`v0.0.2` 发布后核对结果（2026-12-01，macOS Apple Silicon 只读检查实际下载的产物）：15 份资产齐全（12 份常规资产 + 3 份 `0.0.1→0.0.2` `.delta` 差量包：macOS 约 2.8 MiB / 2,971,223 B，对应完整归档约 19 MiB；Windows 约 1.2 MiB / 1,240,434 B，对应完整归档约 9.6 MiB；Linux 约 1.1 MiB / 1,183,122 B，对应完整归档约 10 MiB），`SHA256SUMS` 覆盖的 11 项记录（8 份安装包、归档和脚本 + 3 份 `.delta` 文件）全部匹配。Release 说明中的 `<!-- nicole-downloads:start -->` 下载入口由修复后的发布 job 自动生成，5 个下载链接均返回 HTTP 200 且不含 `/untagged-` 链接。三份更新清单（`update-*.json`）的 `version` 均为 `0.0.2`、URL 均位于 `/v0.0.2/` 下、`notes` 与 `CHANGELOG.md` 的 `## 0.0.2` 小节逐字一致，且 3 份完整 `.tar.gz` 归档与 3 份 `0.0.1→0.0.2` `.delta` 差量包均通过 `mygo.config.ts` 内置公钥的 Ed25519 SHA-256 摘要验签。三平台二进制（`Nicole`、`Nicole.exe`、`nicole`）的 Go 构建信息均报告 `vcs.revision=7e9c3104e4ad824c84dec69ffefad20f0f26018b` 且 `vcs.modified=false`；macOS DMG 的 `Info.plist` 版本为 `0.0.2`、架构为 `arm64 x86_64` 通用二进制并通过 `codesign --verify --deep --strict` 检查；Debian `.deb` 包元数据为 `Package: nicole`、`Version: 0.0.2`、`Architecture: amd64`；3 份 `.tar.gz` 归档、macOS DMG（`Contents/Resources/`）和 Debian `.deb`（`/opt/nicole/`）内的 `THIRD-PARTY-NOTICES.md` 与 `THIRD-PARTY-LICENSES.md` 均与标签源码一致。`install.sh` 与 `install.ps1` 均指向 `releases/latest`；API 确认 `releases/latest` 为 `v0.0.2`，按 `test-v*` 筛选的最新测试版仍为 `test-v0.0.2`。原生安装、应用内升级执行、Windows/Linux 实机交互和签名拒绝仍待实测。
 
 - **资产核对** — 实测（2026-11-01，`test-v0.0.1`/`test-v0.0.2`）：两个 Release 的全部资产已下载并逐个核对 `SHA256SUMS`，全部一致；三个平台的 `update-*.json` 版本与 URL 都指向对应标签。
 - **第三方声明**：包内内容已按上文核对，安装后路径待实测。macOS 检查 `Nicole.app/Contents/Resources/` 下的 `THIRD-PARTY-NOTICES.md` 与 `THIRD-PARTY-LICENSES.md`；Windows 检查 `%LOCALAPPDATA%\Programs\Nicole\`（或用户选择的安装目录）下的两个文件；Linux 检查 `/opt/nicole/` 下的两个文件和 `.tar.gz` 顶层。内容应与标签源码的同名文件一致；平台 job 已自动核对产物，这里确认安装后的实际路径。
 - **版本与渠道** — 部分实测（2026-11-01，macOS）：
   1. 实测确认测试版 0.0.1 能检测到 `test-v0.0.2`；测试版不读取正式版、正式版只检测最新正式版、首个正式版发布后测试版不会成为 `latest`：待实测。
-  2. 2026-11-15 已确认 `releases/latest` API 指向首个正式版 `v0.0.1`，测试前缀下最新仍为 `test-v0.0.2`；两类应用实际检查更新时的渠道隔离仍待实测。
+  2. 2026-11-15 已确认 `releases/latest` API 指向首个正式版 `v0.0.1`，2026-12-01 已确认 `releases/latest` 更新为 `v0.0.2`，测试前缀下最新仍为 `test-v0.0.2`；两类应用实际检查更新时的渠道隔离与实机升级仍待实测。
   - 无正式版期间，`releases/latest` 依次返回 `test-v0.0.1` 和 `test-v0.0.2`，与[上文](#版本号与两条渠道)的首个正式版前回退说明一致。
 - **检测与说明** — 部分实测（2026-11-01，macOS）：0.0.1 的“检查更新…”窗口显示 0.0.2 和 CHANGELOG 中的说明；更新后的 0.0.2 在启动约 13 秒后自动检查了一次（`updater.json` 的 `lastCheck` 与进程启动时间的差值）。启动后自动检查发现新版本并显示版本号和说明：待实测。
   - 测试提示：0.0.1 在 0.0.2 发布前已启动，启动时的检查已经做过，所以本次没有自动弹窗；验证升级要在新版本发布后重启旧版本并等待启动检查完成，或直接使用“检查更新…”。检查周期见 [MyGo 参考](references/mygo.md#自动更新)。
@@ -133,4 +136,4 @@ Nicole 同时发布 `.deb` 与 `.tar.gz`；发布说明必须写清两种安装�
 - **macOS Gatekeeper** — 实测（2026-11-01，macOS Apple Silicon）：从浏览器下载的 `test-v0.0.1` DMG 安装后，首次打开被 Gatekeeper 拦截；在“系统设置 → 隐私与安全性”选择“仍要打开”后可以正常运行。更新到 `test-v0.0.2` 后打开没有再被拦截。其他 macOS 版本与受管设备待实测。
 - **Windows SmartScreen**：待实测。首次运行安装包与更新后的 EXE 是否出现 SmartScreen、能否继续，需记录系统版本和策略；受管设备可能直接阻止。
 - **Linux**：待实测。按[参考](references/mygo.md#自动更新)区分两种安装方式：`.tar.gz`/`install.sh` 版应能检测并安装更新；`.deb` 版不应出现后台更新检查。
-- **差量更新**（从第二个版本起）— 部分实测（2026-11-01）：`test-v0.0.2` 为三个平台各生成了 0.0.1→0.0.2 的差量包，macOS 的差量包约 25KB，完整归档约 10MB。按[参考](references/mygo.md#自动更新)核对差量下载与整包回退：待实测。
+- **差量更新**（从第二个版本起）— 部分实测（2026-11-01，2026-12-01 补充正式版只读核对）：`test-v0.0.2` 为三个平台各生成了 0.0.1→0.0.2 的差量包（macOS 约 25KB，完整归档约 10MB）；正式版 `v0.0.2` 已为三个平台生成并签名了 `0.0.1→0.0.2` `.delta` 差量包（macOS 约 2.8 MiB / 2,971,223 B、Windows 约 1.2 MiB / 1,240,434 B、Linux 约 1.1 MiB / 1,183,122 B），三份差量包均通过 `SHA256SUMS` 与内置公钥的 Ed25519 验签。按[参考](references/mygo.md#自动更新)实机核对差量下载、应用更新与整包回退：待实测。
