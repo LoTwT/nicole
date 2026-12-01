@@ -130,6 +130,8 @@ export interface PopoversAndFocusController {
   closeOutlineOverlayAfterPointer: () => void;
   focusOutlineToggleIfInside: () => void;
   toggleOutline: () => void;
+  openRightPanel: (focusTarget?: () => void) => void;
+  closeRightPanel: () => void;
   handleOutlineNavigate: () => void;
   handleOutlinePointerDown: (event: PointerEvent) => void;
   openWorkspaceSearch: () => void;
@@ -592,6 +594,68 @@ export function usePopoversAndFocus(
     });
   }
 
+  function openRightPanel(focusTarget?: () => void) {
+    if (!options.isMarkdownOpen.value) {
+      return;
+    }
+    cancelPendingOutlineFocusSettlement();
+    closePopovers({
+      formatToolbar: true,
+      modeMenu: true,
+      slash: true,
+      linkImage: true,
+    });
+    if (options.outlineWide.value) {
+      if (!options.outlineVisible.value) {
+        options.setOutlineVisiblePreference(true);
+      }
+      return;
+    }
+    const focusInside = focusTarget ?? options.focusOutlineActiveHeading;
+    if (outlineOverlayOpen.value) {
+      void nextTick().then(() => {
+        if (outlineOverlayOpen.value) {
+          focusInside();
+        }
+      });
+      return;
+    }
+    options.closeFind();
+    outlineFocus.capture();
+    outlineOverlayOpen.value = true;
+    void nextTick().then(() => {
+      if (!outlineOverlayOpen.value) {
+        return;
+      }
+      const captured = outlineFocus.peek();
+      if (captured !== null && !captured.isConnected) {
+        outlineFocus.set(outlineToggleElement());
+      }
+      focusInside();
+    });
+  }
+
+  function closeRightPanel() {
+    cancelPendingOutlineFocusSettlement();
+    if (options.outlineWide.value) {
+      if (!options.outlineVisible.value) {
+        return;
+      }
+      const panelElement = doc.querySelector<HTMLElement>(
+        "[data-outline-panel]",
+      );
+      const focusWasInside = panelElement?.contains(doc.activeElement) ?? false;
+      options.setOutlineVisiblePreference(false);
+      if (focusWasInside) {
+        void nextTick().then(() => outlineToggleElement()?.focus());
+      }
+      return;
+    }
+    if (outlineOverlayOpen.value) {
+      closeOutlineOverlay(true);
+    }
+  }
+
   function handleOutlineNavigate() {
     cancelPendingOutlineFocusSettlement();
     outlineOverlayOpen.value = false;
@@ -837,6 +901,8 @@ export function usePopoversAndFocus(
     closeOutlineOverlayAfterPointer,
     focusOutlineToggleIfInside,
     toggleOutline,
+    openRightPanel,
+    closeRightPanel,
     handleOutlineNavigate,
     handleOutlinePointerDown,
     openWorkspaceSearch,

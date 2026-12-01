@@ -61,6 +61,8 @@ export interface TabSavingOptions {
   onBeforeExitSave?: () => void;
   /** Runs after queuing saveAllTabs on exit or visibility hidden (e.g. persist tab layout). */
   onAfterExitSave?: () => void;
+  /** Called after a workspace document finishes writing to disk. */
+  onWorkspaceTabSaved?: (path: string, generation: number) => void;
   windowTarget?: Pick<Window, "addEventListener" | "removeEventListener">;
   documentTarget?: Pick<
     Document,
@@ -470,6 +472,9 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
         return false;
       }
       endWrite(tabId);
+      if (edit.kind === "workspace") {
+        options.onWorkspaceTabSaved?.(edit.path, edit.generation);
+      }
       mustWrite = false;
       const current = options.findTab(tabId);
       if (current === null || !isDocumentTab(current)) {

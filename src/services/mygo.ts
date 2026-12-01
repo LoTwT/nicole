@@ -336,6 +336,26 @@ export interface StoredTabs {
 }
 
 /**
+ * WorkspaceBacklinkCandidate carries raw file bytes for a workspace Markdown
+ * document that passed the zero-false-negative link syntax pre-filter.
+ */
+export interface WorkspaceBacklinkCandidate {
+  path: string;
+  content: string;
+}
+
+/**
+ * WorkspaceBacklinkSnapshot is a tolerant, bounded workspace snapshot for
+ * computing backlinks in the frontend without a second file-listing IPC.
+ */
+export interface WorkspaceBacklinkSnapshot {
+  candidates: WorkspaceBacklinkCandidate[];
+  allMarkdownPaths: string[];
+  skippedCount: number;
+  truncated: boolean;
+}
+
+/**
  * WorkspaceFileEvent is a change in the workspace that the page did not make
  * itself. It names paths relative to the workspace, separated by slashes.
  */
@@ -532,6 +552,14 @@ export const Workspace = {
    * OpenFolder, so confirming the switch cannot lose the current workspace.
    */
   pickFolder: bind<[], FolderPick>("Workspace.PickFolder", () => []),
+  /**
+   * ReadBacklinkCandidates reads candidate Markdown files from the open
+   * workspace under the same root, symlink, hidden-dir, and generation guards as
+   * ListFiles and ReadReferenceSnapshot. Unlike reference-rename snapshots, one
+   * unreadable, non-regular, non-UTF-8, or oversized file is skipped gracefully
+   * instead of aborting the scan.
+   */
+  readBacklinkCandidates: bind<[number], WorkspaceBacklinkSnapshot>("Workspace.ReadBacklinkCandidates", (generation: number) => [generation]),
   /**
    * ReadFile returns the exact bytes of a Markdown file in the open folder as a
    * string, without changing its line endings or adding a final newline.

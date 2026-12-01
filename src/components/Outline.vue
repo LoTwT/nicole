@@ -30,6 +30,7 @@ const props = defineProps<{
   view: EditorView;
   text: string;
   fixed: boolean;
+  embedded?: boolean;
 }>();
 
 const emit = defineEmits<{ navigate: [] }>();
@@ -286,23 +287,27 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <aside
-    id="outline-panel"
+  <component
+    :is="embedded ? 'div' : 'aside'"
+    :id="embedded ? undefined : 'outline-panel'"
     ref="panel"
-    data-outline-panel
-    :data-placement="fixed ? 'fixed' : 'floating'"
-    :style="{ width: `${OUTLINE_PANEL_WIDTH}px` }"
+    :data-outline-panel="embedded ? undefined : ''"
+    :data-placement="embedded ? undefined : fixed ? 'fixed' : 'floating'"
+    :style="embedded ? undefined : { width: `${OUTLINE_PANEL_WIDTH}px` }"
     tabindex="-1"
-    role="navigation"
-    aria-label="大纲"
-    class="focus-ring flex min-h-0 flex-col overflow-hidden"
+    :role="embedded ? undefined : 'navigation'"
+    :aria-label="embedded ? undefined : '大纲'"
+    class="focus-ring flex min-h-0 flex-1 flex-col overflow-hidden"
     :class="
-      fixed
-        ? 'h-full shrink-0 bg-[var(--reading-bg)]'
-        : 'absolute right-2 top-2 z-[var(--z-popover)] max-h-[calc(100%-1rem)] rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[13px] shadow-[var(--shadow-lg)]'
+      embedded
+        ? ''
+        : fixed
+          ? 'h-full shrink-0 bg-[var(--reading-bg)]'
+          : 'absolute right-2 top-2 z-[var(--z-popover)] max-h-[calc(100%-1rem)] rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[13px] shadow-[var(--shadow-lg)]'
     "
   >
     <h2
+      v-if="!embedded"
       class="shrink-0 px-3 pb-2 pt-3 text-[12px] font-semibold text-[var(--text-primary)]"
     >
       大纲
@@ -349,5 +354,5 @@ onBeforeUnmount(() => {
         文档较大，部分标题尚未解析
       </p>
     </div>
-  </aside>
+  </component>
 </template>

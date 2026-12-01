@@ -28,6 +28,8 @@ import {
   type SingleFile,
   type StoredTab,
   type StoredTabs,
+  type WorkspaceBacklinkCandidate,
+  type WorkspaceBacklinkSnapshot,
   type WorkspaceFolder,
   type WorkspaceSnippet,
   type WorkspaceSnippets,
@@ -50,6 +52,8 @@ export type {
   SingleFile,
   StoredTab,
   StoredTabs,
+  WorkspaceBacklinkCandidate,
+  WorkspaceBacklinkSnapshot,
   WorkspaceFolder,
   WorkspaceSnippet,
   WorkspaceSnippets,
@@ -259,6 +263,12 @@ export function revealEntry(path: string, generation: number): Promise<void> {
 /** Reveals an image after Go rechecks its workspace, type and image rules. */
 export function revealImage(path: string, generation: number): Promise<void> {
   return Workspace.revealImage(path, generation);
+}
+
+export function readBacklinkCandidates(
+  generation: number,
+): Promise<WorkspaceBacklinkSnapshot> {
+  return Workspace.readBacklinkCandidates(generation);
 }
 
 export function readReferenceSnapshot(
