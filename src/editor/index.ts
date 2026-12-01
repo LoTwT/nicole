@@ -58,6 +58,8 @@ import {
   richCalloutMarkerReplaces,
 } from "./rendering";
 import { renderInlineMarkdownPreview } from "./rendering/preview";
+import { calloutHeading } from "./rendering/syntax";
+import type { SyntaxNode } from "@lezer/common";
 import { tableEditing } from "./tables";
 
 import type { AppPlatform } from "../app/platform";
@@ -311,6 +313,46 @@ function activeLines(state: EditorState) {
   return lines;
 }
 
+function selectionTouchesRange(
+  state: EditorState,
+  from: number,
+  to: number,
+): boolean {
+  return state.selection.ranges.some(
+    (range) => range.from <= to && range.to >= from,
+  );
+}
+
+function isCalloutHeaderMarker(state: EditorState, node: SyntaxNode): boolean {
+  if (
+    node.to - node.from < 3 ||
+    state.doc.sliceString(node.from, node.from + 2) !== "[!"
+  ) {
+    return false;
+  }
+  for (
+    let current: SyntaxNode | null = node.parent;
+    current;
+    current = current.parent
+  ) {
+    if (current.name !== "Blockquote") continue;
+    const quote = current.getChild("QuoteMark");
+    if (!quote) continue;
+    const line = state.doc.lineAt(quote.from);
+    const start =
+      quote.to + (state.doc.sliceString(quote.to, quote.to + 1) === " " ? 1 : 0);
+    const heading = calloutHeading(state.doc.sliceString(start, line.to));
+    if (
+      heading &&
+      node.from >= start &&
+      node.to <= start + heading.markerLength
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function buildDecorations(
   view: EditorView,
   reveal: boolean,
@@ -355,10 +397,9 @@ function buildDecorations(
           }
         }
 
-        if (active.has(line.number)) return;
-
         switch (node.name) {
           case "HeaderMark": {
+            if (active.has(line.number)) break;
             const end =
               state.doc.sliceString(node.to, node.to + 1) === " "
                 ? node.to + 1
@@ -368,12 +409,18 @@ function buildDecorations(
           }
           case "EmphasisMark":
           case "CodeMark":
-          case "StrikethroughMark":
-            if (node.node.parent?.name !== "FencedCode") {
-              add(node.from, node.to, hide);
+          case "StrikethroughMark": {
+            const parent = node.node.parent;
+            if (parent?.name === "FencedCode") break;
+            const owner = parent ?? node;
+            if (reveal && selectionTouchesRange(state, owner.from, owner.to)) {
+              break;
             }
+            add(node.from, node.to, hide);
             break;
+          }
           case "QuoteMark": {
+            if (active.has(line.number)) break;
             const end =
               state.doc.sliceString(node.to, node.to + 1) === " "
                 ? node.to + 1
@@ -382,22 +429,51 @@ function buildDecorations(
             break;
           }
           case "Link": {
+            // On an active callout header line, rich rendering reveals `[!TYPE]`
+            // for direct editing; do not hide its brackets as a shortcut link.
+            if (
+              reveal &&
+              active.has(line.number) &&
+              isCalloutHeaderMarker(state, node.node)
+            ) {
+              return false;
+            }
+            if (reveal && selectionTouchesRange(state, node.from, node.to)) {
+              break;
+            }
             const marks = node.node.getChildren("LinkMark");
             const url = node.node.getChild("URL");
             const [open, close] = marks;
             const last = marks[marks.length - 1];
             if (open && close && last) {
+              const tailEnd = url ? last.to : close.to;
               add(open.from, open.to, hide);
-              add(close.from, url ? last.to : close.to, hide);
+              if (
+                state.doc.lineAt(close.from).number ===
+                state.doc.lineAt(tailEnd).number
+              ) {
+                add(close.from, tailEnd, hide);
+              }
             }
-            return false;
+            break;
           }
           case "Image": {
+            // Stop descending whether rendered as a widget (to avoid overlapping
+            // replace ranges from alt-text marks) or revealed for raw editing.
+            if (reveal && selectionTouchesRange(state, node.from, node.to)) {
+              return false;
+            }
             const url = node.node.getChild("URL");
             if (!url) return false;
             const raw = state.doc.sliceString(url.from, url.to);
             const src = resolveImage(raw);
             if (!src) return false;
+            if (
+              state.doc.lineAt(node.from).number !==
+              state.doc.lineAt(node.to).number
+            ) {
+              return false;
+            }
             const text = state.doc.sliceString(node.from, node.to);
             const alt = /^!\[([^\]]*)\]/.exec(text)?.[1] ?? "";
             add(
@@ -408,6 +484,7 @@ function buildDecorations(
             return false;
           }
           case "ListMark": {
+            if (active.has(line.number)) break;
             const listItem = node.node.parent;
             const task = listItem?.getChild("Task");
             if (task) {
@@ -424,6 +501,7 @@ function buildDecorations(
             break;
           }
           case "TaskMarker": {
+            if (active.has(line.number)) break;
             const checked = /x/i.test(
               state.doc.sliceString(node.from, node.to),
             );
@@ -435,6 +513,7 @@ function buildDecorations(
             break;
           }
           case "HorizontalRule":
+            if (active.has(line.number)) break;
             add(
               node.from,
               node.to,
@@ -447,10 +526,18 @@ function buildDecorations(
   }
 
   ranges.sort(
-    (a, b) => a.from - b.from || a.decoration.startSide - b.decoration.startSide,
+    (a, b) =>
+      a.from - b.from ||
+      a.decoration.startSide - b.decoration.startSide ||
+      b.to - a.to,
   );
   const builder = new RangeSetBuilder<Decoration>();
+  let lastReplaceTo = -1;
   for (const range of ranges) {
+    if (range.from < range.to) {
+      if (range.from < lastReplaceTo) continue;
+      lastReplaceTo = range.to;
+    }
     builder.add(range.from, range.to, range.decoration);
   }
   return builder.finish();
