@@ -447,11 +447,11 @@ function buildDecorations(
             const last = marks[marks.length - 1];
             if (open && close && last) {
               const tailEnd = url ? last.to : close.to;
-              add(open.from, open.to, hide);
               if (
                 state.doc.lineAt(close.from).number ===
                 state.doc.lineAt(tailEnd).number
               ) {
+                add(open.from, open.to, hide);
                 add(close.from, tailEnd, hide);
               }
             }

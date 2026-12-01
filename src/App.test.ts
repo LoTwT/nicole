@@ -3293,6 +3293,46 @@ describe("writing feature completion", () => {
     expect(mocks.cancelDocumentExport).toHaveBeenCalledWith("export-token");
   });
 
+  it("passes cjkTypography: false for rich-text copy while forwarding writingPreference.cjkTypography to HTML and PDF exports", async () => {
+    await setupWorkspace({ "a.md": "# 中文English\n" });
+    await openPath("/notes/a.md");
+
+    const runExport = async (
+      command: "document.copy-rich-text" | "document.export-html" | "document.export-pdf",
+      sink: ReturnType<typeof vi.fn>,
+    ) => {
+      const before = mocks.prepareDocumentExport.mock.calls.length;
+      const sinkBefore = sink.mock.calls.length;
+      window.dispatchEvent(new CustomEvent("nicole:run-command", { detail: command }));
+      await vi.waitFor(() => expect(sink).toHaveBeenCalledTimes(sinkBefore + 1));
+      await settle();
+      expect(mocks.prepareDocumentExport).toHaveBeenCalledTimes(before + 1);
+      return mocks.prepareDocumentExport.mock.calls[before]![0] as {
+        style: { cjkTypography: boolean };
+      };
+    };
+
+    // With cjkTypography enabled (default true): rich-text copy stays false; HTML and PDF receive true.
+    expect((await runExport("document.copy-rich-text", mocks.copyRichDocument)).style.cjkTypography).toBe(false);
+    expect((await runExport("document.export-html", mocks.saveHTMLExport)).style.cjkTypography).toBe(true);
+    expect((await runExport("document.export-pdf", mocks.savePDFExport)).style.cjkTypography).toBe(true);
+
+    // Disable cjkTypography in settings and return to the document tab.
+    await openSettingsFromShortcut();
+    const toggle = host.querySelector<HTMLInputElement>("[data-writing-settings] input[data-cjk-typography]")!;
+    expect(toggle.checked).toBe(true);
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event("change"));
+    await settle();
+    pressAppShortcut("w");
+    await settle();
+
+    // With cjkTypography disabled: rich-text copy, HTML, and PDF all receive false.
+    expect((await runExport("document.copy-rich-text", mocks.copyRichDocument)).style.cjkTypography).toBe(false);
+    expect((await runExport("document.export-html", mocks.saveHTMLExport)).style.cjkTypography).toBe(false);
+    expect((await runExport("document.export-pdf", mocks.savePDFExport)).style.cjkTypography).toBe(false);
+  });
+
   it("updates references in dirty background tabs while preserving their edits and history", async () => {
     const files = { "a.md": "# A\n", "b.md": "[A](a.md)\n" };
     await setupWorkspace(files);

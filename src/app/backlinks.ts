@@ -129,6 +129,37 @@ function appendMdIfMissing(target: string): string | null {
   return /\.md$/i.test(lastSegment) ? target : `${target}.md`;
 }
 
+function resolveWikiRelativePath(
+  rawPath: string,
+  sourcePath: string,
+): string | null {
+  if (
+    rawPath === "" ||
+    rawPath.startsWith("//") ||
+    WIKI_ILLEGAL_CHARS.test(rawPath)
+  ) {
+    return null;
+  }
+  const rootRelative = rawPath.startsWith("/");
+  const rawSegments = (rootRelative ? rawPath.slice(1) : rawPath).split("/");
+  if (rawSegments.length === 0 || rawSegments.some((part) => part === "")) {
+    return null;
+  }
+  const segments = rootRelative
+    ? []
+    : sourcePath.split("/").slice(0, -1).filter(Boolean);
+  for (const part of rawSegments) {
+    if (part === ".") continue;
+    if (part === "..") {
+      if (segments.length === 0) return null;
+      segments.pop();
+      continue;
+    }
+    segments.push(part);
+  }
+  return segments.length > 0 ? segments.join("/") : null;
+}
+
 function resolveMarkdownDestination(
   rawUrl: string,
   sourcePath: string,
@@ -294,7 +325,7 @@ function extractOutgoingLinks(
         continue;
       }
       if (withExt.includes("/")) {
-        const resolvedPath = resolveWorkspaceRelativePath(withExt, sourcePath);
+        const resolvedPath = resolveWikiRelativePath(withExt, sourcePath);
         if (resolvedPath !== null && /\.md$/i.test(resolvedPath)) {
           links.push({
             kind: "wiki",
@@ -424,11 +455,16 @@ function buildSnippet(
   const hasSuffix = windowEnd < trimmed.length;
   const slice = trimmed.slice(windowStart, windowEnd);
   const context = `${hasPrefix ? "…" : ""}${slice}${hasSuffix ? "…" : ""}`;
-  const shift = (hasPrefix ? 1 : 0) - windowStart;
-  const adjustedStart = Math.max(0, Math.min(context.length, matchStart + shift));
+  const minStart = hasPrefix ? 1 : 0;
+  const maxEnd = context.length - (hasSuffix ? 1 : 0);
+  const shift = minStart - windowStart;
+  const adjustedStart = Math.max(
+    minStart,
+    Math.min(maxEnd, matchStart + shift),
+  );
   const adjustedEnd = Math.max(
     adjustedStart,
-    Math.min(context.length, matchEnd + shift),
+    Math.min(maxEnd, matchEnd + shift),
   );
   return {
     context,

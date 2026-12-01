@@ -354,4 +354,96 @@ describe("backlinks engine", () => {
       "[target](target.md)",
     );
   });
+
+  it("resolves path-qualified wiki links containing literal % while enforcing traversal safety", () => {
+    const docs: BacklinkCandidateDocument[] = [
+      {
+        path: "index.md",
+        content: [
+          "Relative [[docs/100% guide]]",
+          "Root [[/docs/100% guide#sec|Full Guide]]",
+          "Empty segment [[docs//100% guide]]",
+          "Protocol-like [[//docs/100% guide]]",
+          "Escape root [[../docs/100% guide]]",
+        ].join("\n"),
+      },
+      {
+        path: "notes/sub.md",
+        content: [
+          "Parent [[../100% guide]]",
+          "Sibling dir [[../docs/100% guide]]",
+          "Root [[/docs/100% guide]]",
+          "Escape root [[../../100% guide]]",
+          "Illegal char [[../docs/100% guide?x=1]]",
+        ].join("\n"),
+      },
+    ];
+    const allPaths = [
+      "index.md",
+      "notes/sub.md",
+      "100% guide.md",
+      "docs/100% guide.md",
+    ];
+
+    const docsGuide = findBacklinks({
+      targetPath: "docs/100% guide.md",
+      diskCandidates: docs,
+      allMarkdownPaths: allPaths,
+    });
+    expect(docsGuide.groups.map((g) => g.sourcePath)).toEqual([
+      "index.md",
+      "notes/sub.md",
+    ]);
+    expect(docsGuide.groups[0]!.matches.map((m) => m.line)).toEqual([1, 2]);
+    expect(docsGuide.groups[1]!.matches.map((m) => m.line)).toEqual([2, 3]);
+    expect(docsGuide.totalMatches).toBe(4);
+
+    const rootGuide = findBacklinks({
+      targetPath: "100% guide.md",
+      diskCandidates: docs,
+      allMarkdownPaths: allPaths,
+    });
+    expect(rootGuide.groups.map((g) => g.sourcePath)).toEqual(["notes/sub.md"]);
+    expect(rootGuide.groups[0]!.matches.map((m) => m.line)).toEqual([1]);
+    expect(rootGuide.totalMatches).toBe(1);
+  });
+
+  it("excludes leading and trailing synthetic ellipses from truncated long-link match bounds", () => {
+    const longLabel = "b".repeat(150);
+    const docs: BacklinkCandidateDocument[] = [
+      {
+        path: "both-ellipses.md",
+        content: `${"a".repeat(80)}[${longLabel}](target.md)${"c".repeat(40)}`,
+      },
+      {
+        path: "trailing-ellipsis.md",
+        content: `[${"d".repeat(180)}](target.md)`,
+      },
+    ];
+
+    const result = findBacklinks({
+      targetPath: "target.md",
+      diskCandidates: docs,
+      allMarkdownPaths: ["both-ellipses.md", "trailing-ellipsis.md", "target.md"],
+    });
+    expect(result.totalMatches).toBe(2);
+
+    const both = result.groups.find((g) => g.sourcePath === "both-ellipses.md")!.matches[0]!;
+    expect(both.context.startsWith("…")).toBe(true);
+    expect(both.context.endsWith("…")).toBe(true);
+    expect(both.matchStart).toBeGreaterThanOrEqual(1);
+    expect(both.matchEnd).toBe(both.context.length - 1);
+    const bothHighlight = both.context.slice(both.matchStart, both.matchEnd);
+    expect(bothHighlight.startsWith("[b")).toBe(true);
+    expect(bothHighlight.includes("…")).toBe(false);
+
+    const trailing = result.groups.find((g) => g.sourcePath === "trailing-ellipsis.md")!.matches[0]!;
+    expect(trailing.context.startsWith("…")).toBe(false);
+    expect(trailing.context.endsWith("…")).toBe(true);
+    expect(trailing.matchStart).toBe(0);
+    expect(trailing.matchEnd).toBe(trailing.context.length - 1);
+    const trailingHighlight = trailing.context.slice(trailing.matchStart, trailing.matchEnd);
+    expect(trailingHighlight.startsWith("[d")).toBe(true);
+    expect(trailingHighlight.includes("…")).toBe(false);
+  });
 });
