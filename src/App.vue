@@ -317,6 +317,11 @@ let backlinksSnapshot: {
   generation: number;
   data: WorkspaceBacklinkSnapshot;
 } | null = null;
+let backlinksRenderedTarget: {
+  root: string;
+  generation: number;
+  path: string;
+} | null = null;
 let backlinksRequestSeq = 0;
 let backlinksRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let backlinksPendingForceDisk = false;
@@ -565,9 +570,7 @@ const tabSaving = useTabSaving({
     void persistTabsNow();
   },
   onWorkspaceTabSaved: () => {
-    if (isBacklinksVisible.value) {
-      scheduleBacklinksRefresh({ forceDisk: true });
-    }
+    invalidateBacklinksDiskSnapshot();
   },
 });
 
@@ -909,6 +912,7 @@ function clearBacklinksTimer() {
 }
 
 function resetBacklinksDisplay() {
+  backlinksRenderedTarget = null;
   backlinksGroups.value = [];
   backlinksTotalCount.value = 0;
   backlinksSkippedCount.value = 0;
@@ -928,6 +932,13 @@ function resetBacklinksState(clearCache = true) {
   }
 }
 
+function invalidateBacklinksDiskSnapshot() {
+  backlinksSnapshot = null;
+  if (isBacklinksVisible.value) {
+    scheduleBacklinksRefresh({ forceDisk: true });
+  }
+}
+
 function dirtyWorkspaceTabDocuments() {
   return tabs.value
     .filter(
@@ -938,6 +949,8 @@ function dirtyWorkspaceTabDocuments() {
 }
 
 function applyBacklinksSnapshot(
+  root: string,
+  generation: number,
   targetPath: string,
   snapshot: WorkspaceBacklinkSnapshot,
 ) {
@@ -947,6 +960,7 @@ function applyBacklinksSnapshot(
     allMarkdownPaths: snapshot.allMarkdownPaths,
     dirtyTabs: dirtyWorkspaceTabDocuments(),
   });
+  backlinksRenderedTarget = { root, generation, path: targetPath };
   backlinksGroups.value = result.groups;
   backlinksTotalCount.value = result.totalMatches;
   backlinksSkippedCount.value = snapshot.skippedCount;
@@ -956,7 +970,10 @@ function applyBacklinksSnapshot(
   backlinksError.value = null;
 }
 
-async function refreshBacklinksNow(options: { forceDisk?: boolean } = {}) {
+async function refreshBacklinksNow(
+  options: { forceDisk?: boolean; targetChanged?: boolean } = {},
+) {
+  const forceDisk = backlinksPendingForceDisk || Boolean(options.forceDisk);
   clearBacklinksTimer();
   if (!isBacklinksVisible.value) {
     return;
@@ -977,13 +994,23 @@ async function refreshBacklinksNow(options: { forceDisk?: boolean } = {}) {
   const targetPath = tab.path;
 
   if (
-    !options.forceDisk &&
+    !forceDisk &&
     backlinksSnapshot !== null &&
     backlinksSnapshot.root === root &&
     backlinksSnapshot.generation === generation
   ) {
-    applyBacklinksSnapshot(targetPath, backlinksSnapshot.data);
+    applyBacklinksSnapshot(root, generation, targetPath, backlinksSnapshot.data);
     return;
+  }
+
+  const targetDiffers =
+    Boolean(options.targetChanged) ||
+    backlinksRenderedTarget === null ||
+    backlinksRenderedTarget.root !== root ||
+    backlinksRenderedTarget.generation !== generation ||
+    backlinksRenderedTarget.path !== targetPath;
+  if (targetDiffers) {
+    resetBacklinksDisplay();
   }
 
   const seq = ++backlinksRequestSeq;
@@ -1001,7 +1028,7 @@ async function refreshBacklinksNow(options: { forceDisk?: boolean } = {}) {
       return;
     }
     backlinksSnapshot = { root, generation, data: snapshot };
-    applyBacklinksSnapshot(targetPath, snapshot);
+    applyBacklinksSnapshot(root, generation, targetPath, snapshot);
   } catch (error) {
     if (
       seq !== backlinksRequestSeq ||
@@ -1132,17 +1159,10 @@ async function openBacklinkMatch(match: BacklinkMatch) {
   }
 }
 
-watch(isBacklinksVisible, (visible) => {
-  if (visible) {
-    void refreshBacklinksNow({ forceDisk: true });
-  } else {
-    resetBacklinksState(true);
-  }
-});
-
 watch(
   () =>
     [
+      isBacklinksVisible.value,
       workspace.value?.root ?? null,
       workspace.value?.generation ?? 0,
       currentMarkdown.value?.id ?? null,
@@ -1150,18 +1170,34 @@ watch(
       currentMarkdown.value?.path ?? null,
     ] as const,
   (next, prev) => {
-    if (!isBacklinksVisible.value) {
-      return;
-    }
+    const [visible, root, generation, tabId, tabKind, tabPath] = next;
+    const wasVisible = prev?.[0] ?? false;
     const workspaceChanged =
-      prev !== undefined && (next[0] !== prev[0] || next[1] !== prev[1]);
-    if (workspaceChanged) {
-      backlinksSnapshot = null;
-      backlinksIndex.clear();
-      void refreshBacklinksNow({ forceDisk: true });
+      prev !== undefined && (root !== prev[1] || generation !== prev[2]);
+    const targetChanged =
+      prev === undefined ||
+      workspaceChanged ||
+      tabId !== prev[3] ||
+      tabKind !== prev[4] ||
+      tabPath !== prev[5];
+
+    if (!visible) {
+      if (wasVisible || workspaceChanged) {
+        resetBacklinksState(true);
+      }
       return;
     }
-    void refreshBacklinksNow({ forceDisk: true });
+
+    if (!wasVisible || workspaceChanged) {
+      backlinksSnapshot = null;
+      if (workspaceChanged) {
+        backlinksIndex.clear();
+      }
+      void refreshBacklinksNow({ forceDisk: true, targetChanged: true });
+      return;
+    }
+
+    void refreshBacklinksNow({ forceDisk: false, targetChanged });
   },
 );
 
@@ -2723,9 +2759,7 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
   if (events.length === 0) {
     return;
   }
-  if (isBacklinksVisible.value) {
-    scheduleBacklinksRefresh({ forceDisk: true });
-  }
+  invalidateBacklinksDiskSnapshot();
   await sidebar.value?.refreshFromEvents(events);
   if (!isCurrentWorkspace(owner.root, owner.generation)) return;
   if (referenceRenamePhase.value !== null) { referenceRenameEvents.push(...events); return; }
@@ -4293,6 +4327,7 @@ async function handleEntryRenamed(
     recentSelfRename.at = Date.now();
   }
   renameTabPaths(oldPath, newPath, isDir);
+  invalidateBacklinksDiskSnapshot();
   schedulePersistTabs();
 }
 
@@ -4393,6 +4428,9 @@ async function renameWithDocumentReferences(oldPath: string, name: string, isDir
     releaseBarrier();
     rescheduleDirtyTabs();
     void refreshLinkCompletionFiles();
+    if (executionStarted) {
+      invalidateBacklinksDiskSnapshot();
+    }
     const events = referenceRenameEvents.splice(0);
     if (currentOwner() && events.length) void handleWatchEvents(events);
     if (pendingOpenSignal) { pendingOpenSignal = false; void receiveOpenedFiles(); }
@@ -4438,6 +4476,7 @@ async function requestTrash(entry: TreeNode) {
     return;
   }
   await sidebar.value?.removePath(entry.path);
+  invalidateBacklinksDiskSnapshot();
   const affected = tabs.value.filter(
     (tab): tab is DocumentTabModel =>
       isDocumentTab(tab) &&
@@ -4474,6 +4513,7 @@ async function countFiles(path: string): Promise<number> {
 }
 
 async function handleEntryCreated(path: string, isDir: boolean) {
+  invalidateBacklinksDiskSnapshot();
   if (isDir) {
     return;
   }
@@ -5021,6 +5061,7 @@ defineExpose({
                 v-if="
                   rightPanelTab === 'backlinks' &&
                   backlinksLoaded &&
+                  backlinksError === null &&
                   currentMarkdown.kind === 'workspace'
                 "
                 data-backlinks-count
