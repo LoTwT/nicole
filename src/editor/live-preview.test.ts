@@ -362,4 +362,99 @@ describe("live preview element-level reveal", () => {
     expect(renderedText(view)).toContain("![图](a.png)");
     expect(images(view)).toHaveLength(0);
   });
+
+  it("handles multi-line inline elements with balanced link hiding and safe image fallback", async () => {
+    const doc = [
+      "开头",
+      "**line 1",
+      "line 2**",
+      "",
+      "[line 1",
+      "line 2](https://a.com)",
+      "",
+      "[text](https://a.com",
+      '"title")',
+      "",
+      "[text](",
+      "https://a.com)",
+      "",
+      "![alt 1",
+      "alt 2](img.png)",
+    ].join("\n");
+    const instance = await mount(doc, "live", {
+      resolveImage: (raw) => `https://cdn.example/${raw}`,
+    });
+    const { view } = instance;
+
+    // Caret on line 0: multi-line bold and multi-line label link hide their marks;
+    // multi-line tail links keep both `[` and `](...)` visible (balanced raw syntax);
+    // multi-line image stays raw without emitting a cross-line widget.
+    setCaret(view, 0);
+    expect(lineText(view, 1)).toBe("line 1");
+    expect(lineText(view, 2)).toBe("line 2");
+    expect(lineText(view, 4)).toBe("line 1");
+    expect(lineText(view, 5)).toBe("line 2");
+    expect(lineText(view, 7)).toBe("[text](https://a.com");
+    expect(lineText(view, 8)).toBe('"title")');
+    expect(lineText(view, 10)).toBe("[text](");
+    expect(lineText(view, 11)).toBe("https://a.com)");
+    expect(lineText(view, 13)).toBe("![alt 1");
+    expect(lineText(view, 14)).toBe("alt 2](img.png)");
+    expect(images(view)).toHaveLength(0);
+
+    // Caret inside multi-line **line 1\nline 2** reveals both opening and closing marks.
+    setCaret(view, doc.indexOf("**line 1") + 4);
+    expect(lineText(view, 1)).toBe("**line 1");
+    expect(lineText(view, 2)).toBe("line 2**");
+
+    // Caret inside multi-line label link reveals `[` and `](https://a.com)` together.
+    setCaret(view, doc.indexOf("[line 1") + 3);
+    expect(lineText(view, 4)).toBe("[line 1");
+    expect(lineText(view, 5)).toBe("line 2](https://a.com)");
+
+    // Caret inside multi-line tail links keeps balanced raw syntax intact.
+    setCaret(view, doc.indexOf("[text](https://a.com") + 2);
+    expect(lineText(view, 7)).toBe("[text](https://a.com");
+    expect(lineText(view, 8)).toBe('"title")');
+    setCaret(view, doc.indexOf("[text](\n") + 2);
+    expect(lineText(view, 10)).toBe("[text](");
+    expect(lineText(view, 11)).toBe("https://a.com)");
+
+    // Caret inside multi-line image keeps raw syntax intact with no widget.
+    setCaret(view, doc.indexOf("![alt 1") + 3);
+    expect(lineText(view, 13)).toBe("![alt 1");
+    expect(lineText(view, 14)).toBe("alt 2](img.png)");
+    expect(images(view)).toHaveLength(0);
+  });
+
+  it("handles foldable callout header marker and element-level inline reveal on the same line", async () => {
+    const doc = [
+      "开头",
+      "> [!NOTE]+ 标题 **加粗**",
+      "> 正文",
+    ].join("\n");
+    const instance = await mount(doc);
+    const { view } = instance;
+
+    // Caret off the callout header: foldable toggle + label replace `[!NOTE]+` and **加粗** stays rendered.
+    setCaret(view, 0);
+    const inactiveToggle = view.contentDOM.querySelector(".cm-nicole-callout-toggle");
+    expect(inactiveToggle).not.toBeNull();
+    expect(inactiveToggle?.classList.contains("cm-nicole-callout-label")).toBe(true);
+    expect(inactiveToggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(lineText(view, 1)).not.toContain("[!NOTE]+");
+    expect(lineText(view, 1)).toContain("标题 加粗");
+    expect(lineText(view, 1)).not.toContain("**");
+
+    // Caret on plain header title: `> ` and `[!NOTE]+` reveal (brackets preserved), while **加粗** stays rendered.
+    setCaret(view, doc.indexOf("标题") + 1);
+    const activeToggle = view.contentDOM.querySelector(".cm-nicole-callout-toggle");
+    expect(activeToggle).not.toBeNull();
+    expect(activeToggle?.classList.contains("cm-nicole-callout-label")).toBe(false);
+    expect(lineText(view, 1)).toBe("> ▾[!NOTE]+ 标题 加粗");
+
+    // Caret inside **加粗** on the callout header: both callout header syntax and **加粗** are revealed.
+    setCaret(view, doc.indexOf("加粗") + 1);
+    expect(lineText(view, 1)).toBe("> ▾[!NOTE]+ 标题 **加粗**");
+  });
 });
