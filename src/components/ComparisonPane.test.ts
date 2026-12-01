@@ -18,22 +18,25 @@ async function settle() {
   for (let n = 0; n < 4; n++) await nextTick();
 }
 
-function mount() {
+function mount(options: { cjkTypography?: boolean; includeCjkProp?: boolean } = {}) {
   const selectedId = ref(1);
   const available = ref(documents);
+  const cjkTypography = ref<boolean | undefined>(options.cjkTypography);
+  const includeCjkProp = ref(options.includeCjkProp ?? ("cjkTypography" in options));
   const events = { close: vi.fn(), open: vi.fn() };
   app = createApp(defineComponent({
     setup: () => () => h(ComparisonPane, {
       documents: available.value,
       selectedId: selectedId.value,
       resolveImage: (source: string) => `nicole-image://localhost/1/${source}`,
+      ...(includeCjkProp.value ? { cjkTypography: cjkTypography.value } : {}),
       onSelect: (id: number) => { selectedId.value = id; },
       onClose: events.close,
       onOpenLink: events.open,
     }),
   }));
   app.mount(host);
-  return { selectedId, events, available };
+  return { selectedId, events, available, cjkTypography, includeCjkProp };
 }
 
 beforeEach(() => {
@@ -111,5 +114,27 @@ describe("read-only document comparison", () => {
     app!.unmount();
     app = null;
     expect(signal.aborted).toBe(true);
+  });
+
+  it("defaults data-nicole-cjk-typography to true when omitted and toggles with explicit prop values", async () => {
+    render.mockResolvedValue("<p>中文English「标点」</p>");
+    const { cjkTypography, includeCjkProp } = mount();
+    await settle();
+    const preview = host.querySelector<HTMLElement>(".nicole-reading-preview")!;
+    // Prop key genuinely omitted from vnode props.
+    expect(preview.getAttribute("data-nicole-cjk-typography")).toBe("true");
+    // Explicit undefined also falls back to default true.
+    includeCjkProp.value = true;
+    cjkTypography.value = undefined;
+    await nextTick();
+    expect(preview.getAttribute("data-nicole-cjk-typography")).toBe("true");
+    // Explicit false disables CJK typography.
+    cjkTypography.value = false;
+    await nextTick();
+    expect(preview.hasAttribute("data-nicole-cjk-typography")).toBe(false);
+    // Explicit true enables CJK typography.
+    cjkTypography.value = true;
+    await nextTick();
+    expect(preview.getAttribute("data-nicole-cjk-typography")).toBe("true");
   });
 });

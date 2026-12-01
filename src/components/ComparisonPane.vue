@@ -12,13 +12,17 @@ export interface ComparisonDocument {
   sourceKey: string;
 }
 
-const props = defineProps<{
-  documents: readonly ComparisonDocument[];
-  selectedId: number;
-  resolveImage: (source: string, documentId: number) => string | null;
-  editorView?: EditorView | null;
-  activeDocumentId?: number | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    documents: readonly ComparisonDocument[];
+    selectedId: number;
+    resolveImage: (source: string, documentId: number) => string | null;
+    editorView?: EditorView | null;
+    activeDocumentId?: number | null;
+    cjkTypography?: boolean;
+  }>(),
+  { cjkTypography: true },
+);
 const emit = defineEmits<{
   select: [id: number];
   close: [];
@@ -123,7 +127,7 @@ onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
         <pre class="whitespace-pre-wrap break-words text-[13px]">{{ selected?.text }}</pre>
       </template>
       <!-- Both renderers and all generated SVG/HTML are sanitized at the shared boundary. -->
-      <div v-else class="nicole-reading-preview" @click="handleLink" @auxclick="handleLink" v-html="html"></div>
+      <div v-else class="nicole-reading-preview" :data-nicole-cjk-typography="cjkTypography ? 'true' : undefined" @click="handleLink" @auxclick="handleLink" v-html="html"></div>
     </div>
   </aside>
 </template>

@@ -15,6 +15,7 @@ describe("writing preferences", () => {
       lineHeight: 1.7,
       contentWidth: 65,
       focusMode: false,
+      cjkTypography: true,
     });
     expect(
       normalizeWritingPreferences({
@@ -28,7 +29,17 @@ describe("writing preferences", () => {
       lineHeight: 1.7,
       contentWidth: 40,
       focusMode: true,
+      cjkTypography: true,
     });
+    expect(normalizeWritingPreferences({ cjkTypography: false }).cjkTypography).toBe(false);
+    expect(normalizeWritingPreferences({ cjkTypography: undefined }).cjkTypography).toBe(true);
+    for (const invalid of ["false", 0, null, {}]) {
+      expect(
+        normalizeWritingPreferences({
+          cjkTypography: invalid as unknown as boolean,
+        }).cjkTypography,
+      ).toBe(true);
+    }
   });
   it("scopes accepted CSS and rejects resource and layout escapes", () => {
     expect(

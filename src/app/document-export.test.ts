@@ -137,4 +137,29 @@ describe("standalone document export", () => {
       .rejects.toThrow("不支持外部资源");
     expect(fetchResource).not.toHaveBeenCalled();
   });
+
+  it("applies display-only CJK typography when enabled, omits it when disabled, and excludes code/math/diagrams", async () => {
+    fetchResource.mockImplementation(async () => new Response(new Uint8Array([119, 79, 70, 50])));
+    const source = "中文English「标点」与`代码code`和 $x^2$\n\n```ts\nconst s = '中文code';\n```";
+    const enabled = await prepareDocumentExport({ source, title: "中文排版", style: { cjkTypography: true } });
+    const enabledDom = parsed(enabled.html);
+    const enabledMain = enabledDom.querySelector("main.nicole-reading-preview")!;
+    expect(enabledMain.getAttribute("data-nicole-cjk-typography")).toBe("true");
+    const css = enabledDom.querySelector("style")?.textContent ?? "";
+    expect(css).toContain('.nicole-reading-preview[data-nicole-cjk-typography="true"]');
+    expect(css).toContain("text-autospace: normal");
+    expect(css).toContain("text-spacing-trim: trim-start");
+    expect(css).toContain('font-feature-settings: "chws"');
+    expect(css).not.toContain('"halt"');
+    expect(css).toMatch(/\.nicole-reading-preview\[data-nicole-cjk-typography="true"\]\s+pre[\s\S]*text-autospace:\s*no-autospace/);
+    expect(css).toMatch(/\.nicole-reading-preview\[data-nicole-cjk-typography="true"\]\s+code[\s\S]*text-spacing-trim:\s*space-all/);
+    expect(css).toMatch(/\.nicole-reading-preview\[data-nicole-cjk-typography="true"\]\s+\.katex[\s\S]*font-feature-settings:\s*normal/);
+    expect(css).toContain('.nicole-reading-preview[data-nicole-cjk-typography="true"] .nicole-mermaid');
+    expect(enabled.plainText).toContain("中文English「标点」");
+
+    const disabled = await prepareDocumentExport({ source, title: "中文排版关闭", style: { cjkTypography: false } });
+    const disabledDom = parsed(disabled.html);
+    const disabledMain = disabledDom.querySelector("main.nicole-reading-preview")!;
+    expect(disabledMain.hasAttribute("data-nicole-cjk-typography")).toBe(false);
+  });
 });

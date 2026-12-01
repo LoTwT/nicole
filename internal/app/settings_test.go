@@ -1020,3 +1020,111 @@ func TestSettingsPresentationUpdatesDoNotClobberOtherFields(t *testing.T) {
 		t.Errorf("temporary files left behind: %q", tempFiles)
 	}
 }
+
+func TestSettingsWritingPreferencesCJKTypography(t *testing.T) {
+	t.Run("defaults to true when settings file is absent", func(t *testing.T) {
+		store, dir := newTestSettings(t)
+		settings, err := store.get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !settings.WritingPreferences.CJKTypography {
+			t.Error("CJKTypography = false, want default true")
+		}
+		if _, err := os.Stat(filepath.Join(dir, settingsFileName)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Get() created settings file: %v", err)
+		}
+	})
+
+	t.Run("defaults missing cjkTypography in existing writingPreferences to true", func(t *testing.T) {
+		store, dir := newTestSettings(t)
+		filePath := filepath.Join(dir, settingsFileName)
+		want := []byte(`{"theme":"dark","writingPreferences":{"focusMode":true,"fontSize":22}}` + "\n")
+		if err := os.WriteFile(filePath, want, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		settings, err := store.get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !settings.WritingPreferences.CJKTypography {
+			t.Error("missing cjkTypography decoded as false, want true")
+		}
+		if !settings.WritingPreferences.FocusMode || settings.WritingPreferences.FontSize != 22 || settings.Theme != themeDark {
+			t.Errorf("existing fields altered: %+v", settings)
+		}
+		assertSettingsFileUnchanged(t, filePath, want, "missing cjkTypography")
+	})
+
+	t.Run("persists explicit false across roundtrip", func(t *testing.T) {
+		store, dir := newTestSettings(t)
+		captureThemeSource(t)
+		filePath := filepath.Join(dir, settingsFileName)
+		if err := store.setTheme(themeDark); err != nil {
+			t.Fatal(err)
+		}
+		prefs := defaultWritingPreferences()
+		prefs.CJKTypography = false
+		if err := NewSettings(store).SetWritingPreferences(prefs); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(data, &raw); err != nil {
+			t.Fatalf("settings JSON invalid: %v", err)
+		}
+		wp, ok := raw["writingPreferences"].(map[string]any)
+		if !ok {
+			t.Fatalf("writingPreferences missing from JSON: %s", data)
+		}
+		if got, exists := wp["cjkTypography"]; !exists || got != false {
+			t.Errorf("stored writingPreferences.cjkTypography = %v (exists=%v), want false", got, exists)
+		}
+		reloaded, err := store.get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reloaded.WritingPreferences.CJKTypography {
+			t.Error("reloaded CJKTypography = true, want false")
+		}
+		if reloaded.Theme != themeDark {
+			t.Errorf("Theme = %q, want %q", reloaded.Theme, themeDark)
+		}
+	})
+
+	t.Run("tolerates corrupt cjkTypography values without losing siblings", func(t *testing.T) {
+		cases := []struct {
+			name string
+			raw  string
+		}{
+			{"string", `"false"`},
+			{"number", `0`},
+			{"null", `null`},
+			{"object", `{}`},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				store, dir := newTestSettings(t)
+				filePath := filepath.Join(dir, settingsFileName)
+				want := []byte(`{"theme":"light","writingPreferences":{"focusMode":true,"fontSize":20,"cjkTypography":` + tc.raw + `}}` + "\n")
+				if err := os.WriteFile(filePath, want, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				settings, err := store.get()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !settings.WritingPreferences.CJKTypography {
+					t.Errorf("corrupt cjkTypography (%s) decoded as false, want true", tc.name)
+				}
+				if !settings.WritingPreferences.FocusMode || settings.WritingPreferences.FontSize != 20 || settings.Theme != themeLight {
+					t.Errorf("sibling fields lost for %s: %+v", tc.name, settings)
+				}
+				assertSettingsFileUnchanged(t, filePath, want, "corrupt cjkTypography "+tc.name)
+			})
+		}
+	})
+}

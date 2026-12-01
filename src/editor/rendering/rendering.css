@@ -6,6 +6,23 @@
   overflow-wrap: anywhere;
 }
 
+/* Display-only CJK visual typography for read-only surfaces; never applied to .cm-content. */
+.nicole-reading-preview[data-nicole-cjk-typography="true"] {
+  text-autospace: normal;
+  text-spacing-trim: trim-start;
+  font-feature-settings: "chws";
+}
+
+.nicole-reading-preview[data-nicole-cjk-typography="true"] pre,
+.nicole-reading-preview[data-nicole-cjk-typography="true"] code,
+.nicole-reading-preview[data-nicole-cjk-typography="true"] .katex,
+.nicole-reading-preview[data-nicole-cjk-typography="true"] .nicole-math-block,
+.nicole-reading-preview[data-nicole-cjk-typography="true"] .nicole-mermaid {
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-feature-settings: normal;
+}
+
 .nicole-reading-preview > :first-child { margin-top: 0; }
 .nicole-reading-preview > :last-child { margin-bottom: 0; }
 .nicole-reading-preview h1,

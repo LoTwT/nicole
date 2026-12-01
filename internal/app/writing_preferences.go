@@ -12,6 +12,7 @@ import (
 type WritingPreferences struct {
 	FocusMode      bool              `json:"focusMode"`
 	TypewriterMode bool              `json:"typewriterMode"`
+	CJKTypography  bool              `json:"cjkTypography"`
 	FontSize       float64           `json:"fontSize"`
 	LineHeight     float64           `json:"lineHeight"`
 	ContentWidth   float64           `json:"contentWidth"`
@@ -20,7 +21,7 @@ type WritingPreferences struct {
 }
 
 func defaultWritingPreferences() WritingPreferences {
-	return WritingPreferences{FontSize: 18, LineHeight: 1.7, ContentWidth: 65, Keybindings: map[string]string{}}
+	return WritingPreferences{CJKTypography: true, FontSize: 18, LineHeight: 1.7, ContentWidth: 65, Keybindings: map[string]string{}}
 }
 
 func boundedWritingNumber(value, fallback, low, high float64) float64 {
@@ -61,6 +62,7 @@ func decodeWritingPreferences(raw json.RawMessage) WritingPreferences {
 	}
 	value.FocusMode = decodeBoolWithDefault(fields["focusMode"], false)
 	value.TypewriterMode = decodeBoolWithDefault(fields["typewriterMode"], false)
+	value.CJKTypography = decodeBoolWithDefault(fields["cjkTypography"], true)
 	for key, target := range map[string]*float64{"fontSize": &value.FontSize, "lineHeight": &value.LineHeight, "contentWidth": &value.ContentWidth} {
 		var number float64
 		if json.Unmarshal(fields[key], &number) == nil && number != 0 {

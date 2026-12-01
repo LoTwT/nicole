@@ -418,6 +418,7 @@ export interface WorkspaceSnippets {
 export interface WritingPreferences {
   focusMode: boolean;
   typewriterMode: boolean;
+  cjkTypography: boolean;
   fontSize: number;
   lineHeight: number;
   contentWidth: number;

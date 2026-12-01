@@ -22,6 +22,7 @@ export function clampReadingTypography(
 export interface WritingPreferences {
   focusMode: boolean;
   typewriterMode: boolean;
+  cjkTypography: boolean;
   fontSize: number;
   lineHeight: number;
   contentWidth: number;
@@ -33,6 +34,7 @@ export function defaultWritingPreferences(): WritingPreferences {
   return {
     focusMode: false,
     typewriterMode: false,
+    cjkTypography: true,
     fontSize: READING_TYPOGRAPHY_LIMITS.fontSize.default,
     lineHeight: READING_TYPOGRAPHY_LIMITS.lineHeight.default,
     contentWidth: READING_TYPOGRAPHY_LIMITS.contentWidth.default,
@@ -47,6 +49,7 @@ export function normalizeWritingPreferences(
   return {
     focusMode: value?.focusMode === true,
     typewriterMode: value?.typewriterMode === true,
+    cjkTypography: value?.cjkTypography !== false,
     fontSize: clampReadingTypography("fontSize", value?.fontSize),
     lineHeight: clampReadingTypography("lineHeight", value?.lineHeight),
     contentWidth: clampReadingTypography("contentWidth", value?.contentWidth),
