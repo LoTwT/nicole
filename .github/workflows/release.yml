@@ -653,11 +653,9 @@ jobs:
             exit 1
           fi
           echo "SHA256SUMS covers ${#checksummed[@]} required assets and matches every file"
-          # Link the actual uploaded installers at the top of the notes.
-          # The marked section is replaced on re-runs without duplicating
-          # downloads or the test warning; the original notes are retained.
-          gh api "repos/$repo/releases/tags/$tag" > "$dir/release.json"
-          node scripts/generate-release-downloads.mjs "$dir/release.json" > "$dir/notes.md"
+          # Publish the verified draft before reading `/releases/tags/$tag`:
+          # GitHub's tag endpoint returns 404 for drafts, and draft asset
+          # URLs use temporary `/untagged-<hash>/` paths until published.
           # Test-channel releases publish as ordinary releases — the MyGo
           # updater only accepts published, non-draft, non-prerelease
           # releases — but never as the repository's latest, which the
@@ -665,12 +663,41 @@ jobs:
           if [ "$channel" = "test" ]; then
             gh release edit "$tag" --repo "$repo" \
               --draft=false --prerelease=false --latest=false \
-              --title "Nicole ${RELEASE_VERSION}（测试版，勿用）" \
-              --notes-file "$dir/notes.md"
+              --title "Nicole ${RELEASE_VERSION}（测试版，勿用）"
           else
             gh release edit "$tag" --repo "$repo" \
               --draft=false --prerelease=false --latest=true \
-              --title "Nicole $RELEASE_VERSION" \
-              --notes-file "$dir/notes.md"
+              --title "Nicole $RELEASE_VERSION"
           fi
+          # Fetch the published release JSON with a short retry loop to absorb
+          # brief GitHub API propagation delay right after publishing, and
+          # confirm asset URLs have switched away from `/untagged-` draft paths.
+          fetched=0
+          for attempt in 1 2 3 4 5; do
+            if gh api "repos/$repo/releases/tags/$tag" > "$dir/release.json" \
+              && jq -e --arg tag "$tag" '
+                .draft == false
+                and (.assets | length > 0)
+                and all(.assets[]; (.browser_download_url // "") | (length > 0 and (contains("/untagged-") | not) and contains("/" + $tag + "/")))
+              ' "$dir/release.json" > /dev/null; then
+              fetched=1
+              break
+            fi
+            if [ "$attempt" -lt 5 ]; then
+              echo "Waiting for published release $tag to propagate (attempt $attempt/5)..."
+              sleep 2
+            fi
+          done
+          if [ "$fetched" -ne 1 ]; then
+            echo "ERROR: published release $tag did not become available with final asset URLs after 5 attempts"
+            if [ -s "$dir/release.json" ]; then
+              jq '{id, tag_name, draft, message, asset_urls: [.assets[]?.browser_download_url]}' "$dir/release.json" || cat "$dir/release.json"
+            fi
+            exit 1
+          fi
+          # Link the actual uploaded installers at the top of the notes.
+          # The marked section is replaced on re-runs without duplicating
+          # downloads or the test warning; the original notes are retained.
+          node scripts/generate-release-downloads.mjs "$dir/release.json" > "$dir/notes.md"
+          gh release edit "$tag" --repo "$repo" --notes-file "$dir/notes.md"
           echo "published $tag on the $channel channel (latest: $([ "$channel" = stable ] && echo yes || echo no))"

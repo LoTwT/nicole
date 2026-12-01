@@ -1,6 +1,6 @@
 # 发布与自动更新
 
-更新日期：2026-11-30。本文维护 Nicole 的版本规则、两条发布渠道、打标签与发布步骤、更新密钥管理、Release 资产一览和发布后验证清单；本地构建与打包 workflow 的用法见[开发指南](development.md#打包与自动更新)，MyGo 0.10.0 的事实与来源见 [MyGo 参考](references/mygo.md#分发)、[自动更新](references/mygo.md#自动更新)和 [GitHub Actions](references/mygo.md#github-actions)。发布由 `LoTwT/nicole` 的 GitHub Releases 承担，也是 MyGo 内置更新的下载源。
+更新日期：2026-12-01。本文维护 Nicole 的版本规则、两条发布渠道、打标签与发布步骤、更新密钥管理、Release 资产一览和发布后验证清单；本地构建与打包 workflow 的用法见[开发指南](development.md#打包与自动更新)，MyGo 0.10.0 的事实与来源见 [MyGo 参考](references/mygo.md#分发)、[自动更新](references/mygo.md#自动更新)和 [GitHub Actions](references/mygo.md#github-actions)。发布由 `LoTwT/nicole` 的 GitHub Releases 承担，也是 MyGo 内置更新的下载源。
 
 ## 版本号与两条渠道
 
@@ -48,7 +48,7 @@ updates: {
    2. **macOS job**（`macos-latest`）：`mygo build -platform darwin/universal -upload`，私钥经 `MYGO_UPDATER_PRIVATE_KEY`，`GH_TOKEN` 供上传；校验 `.app`、DMG、通用架构、Info.plist 版本、ad-hoc 签名、两个第三方声明、归档与清单（清单版本等于标签，归档 URL 指向本标签）。
    3. **Windows job**（`ubuntu-latest`，先安装 NSIS 与 7-Zip）：`mygo build -platform windows/amd64 -upload`；校验 EXE、NSIS 安装包（含两个第三方声明）、`install.ps1`、归档与清单。
    4. **Linux job**（`ubuntu-latest`）：`mygo build -platform linux/amd64 -upload`；校验可执行文件、`.deb`（版本字段等于标签，两个声明安装到 `/opt/nicole/`）、`install.sh`、归档与清单。
-   5. **发布 job**（三个平台都成功后）：校验 Release 资产齐全，下载三份清单核对版本与标签，按实际资产重新生成并复核 `SHA256SUMS`；然后用实际资产生成说明顶部的[下载入口](#release-下载入口)，保留原有更新说明。测试渠道以 `--draft=false --prerelease=false --latest=false` 发布，标题“Nicole <版本>（测试版，勿用）”，说明前加警示；正式渠道以 `--draft=false --prerelease=false --latest=true` 发布，标题“Nicole <版本>”。
+   5. **发布 job**（三个平台都成功后）：校验 Release 资产齐全，下载三份清单核对版本与标签，按实际资产重新生成并复核 `SHA256SUMS`；校验通过后先发布草稿（测试渠道以 `--draft=false --prerelease=false --latest=false` 发布，标题“Nicole <版本>（测试版，勿用）”；正式渠道以 `--draft=false --prerelease=false --latest=true` 发布，标题“Nicole <版本>”），再从已发布 Release 读取最终资产 URL 生成说明顶部的[下载入口](#release-下载入口)并保存，保留原有更新说明（测试渠道在下载表前加警示）。
 4. 失败处理：单平台失败可用 “Re-run failed jobs” 重跑，重跑以 `--clobber` 覆盖同一草稿里的同名资产；草稿 job 幂等（Release 已存在则不重建）。发布 job 会在发布前按实际资产重新生成并复核 `SHA256SUMS`：Release 上没有该文件时直接重建；复核发现缺行时补回，发现平台文件哈希与 MyGo 记录不一致时失败并指出应重跑的平台 job。GitHub Actions 的 “Re-run failed jobs” 会重跑失败的 job 及其下游依赖，单个 job 的 “Re-run job” 也会重跑该 job 及其 dependent jobs（见 [REST API 说明](https://docs.github.com/rest/actions/workflow-runs#re-run-a-job-from-a-workflow-run)），所以按提示重跑平台 job 即可，发布 job 会自动重跑，不需要再手动重跑；不要手动发布草稿。标签或 CHANGELOG 问题需要删远端标签重打（由主会话执行）或补小节后重新推送标签触发；已推送的标签不要在原标签上强推覆盖。
 5. **首次发布重点看**：`MYGO_UPDATER_PRIVATE_KEY` 是否就位（否则三个平台在构建/校验阶段失败）；Windows job 的 NSIS 是否安装成功；Linux job 的 `.deb` 是否生成；发布 job 的资产清单是否与下表一致；发布后 latest 是否指向正式版。
 
@@ -77,7 +77,7 @@ Release 说明按“下载安装 → 更新内容”排列。顶部三平台下�
 
 `v0.0.1` 已于 2026-11-15 同步该下载表，五个资产链接均返回 HTTP 200；回读确认原有更新说明、12 份资产与 Release 属性保留，latest 仍为 `v0.0.1`。
 
-[`scripts/generate-release-downloads.mjs`](../scripts/generate-release-downloads.mjs) 读取 GitHub Release API 的 JSON，用资产的 `browser_download_url` 生成下载入口；缺少安装包、Linux 归档或校验文件时失败。发布 job 在资产与校验和核对完成后调用它，再用 `gh release edit --notes-file` 保存说明。`<!-- nicole-downloads:start -->` / `<!-- nicole-downloads:end -->` 之间的内容由脚本维护，重跑时替换，原有更新说明保留；测试渠道的警示始终位于下载表之前，且不会因重跑而重复。
+[`scripts/generate-release-downloads.mjs`](../scripts/generate-release-downloads.mjs) 读取 GitHub Release API 的 JSON，用资产的 `browser_download_url` 生成下载入口；缺少安装包、Linux 归档或校验文件时失败。发布 job 在资产与校验和核对完成并发布草稿后，从已发布 Release 读取最终资产 URL 调用它，再用 `gh release edit --notes-file` 保存说明。`<!-- nicole-downloads:start -->` / `<!-- nicole-downloads:end -->` 之间的内容由脚本维护，重跑时替换，原有更新说明保留；测试渠道的警示始终位于下载表之前，且不会因重跑而重复。
 
 安装包、归档、清单、差量与脚本继续使用原资产名，以保持下载 URL、签名清单、安装脚本和 MyGo 自动更新兼容。优化下载入口不删除或重命名 Assets，也不改写应用内更新清单的 `notes`。调整已发布版本时，只更新目标 Release 的说明，不改标签、latest 或资产。
 
