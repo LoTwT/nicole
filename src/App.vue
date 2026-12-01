@@ -33,7 +33,6 @@ import {
   relativePath,
 } from "./app/paths";
 import { appPlatform, trashLabel, type AppPlatform } from "./app/platform";
-import { matchCommand, matchesRetiredAppShortcut } from "./commands/keybinding";
 import {
   setCommandKeybindings,
   validatedKeybindings,
@@ -60,18 +59,23 @@ import {
   RECOVERY_OPERATION_TIMEOUT_MS,
   useCrashRecovery,
 } from "./app/use-crash-recovery";
+import { useGlobalShortcuts } from "./app/use-global-shortcuts";
+import { usePopoversAndFocus } from "./app/use-popovers-and-focus";
 import { useSettingsStore } from "./app/use-settings-store";
+import { useTabSaving } from "./app/use-tab-saving";
+import {
+  useWorkspaceNavigation,
+  type WorkspaceActivation,
+  type WorkspaceOpenRequest,
+  type WorkspaceState,
+} from "./app/use-workspace-navigation";
 import {
   detectLineEndings,
   normalizeLineEndings,
-  withLineEnding,
-  type LineEnding,
 } from "./app/line-endings";
 import {
-  saveFailureMessage,
   saveStatusPresentation,
   selectBanner,
-  type SavePhase,
 } from "./app/status";
 import {
   distinguishingSuffixes,
@@ -90,7 +94,6 @@ import {
   type TabModel,
 } from "./app/tabs";
 import { fileDisplayName } from "./app/settings-display";
-import { ESCAPE_HELP } from "./commands/shortcuts";
 import { classifyWatchEvents } from "./app/watch-events";
 import {
   locateSearchMatch,
@@ -180,8 +183,6 @@ import {
   setSidebarWidth,
   takePendingOpenedEntries,
   trashEntry,
-  writeFile,
-  writeSingleFile,
   type AppInfo,
   type AssetDrop,
   type StoredTab,
@@ -193,17 +194,10 @@ import {
   type WorkspaceWatcher,
 } from "./services/watch";
 
-const AUTOSAVE_DELAY_MS = 1000;
-const SAVING_DISPLAY_DELAY_MS = 300;
 const NOTICE_DURATION_MS = 3000;
 const NOTICE_DETAIL_DURATION_MS = 8000;
 const PERSIST_TABS_DELAY_MS = 400;
 const MISSING_FOLDER_ERROR = "workspace: folder does not exist";
-
-interface WorkspaceState {
-  root: string;
-  generation: number;
-}
 
 interface Notice {
   text: string;
@@ -212,22 +206,6 @@ interface Notice {
   detail?: string;
   /** Lets a later successful action dismiss only its own failure notice. */
   kind?: "folder-open-failure";
-}
-
-interface DialogAction {
-  label: string;
-  value: string;
-  primary?: boolean;
-  danger?: boolean;
-  disabled?: boolean;
-  autofocus?: boolean;
-}
-
-interface DialogState {
-  title: string;
-  message: string;
-  details?: string[];
-  actions: DialogAction[];
 }
 
 interface ClosedTab {
@@ -306,17 +284,11 @@ let dragDepth = 0;
 const expandedByRoot = ref<Record<string, string[]>>({});
 const recentFilesByRoot = ref<Record<string, string[]>>({});
 const paletteSession = shallowRef<PaletteSession | null>(null);
-let paletteReturnFocus: HTMLElement | null = null;
-const searchOpen = ref(false);
-let searchReturnFocus: HTMLElement | null = null;
 
 const viewportWidth = ref(window.innerWidth);
 const isWide = computed(() => viewportWidth.value >= 960);
 const isCompactTopBar = computed(() => viewportWidth.value < 760);
-const sidebarOpen = ref(true);
-const overlaySidebar = ref(false);
 
-const outlineOverlayOpen = ref(false);
 const outlinePanel = ref<InstanceType<typeof Outline> | null>(null);
 const formatToolbarState = shallowRef<FormatToolbarState>(
   EMPTY_FORMAT_TOOLBAR_STATE,
@@ -327,13 +299,6 @@ const editorComposing = ref(false);
 // the outline, not every transaction.
 const editorRevision = ref(0);
 let lastActiveDocumentId: number | null = null;
-let outlineOverlayReturnFocus: HTMLElement | null = null;
-let outlineFocusSettlement: (() => void) | null = null;
-const handledAppShortcutEvents = new WeakSet<KeyboardEvent>();
-
-const dialog = ref<DialogState | null>(null);
-let dialogResolve: ((value: string) => void) | null = null;
-let slashHandledEscape = false;
 let folderOperation: Promise<boolean> | null = null;
 
 let editor: EditorHandle | null = null;
@@ -433,327 +398,29 @@ const findController = shallowRef<FindReplaceController | null>(null);
 let findOptions: FindReplaceOptions = { ...EMPTY_FIND_OPTIONS };
 let mountSequence = 0;
 let nextTabId = 1;
-// Search result navigation captures this revision. Any later active-tab
-// change makes the pending search intent stale before it can take focus.
-let tabNavigationRevision = 0;
-// Explicit Settings entry is separate from active ID changes: reopening the
-// same tab during restore still represents a newer user intent.
-let settingsEntryRevision = 0;
-function noteExplicitSettingsEntry() {
-  settingsEntryRevision += 1;
-}
-// A newer result click supersedes an older one even when both are still
-// waiting for their files.
-let searchNavigationSequence = 0;
-
-watch(
-  activeTabId,
-  (id, previous) => {
-    if (id !== previous) {
-      tabNavigationRevision += 1;
-      // A toolbar menu belongs to the current tab. Close it without taking
-      // focus; the new tab's editor takes focus through the normal flow.
-      formatToolbar.value?.closeMenus();
-    }
-  },
-  { flush: "sync" },
-);
-
 let lastWorkspaceActivePath: string | null = null;
 const slashState = shallowRef<SlashMenuSnapshot>(null);
 const linkImageEditor = shallowRef<LinkImageEditorState | null>(null);
 const linkImageEditorPanel = ref<InstanceType<typeof LinkImageEditor> | null>(
   null,
 );
-let linkImageReturnFocus: HTMLElement | null = null;
 let nextLinkImageEditorID = 1;
 let linkImageEditorRevision = 0;
-let linkNavigationSequence = 0;
 // The current root's user templates. Loading starts only when a command menu
 // opens, and a newer request or a root change makes older results stale.
 const workspaceSnippetCommands = shallowRef<readonly CommandDefinition[]>([]);
 const workspaceSnippetCommandsLoading = ref(false);
 let snippetLoadSequence = 0;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
-let saveQueue: Promise<boolean> = Promise.resolve(true);
 let applyingExternal = false;
 let restoringTabs = false;
 // Two entry points can request the same file before either read finishes.
 const openingTabs = new Map<string, Promise<boolean>>();
 const openingSingleRequests = new Map<string, number[]>();
-// A pending ordinary read may satisfy several callers, but a newer Settings
-// activation revokes the activation authority of reads requested before it.
-let ordinaryOpenActivationRevision = 0;
-function invalidateOlderOrdinaryOpens() {
-  ordinaryOpenActivationRevision += 1;
-}
-function latestCurrentSingleOpenRequest(
-  requests: readonly number[],
-): number | undefined {
-  for (let index = requests.length - 1; index >= 0; index -= 1) {
-    const revision = requests[index]!;
-    if (revision === ordinaryOpenActivationRevision) return revision;
-  }
-  return undefined;
-}
-// A pending workspace read can satisfy several callers, but only the latest
-// caller whose intent is still current may own the activation and its
-// follow-up work (a search jump or heading anchor). Ordinary opens are kept
-// current unless a Settings activation supersedes them.
-interface WorkspaceOpenRequest {
-  isRequestCurrent?: () => boolean;
-  onHandoff?: (activation: WorkspaceActivation) => void;
-  handedOff: boolean;
-  navigationIntent: number;
-}
 const openingRequests = new Map<string, WorkspaceOpenRequest[]>();
-
-let workspaceNavigationIntentRevision = 0;
-
-function beginWorkspaceNavigationIntent(): number {
-  workspaceNavigationIntentRevision += 1;
-  return workspaceNavigationIntentRevision;
-}
-
-// A fixed, invalidatable snapshot of the target at the synchronous activation
-// boundary. Follow-up work uses this credential instead of re-reading "current"
-// state after an await; any later navigation or target lifecycle change makes
-// it stale so an old caller cannot inherit a newer target's authority.
-interface WorkspaceActivation {
-  navigationIntent: number;
-  tabNavigationRevision: number;
-  tabId: number;
-  kind: "workspace" | "single";
-  path: string;
-  workspaceRoot: string | null;
-  workspaceGeneration: number;
-  text: string;
-  view: EditorView;
-  doc: Text;
-  dialogRevision: number;
-  dialogId: number | null;
-  dialogSession: LinkImageEditorSession | null;
-  dialogFieldRevision: number;
-}
-
-function captureWorkspaceActivation(
-  tab: DocumentTabModel,
-  navigationIntent: number,
-): WorkspaceActivation | null {
-  if (editor === null || !isEditableTab(tab)) return null;
-  return {
-    navigationIntent,
-    tabNavigationRevision: tabNavigationRevision,
-    tabId: tab.id,
-    kind: tab.kind,
-    path: tab.path,
-    workspaceRoot: workspace.value?.root ?? null,
-    workspaceGeneration: workspace.value?.generation ?? 0,
-    text: tab.text,
-    view: editor.view,
-    doc: editor.view.state.doc,
-    dialogRevision: linkImageEditorRevision,
-    dialogId: linkImageEditor.value?.id ?? null,
-    dialogSession: linkImageEditor.value?.session ?? null,
-    dialogFieldRevision: linkImageEditor.value?.fieldRevision ?? 0,
-  };
-}
-
-function workspaceActivationCurrent(activation: WorkspaceActivation): boolean {
-  if (activation.navigationIntent !== workspaceNavigationIntentRevision) {
-    return false;
-  }
-  if (activation.tabNavigationRevision !== tabNavigationRevision) return false;
-  if (
-    (workspace.value?.root ?? null) !== activation.workspaceRoot ||
-    (workspace.value?.generation ?? 0) !== activation.workspaceGeneration
-  ) {
-    return false;
-  }
-  if (activeTabId.value !== activation.tabId) return false;
-  const tab = findTab(activation.tabId);
-  if (
-    tab === null ||
-    tab.kind !== activation.kind ||
-    tab.path !== activation.path ||
-    tab.text !== activation.text
-  ) {
-    return false;
-  }
-  if (
-    editor === null ||
-    editor.view !== activation.view ||
-    activation.view.state.doc !== activation.doc
-  ) {
-    return false;
-  }
-  if (linkImageEditorRevision !== activation.dialogRevision) return false;
-  const current = linkImageEditor.value;
-  if (activation.dialogId === null) return current === null;
-  return (
-    current !== null &&
-    current.id === activation.dialogId &&
-    current.session === activation.dialogSession &&
-    current.fieldRevision === activation.dialogFieldRevision
-  );
-}
-
-// A source can be absent for workspace search (the start page or a preview),
-// while link navigation itself still requires an active Markdown editor. The
-// optional editor/view/doc fields therefore record both "present and exactly
-// this instance" and "absent". The popup fields also record the initial null
-// state so opening and closing a popup cannot restore an old request.
-interface NavigationSourceSnapshot {
-  navigationIntent: number;
-  tabNavigationRevision: number;
-  workspaceRoot: string | null;
-  workspaceGeneration: number;
-  tabId: number | null;
-  tabKind: TabModel["kind"] | null;
-  tabPath: string | null;
-  tabText: string | null;
-  editor: EditorHandle | null;
-  view: EditorView | null;
-  doc: Text | null;
-  dialogRevision: number;
-  dialogId: number | null;
-  dialogSession: LinkImageEditorSession | null;
-  dialogFieldRevision: number;
-}
-
-function captureNavigationSource(
-  navigationIntent: number,
-): NavigationSourceSnapshot {
-  const tab = currentTab.value;
-  const documentTab = tab !== null && isDocumentTab(tab) ? tab : null;
-  const sourceEditor = editor;
-  const view = sourceEditor?.view ?? null;
-  return {
-    navigationIntent,
-    tabNavigationRevision,
-    workspaceRoot: workspace.value?.root ?? null,
-    workspaceGeneration: workspace.value?.generation ?? 0,
-    tabId: tab?.id ?? null,
-    tabKind: tab?.kind ?? null,
-    tabPath: documentTab?.path ?? null,
-    tabText: documentTab?.text ?? null,
-    editor: sourceEditor,
-    view,
-    doc: view?.state.doc ?? null,
-    dialogRevision: linkImageEditorRevision,
-    dialogId: linkImageEditor.value?.id ?? null,
-    dialogSession: linkImageEditor.value?.session ?? null,
-    dialogFieldRevision: linkImageEditor.value?.fieldRevision ?? 0,
-  };
-}
-
-function sourceDialogCurrent(source: NavigationSourceSnapshot): boolean {
-  if (linkImageEditorRevision !== source.dialogRevision) return false;
-  const current = linkImageEditor.value;
-  if (source.dialogId === null) return current === null;
-  return (
-    current !== null &&
-    current.id === source.dialogId &&
-    current.session === source.dialogSession &&
-    current.fieldRevision === source.dialogFieldRevision
-  );
-}
-
-function navigationSourceCurrent(source: NavigationSourceSnapshot): boolean {
-  if (source.navigationIntent !== workspaceNavigationIntentRevision) {
-    return false;
-  }
-  if (source.tabNavigationRevision !== tabNavigationRevision) return false;
-  if (
-    (workspace.value?.root ?? null) !== source.workspaceRoot ||
-    (workspace.value?.generation ?? 0) !== source.workspaceGeneration
-  ) {
-    return false;
-  }
-  if (source.tabId === null) {
-    if (
-      currentTab.value !== null ||
-      activeTabId.value !== null ||
-      editor !== null
-    ) {
-      return false;
-    }
-  } else {
-    if (activeTabId.value !== source.tabId) return false;
-    const tab = findTab(source.tabId);
-    if (tab === null) return false;
-    if (source.tabKind === "settings") {
-      if (
-        tab.kind !== "settings" ||
-        currentTab.value?.kind !== "settings" ||
-        source.tabPath !== null ||
-        source.tabText !== null ||
-        source.editor !== null ||
-        source.view !== null ||
-        source.doc !== null ||
-        editor !== null
-      ) {
-        return false;
-      }
-    } else {
-      if (
-        !isDocumentTab(tab) ||
-        tab.kind !== source.tabKind ||
-        tab.path !== source.tabPath ||
-        tab.text !== source.tabText
-      ) {
-        return false;
-      }
-      if (source.editor === null) {
-        if (editor !== null) return false;
-      } else if (
-        editor !== source.editor ||
-        source.view === null ||
-        source.doc === null ||
-        editor.view !== source.view ||
-        source.view.state.doc !== source.doc
-      ) {
-        return false;
-      }
-    }
-  }
-  return sourceDialogCurrent(source);
-}
-
-function workspaceOpenRequestCurrent(request: WorkspaceOpenRequest): boolean {
-  return (
-    request.isRequestCurrent === undefined || request.isRequestCurrent()
-  );
-}
-
-function latestCurrentWorkspaceOpenRequest(
-  requests: readonly WorkspaceOpenRequest[],
-): WorkspaceOpenRequest | undefined {
-  for (let index = requests.length - 1; index >= 0; index -= 1) {
-    const request = requests[index]!;
-    if (workspaceOpenRequestCurrent(request)) return request;
-  }
-  return undefined;
-}
-
-function grantWorkspaceOpenHandoff(
-  request: WorkspaceOpenRequest,
-  activation: WorkspaceActivation,
-) {
-  if (request.handedOff) return;
-  if (!workspaceActivationCurrent(activation)) return;
-  request.handedOff = true;
-  request.onHandoff?.(activation);
-}
 let recentSelfRename:
   | { oldPath: string; newPath: string; at: number }
   | null = null;
-const saveTimers = new Map<number, ReturnType<typeof setTimeout>>();
-// Tabs whose composition flag CodeMirror never cleared; a real key press
-// proves the IME is gone, until the next composition start or end.
-const invalidatedCompositions = new Set<number>();
-const savingTimers = new Map<number, ReturnType<typeof setTimeout>>();
-const writesInFlight = new Map<number, number>();
 const externalReadSequence = new Map<number, number>();
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -803,6 +470,87 @@ const currentSettings = computed<SettingsTabModel | null>(() => {
 });
 const isMarkdownOpen = computed(() => currentMarkdown.value !== null);
 
+const navigation = useWorkspaceNavigation({
+  workspace,
+  activeTabId,
+  currentTab,
+  findTab,
+  getEditor: () => editor,
+  getLinkImageEditor: () => linkImageEditor.value,
+  getLinkImageEditorRevision: () => linkImageEditorRevision,
+  onActiveTabChanged: () => {
+    // A toolbar menu belongs to the current tab. Close it without taking
+    // focus; the new tab's editor takes focus through the normal flow.
+    formatToolbar.value?.closeMenus();
+  },
+});
+
+const {
+  currentWorkspaceContext,
+  isCurrentWorkspace,
+  getTabNavigationRevision,
+  getSettingsEntryRevision,
+  noteExplicitSettingsEntry,
+  getOrdinaryOpenActivationRevision,
+  invalidateOlderOrdinaryOpens,
+  latestCurrentSingleOpenRequest,
+  beginWorkspaceNavigationIntent,
+  nextSearchNavigationSequence,
+  isSearchNavigationSequenceCurrent,
+  nextLinkNavigationSequence,
+  isLinkNavigationSequenceCurrent,
+  captureWorkspaceActivation,
+  workspaceActivationCurrent,
+  captureNavigationSource,
+  sourceDialogCurrent,
+  navigationSourceCurrent,
+  workspaceOpenRequestCurrent,
+  latestCurrentWorkspaceOpenRequest,
+  grantWorkspaceOpenHandoff,
+} = navigation;
+
+const tabSaving = useTabSaving({
+  tabs,
+  activeTabId,
+  editorComposing,
+  findTab,
+  getEditorView: () => editor?.view ?? null,
+  isBlockedByReferenceRename: () => referenceRenamePhase.value !== null,
+  isTabFrozenByRecovery: (tab) =>
+    recoveryDialog.value !== null && tabInRecoveryDialog(tab),
+  markExternalState,
+  writeRecoveryCopy: (tabId) => writeRecoveryCopy(tabId),
+  startRecoveryTimer: (tabId) => startRecoveryTimer(tabId),
+  forgetRecoveryForTab: (tab) => forgetRecoveryForTab(tab),
+  onActiveCompositionEnd: () => refreshFormatToolbarState(),
+  onFlushAuxiliary: () => {
+    void settings.flushWriting();
+  },
+  onBeforeExitSave: () => {
+    settings.flushScheduledFonts();
+    writeAllRecoveryCopies();
+  },
+  onAfterExitSave: () => {
+    void persistTabsNow();
+  },
+});
+
+const {
+  clearTabSaveTimer,
+  clearTabTimers,
+  isWriteInFlight,
+  waitForSaveQueue,
+  rescheduleDirtyTabs,
+  noteCompositionEndKey,
+  handleEditorCompositionStart,
+  handleEditorCompositionEnd,
+  scheduleAutosave,
+  applyAutosaveState,
+  saveTab,
+  saveAllTabs,
+  saveWorkspaceTabs,
+} = tabSaving;
+
 const recovery = useCrashRecovery({
   tabs,
   activeTabId,
@@ -814,10 +562,7 @@ const recovery = useCrashRecovery({
   makeMarkdownTab,
   insertTab,
   activateTab,
-  clearTabSaveTimers(tabId) {
-    clearTabSaveTimer(tabId);
-    clearSavingDisplay(tabId);
-  },
+  clearTabSaveTimers: clearTabTimers,
   scheduleAutosave,
   rescheduleDirtyTabs,
   saveTab,
@@ -882,10 +627,14 @@ function openFrontmatter() {
   if (!tab || !view || view.compositionStarted || view.composing || documentDialogOpen()) return;
   try {
     const draft = readFrontmatter(view.state.doc.toString());
-    closePopoverMenus();
-    closeLinkImageEditor({ restoreFocus: false });
-    editor?.search.close({ restoreFocus: false });
-    slashMenu?.close();
+    closePopovers({
+      linkImage: true,
+      slash: true,
+      modeMenu: true,
+      formatToolbar: true,
+      outline: "focus-toggle",
+      find: "keep-focus",
+    });
     frontmatterSession.value = { tabId: tab.id, view, doc: view.state.doc, draft };
   } catch (cause) { showNotice(errorText(cause), "danger"); }
 }
@@ -951,7 +700,7 @@ watch(() => [currentMarkdown.value?.id, currentMarkdown.value?.path, currentMark
 });
 
 function reorderOpenTab(sourceId: number, targetId: number, after: boolean) {
-  if (dialog.value !== null || recoveryDialog.value !== null) return;
+  if (isAppModalOpen()) return;
   const next = reorderTabs(tabs.value, sourceId, targetId, after);
   if (next === tabs.value) return;
   tabs.value = [...next];
@@ -1008,6 +757,97 @@ const outlineContentWidth = computed(() => {
 const outlineWide = computed(
   () => !comparisonDisplayed.value && outlinePlacement(outlineContentWidth.value) === "fixed",
 );
+
+const popovers = usePopoversAndFocus({
+  hasWorkspace,
+  isWide,
+  isMarkdownOpen,
+  outlineWide,
+  outlineVisible,
+  isPaletteOpen: computed(() => paletteSession.value !== null),
+  isSlashOpen: computed(() => slashState.value !== null),
+  isRecoveryDialogOpen: () => recoveryDialog.value !== null,
+  isRecoveryChecking: () => recoveryChecking.value,
+  isDocumentDialogOpen: documentDialogOpen,
+  setOutlineVisiblePreference,
+  closeLinkImageEditor,
+  closeSlashMenu: () => slashMenu?.close(),
+  closeModeMenu: () => topBar.value?.closeModeMenu(),
+  closeFormatToolbarMenus: () => formatToolbar.value?.closeMenus(),
+  closeFind: (closeOptions) => editor?.search.close(closeOptions),
+  closeCommandPalette,
+  focusOutlineActiveHeading: () => outlinePanel.value?.focusActiveHeading(),
+  focusSearchInput: () => sidebar.value?.focusSearchInput(),
+  focusSearchButton: () => sidebar.value?.focusSearchButton(),
+});
+
+const {
+  sidebarOpen,
+  overlaySidebar,
+  sidebarShown,
+  showSidebarToggle,
+  outlineOverlayOpen,
+  searchOpen,
+  dialog,
+  paletteFocus,
+  linkImageFocus,
+  isAppModalOpen,
+  isAnyModalBlocking,
+  askDialog,
+  resolveDialog,
+  cancelOpenDialog,
+  closePopovers,
+  closePopoverMenus,
+  closePalettePopovers,
+  handleModeMenuWillOpen,
+  handleFormatToolbarMenuWillOpen,
+  handleFindOpened,
+  toggleSidebar,
+  closeOverlaySidebar,
+  dismissOverlaySidebar,
+  handleContentPointerDown,
+  closeOutlineOverlay,
+  toggleOutline,
+  handleOutlineNavigate,
+  openWorkspaceSearch,
+  closeWorkspaceSearch,
+} = popovers;
+
+const shortcuts = useGlobalShortcuts({
+  platform,
+  isAppModalOpen,
+  isDocumentDialogOpen: documentDialogOpen,
+  isPaletteOpen: () => paletteSession.value !== null,
+  isSlashOpen: () => slashState.value !== null,
+  isFindOpen: () => editor?.search.snapshot().open === true,
+  isOutlineOverlayOpen: () => outlineOverlayOpen.value,
+  isOverlaySidebarOpen: () => overlaySidebar.value,
+  isSearchOpen: () => searchOpen.value,
+  isSettingsActive: () => currentSettings.value !== null,
+  hasActiveExport: () => exportJob.value !== null,
+  getLinkImageEditor: () =>
+    linkImageEditor.value === null
+      ? null
+      : { preserveEditorFocus: linkImageEditor.value.session.preserveEditorFocus },
+  getEditorDom: () => editor?.view.dom ?? null,
+  getEditorContentDom: () => editor?.view.contentDOM ?? null,
+  commandContextAllows,
+  getCommandContext: () => commandContext(editor?.view ?? null),
+  noteCompositionEndKey,
+  abortDocumentExport: () => {
+    abortDocumentExport();
+    showNotice("已取消导出", "muted");
+  },
+  closeLinkImageEditor: () => closeLinkImageEditor(),
+  focusLinkImageFirstField: () => linkImageEditorPanel.value?.focusFirstField(),
+  closeCommandPalette,
+  switchPaletteMode: (nextMode) => palette.value?.switchMode(nextMode),
+  closeFind: () => editor?.search.close(),
+  closeOutlineOverlay: () => closeOutlineOverlay(true),
+  dismissOverlaySidebar,
+  closeWorkspaceSearch: () => closeWorkspaceSearch(),
+});
+
 const outlineDisplayed = computed(
   () =>
     isMarkdownOpen.value &&
@@ -1064,121 +904,6 @@ watchEffect(() => {
   paletteMenuCommands.value = buildPaletteCommands();
 });
 
-const sidebarShown = computed(
-  () =>
-    hasWorkspace.value &&
-    (isWide.value ? sidebarOpen.value : overlaySidebar.value),
-);
-const showSidebarToggle = computed(
-  () => hasWorkspace.value && !sidebarShown.value,
-);
-
-/** The element that currently owns focus, excluding the implicit page body. */
-function focusedControl(): HTMLElement | null {
-  const active = document.activeElement;
-  return active instanceof HTMLElement &&
-    active !== document.body &&
-    active !== document.documentElement
-    ? active
-    : null;
-}
-
-/**
- * Moves focus to the control that replaces the one removed by a sidebar
- * visibility change. Routing by the removed element keeps shortcuts, palette
- * commands, pointer clicks and viewport changes on the same destinations.
- */
-function focusAfterRemovedSidebarControl(
-  removed: HTMLElement | null,
-): boolean {
-  if (removed === null) {
-    return false;
-  }
-  let target: HTMLElement | null = null;
-  if (removed.matches('[data-theme-toggle="status"]')) {
-    target = document.querySelector<HTMLElement>(
-      '[data-theme-toggle="sidebar"]',
-    );
-  } else if (removed.matches('[data-theme-toggle="sidebar"]')) {
-    target = document.querySelector<HTMLElement>(
-      '[data-theme-toggle="status"]',
-    );
-  } else if (
-    removed.matches("[data-sidebar-toggle], [data-sidebar-hide]") ||
-    removed.closest("aside") !== null
-  ) {
-    target =
-      document.querySelector<HTMLElement>("[data-sidebar-hide]") ??
-      document.querySelector<HTMLElement>("[data-sidebar-toggle]");
-  }
-  target?.focus();
-  return target !== null;
-}
-
-// The overlay does not take focus when it opens, so remember where the user
-// was before it replaced that part of the page. Esc and outside clicks are
-// dismissed by the user, not by toggling the sidebar, and return there first.
-let overlaySidebarReturnFocus: HTMLElement | null = null;
-let overlayDismissal: {
-  origin: HTMLElement | null;
-  removed: HTMLElement | null;
-} | null = null;
-
-watch(overlaySidebar, (open) => {
-  if (open) {
-    overlaySidebarReturnFocus = focusedControl();
-    focusOutlineToggleIfInside();
-    closeOutlineOverlay(false);
-  }
-});
-
-function dismissOverlaySidebar() {
-  // A window that widened while the overlay was open leaves the overlay flag
-  // set even though the sidebar is now pinned by sidebarOpen. Esc only clears
-  // that stale flag; there is no overlay to dismiss or focus to restore.
-  if (isWide.value) {
-    overlaySidebar.value = false;
-    return;
-  }
-  // The dismissal owns its focus restoration. It runs even when closing and
-  // reopening the overlay in one tick leaves sidebarShown unchanged, so no
-  // stale origin can be applied to a later visibility change.
-  const dismissal = {
-    origin: overlaySidebarReturnFocus,
-    removed: focusedControl(),
-  };
-  overlayDismissal = dismissal;
-  overlaySidebar.value = false;
-  void nextTick().then(() => {
-    if (overlayDismissal !== dismissal) {
-      return;
-    }
-    overlayDismissal = null;
-    if (focusedControl() !== null) {
-      return;
-    }
-    if (dismissal.origin?.isConnected) {
-      dismissal.origin.focus();
-      return;
-    }
-    focusAfterRemovedSidebarControl(dismissal.removed);
-  });
-}
-
-watch(sidebarShown, () => {
-  const removed = focusedControl();
-  void nextTick().then(() => {
-    // The dismissal handler owns Esc and outside clicks. The command palette
-    // focuses its input on mount and restores its own opener when it closes.
-    if (overlayDismissal !== null || paletteSession.value !== null) {
-      return;
-    }
-    if (focusedControl() !== null) {
-      return;
-    }
-    focusAfterRemovedSidebarControl(removed);
-  });
-});
 const selectedTreePath = computed(() => {
   const tab = currentTab.value;
   return tab?.kind === "workspace" || tab?.kind === "preview"
@@ -1306,21 +1031,6 @@ function showFolderOpenFailure(error: unknown) {
 function findTab(id: number | null): TabModel | null {
   if (id === null) return null;
   return tabs.value.find((tab) => tab.id === id) ?? null;
-}
-
-function currentWorkspaceContext(): WorkspaceState | null {
-  const current = workspace.value;
-  return current === null
-    ? null
-    : { root: current.root, generation: current.generation };
-}
-
-function isCurrentWorkspace(root: string, generation: number): boolean {
-  return (
-    workspace.value !== null &&
-    workspace.value.root === root &&
-    workspace.value.generation === generation
-  );
 }
 
 function openingKey(
@@ -1508,229 +1218,6 @@ function handleResize() {
   }
 }
 
-function toggleSidebar() {
-  if (!hasWorkspace.value) {
-    return;
-  }
-  if (isWide.value) {
-    sidebarOpen.value = !sidebarOpen.value;
-  } else {
-    overlaySidebar.value = !overlaySidebar.value;
-  }
-}
-
-function closeOverlaySidebar() {
-  if (!isWide.value) {
-    overlaySidebar.value = false;
-  }
-}
-
-function handleContentPointerDown(event: PointerEvent) {
-  if (!overlaySidebar.value || isWide.value) {
-    return;
-  }
-  if (
-    event.target instanceof Element &&
-    event.target.closest("[data-sidebar-toggle]")
-  ) {
-    return;
-  }
-  dismissOverlaySidebar();
-}
-
-function cancelPendingOutlineFocusSettlement() {
-  const cancel = outlineFocusSettlement;
-  outlineFocusSettlement = null;
-  cancel?.();
-}
-
-function closeOutlineOverlay(restoreFocus = false) {
-  cancelPendingOutlineFocusSettlement();
-  const origin = outlineOverlayReturnFocus;
-  outlineOverlayReturnFocus = null;
-  if (!outlineOverlayOpen.value) {
-    return;
-  }
-  outlineOverlayOpen.value = false;
-  if (!restoreFocus) {
-    return;
-  }
-  void nextTick().then(() => {
-    if (origin?.isConnected) {
-      origin.focus();
-      return;
-    }
-    outlineToggleElement()?.focus();
-  });
-}
-
-function outlineToggleElement(): HTMLButtonElement | null {
-  return document.querySelector<HTMLButtonElement>("[data-outline-toggle]");
-}
-
-/**
- * Keeps keyboard focus on a surviving control when another surface replaces
- * the outline. Its return-focus handlers would otherwise point at a heading
- * button that is about to unmount.
- */
-function focusOutlineToggleIfInside() {
-  const panel = document.querySelector("[data-outline-panel]");
-  if (panel?.contains(document.activeElement)) {
-    outlineToggleElement()?.focus();
-  }
-}
-
-function toggleOutline() {
-  if (!isMarkdownOpen.value) {
-    return;
-  }
-  cancelPendingOutlineFocusSettlement();
-  // Opening or closing the outline is a popover takeover: close any toolbar
-  // menu without restoring its old focus or allowing a queued restore.
-  formatToolbar.value?.closeMenus();
-  // Opening the floating outline from the top bar or a shortcut must follow
-  // the same popover-exclusion path as the command palette.
-  topBar.value?.closeModeMenu();
-  slashMenu?.close();
-  closeLinkImageEditor({ restoreFocus: false });
-  if (outlineWide.value) {
-    const next = !outlineVisible.value;
-    const panelElement = document.querySelector<HTMLElement>(
-      "[data-outline-panel]",
-    );
-    const focusWasInside =
-      panelElement?.contains(document.activeElement) ?? false;
-    setOutlineVisiblePreference(next);
-    if (!next && focusWasInside) {
-      void nextTick().then(() => outlineToggleElement()?.focus());
-    }
-    return;
-  }
-  if (outlineOverlayOpen.value) {
-    closeOutlineOverlay(true);
-    return;
-  }
-  // The floating outline and the find panel are both popovers. Closing find
-  // first restores a connected return target before the outline takes focus.
-  editor?.search.close();
-  outlineOverlayReturnFocus = focusedControl();
-  outlineOverlayOpen.value = true;
-  void nextTick().then(() => {
-    if (!outlineOverlayOpen.value) {
-      return;
-    }
-    // Closing the mode menu can unmount the focused item. Keep a return
-    // target that still exists before moving focus into the outline.
-    if (
-      outlineOverlayReturnFocus !== null &&
-      !outlineOverlayReturnFocus.isConnected
-    ) {
-      outlineOverlayReturnFocus = outlineToggleElement();
-    }
-    outlinePanel.value?.focusActiveHeading();
-  });
-}
-
-function handleOutlineNavigate() {
-  cancelPendingOutlineFocusSettlement();
-  outlineOverlayOpen.value = false;
-  outlineOverlayReturnFocus = null;
-}
-
-/**
- * An outside pointer's default focus action runs after the pointerdown and
- * mousedown listeners, so deciding in a microtask is too early. Wait for the
- * mouse sequence to finish, then respect a control that took focus; only a
- * click that leaves the page body focused restores the pre-open control.
- */
-function closeOutlineOverlayAfterPointer() {
-  const origin = outlineOverlayReturnFocus;
-  outlineOverlayReturnFocus = null;
-  if (!outlineOverlayOpen.value) {
-    return;
-  }
-  cancelPendingOutlineFocusSettlement();
-  outlineOverlayOpen.value = false;
-
-  let finished = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  function cleanup() {
-    document.removeEventListener("mousedown", settleLater, true);
-    document.removeEventListener("pointerup", settleLater, true);
-    document.removeEventListener("pointercancel", settleLater, true);
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    if (outlineFocusSettlement === cleanup) {
-      outlineFocusSettlement = null;
-    }
-  }
-
-  function finish() {
-    if (finished) {
-      return;
-    }
-    finished = true;
-    cleanup();
-    if (focusedControl() !== null) {
-      return;
-    }
-    if (origin?.isConnected) {
-      origin.focus();
-      return;
-    }
-    outlineToggleElement()?.focus();
-  }
-
-  function settleLater() {
-    if (timer !== null || finished) {
-      return;
-    }
-    timer = setTimeout(finish, 0);
-  }
-
-  outlineFocusSettlement = cleanup;
-  document.addEventListener("mousedown", settleLater, true);
-  document.addEventListener("pointerup", settleLater, true);
-  document.addEventListener("pointercancel", settleLater, true);
-}
-
-function handleOutlinePointerDown(event: PointerEvent) {
-  if (!outlineOverlayOpen.value) {
-    return;
-  }
-  if (
-    event.target instanceof Element &&
-    event.target.closest("[data-outline-panel], [data-outline-toggle]")
-  ) {
-    return;
-  }
-  closeOutlineOverlayAfterPointer();
-}
-
-watch(outlineWide, () => {
-  // A remembered wide-layout choice must not turn into an automatic floating
-  // panel when the content narrows; the floating panel is always user-opened.
-  focusOutlineToggleIfInside();
-  closeOutlineOverlay(false);
-});
-
-watch(isMarkdownOpen, (enabled) => {
-  if (!enabled) {
-    focusOutlineToggleIfInside();
-    closeOutlineOverlay(false);
-  }
-});
-
-watch(slashState, (state) => {
-  if (state !== null) {
-    closeLinkImageEditor({ restoreFocus: false });
-    closeOutlineOverlay(false);
-  }
-});
-
 function updateSidebarWidth(width: number) {
   sidebarWidth.value = width;
 }
@@ -1756,66 +1243,6 @@ function handleExpandedChange(folders: string[]) {
   void setExpandedFolders(root, [...folders]).catch(() => {});
 }
 
-function askDialog(state: DialogState): Promise<string> {
-  // 0.4.0 stacks --z-popover above --z-modal. Close only the transient menus;
-  // the floating sidebar stays open underneath the dialog so focus can return
-  // to the control that opened it.
-  closePopoverMenus();
-  if (dialogResolve !== null) {
-    resolveDialog("cancel");
-  }
-  dialog.value = state;
-  return new Promise<string>((resolve) => {
-    dialogResolve = resolve;
-  });
-}
-
-function resolveDialog(value: string) {
-  const resolve = dialogResolve;
-  dialogResolve = null;
-  dialog.value = null;
-  resolve?.(value);
-}
-
-function cancelOpenDialog() {
-  if (dialog.value !== null) {
-    resolveDialog("cancel");
-  }
-}
-
-function clearTabSaveTimer(id: number) {
-  const timer = saveTimers.get(id);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-    saveTimers.delete(id);
-  }
-}
-
-function clearSavingDisplay(id: number) {
-  const timer = savingTimers.get(id);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-    savingTimers.delete(id);
-  }
-}
-
-function rescheduleDirtyTabs() {
-  for (const tab of tabs.value) {
-    if (
-      !isEditableTab(tab) ||
-      !isDirty(tab) ||
-      tab.restored ||
-      tab.externalState !== "none" ||
-      tab.mixedLineEndings ||
-      tab.savePhase !== "editing" ||
-      saveTimers.has(tab.id)
-    ) {
-      continue;
-    }
-    scheduleAutosave(tab.id);
-  }
-}
-
 function markExternalState(tab: TabModel, next: "none" | "modified" | "deleted") {
   if (!isDocumentTab(tab)) return;
   tab.externalState = next;
@@ -1826,91 +1253,6 @@ function markExternalState(tab: TabModel, next: "none" | "modified" | "deleted")
       startRecoveryTimer(tab.id);
     }
   }
-}
-
-/**
- * Only the active tab has a mounted editor, and an IME only composes in a
- * focused editable. Checking the live view here keeps a missed
- * `compositionend` from freezing autosave: once that view is destroyed
- * (tab switch, close, remount) or the editor loses focus, the tab saves
- * normally again. `invalidatedCompositions` covers the remaining case where
- * CodeMirror's flag never clears while the view stays focused.
- */
-function autosaveBlockedByComposition(tabId: number): boolean {
-  if (tabId !== activeTabId.value || editor === null) {
-    return false;
-  }
-  if (invalidatedCompositions.has(tabId)) {
-    return false;
-  }
-  const view = editor.view;
-  return (view.compositionStarted || view.composing) && view.hasFocus;
-}
-
-/** Keys that only change modifier state; a live composition can still send them. */
-const LONE_MODIFIER_KEYS = new Set([
-  "Shift",
-  "Control",
-  "Alt",
-  "Meta",
-  "CapsLock",
-  "AltGraph",
-  "OS",
-]);
-
-/**
- * A fallback for a composition whose CodeMirror flag never clears while the
- * editor keeps focus; the 2026-11-08 Rime/WKWebView probe did not observe a
- * lost `compositionend`, so this is not a confirmed platform behavior. A key
- * that is neither part of a composition nor a lone modifier proves the IME
- * no longer owns the editor: ignore the stale flag for autosave until the
- * next composition start or end. This changes only the save decision;
- * CodeMirror's state and rendering stay untouched.
- */
-function noteCompositionEndKey(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) {
-    return;
-  }
-  if (LONE_MODIFIER_KEYS.has(event.key)) {
-    return;
-  }
-  // A real key proves the IME handed the editor back even if WKWebView missed
-  // compositionend. Re-enable the toolbar before the autosave-only check.
-  editorComposing.value = false;
-  const tab = findTab(activeTabId.value);
-  if (tab === null || editor === null) {
-    return;
-  }
-  const view = editor.view;
-  if (!view.compositionStarted && !view.composing) {
-    return;
-  }
-  invalidatedCompositions.add(tab.id);
-}
-
-function handleEditorCompositionStart(tabId: number) {
-  invalidatedCompositions.delete(tabId);
-  if (tabId === activeTabId.value) {
-    editorComposing.value = true;
-  }
-}
-
-function scheduleAutosave(tabId: number) {
-  clearTabSaveTimer(tabId);
-  saveTimers.set(
-    tabId,
-    setTimeout(() => {
-      saveTimers.delete(tabId);
-      if (autosaveBlockedByComposition(tabId)) {
-        // Recheck periodically instead of dropping the save: a real
-        // composition end reschedules through handleEditorCompositionEnd,
-        // and this covers the ones that never report one.
-        scheduleAutosave(tabId);
-        return;
-      }
-      void saveTab(tabId, false, undefined, "autosave");
-    }, AUTOSAVE_DELAY_MS),
-  );
 }
 
 function handleEditorChange(tabId: number, text: string) {
@@ -1935,274 +1277,6 @@ function handleEditorChange(tabId: number, text: string) {
     return;
   }
   applyAutosaveState(tab);
-}
-
-/**
- * Applies the autosave policy to the tab's current text. Shared by document
- * changes and the end of a composition, which can happen without a change.
- */
-function applyAutosaveState(tab: TabModel) {
-  if (!isEditableTab(tab)) return;
-  const tabId = tab.id;
-  if (tab.text === tab.originalText) {
-    clearTabSaveTimer(tabId);
-    if (tab.externalState === "deleted") {
-      // The disk baseline is gone; the tab is the only remaining copy.
-      writeRecoveryCopy(tabId);
-    } else {
-      forgetRecoveryForTab(tab);
-      tab.restored = false;
-    }
-    if (tab.savePhase !== "failed" && tab.savePhase !== "saving") {
-      tab.savePhase = "saved";
-    }
-    return;
-  }
-  startRecoveryTimer(tabId);
-  if (tab.mixedLineEndings) {
-    clearTabSaveTimer(tabId);
-    tab.savePhase = "mixed";
-    writeRecoveryCopy(tabId);
-    return;
-  }
-  if (tab.restored) {
-    clearTabSaveTimer(tabId);
-    tab.savePhase = "paused";
-    return;
-  }
-  tab.savePhase = tab.saveError === null ? "editing" : "failed";
-  scheduleAutosave(tabId);
-}
-
-/**
- * A commit usually arrives with one more document change, which schedules by
- * itself. Ending a composition without a change still restarts a save that
- * was waiting or clears text that returned to the baseline, but it must not
- * retry a failed save; only new input does that (see ui.md).
- */
-function handleEditorCompositionEnd(tabId: number) {
-  const tab = findTab(tabId);
-  if (tab === null || !isEditableTab(tab)) {
-    return;
-  }
-  invalidatedCompositions.delete(tabId);
-  if (tabId === activeTabId.value) {
-    editorComposing.value = false;
-    refreshFormatToolbarState();
-  }
-  if (saveTimers.has(tabId) || tab.text === tab.originalText) {
-    applyAutosaveState(tab);
-  }
-}
-
-type SaveTrigger = "autosave" | "explicit";
-
-function saveTab(
-  tabId: number,
-  force = false,
-  revisionAtRequest?: number,
-  trigger: SaveTrigger = "explicit",
-): Promise<boolean> {
-  const tab = findTab(tabId);
-  if (referenceRenamePhase.value !== null) return Promise.resolve(false);
-  if (tab === null || !isDocumentTab(tab)) {
-    return Promise.resolve(true);
-  }
-  // Only the files listed in the recovery dialog are frozen until the user
-  // chooses. Other tabs, such as a dirty single file, keep autosaving.
-  if (recoveryDialog.value !== null && tabInRecoveryDialog(tab)) {
-    return Promise.resolve(false);
-  }
-  const revision = revisionAtRequest ?? tab.revision;
-  const next = saveQueue.then(() =>
-    saveTabNow(tabId, force, revision, trigger),
-  );
-  saveQueue = next.then(
-    (saved) => saved,
-    () => false,
-  );
-  return next;
-}
-
-function beginWrite(tabId: number) {
-  writesInFlight.set(tabId, (writesInFlight.get(tabId) ?? 0) + 1);
-  clearSavingDisplay(tabId);
-  savingTimers.set(
-    tabId,
-    setTimeout(() => {
-      savingTimers.delete(tabId);
-      const tab = findTab(tabId);
-      if (
-        tab !== null &&
-        isDocumentTab(tab) &&
-        (writesInFlight.get(tabId) ?? 0) > 0 &&
-        tab.savePhase !== "failed"
-      ) {
-        tab.savePhase = "saving";
-      }
-    }, SAVING_DISPLAY_DELAY_MS),
-  );
-}
-
-function endWrite(tabId: number) {
-  writesInFlight.set(tabId, Math.max(0, (writesInFlight.get(tabId) ?? 0) - 1));
-  clearSavingDisplay(tabId);
-}
-
-async function saveTabNow(
-  tabId: number,
-  force: boolean,
-  revisionAtRequest: number,
-  trigger: SaveTrigger,
-): Promise<boolean> {
-  let tab = findTab(tabId);
-  if (tab === null || !isDocumentTab(tab)) {
-    return true;
-  }
-  if (force && tab.revision !== revisionAtRequest) {
-    return stopForcedSave(tabId);
-  }
-  if (!force && tab.restored) {
-    tab.savePhase = "paused";
-    return false;
-  }
-  if (
-    !force &&
-    tab.externalState !== "none" &&
-    (isDirty(tab) || tab.externalState === "deleted")
-  ) {
-    return false;
-  }
-  let mustWrite = force;
-  for (;;) {
-    tab = findTab(tabId);
-    if (tab === null || !isDocumentTab(tab)) {
-      return true;
-    }
-    if (tab.mixedLineEndings && !force) {
-      tab.savePhase = "mixed";
-      return false;
-    }
-    if (!isDirty(tab) && !mustWrite) {
-      if (tab.savePhase !== "failed" && tab.savePhase !== "saving") {
-        tab.savePhase = "saved";
-      }
-      return true;
-    }
-    if (!force && tab.externalState !== "none") {
-      tab.savePhase = tab.saveError === null ? "editing" : "failed";
-      return false;
-    }
-    // The composition can start while this save waits in the queue, or
-    // between loop iterations after an earlier write landed, so recheck
-    // before every actual write instead of only when the timer fires.
-    if (trigger === "autosave" && autosaveBlockedByComposition(tabId)) {
-      tab.savePhase = tab.saveError === null ? "editing" : "failed";
-      scheduleAutosave(tabId);
-      return false;
-    }
-    const edit = {
-      kind: tab.kind,
-      path: tab.path,
-      generation: tab.generation,
-      text: tab.text,
-      ending: tab.lineEnding,
-    };
-    beginWrite(tabId);
-    try {
-      if (edit.kind === "workspace") {
-        await writeFile(
-          edit.path,
-          withLineEnding(edit.text, edit.ending),
-          edit.generation,
-        );
-      } else if (edit.kind === "single") {
-        await writeSingleFile(
-          edit.path,
-          withLineEnding(edit.text, edit.ending),
-        );
-      }
-    } catch (error) {
-      endWrite(tabId);
-      const current = findTab(tabId);
-      if (
-        current !== null &&
-        isDocumentTab(current) &&
-        current.path === edit.path
-      ) {
-        const raw = errorText(error);
-        current.saveError = saveFailureMessage(raw);
-        current.saveErrorDetail = raw;
-        current.savePhase = "failed";
-        writeRecoveryCopy(tabId);
-      }
-      return false;
-    }
-    endWrite(tabId);
-    mustWrite = false;
-    const current = findTab(tabId);
-    if (current === null || !isDocumentTab(current)) {
-      return true;
-    }
-    if (force && current.revision !== revisionAtRequest) {
-      return stopForcedSave(tabId);
-    }
-    if (current.path !== edit.path || current.kind !== edit.kind) {
-      // A rename landed while the write was in flight. Do not treat the old
-      // path's content as the new path's baseline; save the current text to
-      // the new path instead.
-      current.savePhase = "editing";
-      continue;
-    }
-    current.originalText = edit.text;
-    current.saveError = null;
-    current.saveErrorDetail = null;
-    if (force) {
-      current.externalState = "none";
-    }
-    if (current.text === current.originalText) {
-      current.savePhase = "saved";
-      current.restored = false;
-      forgetRecoveryForTab(current);
-      return true;
-    }
-    current.savePhase = "editing";
-  }
-}
-
-function stopForcedSave(tabId: number): false {
-  clearTabSaveTimer(tabId);
-  const tab = findTab(tabId);
-  if (
-    tab !== null &&
-    isDocumentTab(tab) &&
-    tab.externalState !== "deleted" &&
-    tab.text !== tab.originalText
-  ) {
-    markExternalState(tab, "modified");
-  }
-  if (tab !== null && isDocumentTab(tab)) {
-    tab.savePhase = "paused";
-    writeRecoveryCopy(tabId);
-  }
-  return false;
-}
-
-async function saveAllTabs(force = false): Promise<boolean> {
-  const ids = tabs.value
-    .filter(isDocumentTab)
-    .filter((tab) => tab.kind !== "preview")
-    .map((tab) => tab.id);
-  const results = await Promise.all(ids.map((id) => saveTab(id, force)));
-  return results.every(Boolean);
-}
-
-async function saveWorkspaceTabs(): Promise<boolean> {
-  const ids = tabs.value
-    .filter((tab) => tab.kind === "workspace")
-    .map((tab) => tab.id);
-  const results = await Promise.all(ids.map((id) => saveTab(id)));
-  return results.every(Boolean);
 }
 
 function makeMarkdownTab(
@@ -2501,10 +1575,10 @@ async function openWorkspaceFile(
   if (context === null) {
     return false;
   }
-  const ordinaryActivationRevision = ordinaryOpenActivationRevision;
+  const ordinaryActivationRevision = getOrdinaryOpenActivationRevision();
   const requestIsCurrent =
     options.isRequestCurrent ??
-    (() => ordinaryOpenActivationRevision === ordinaryActivationRevision);
+    (() => getOrdinaryOpenActivationRevision() === ordinaryActivationRevision);
   const request: WorkspaceOpenRequest = {
     isRequestCurrent: requestIsCurrent,
     onHandoff: options.onHandoff,
@@ -2860,8 +1934,8 @@ async function applyWorkspace(folder: {
       ? previous.id
       : settingsTab?.id ?? null;
     activeTabId.value = restoreStartActiveId;
-    const restoreStartNavigationRevision = tabNavigationRevision;
-    const restoreStartSettingsEntryRevision = settingsEntryRevision;
+    const restoreStartNavigationRevision = getTabNavigationRevision();
+    const restoreStartSettingsEntryRevision = getSettingsEntryRevision();
     lastWorkspaceActivePath = null;
     const restored = await restoreTabsForRoot(
       context.root,
@@ -2898,9 +1972,9 @@ async function applyWorkspace(folder: {
     const currentActive = findTab(activeTabId.value);
     const currentSettingsTab = findSettingsTab();
     const selectionChangedDuringRestore =
-      tabNavigationRevision !== restoreStartNavigationRevision;
+      getTabNavigationRevision() !== restoreStartNavigationRevision;
     const settingsEnteredDuringRestore =
-      settingsEntryRevision !== restoreStartSettingsEntryRevision;
+      getSettingsEntryRevision() !== restoreStartSettingsEntryRevision;
     // A background Settings page is only the restore placeholder. Keep it when
     // it was active before, explicitly entered, or selected during restore.
     const keepSettings =
@@ -3373,7 +2447,7 @@ async function handleExternalModification(tabId: number) {
     return;
   }
   if (
-    (writesInFlight.get(tabId) ?? 0) > 0 ||
+    isWriteInFlight(tabId) ||
     isDirty(tab) ||
     tab.saveError !== null ||
     tab.mixedLineEndings
@@ -3414,7 +2488,7 @@ async function handleExternalModification(tabId: number) {
     current.text !== captured.text ||
     isDirty(current) ||
     current.saveError !== null ||
-    (writesInFlight.get(tabId) ?? 0) > 0
+    isWriteInFlight(tabId)
   ) {
     markExternalState(current, "modified");
     clearTabSaveTimer(tabId);
@@ -3640,8 +2714,7 @@ async function closeTabsById(
   const record = options.record ?? true;
   for (const tab of tabs.value) {
     if (!closing.has(tab.id)) continue;
-    clearTabSaveTimer(tab.id);
-    clearSavingDisplay(tab.id);
+    clearTabTimers(tab.id);
     forgetRecoveryForTab(tab);
     if (!isDocumentTab(tab)) {
       continue;
@@ -3796,9 +2869,9 @@ async function openSingleFile(
   name: string,
   offerId = "",
 ): Promise<boolean> {
-  const activationRevision = ordinaryOpenActivationRevision;
+  const activationRevision = getOrdinaryOpenActivationRevision();
   const requestIsCurrent = () =>
-    activationRevision === ordinaryOpenActivationRevision;
+    activationRevision === getOrdinaryOpenActivationRevision();
   const context = currentWorkspaceContext();
   if (context !== null && isInFolder(context.root, path)) {
     return openWorkspaceFile(relativePath(context.root, path), name);
@@ -3826,7 +2899,7 @@ async function openSingleFile(
     } catch (error) {
       if (
         requests.some(
-          (revision) => revision === ordinaryOpenActivationRevision,
+          (revision) => revision === getOrdinaryOpenActivationRevision(),
         )
       ) {
         showNotice(`无法打开文件：${errorText(error)}`, "danger");
@@ -4116,7 +3189,7 @@ function runAppCommand(id: string): boolean {
 
 /** Runs a command requested by native chrome, honouring modal guards. */
 function runChromeCommand(id: string) {
-  if (dialog.value !== null || recoveryDialog.value !== null || documentDialogOpen()) {
+  if (isAnyModalBlocking({ includeDocumentDialog: true })) {
     return;
   }
   runAppCommand(id);
@@ -4200,9 +3273,7 @@ function handleDomDrop(event: DragEvent) {
 async function handleFolderDrop(drop: AssetDrop) {
   if (
     !startState.value ||
-    dialog.value !== null ||
-    recoveryDialog.value !== null ||
-    recoveryChecking.value
+    isAnyModalBlocking({ includeRecoveryChecking: true })
   ) {
     return;
   }
@@ -4277,75 +3348,18 @@ function pushNativeSettingsShortcut() {
   });
 }
 
-function isTextInput(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-  return (
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
-  );
-}
-
-/**
- * The workspace search field has no Escape handler of its own. It therefore
- * participates in the app-level overlay order even while the find panel is
- * open; other fields, such as the file-tree name editor, consume Escape before
- * it reaches the window listener.
- */
-function isWorkspaceSearchInput(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    target.matches("[data-search-panel] [data-search-input]")
-  );
-}
-
-// The Settings page uses native controls, so their text-editing ownership must
-// stay intact. Only tab navigation and closing are global even from those
-// controls; every other command still yields to the focused input.
-const SETTINGS_GLOBAL_COMMANDS = new Set([
-  "tab.next",
-  "tab.previous",
-  "tab.close",
-]);
-
-function settingsControlOwnsGlobalShortcut(
-  target: EventTarget | null,
-  commandId: string,
-): boolean {
-  return (
-    currentSettings.value !== null &&
-    target instanceof HTMLElement &&
-    target.closest("[data-settings-view]") !== null &&
-    SETTINGS_GLOBAL_COMMANDS.has(commandId)
-  );
-}
-
 function closeLinkImageEditor(options: { restoreFocus?: boolean } = {}) {
   const state = linkImageEditor.value;
   if (state === null) return;
   linkImageEditorRevision += 1;
-  const returnFocus = linkImageReturnFocus;
   linkImageEditor.value = null;
-  linkImageReturnFocus = null;
   state.session.dispose();
-  if (options.restoreFocus === false) return;
-  void nextTick().then(() => {
-    const active = document.activeElement;
-    if (
-      active !== null &&
-      active !== document.body &&
-      active !== document.documentElement
-    ) {
-      // Another control or popover took focus while this one closed.
-      return;
-    }
-    if (returnFocus?.isConnected) {
-      if (active !== returnFocus) returnFocus.focus();
-      return;
-    }
-    editor?.focus();
+  linkImageFocus.restoreOnNextTick({
+    restoreFocus: options.restoreFocus,
+    onlyIfUnfocused: true,
+    fallback: () => {
+      editor?.focus();
+    },
   });
 }
 
@@ -4356,8 +3370,7 @@ function handleEditLinkImage(session: LinkImageEditorSession | null) {
   }
   linkImageEditorRevision += 1;
   closePopoverMenus();
-  linkImageReturnFocus =
-    focusedControl() ?? editor?.view.contentDOM ?? null;
+  linkImageFocus.capture(editor?.view.contentDOM ?? null);
   linkImageEditor.value = {
     id: nextLinkImageEditorID++,
     session,
@@ -4468,10 +3481,10 @@ async function openLinkAddress(
   if (sourceTab === null || sourceEditor === null) return;
   const navigationIntent = beginWorkspaceNavigationIntent();
   const source = captureNavigationSource(navigationIntent);
-  if (options.fromDialog && source.dialogId === null) return;
-  const sequence = ++linkNavigationSequence;
+  if (options.fromDialog && source.dialog.id === null) return;
+  const sequence = nextLinkNavigationSequence();
   const sourceCurrent = () =>
-    linkNavigationSequence === sequence && navigationSourceCurrent(source);
+    isLinkNavigationSequenceCurrent(sequence) && navigationSourceCurrent(source);
   const sourceKind: "workspace" | "single" =
     sourceTab.kind === "workspace" ? "workspace" : "single";
   const sourceRoot = source.workspaceRoot;
@@ -4533,7 +3546,7 @@ async function openLinkAddress(
     !opened ||
     activation === null ||
     !workspaceActivationCurrent(activation) ||
-    linkNavigationSequence !== sequence ||
+    !isLinkNavigationSequenceCurrent(sequence) ||
     !isCurrentWorkspace(sourceRoot, sourceGeneration)
   ) {
     return;
@@ -4572,47 +3585,6 @@ function openLinkImage(address: string) {
   void openLinkAddress(address, { fromDialog: true });
 }
 
-function closePopoverMenus() {
-  closeLinkImageEditor({ restoreFocus: false });
-  slashMenu?.close();
-  topBar.value?.closeModeMenu();
-  formatToolbar.value?.closeMenus();
-  focusOutlineToggleIfInside();
-  closeOutlineOverlay(false);
-}
-
-/** The compact mode menu is a popover; opening it replaces other popovers. */
-function handleModeMenuWillOpen() {
-  closeLinkImageEditor({ restoreFocus: false });
-  editor?.search.close({ restoreFocus: false });
-  formatToolbar.value?.closeMenus();
-  focusOutlineToggleIfInside();
-  closeOutlineOverlay(false);
-}
-
-/** Toolbar menus replace the other temporary popovers in the editor area. */
-function handleFormatToolbarMenuWillOpen() {
-  closeLinkImageEditor({ restoreFocus: false });
-  slashMenu?.close();
-  topBar.value?.closeModeMenu();
-  editor?.search.close({ restoreFocus: false });
-  focusOutlineToggleIfInside();
-  closeOutlineOverlay(false);
-}
-
-/** Find is a popover, so opening it replaces the temporary outline. */
-function handleFindOpened() {
-  topBar.value?.closeModeMenu();
-  formatToolbar.value?.closeMenus();
-  closeOutlineOverlay(false);
-}
-
-function closePalettePopovers() {
-  closePopoverMenus();
-  editor?.search.close();
-  overlaySidebar.value = false;
-}
-
 function extractPaletteHeadings(): HeadingExtraction {
   const tab = currentMarkdown.value;
   const activeEditor = tab !== null ? editor : null;
@@ -4624,15 +3596,15 @@ function extractPaletteHeadings(): HeadingExtraction {
 
 function openCommandPalette(mode: CommandPaletteMode) {
   if (
-    dialog.value !== null ||
-    recoveryDialog.value !== null ||
-    recoveryChecking.value ||
-    paletteSession.value !== null ||
-    document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+    isAnyModalBlocking({
+      includeRecoveryChecking: true,
+      includeDomModal: true,
+    }) ||
+    paletteSession.value !== null
   ) {
     return;
   }
-  paletteReturnFocus = focusedControl();
+  paletteFocus.capture();
   closePalettePopovers();
   const tab = currentMarkdown.value;
   const activeEditor = tab !== null ? editor : null;
@@ -4681,23 +3653,6 @@ function handlePaletteModeChange(mode: CommandPaletteMode) {
   };
 }
 
-function paletteModeForShortcut(
-  event: KeyboardEvent,
-): CommandPaletteMode | null {
-  const command = matchCommand(event, platform.value, commandRegistry, "app");
-  switch (command?.id) {
-    case "nav.quick-open":
-      return "file";
-    case "nav.command-palette":
-      return "command";
-    case "nav.goto-heading":
-      return "heading";
-    default:
-      return null;
-  }
-}
-
-
 function closeCommandPalette() {
   if (paletteSession.value === null) return;
   paletteSession.value = null;
@@ -4705,61 +3660,6 @@ function closeCommandPalette() {
   // any pending response stale before it can show a warning or repopulate a
   // later menu. Command execution captures its command before this call.
   clearSnippetCommands();
-}
-
-function showSidebarForSearch() {
-  if (isWide.value) {
-    sidebarOpen.value = true;
-  } else {
-    overlaySidebar.value = true;
-  }
-}
-
-/** Opens the sidebar search view, or focuses its input when already open. */
-function openWorkspaceSearch() {
-  if (
-    workspace.value === null ||
-    dialog.value !== null ||
-    recoveryDialog.value !== null ||
-    recoveryChecking.value
-  ) {
-    return;
-  }
-  if (!searchOpen.value) {
-    searchReturnFocus = focusedControl();
-    searchOpen.value = true;
-  }
-  formatToolbar.value?.closeMenus();
-  showSidebarForSearch();
-  void nextTick(() => sidebar.value?.focusSearchInput());
-}
-
-/**
- * Leaves the search view for the file tree. The opener receives focus again;
- * if it disappeared with an overlay sidebar, the search entry or the sidebar
- * toggle is the fallback.
- */
-function closeWorkspaceSearch(options: { restoreFocus?: boolean } = {}) {
-  if (!searchOpen.value) return;
-  const origin = searchReturnFocus;
-  searchReturnFocus = null;
-  searchOpen.value = false;
-  if (options.restoreFocus === false) return;
-  void nextTick().then(() => {
-    if (focusedControl() !== null) return;
-    if (overlaySidebar.value) {
-      sidebar.value?.focusSearchButton();
-      return;
-    }
-    if (origin?.isConnected) {
-      origin.focus();
-      return;
-    }
-    sidebar.value?.focusSearchButton();
-    if (focusedControl() === null) {
-      document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus();
-    }
-  });
 }
 
 /**
@@ -4781,9 +3681,9 @@ async function openSearchResult(target: SearchOpenTarget): Promise<boolean> {
   const generation = current.generation;
   const navigationIntent = beginWorkspaceNavigationIntent();
   const source = captureNavigationSource(navigationIntent);
-  const searchSequence = ++searchNavigationSequence;
+  const searchSequence = nextSearchNavigationSequence();
   const isRequestCurrent = () =>
-    searchSequence === searchNavigationSequence &&
+    isSearchNavigationSequenceCurrent(searchSequence) &&
     navigationSourceCurrent(source);
   const handoff: { activation: WorkspaceActivation | null } = {
     activation: null,
@@ -4801,7 +3701,7 @@ async function openSearchResult(target: SearchOpenTarget): Promise<boolean> {
     !opened ||
     activation === null ||
     !workspaceActivationCurrent(activation) ||
-    searchSequence !== searchNavigationSequence ||
+    !isSearchNavigationSequenceCurrent(searchSequence) ||
     !isCurrentWorkspace(root, generation)
   ) {
     return false;
@@ -4831,22 +3731,6 @@ async function openSearchResult(target: SearchOpenTarget): Promise<boolean> {
   activation.view.focus();
   return true;
 }
-
-watch(paletteSession, async (session, previousSession) => {
-  if (session !== null || previousSession === null) {
-    return;
-  }
-  const origin = paletteReturnFocus;
-  paletteReturnFocus = null;
-  await nextTick();
-  // The panel restores a connected opener itself. When the opener was inside
-  // the overlay sidebar, that sidebar was already hidden when the panel
-  // opened, so apply the same fallback as an explicit sidebar dismissal.
-  if (focusedControl() !== null) {
-    return;
-  }
-  focusAfterRemovedSidebarControl(origin);
-});
 
 function restorePaletteEditor(session: PaletteSession) {
   if (
@@ -5013,19 +3897,6 @@ async function jumpToPaletteHeading(position: number) {
   view.focus();
 }
 
-/**
- * Slash-menu Escape is handled inside CodeMirror before the window listener
- * runs and already changes `slashState`. Remember that it owned the key so the
- * same Escape does not also close the find panel or the overlay sidebar.
- */
-function noteSlashEscape(event: KeyboardEvent) {
-  if (event.key !== ESCAPE_HELP.eventKey) return;
-  slashHandledEscape =
-    slashState.value !== null &&
-    !event.isComposing &&
-    event.keyCode !== 229;
-}
-
 function documentDialogOpen(): boolean {
   return referenceRenamePhase.value !== null || frontmatterSession.value !== null || (editor !== null && tableEditorDialogOpen(editor.view.dom));
 }
@@ -5033,196 +3904,15 @@ function documentDialogOpen(): boolean {
 function handleTableDialogChange(event: Event) {
   if (!(event instanceof CustomEvent) || event.detail?.open !== true) return;
   if (event.target !== editor?.view.dom) return;
-  closePopoverMenus();
-  closeCommandPalette();
-  editor.search.close({ restoreFocus: false });
-}
-
-function handleGlobalKeydown(event: KeyboardEvent) {
-  if (event.key === "Escape" && !event.isComposing && exportJob.value) { abortDocumentExport(); showNotice("已取消导出", "muted"); event.preventDefault(); return; }
-  if (documentDialogOpen()) return;
-  noteCompositionEndKey(event);
-  if (event.isComposing || event.keyCode === 229) {
-    return;
-  }
-  if (dialog.value !== null || recoveryDialog.value !== null) {
-    return;
-  }
-  if (paletteSession.value !== null) {
-    if (event.key === ESCAPE_HELP.eventKey) {
-      event.preventDefault();
-      closeCommandPalette();
-      return;
-    }
-    const nextMode = paletteModeForShortcut(event);
-    if (nextMode !== null) {
-      event.preventDefault();
-      palette.value?.switchMode(nextMode);
-    }
-    return;
-  }
-  if (event.key === ESCAPE_HELP.eventKey) {
-    const handledBySlash = slashHandledEscape;
-    slashHandledEscape = false;
-    if (handledBySlash) {
-      return;
-    }
-    if (editor?.search.snapshot().open) {
-      // Another text field, such as a rename box, owns its own Escape. The
-      // find panel stops propagation itself and does not reach this branch;
-      // the workspace search field deliberately yields to this order.
-      if (isTextInput(event.target) && !isWorkspaceSearchInput(event.target)) {
-        return;
-      }
-      event.preventDefault();
-      editor.search.close();
-      return;
-    }
-    if (outlineOverlayOpen.value) {
-      event.preventDefault();
-      closeOutlineOverlay(true);
-      return;
-    }
-    if (overlaySidebar.value) {
-      event.preventDefault();
-      dismissOverlaySidebar();
-    } else if (searchOpen.value) {
-      event.preventDefault();
-      closeWorkspaceSearch();
-    }
-    return;
-  }
-  runAppShortcutEvent(event);
-}
-
-/**
- * Runs one application shortcut, swallowing it even when its runtime
- * requirements are not met so WebView and system defaults do not act on it.
- */
-function runAppShortcutEvent(event: KeyboardEvent): boolean {
-  if (handledAppShortcutEvents.has(event)) {
-    return true;
-  }
-  if (event.defaultPrevented) {
-    return false;
-  }
-  const command = matchCommand(event, platform.value, commandRegistry, "app");
-  if (command === null) {
-    const editorTarget = event.target instanceof Node && editor?.view.dom.contains(event.target);
-    const treeTarget = event.target instanceof HTMLElement && event.target.closest('[role="tree"]');
-    if ((editorTarget && matchCommand(event, platform.value, commandRegistry, "editor")) ||
-        (treeTarget && matchCommand(event, platform.value, commandRegistry, "file-tree"))) return false;
-    if (matchesRetiredAppShortcut(event, platform.value, commandRegistry)) {
-      event.preventDefault();
-      return true;
-    }
-    return false;
-  }
-  if (
-    isTextInput(event.target) &&
-    !settingsControlOwnsGlobalShortcut(event.target, command.id)
-  ) {
-    return false;
-  }
-  handledAppShortcutEvents.add(event);
-  if (!commandContextAllows(command)) {
-    event.preventDefault();
-    return true;
-  }
-  const handled = command.run(commandContext(editor?.view ?? null));
-  if (handled) {
-    event.preventDefault();
-  }
-  return true;
-}
-
-function linkImageEditorElement(): HTMLElement | null {
-  return document.querySelector<HTMLElement>("[data-link-image-editor]");
-}
-
-function targetInsideLinkImageEditor(target: EventTarget | null): boolean {
-  return (
-    target instanceof Node &&
-    linkImageEditorElement()?.contains(target) === true
-  );
-}
-
-function editorOwnsKeyboardFocus(): boolean {
-  if (editor === null) return false;
-  const active = document.activeElement;
-  return (
-    active === editor.view.contentDOM ||
-    editor.view.contentDOM.contains(active)
-  );
-}
-
-/**
- * A plain click in immersive mode leaves focus in the document. Escape closes
- * the dialog from there, and Tab moves into its first field before CodeMirror
- * or the browser can move focus elsewhere.
- */
-function handleLinkImageCapture(event: KeyboardEvent) {
-  if (
-    documentDialogOpen() ||
-    linkImageEditor.value === null ||
-    event.isComposing ||
-    event.keyCode === 229 ||
-    dialog.value !== null ||
-    recoveryDialog.value !== null ||
-    paletteSession.value !== null
-  ) {
-    return;
-  }
-  if (event.key === ESCAPE_HELP.eventKey) {
-    if (
-      targetInsideLinkImageEditor(event.target) ||
-      !editorOwnsKeyboardFocus()
-    ) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    closeLinkImageEditor();
-    return;
-  }
-  if (
-    event.key !== "Tab" ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.altKey ||
-    event.shiftKey ||
-    !linkImageEditor.value.session.preserveEditorFocus ||
-    targetInsideLinkImageEditor(event.target)
-  ) {
-    return;
-  }
-  if (!editorOwnsKeyboardFocus()) return;
-  event.preventDefault();
-  event.stopPropagation();
-  linkImageEditorPanel.value?.focusFirstField();
-}
-
-/**
- * Application shortcuts run in the capture phase so a registered binding such
- * as Windows Ctrl+Shift+L wins over CodeMirror's editor keymap instead of
- * selecting the same word first. Escape and panel keys stay in the bubble
- * handler, where their overlay order is decided.
- */
-function handleAppShortcutCapture(event: KeyboardEvent) {
-  if (documentDialogOpen()) {
-    if (matchCommand(event, platform.value, commandRegistry, "app")) event.preventDefault();
-    return;
-  }
-  if (event.key === ESCAPE_HELP.eventKey) {
-    return;
-  }
-  if (event.isComposing || event.keyCode === 229) {
-    return;
-  }
-  if (dialog.value !== null || recoveryDialog.value !== null || paletteSession.value !== null) {
-    return;
-  }
-  runAppShortcutEvent(event);
+  closePopovers({
+    linkImage: true,
+    slash: true,
+    modeMenu: true,
+    formatToolbar: true,
+    outline: "focus-toggle",
+    palette: true,
+    find: "keep-focus",
+  });
 }
 
 async function newFile() {
@@ -5279,7 +3969,7 @@ async function handleEntryRenamed(
 
 async function renameWithDocumentReferences(oldPath: string, name: string, isDir: boolean): Promise<string> {
   const owner = workspace.value;
-  if (!owner || referenceRenamePhase.value !== null || dialog.value !== null || recoveryDialog.value !== null || editorComposing.value) throw new Error("请先结束当前操作后重试重命名。");
+  if (!owner || referenceRenamePhase.value !== null || isAppModalOpen() || editorComposing.value) throw new Error("请先结束当前操作后重试重命名。");
   const slash = oldPath.lastIndexOf("/");
   const newPath = oldPath.slice(0, slash + 1) + name;
   let releaseBarrier!: () => void;
@@ -5294,7 +3984,7 @@ async function renameWithDocumentReferences(oldPath: string, name: string, isDir
   let executionCompleted = false;
   const currentOwner = () => workspace.value?.root === owner.root && workspace.value?.generation === owner.generation;
   try {
-    await saveQueue;
+    await waitForSaveQueue();
     if (!currentOwner()) throw new Error("工作区已变化，请重试。");
     const snapshot = await readReferenceSnapshot(owner.generation);
     if (!currentOwner()) throw new Error("工作区已变化，请重试。");
@@ -5645,24 +4335,6 @@ async function openTabMenu(id: number, x: number, y: number) {
   }
 }
 
-function handleVisibilityChange() {
-  void settings.flushWriting();
-  if (document.visibilityState === "hidden") {
-    settings.flushScheduledFonts();
-    writeAllRecoveryCopies();
-    void saveAllTabs();
-    void persistTabsNow();
-  }
-}
-
-function saveBeforeExit() {
-  void settings.flushWriting();
-  settings.flushScheduledFonts();
-  writeAllRecoveryCopies();
-  void saveAllTabs();
-  void persistTabsNow();
-}
-
 // The native app menu reads the registry-formatted Settings shortcut from the
 // page. Re-send it when the real platform arrives after App.Info().
 watch(platform, pushNativeSettingsShortcut, { immediate: true });
@@ -5679,16 +4351,11 @@ watch([platform, shortcutRevision], () => {
 onMounted(async () => {
   settings.mount();
   syncWritingEditorAndKeybindings();
-  window.addEventListener("beforeunload", saveBeforeExit);
-  window.addEventListener("pagehide", saveBeforeExit);
+  tabSaving.mount();
   window.addEventListener("resize", handleResize);
-  window.addEventListener("keydown", noteSlashEscape, true);
-  window.addEventListener("keydown", handleLinkImageCapture, true);
-  window.addEventListener("keydown", handleGlobalKeydown);
-  window.addEventListener("keydown", handleAppShortcutCapture, true);
+  shortcuts.mount();
   window.addEventListener(TABLE_DIALOG_EVENT, handleTableDialogChange);
-  document.addEventListener("pointerdown", handleOutlinePointerDown, true);
-  document.addEventListener("visibilitychange", handleVisibilityChange);
+  popovers.mount();
   window.addEventListener("nicole:edit-command", handleEditCommand);
   window.addEventListener("nicole:run-command", handleRunCommand);
   offOpenFile = onOpenFile(() => {
@@ -5750,17 +4417,11 @@ onBeforeUnmount(() => {
   if (statisticsTimer !== null) clearTimeout(statisticsTimer);
   settings.dispose();
   setCommandKeybindings({});
-  cancelPendingOutlineFocusSettlement();
-  window.removeEventListener("beforeunload", saveBeforeExit);
-  window.removeEventListener("pagehide", saveBeforeExit);
+  shortcuts.dispose();
+  popovers.dispose();
+  navigation.dispose();
   window.removeEventListener("resize", handleResize);
-  window.removeEventListener("keydown", noteSlashEscape, true);
-  window.removeEventListener("keydown", handleLinkImageCapture, true);
-  window.removeEventListener("keydown", handleGlobalKeydown);
-  window.removeEventListener("keydown", handleAppShortcutCapture, true);
   window.removeEventListener(TABLE_DIALOG_EVENT, handleTableDialogChange);
-  document.removeEventListener("pointerdown", handleOutlinePointerDown, true);
-  document.removeEventListener("visibilitychange", handleVisibilityChange);
   window.removeEventListener("nicole:edit-command", handleEditCommand);
   window.removeEventListener("nicole:run-command", handleRunCommand);
   offOpenFile?.();
@@ -5773,12 +4434,7 @@ onBeforeUnmount(() => {
   stopWatch();
   cancelPersistTimer();
   writeAllRecoveryCopies();
-  for (const id of [...saveTimers.keys()]) {
-    clearTabSaveTimer(id);
-  }
-  for (const id of [...savingTimers.keys()]) {
-    clearSavingDisplay(id);
-  }
+  tabSaving.dispose();
   stopAllRecoveryTimers();
   if (noticeTimer !== null) {
     clearTimeout(noticeTimer);

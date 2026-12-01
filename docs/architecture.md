@@ -78,7 +78,11 @@ src/
     link-references.ts    标准 Markdown 链接路径与重命名引用规划
     scroll-synchronization.ts  源行/比例双向同步与监听生命周期
     use-crash-recovery.ts 崩溃恢复副本队列、代际失效、扫描与恢复对话框控制器
+    use-global-shortcuts.ts  窗口级四段 keydown 捕获/冒泡路由、IME 保护与 Esc 浮层优先级
+    use-popovers-and-focus.ts  浮层互斥、模态对话框判定与统一焦点恢复控制器
     use-settings-store.ts 全局设置水合、序列化写入与基线回滚、主题/字体/阅读样式及写作偏好状态
+    use-tab-saving.ts     标签序列化保存队列、自动保存/保存中计时、IME 延迟与退出刷盘
+    use-workspace-navigation.ts  工作区异步激活凭据、导航来源新鲜度校验与共享打开交接
     watch-events.ts       监听事件与已打开文档、文件树刷新范围的对应
     workspace-search.ts   搜索结果分组、高亮片段、内容指纹、错误文案与点击定位校验
   commands/               唯一命令注册表、格式/应用/查找/历史命令、键位匹配与格式化、拼音搜索
@@ -168,7 +172,7 @@ Go（internal/app/，由根目录 main.go 启动）
 - MyGo 调用只放在 `src/services/` 和 `internal/app/`，其他前端模块通过 `src/services/` 间接使用后端能力。根目录的 `main.go` 只调用后端启动函数。生成的客户端直接输出到 `src/services/mygo.ts`。
 - `internal/app/app.go` 注册 MyGo 的 `updater.Plugin`，绑定工作区、图片、设置、单文件、打开方式和原生菜单服务，注册图片协议并设置应用菜单；文件监听由 `Workspace.Watch` 在页面调用时开始。更新源、版本注入和发布流程见[发布与自动更新](release.md)。
 - `src/services/` 是生成的 `mygo.ts` 客户端上的薄封装，不承载业务逻辑。`backend.ts` 集中包装 `Application`、`Workspace`、文件树操作、`Settings`、`WorkspaceTabs`、`SingleFileService`、`Recovery`、`Assets`、`DocumentExports`、`NativeMenu`、`OpenedFiles` 及对应事件；`watch.ts` 和 `search.ts` 分别封装文件监听和全文搜索的 `Channel` 流；`clipboard.ts` 只负责复制界面文字。封装不拼接路径，也不缓存文件内容。
-- `src/app/` 放不依赖具体 Vue 组件实例的界面状态组合函数与纯逻辑辅助（其中 `use-settings-store.ts` 与 `use-crash-recovery.ts` 通过 `src/services/backend.ts` 或注入的接口隔离后端，不直接调用 MyGo），`src/components/` 只负责渲染和交互事件；`App.vue` 负责把这些模块与 `services/` 接起来，不直接调用 MyGo。`src/app/workspace-search.ts` 只处理流式结果的分组、行片段、128 位内容指纹和点击定位校验，`WorkspaceSearch.vue` 只处理输入、开关、渲染和 Channel 会话；`src/app/outline.ts` 过滤大纲标题、定位活动章节并给出 840px 布局阈值。
+- `src/app/` 放不依赖具体 Vue 组件实例的界面状态组合函数与纯逻辑辅助（其中 `use-settings-store.ts`、`use-crash-recovery.ts` 与 `use-tab-saving.ts` 通过 `src/services/backend.ts` 或注入的接口隔离后端，不直接调用 MyGo；`use-workspace-navigation.ts`、`use-popovers-and-focus.ts` 与 `use-global-shortcuts.ts` 仅协调外壳状态、焦点与全局快捷键），`src/components/` 只负责渲染和交互事件；`App.vue` 负责把这些模块与 `services/` 接起来，不直接调用 MyGo。`src/app/workspace-search.ts` 只处理流式结果的分组、行片段、128 位内容指纹和点击定位校验，`WorkspaceSearch.vue` 只处理输入、开关、渲染和 Channel 会话；`src/app/outline.ts` 过滤大纲标题、定位活动章节并给出 840px 布局阈值。
 - `src/app/document-export.ts` 负责准备自包含文档，`internal/app/export.go` 只处理原生目标授权、隐藏打印窗口、落盘与剪贴板；`internal/app/workspace_references.go` 在既有根目录授权内固定 generation 并串行执行可恢复的多文件批次。它们的错误、取消和资源限制分别见[文档工具](specs/document-tools.md)与[重命名和引用更新](specs/workspace.md#重命名与引用更新)。
 - `src/commands/` 保存唯一命令注册表、格式与插入命令、应用与文件树命令、键位匹配和显示、拼音搜索/最近使用逻辑；只依赖 CodeMirror、`src/app/platform.ts`，以及类型层面的 `src/app/file-tree.ts`，不依赖 Vue 或 MyGo。`src/commands/snippets.ts` 只接收服务层传来的 `id`/`label`/`body` 快照，把用户模板转成同一种 `CommandDefinition` 并负责变量展开；`App.vue` 负责调用 `Workspace.ListSnippets` 和维护当前快照，命令层不接触 MyGo。`src/editor/slash.ts` 负责 slash 触发、查询和菜单状态，`src/components/SlashMenu.vue` 只负责渲染和定位；`src/app/context-menu.ts` 组装右键菜单并从注册表读取快捷键。`src/app/command-palette.ts` 处理面板模式标识、文件与标题排序；`src/editor/headings.ts` 从 Lezer 树提取标题；`src/components/CommandPalette.vue` 和 `src/components/Outline.vue` 只负责渲染和交互。
 - 写作偏好与键位通过 `EditorHandle.setWritingPreferences` 和 `refreshKeybindings` 的 Compartment 原地更新；`setReadOnly` 在引用批次内冻结输入与格式快捷键，新挂载视图也必须继承批次只读状态，完成后恢复。
