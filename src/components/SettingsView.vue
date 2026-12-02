@@ -16,6 +16,7 @@ import { defaultWritingPreferences, type WritingPreferences } from "../app/writi
 
 const props = defineProps<{
   platform: AppPlatform;
+  version?: string | null;
   writingPreferences?: WritingPreferences;
   theme: ThemeSetting;
   uiFont: string;
@@ -35,7 +36,13 @@ const emit = defineEmits<{
   "update:hide-markdown-extension": [value: boolean];
   "update:format-toolbar-visible": [value: boolean];
   "update:slash-enabled": [mode: SlashMode, value: boolean];
+  "check-for-updates": [];
 }>();
+
+const displayVersion = computed(() => {
+  const trimmed = props.version?.trim();
+  return trimmed ? trimmed : "未知";
+});
 
 const themeSelect = ref<HTMLSelectElement | null>(null);
 const sections = computed(() => {
@@ -356,6 +363,38 @@ onMounted(() => {
               </div>
             </dl>
           </div>
+        </div>
+      </section>
+
+      <section
+        class="mt-7"
+        aria-labelledby="settings-about"
+        data-settings-group="about"
+      >
+        <h2
+          id="settings-about"
+          class="m-0 text-[13px] font-semibold text-[var(--text-primary)]"
+        >
+          关于
+        </h2>
+        <div class="mt-3 flex items-center justify-between gap-4">
+          <div class="flex items-baseline gap-2 text-[13px]">
+            <span class="text-[var(--text-primary)]">版本</span>
+            <span
+              class="tabular-nums text-[var(--text-muted)]"
+              data-settings-version
+            >
+              {{ displayVersion }}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="button-secondary focus-ring rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]"
+            data-check-for-updates
+            @click="emit('check-for-updates')"
+          >
+            检查更新
+          </button>
         </div>
       </section>
     </div>

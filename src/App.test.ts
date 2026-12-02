@@ -26,6 +26,7 @@ vi.hoisted(() => {
 const mocks = vi.hoisted(() => ({
   getAppInfo: vi.fn(),
   openExternalURL: vi.fn(),
+  checkForUpdates: vi.fn(),
   pickFolder: vi.fn(),
   openFolder: vi.fn(),
   openDroppedFolder: vi.fn(),
@@ -96,6 +97,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./services/backend", () => ({
   getAppInfo: mocks.getAppInfo,
   openExternalURL: mocks.openExternalURL,
+  checkForUpdates: mocks.checkForUpdates,
   pickFolder: mocks.pickFolder,
   openFolder: mocks.openFolder,
   openDroppedFolder: mocks.openDroppedFolder,
@@ -1005,6 +1007,7 @@ beforeEach(() => {
     homeDir: "/Users/tester",
   });
   mocks.openExternalURL.mockResolvedValue(undefined);
+  mocks.checkForUpdates.mockResolvedValue(undefined);
   mocks.pickFolder.mockResolvedValue({ path: "/notes", canceled: false });
   mocks.openFolder.mockResolvedValue(folder("/notes"));
   mocks.openDroppedFolder.mockResolvedValue(folder("/dropped"));
@@ -13679,5 +13682,69 @@ describe("Backlinks panel", () => {
       expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
       expect(host.querySelector("[data-backlink-match]")?.getAttribute("data-source-path")).toBe("source-v3.md");
     });
+  });
+});
+
+describe("about version and manual update check", () => {
+  it("displays the running version in Settings and triggers manual update check from both Settings and command palette", async () => {
+    mocks.getAppInfo.mockResolvedValue({
+      version: "0.0.3",
+      os: "windows",
+      arch: "amd64",
+      goVersion: "go1.27",
+      homeDir: "C:\\Users\\tester",
+    });
+    await mountAppWithApi();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: ",", ctrlKey: true, bubbles: true }),
+    );
+    await settle();
+
+    expect(
+      host.querySelector("[data-settings-version]")?.textContent?.trim(),
+    ).toBe("0.0.3");
+    const button = host.querySelector<HTMLButtonElement>(
+      "[data-check-for-updates]",
+    )!;
+    expect(button).not.toBeNull();
+    button.click();
+    await settle();
+    expect(mocks.checkForUpdates).toHaveBeenCalledTimes(1);
+
+    exposedApp!.value.openCommandPalette("command");
+    await settle();
+    typePalette("检查更新");
+    await settle();
+    const option = paletteOptions().find((item) =>
+      item.textContent?.includes("检查更新"),
+    );
+    expect(option).toBeDefined();
+    option!.click();
+    await settle();
+    expect(mocks.checkForUpdates).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back to 未知 when AppInfo fails and reports check-for-updates failures in the status bar", async () => {
+    mocks.getAppInfo.mockRejectedValue(new Error("info unavailable"));
+    mocks.checkForUpdates.mockRejectedValueOnce(new Error("rpc disconnected"));
+    await mountAppWithApi();
+    await openSettingsFromShortcut();
+
+    expect(
+      host.querySelector("[data-settings-version]")?.textContent?.trim(),
+    ).toBe("未知");
+    const button = host.querySelector<HTMLButtonElement>(
+      "[data-check-for-updates]",
+    )!;
+    expect(button.disabled).toBe(false);
+    button.click();
+    await settle();
+
+    expect(mocks.checkForUpdates).toHaveBeenCalledTimes(1);
+    const footer = host.querySelector("footer")!;
+    expect(footer.textContent).toContain("检查更新失败");
+    expect(
+      footer.querySelector('[title*="rpc disconnected"]'),
+    ).not.toBeNull();
   });
 });

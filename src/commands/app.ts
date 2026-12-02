@@ -217,6 +217,18 @@ export const appCommands: readonly CommandDefinition[] = [
     },
   },
   {
+    id: "app.check-for-updates",
+    label: "检查更新",
+    pinyin: "jianchagengxin jcgx check for updates update",
+    group: "app",
+    scope: "app",
+    run: ({ app }) => {
+      if (!app?.checkForUpdates) return false;
+      void app.checkForUpdates();
+      return true;
+    },
+  },
+  {
     id: "app.toggle-theme",
     label: "切换主题",
     group: "app",

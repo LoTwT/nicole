@@ -70,7 +70,7 @@
 
 Slash 菜单、快捷键、命令面板、格式工具栏和右键菜单都从这一份注册表读取，命令只注册一次。它们在界面上的位置和行为见[界面与交互](ui.md)。
 
-应用命令当前的状态要求：`app.new-file`、`nav.search`、`nav.toggle-sidebar`、`app.close-workspace`、`app.collapse-folders`、`app.reveal-workspace` 和 `tab.reopen` 需要工作区；`tab.close` 需要打开的标签页；`app.save`、`nav.toggle-outline`、`nav.toggle-comparison`、`view.toggle-focus`、`view.toggle-typewriter`、`document.frontmatter`、`document.export-html`、`document.export-pdf` 和 `document.copy-rich-text` 需要活动标签页是 Markdown 文件；`tab.next`、`tab.previous` 需要至少两个打开的标签页；`tab.reopen` 还需要关闭历史非空。`app.show-format-toolbar` 和 `app.hide-format-toolbar` 按全局格式工具栏开关只显示当前可用的一项，不要求活动 Markdown 编辑器。关闭历史只记录工作区标签页，单文件标签页关闭后不进入历史。
+应用命令当前的状态要求：`app.new-file`、`nav.search`、`nav.toggle-sidebar`、`app.close-workspace`、`app.collapse-folders`、`app.reveal-workspace` 和 `tab.reopen` 需要工作区；`tab.close` 需要打开的标签页；`app.save`、`nav.toggle-outline`、`nav.toggle-comparison`、`view.toggle-focus`、`view.toggle-typewriter`、`document.frontmatter`、`document.export-html`、`document.export-pdf` 和 `document.copy-rich-text` 需要活动标签页是 Markdown 文件；`tab.next`、`tab.previous` 需要至少两个打开的标签页；`tab.reopen` 还需要关闭历史非空。`app.show-format-toolbar` 和 `app.hide-format-toolbar` 按全局格式工具栏开关只显示当前可用的一项，不要求活动 Markdown 编辑器。`app.settings`、`app.toggle-theme` 和 `app.check-for-updates` 没有状态要求，任何时候都可以从命令面板执行。关闭历史只记录工作区标签页，单文件标签页关闭后不进入历史。
 
 ## 与编辑模式的关系
 

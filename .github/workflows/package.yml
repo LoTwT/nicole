@@ -176,7 +176,11 @@ jobs:
       - name: Read the app version
         run: |
           version=$(bun -e 'console.log((await import("./mygo.config.ts")).default.version)')
+          # Match MyGo's debVersion (cmd/mygo/deb.go): prerelease "-" becomes "~"
+          # so Debian sorts prereleases before the release.
+          deb_version=$(bun -e 'const v = process.argv[1].replace(/^v/, ""); const i = v.indexOf("-"); const out = (i >= 0 ? `${v.slice(0, i)}~${v.slice(i + 1).replaceAll("-", ".")}` : v).replaceAll("+", "~"); console.log(out);' "$version")
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          echo "DEB_VERSION=$deb_version" >> "$GITHUB_ENV"
       - name: Confirm updates are off in these test builds
         env:
           NICOLE_DISABLE_UPDATES: "1"
@@ -191,7 +195,7 @@ jobs:
         run: |
           set -u
           exe="build/linux-amd64/nicole"
-          deb="build/linux-amd64/nicole_${APP_VERSION}_amd64.deb"
+          deb="build/linux-amd64/nicole_${DEB_VERSION}_amd64.deb"
           archive="build/linux-amd64/nicole-${APP_VERSION}-linux-amd64.tar.gz"
           fail=0
           for f in "$exe" "$deb" "$archive" "build/linux-amd64/install.sh"; do
@@ -204,8 +208,8 @@ jobs:
             exit 1
           fi
           got=$(dpkg-deb -f "$deb" Version)
-          if [ "$got" != "$APP_VERSION" ]; then
-            echo "ERROR: $deb declares version $got, want $APP_VERSION"
+          if [ "$got" != "$DEB_VERSION" ]; then
+            echo "ERROR: $deb declares version $got, want $DEB_VERSION"
             exit 1
           fi
           for name in THIRD-PARTY-NOTICES.md THIRD-PARTY-LICENSES.md; do

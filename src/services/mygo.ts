@@ -453,6 +453,12 @@ export interface WritingPreferences {
  * typed TypeScript functions under src/services/.
  */
 export const Application = {
+  /**
+   * CheckForUpdates opens the updater plugin's window for a manual check. Builds
+   * that cannot self-update (such as `mygo dev` or package-managed installs) keep
+   * the same explanation behavior as the native application menu.
+   */
+  checkForUpdates: bind<[], void>("Application.CheckForUpdates", () => []),
   /** Info returns the app version and the runtime that serves the page. */
   info: bind<[], AppInfo>("Application.Info", () => []),
   /**
