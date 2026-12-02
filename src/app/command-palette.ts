@@ -24,6 +24,23 @@ export function paletteModePrefix(
   }
 }
 
+/**
+ * Resolves a leading ASCII or Chinese/full-width prefix character typed,
+ * pasted, or committed into an empty file-mode query.
+ */
+export function paletteModeForLeadingPrefix(
+  value: string,
+): "command" | "heading" | null {
+  const first = value[0];
+  if (first === ">" || first === "》" || first === "＞") {
+    return "command";
+  }
+  if (first === "@" || first === "＠") {
+    return "heading";
+  }
+  return null;
+}
+
 export function paletteModeLabel(mode: CommandPaletteMode): string {
   switch (mode) {
     case "command":
