@@ -14,6 +14,7 @@ import type { AppPlatform } from "../app/platform";
 import {
   filterPaletteFiles,
   filterPaletteHeadings,
+  paletteModeForLeadingPrefix,
   paletteModeLabel,
   paletteModePrefix,
   type CommandPaletteMode,
@@ -245,17 +246,15 @@ function announceMode(next: CommandPaletteMode) {
 }
 
 /**
- * In file mode, the first character typed or pasted into an empty query can
- * select another mode. The character is not part of the query.
+ * In file mode, the first character typed, pasted, or committed into an empty
+ * query can select another mode. Both ASCII (`>`, `@`) and Chinese/full-width
+ * (`》`, `＞`, `＠`) prefixes are accepted. The character is not part of the
+ * query.
  */
 function adoptLeadingPrefix(previousValue: string) {
   if (mode.value !== "file" || previousValue !== "") return;
   const value = inputValue.value;
-  const next: CommandPaletteMode | null = value.startsWith(">")
-    ? "command"
-    : value.startsWith("@")
-      ? "heading"
-      : null;
+  const next = paletteModeForLeadingPrefix(value);
   if (next === null) return;
   mode.value = next;
   announceMode(next);

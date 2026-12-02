@@ -5,6 +5,7 @@ import {
   filterPaletteFiles,
   filterPaletteHeadings,
   normalizeRecentFiles,
+  paletteModeForLeadingPrefix,
   paletteModePrefix,
   RECENT_FILES_LIMIT,
   rememberRecentFilePath,
@@ -15,6 +16,20 @@ describe("command palette modes", () => {
     expect(paletteModePrefix("command")).toBe(">");
     expect(paletteModePrefix("heading")).toBe("@");
     expect(paletteModePrefix("file")).toBeNull();
+  });
+
+  it("maps ASCII and Chinese/full-width leading prefixes to palette modes", () => {
+    expect(paletteModeForLeadingPrefix(">")).toBe("command");
+    expect(paletteModeForLeadingPrefix("》")).toBe("command");
+    expect(paletteModeForLeadingPrefix("＞")).toBe("command");
+    expect(paletteModeForLeadingPrefix("》大纲")).toBe("command");
+    expect(paletteModeForLeadingPrefix("＞斜体")).toBe("command");
+    expect(paletteModeForLeadingPrefix("@")).toBe("heading");
+    expect(paletteModeForLeadingPrefix("＠")).toBe("heading");
+    expect(paletteModeForLeadingPrefix("＠标题")).toBe("heading");
+    expect(paletteModeForLeadingPrefix("")).toBeNull();
+    expect(paletteModeForLeadingPrefix("大纲》")).toBeNull();
+    expect(paletteModeForLeadingPrefix("abc")).toBeNull();
   });
 });
 

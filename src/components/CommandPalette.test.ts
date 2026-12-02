@@ -132,11 +132,15 @@ function mountPalette(options: {
   return { host, opener, palette, close: () => (open.value = false) };
 }
 
-afterEach(() => {
+function unmountPalette() {
   app?.unmount();
   app = null;
-  vi.useRealTimers();
   document.body.innerHTML = "";
+}
+
+afterEach(() => {
+  unmountPalette();
+  vi.useRealTimers();
 });
 
 describe("CommandPalette", () => {
@@ -514,6 +518,253 @@ describe("CommandPalette", () => {
     expect(modeIndicator()?.textContent?.trim()).toBe("@");
     expect(input.value).toBe("标题一");
     expect(options()[0]?.textContent).toContain("标题一");
+  });
+
+  it("switches modes from Chinese and full-width prefixes on direct input", async () => {
+    vi.useFakeTimers();
+    mountPalette({
+      mode: "file",
+      workspaceOpen: true,
+      hasMarkdown: true,
+      loadFiles: async () => ["a.md"],
+      headings: [{ level: 1, text: "标题一", position: 0, line: 1 }],
+    });
+    await settle();
+    const input = paletteInput();
+    const region = modeAnnouncement();
+
+    const cases = [
+      {
+        prefix: "》",
+        indicator: ">",
+        labelPart: "命令",
+        announcement: "命令模式",
+        firstOption: "加粗",
+      },
+      {
+        prefix: "＞",
+        indicator: ">",
+        labelPart: "命令",
+        announcement: "命令模式",
+        firstOption: "加粗",
+      },
+      {
+        prefix: "＠",
+        indicator: "@",
+        labelPart: "标题",
+        announcement: "标题模式",
+        firstOption: "标题一",
+      },
+    ];
+
+    for (const item of cases) {
+      type(input, item.prefix);
+      await settleAnnouncement();
+      expect(input.value).toBe("");
+      expect(modeIndicator()?.textContent?.trim()).toBe(item.indicator);
+      expect(input.getAttribute("aria-label")).toContain(item.labelPart);
+      expect(region.textContent).toBe(item.announcement);
+      expect(options()[0]?.textContent).toContain(item.firstOption);
+
+      input.setSelectionRange(0, 0);
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Backspace",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await settleAnnouncement();
+      expect(modeIndicator()).toBeNull();
+      expect(region.textContent).toBe("文件模式");
+    }
+  });
+
+  it("adopts pasted Chinese and full-width prefixes while keeping remaining query", async () => {
+    vi.useFakeTimers();
+    const cases = [
+      {
+        pasted: "》加粗",
+        indicator: ">",
+        announcement: "命令模式",
+        remaining: "加粗",
+        expectedOption: "加粗",
+      },
+      {
+        pasted: "＞斜体",
+        indicator: ">",
+        announcement: "命令模式",
+        remaining: "斜体",
+        expectedOption: "斜体",
+      },
+      {
+        pasted: "＠标题一",
+        indicator: "@",
+        announcement: "标题模式",
+        remaining: "标题一",
+        expectedOption: "标题一",
+      },
+      {
+        pasted: "》》",
+        indicator: ">",
+        announcement: "命令模式",
+        remaining: "》",
+        expectedOption: null,
+      },
+    ];
+
+    for (const item of cases) {
+      mountPalette({
+        mode: "file",
+        workspaceOpen: true,
+        hasMarkdown: true,
+        loadFiles: async () => ["a.md"],
+        headings: [{ level: 1, text: "标题一", position: 0, line: 1 }],
+      });
+      await settle();
+      const input = paletteInput();
+      const region = modeAnnouncement();
+
+      type(input, item.pasted);
+      await settleAnnouncement();
+      expect(modeIndicator()?.textContent?.trim()).toBe(item.indicator);
+      expect(region.textContent).toBe(item.announcement);
+      expect(input.value).toBe(item.remaining);
+      if (item.expectedOption) {
+        expect(options()[0]?.textContent).toContain(item.expectedOption);
+      }
+
+      unmountPalette();
+    }
+  });
+
+  it("adopts Chinese and full-width prefixes only after IME composition ends", async () => {
+    vi.useFakeTimers();
+    const cases = [
+      {
+        committed: "》加粗",
+        indicator: ">",
+        announcement: "命令模式",
+        remaining: "加粗",
+        expectedOption: "加粗",
+      },
+      {
+        committed: "＞斜体",
+        indicator: ">",
+        announcement: "命令模式",
+        remaining: "斜体",
+        expectedOption: "斜体",
+      },
+      {
+        committed: "＠标题一",
+        indicator: "@",
+        announcement: "标题模式",
+        remaining: "标题一",
+        expectedOption: "标题一",
+      },
+    ];
+
+    for (const item of cases) {
+      mountPalette({
+        mode: "file",
+        workspaceOpen: true,
+        hasMarkdown: true,
+        loadFiles: async () => ["a.md"],
+        headings: [{ level: 1, text: "标题一", position: 0, line: 1 }],
+      });
+      await settle();
+      const input = paletteInput();
+      const region = modeAnnouncement();
+
+      input.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      );
+      type(input, item.committed);
+      await settleAnnouncement();
+      expect(modeIndicator()).toBeNull();
+      expect(input.value).toBe(item.committed);
+      expect(region.textContent).toBe("");
+
+      input.dispatchEvent(
+        new CompositionEvent("compositionend", {
+          bubbles: true,
+          data: item.committed,
+        }),
+      );
+      await settleAnnouncement();
+      expect(modeIndicator()?.textContent?.trim()).toBe(item.indicator);
+      expect(region.textContent).toBe(item.announcement);
+      expect(input.value).toBe(item.remaining);
+      expect(options()[0]?.textContent).toContain(item.expectedOption);
+
+      unmountPalette();
+    }
+  });
+
+  it("ignores Chinese and full-width prefixes when the query is non-empty or outside file mode", async () => {
+    mountPalette({
+      mode: "file",
+      workspaceOpen: true,
+      hasMarkdown: true,
+      loadFiles: async () => ["a.md"],
+      headings: [{ level: 1, text: "标题一", position: 0, line: 1 }],
+    });
+    await settle();
+    const input = paletteInput();
+
+    for (const prefix of ["》", "＞", "＠"]) {
+      type(input, "abc");
+      await settle();
+      type(input, `${prefix}abc`);
+      await settle();
+      expect(input.value).toBe(`${prefix}abc`);
+      expect(modeIndicator()).toBeNull();
+      expect(input.getAttribute("aria-label")).toContain("文件名");
+
+      type(input, `abc${prefix}`);
+      await settle();
+      expect(input.value).toBe(`abc${prefix}`);
+      expect(modeIndicator()).toBeNull();
+
+      input.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      );
+      type(input, `${prefix}加粗`);
+      input.dispatchEvent(
+        new CompositionEvent("compositionend", {
+          bubbles: true,
+          data: `${prefix}加粗`,
+        }),
+      );
+      await settle();
+      expect(input.value).toBe(`${prefix}加粗`);
+      expect(modeIndicator()).toBeNull();
+    }
+
+    unmountPalette();
+
+    for (const initialMode of ["command", "heading"] as const) {
+      const expectedIndicator = initialMode === "command" ? ">" : "@";
+      mountPalette({
+        mode: initialMode,
+        workspaceOpen: true,
+        hasMarkdown: true,
+        headings: [{ level: 1, text: "标题一", position: 0, line: 1 }],
+      });
+      await settle();
+      const modeInput = paletteInput();
+
+      for (const prefix of ["》", "＞", "＠"]) {
+        type(modeInput, "");
+        await settle();
+        type(modeInput, prefix);
+        await settle();
+        expect(modeInput.value).toBe(prefix);
+        expect(modeIndicator()?.textContent?.trim()).toBe(expectedIndicator);
+      }
+
+      unmountPalette();
+    }
   });
 
   it("uses no shared focus ring on the palette input", async () => {
