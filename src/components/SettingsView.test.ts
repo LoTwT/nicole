@@ -16,6 +16,7 @@ function mount(overrides: Record<string, unknown> = {}) {
   const calls: unknown[][] = [];
   const props = reactive({
     platform: "macos" as const,
+    version: "0.0.3" as string | null,
     theme: "system" as const,
     uiFont: "",
     readingFont: "",
@@ -55,6 +56,7 @@ function mount(overrides: Record<string, unknown> = {}) {
             calls.push(["slash-enabled", mode, value]),
           "onUpdate:writing-preferences": (patch: unknown) =>
             calls.push(["writing-preferences", patch]),
+          onCheckForUpdates: () => calls.push(["check-for-updates"]),
         });
     },
   });
@@ -75,7 +77,7 @@ afterEach(() => {
 });
 
 describe("SettingsView", () => {
-  it("renders the four groups at the reading width and focuses the first control", async () => {
+  it("renders the five groups at the reading width and focuses the first control", async () => {
     mount();
     await settle();
     const view = host.querySelector<HTMLElement>("[data-settings-view]")!;
@@ -84,7 +86,7 @@ describe("SettingsView", () => {
     const headings = [...host.querySelectorAll("h2")].map((item) =>
       item.textContent?.trim(),
     );
-    expect(headings).toEqual(["外观", "文件树", "编辑", "快捷键"]);
+    expect(headings).toEqual(["外观", "文件树", "编辑", "快捷键", "关于"]);
     expect(document.activeElement).toBe(
       host.querySelector("#settings-theme"),
     );
@@ -195,5 +197,40 @@ describe("SettingsView", () => {
       "writing-preferences",
       { cjkTypography: false },
     ]);
+  });
+
+  it("renders the About group with version, unknown fallback, and check-for-updates action", async () => {
+    const { calls, props } = mount({ version: "0.0.3" });
+    await settle();
+    const about = host.querySelector<HTMLElement>(
+      '[data-settings-group="about"]',
+    )!;
+    expect(about).not.toBeNull();
+    expect(
+      about.querySelector("[data-settings-version]")?.textContent?.trim(),
+    ).toBe("0.0.3");
+    const button = about.querySelector<HTMLButtonElement>(
+      "[data-check-for-updates]",
+    )!;
+    expect(button.type).toBe("button");
+    expect(button.textContent?.trim()).toBe("检查更新");
+    expect(button.classList.contains("button-secondary")).toBe(true);
+    expect(button.disabled).toBe(false);
+
+    button.click();
+    expect(calls).toContainEqual(["check-for-updates"]);
+
+    props.version = null;
+    await settle();
+    expect(
+      about.querySelector("[data-settings-version]")?.textContent?.trim(),
+    ).toBe("未知");
+    expect(button.disabled).toBe(false);
+
+    props.version = "   ";
+    await settle();
+    expect(
+      about.querySelector("[data-settings-version]")?.textContent?.trim(),
+    ).toBe("未知");
   });
 });

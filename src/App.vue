@@ -152,6 +152,7 @@ import { resolveImageUrl, resolveLocalImagePath } from "./image-url";
 import {
   acceptSingleFile,
   cancelDocumentExport,
+  checkForUpdates as checkForUpdatesInGo,
   chooseDocumentExport,
   closeWorkspace as closeWorkspaceInGo,
   copyRichDocument,
@@ -3700,6 +3701,14 @@ function openSettings() {
   void activateTab(tab.id);
 }
 
+async function runCheckForUpdates() {
+  try {
+    await checkForUpdatesInGo();
+  } catch (error) {
+    showNotice("检查更新失败", "danger", undefined, errorText(error));
+  }
+}
+
 function pushNativeSettingsShortcut() {
   const command = getCommand("app.settings");
   if (command === undefined) return;
@@ -4161,6 +4170,7 @@ function commandContext(view: CommandContext["view"]): CommandContext {
       setMode,
       toggleTheme,
       openSettings,
+      checkForUpdates: runCheckForUpdates,
       closeActiveTab: () => {
         void closeActiveTab();
       },
@@ -4951,6 +4961,7 @@ defineExpose({
             <SettingsView
               v-else-if="currentSettings"
               :platform="platform"
+              :version="appInfo?.version ?? null"
               :theme="theme"
               :ui-font="uiFont"
               :reading-font="readingFont"
@@ -4969,6 +4980,7 @@ defineExpose({
               "
               @update:format-toolbar-visible="setFormatToolbarVisible"
               @update:slash-enabled="setSlashEnabledPreference"
+              @check-for-updates="runCheckForUpdates"
             />
             <div
               ref="editorHost"

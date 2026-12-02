@@ -2,7 +2,7 @@ import { defineConfig } from "mygo-cli";
 
 // Release builds take their version and update channel from the pushed tag:
 // the Release workflow sets these variables from the tag, while the source
-// keeps the development version 0.0.1 and the stable prefix. Reading them
+// keeps the development version 0.0.0-dev and the stable prefix. Reading them
 // here, instead of rewriting a file in the checkout before building, keeps
 // `git status` clean, so Go's VCS stamp does not mark the build "-modified".
 // See docs/release.md.
@@ -40,7 +40,7 @@ const updates = {
 export default defineConfig({
   name: "Nicole",
   identifier: "me.eruoo.nicole",
-  version: releaseVersion ?? "0.0.1",
+  version: releaseVersion ?? "0.0.0-dev",
   icon: "resources/icon.png",
   // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
   // buildCommand and embeds frontendDist into the app.

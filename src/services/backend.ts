@@ -82,6 +82,11 @@ export function openExternalURL(target: string): Promise<void> {
   return Application.openExternalURL(target);
 }
 
+/** Opens the updater plugin's window for a manual update check. */
+export function checkForUpdates(): Promise<void> {
+  return Application.checkForUpdates();
+}
+
 // --- Assets ---
 
 /** Saves clipboard images below the workspace's assets folder. */

@@ -239,6 +239,47 @@ describe("command registry", () => {
     expect(outline!.requiresActiveMarkdown).toBe(true);
     expect(formatCommandShortcut(outline!, "macos")).toBe("⌃⌘O");
     expect(getCommand("app.toggle-theme")?.keys).toBeUndefined();
+    const checkUpdates = getCommand("app.check-for-updates");
+    expect(checkUpdates).toBeDefined();
+    expect(checkUpdates!.label).toBe("检查更新");
+    expect(checkUpdates!.scope).toBe("app");
+    expect(checkUpdates!.group).toBe("app");
+    expect(checkUpdates!.keys).toBeUndefined();
+    expect(checkUpdates!.requiresWorkspace).toBeUndefined();
+    expect(checkUpdates!.requiresOpenTab).toBeUndefined();
+    expect(checkUpdates!.requiresActiveMarkdown).toBeUndefined();
+    let checked = 0;
+    expect(
+      checkUpdates!.run({
+        view: null,
+        platform: "macos",
+        app: {
+          chooseFolder: () => {},
+          newFile: () => {},
+          saveCurrent: () => {},
+          toggleSidebar: () => {},
+          toggleOutline: () => {},
+          setFormatToolbarVisible: () => {},
+          setMode: () => {},
+          toggleTheme: () => {},
+          openSettings: () => {},
+          checkForUpdates: () => {
+            checked += 1;
+          },
+          closeActiveTab: () => {},
+          closeWorkspace: () => {},
+          collapseAllFolders: () => {},
+          revealWorkspace: () => {},
+          reopenClosedTab: () => {},
+          nextTab: () => {},
+          previousTab: () => {},
+          openCommandPalette: () => {},
+          openWorkspaceSearch: () => {},
+        },
+      }),
+    ).toBe(true);
+    expect(checked).toBe(1);
+    expect(checkUpdates!.run({ view: null, platform: "macos" })).toBe(false);
     expect(commandShortcut("missing.command", "macos")).toBe("");
   });
 

@@ -100,3 +100,19 @@ func TestApplicationOpenExternalURL(t *testing.T) {
 		t.Fatalf("calls = %v, want the two valid HTTP(S) targets", calls)
 	}
 }
+
+func TestApplicationCheckForUpdates(t *testing.T) {
+	original := checkForUpdates
+	t.Cleanup(func() {
+		checkForUpdates = original
+	})
+	called := 0
+	checkForUpdates = func() {
+		called++
+	}
+
+	NewApplication("0.0.1").CheckForUpdates()
+	if called != 1 {
+		t.Fatalf("checkForUpdates called %d times, want 1", called)
+	}
+}

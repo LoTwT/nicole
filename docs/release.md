@@ -4,9 +4,9 @@
 
 ## 版本号与两条渠道
 
-- **版本号**：`major.minor.patch`（语义化）。仓库里的 `mygo.config.ts` 保持开发版本 `0.0.1`，发布时**以标签中的版本为准**：Release workflow 从标签取出版本和渠道前缀，通过环境变量 `NICOLE_RELEASE_VERSION` 与 `NICOLE_RELEASE_TAG_PREFIX` 传给 `mygo.config.ts`，不为发版提交版本号改动。
+- **版本号**：`major.minor.patch`（语义化）。仓库里的 `mygo.config.ts` 保持开发版本 `0.0.0-dev`，发布时**以标签中的版本为准**：Release workflow 从标签取出版本和渠道前缀，通过环境变量 `NICOLE_RELEASE_VERSION` 与 `NICOLE_RELEASE_TAG_PREFIX` 传给 `mygo.config.ts`，不为发版提交版本号改动。
   - 这种方式不向检出目录写入任何过程文件，`git status` 始终干净；Go 的 VCS 戳记因此不会带上 `-modified`，构建日志与 `mygo.App.Version()` 都和标签一致。youkai（MyGo 0.6.2，`mygo.json`）用的是 `git update-index --skip-worktree` 加改写配置；Nicole 不需要这一步。
-  - 两个变量必须同时设置；只设置一个时配置加载直接失败。缺省值分别是 `0.0.1` 和 `v`。
+  - 两个变量必须同时设置；只设置一个时配置加载直接失败。缺省值分别是 `0.0.0-dev` 和 `v`。
 - **测试渠道**：标签 `test-v<版本>`（如 `test-v0.0.1`）。发布为**普通 Release**——MyGo 更新器只接受已发布、非草稿、非预发布的版本——但**不设为 latest**，标题与说明注明“测试版，勿用”。测试渠道构建的应用只检查 `test-v` 标签的 Release：`updates.tagPrefix` 为 `test-v`，MyGo 通过 GitHub API 找该前缀下最新的非草稿、非预发布 Release。
 - **正式渠道**：标签 `v<版本>`（如 `v0.0.1`）。`updates.tagPrefix` 为 `v` 时，MyGo 把它当作“无前缀”：正式渠道构建读仓库 **latest Release** 的更新清单。因此测试版释放时一律 `--latest=false`，正式版发布时必须 `--latest=true`。
   - **第一个正式版必须以 latest 发布**。GitHub 在仓库没有显式 latest 时，`releases/latest` 会回退到最新发布的非草稿、非预发布 Release；所以在首个 `v*` 之前，唯一的测试版仍可能被 `releases/latest` 当作 latest。测试渠道构建只按 `test-v` 前缀查找，不会读到它；但正式渠道尚无安装时，这个回退不影响任何应用。首个正式版发布后，latest 应恒指向正式版。
@@ -131,7 +131,7 @@ Nicole 同时发布 `.deb` 与 `.tar.gz`；发布说明必须写清两种安装�
   - 测试提示：0.0.1 在 0.0.2 发布前已启动，启动时的检查已经做过，所以本次没有自动弹窗；验证升级要在新版本发布后重启旧版本并等待启动检查完成，或直接使用“检查更新…”。检查周期见 [MyGo 参考](references/mygo.md#自动更新)。
   - 说明文字与 CHANGELOG 小节逐字一致：待实测。
 - **安装与重启** — 部分实测（2026-11-01，macOS）：
-  1. 从 0.0.1 安装 0.0.2 后应用自动重启，界面显示 v0.0.2，与标签一致；`Info.plist` 版本核对待实测。Windows 的文件属性或“应用和功能”、Linux 的可执行文件与菜单显示待实测。
+  1. 从 0.0.1 安装 0.0.2 后应用自动重启，界面显示 v0.0.2，与标签一致（后续发布可在设置页“关于”分组核对正在运行的版本号）；`Info.plist` 版本核对待实测。Windows 的文件属性或“应用和功能”、Linux 的可执行文件与菜单显示待实测。
   2. 更新后用户数据、窗口状态和历史记录保留：待实测。
   3. Windows 的 NSIS 安装目录（`%LOCALAPPDATA%\Programs\Nicole`）可写，以及“应用和功能”里的版本显示（MyGo 0.10.0 的已知限制见[参考](references/mygo.md#自动更新)）：待实测。若需要随更新刷新，列为后续工作。
 - **文件关联** — 部分实测（2026-11-01，macOS 构建出的 `.app`）：用 `open -a <构建出的 .app> <临时 .md>` 打开，页面状态栏显示收到的绝对路径；Windows 注册表关联、Linux MIME 关联和未安装时的“打开方式”列表：待实测。

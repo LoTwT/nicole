@@ -51,8 +51,11 @@ type Application struct {
 	version string
 }
 
-// The test seam keeps system browser calls out of unit tests.
-var openExternal = mygo.Shell.OpenExternal
+// The test seams keep OS shell and updater window calls out of unit tests.
+var (
+	openExternal    = mygo.Shell.OpenExternal
+	checkForUpdates = updater.CheckForUpdates
+)
 
 // NewApplication returns the service with the version of the packaged app.
 func NewApplication(version string) Application {
@@ -95,6 +98,13 @@ func (app Application) OpenExternalURL(target string) error {
 		return errors.New("external URL must be a complete HTTP(S) URL")
 	}
 	return openExternal(target)
+}
+
+// CheckForUpdates opens the updater plugin's window for a manual check. Builds
+// that cannot self-update (such as `mygo dev` or package-managed installs) keep
+// the same explanation behavior as the native application menu.
+func (Application) CheckForUpdates() {
+	checkForUpdates()
 }
 
 // Run configures Nicole's native services and runs the app on the main thread.
