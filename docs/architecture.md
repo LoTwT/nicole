@@ -16,7 +16,7 @@
 | 界面框架 | Vue 3 + Vite + **Tailwind CSS v4**（通过 `@tailwindcss/vite` 接入）。用户明确要求**不用 UnoCSS**。 |
 | 编辑器 | CodeMirror 6 + `@codemirror/lang-markdown`（GFM），自己实现 decorations 和 widgets。 |
 | 代码块高亮 | `@codemirror/language-data` 提供语言目录，按代码围栏中的语言名懒加载对应解析器；未知语言保留原文。 |
-| Slash 菜单 | `@codemirror/autocomplete` 加自定义触发规则。 |
+| Slash 菜单与补全 | Slash 菜单由 `src/editor/slash.ts` 自定义 CodeMirror 扩展与 `src/components/SlashMenu.vue` 浮层实现；`@codemirror/autocomplete` 用于括号自动配对（`closeBrackets`）和工作区链接补全（`src/editor/link-completion.ts`）。 |
 | 公式和图表 | KaTeX、Mermaid，首次实际显示时懒加载；公式字体和 CSS 随 KaTeX 加载，不请求 CDN。 |
 | 导出 | markdown-it 加插件；PDF 用 WebView 自带的打印。用一组测试用例保证和编辑时（Lezer 解析）的渲染一致。 |
 | 安全 | DOMPurify，见[安全](#安全)。 |
@@ -105,7 +105,7 @@ src/
     FindReplacePanel.vue  正文宿主右上角的查找替换面板
     FormatToolbar.vue     顶栏下方固定格式工具栏、段落与“更多”菜单
     LinkImageEditor.vue   链接与图片编辑弹框、定位与焦点
-    SlashMenu.vue         slash 命令浮层的定位、渲染与键盘选择
+    SlashMenu.vue         slash 命令浮层的定位、渲染与点击选择
     RecoveryDialog.vue    崩溃恢复列表与三个选择
     EmptyState.vue        开始写作页与最近文件夹
     NoFilePlaceholder.vue 工作区已打开但无活动文件时的占位页
@@ -133,7 +133,7 @@ src/
     link-completion.ts    工作区文件候选与标准链接补全
     markdown-context.ts   代码、HTML、前置元数据的公共上下文判断
     scroll.ts             滚动锚点与文档顶部内边距的坐标换算
-    slash.ts              slash 菜单的触发、查询状态、筛选与定位计算
+    slash.ts              slash 菜单的触发、查询状态、筛选、键盘选择与定位计算
     theme.ts              编辑器语法高亮与 CSS 变量主题
     whitespace.ts         标记外首尾 Unicode 空白的统一切分
     wrap.ts               直接键入标记字符时的选区包裹规则
