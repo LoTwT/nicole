@@ -108,6 +108,7 @@ import type { TreeNode } from "./app/file-tree";
 import AppBanner from "./components/AppBanner.vue";
 import AppDialog from "./components/AppDialog.vue";
 import RecoveryDialog from "./components/RecoveryDialog.vue";
+import UnusedImagesDialog from "./components/UnusedImagesDialog.vue";
 import AppSidebar from "./components/AppSidebar.vue";
 import BacklinksPanel from "./components/BacklinksPanel.vue";
 import CommandPalette from "./components/CommandPalette.vue";
@@ -136,6 +137,7 @@ import {
   type SavedSelection,
 } from "./editor";
 import { EMPTY_FIND_OPTIONS } from "./editor/find";
+import { isTaskCheckboxFocused } from "./editor/checkbox-focus";
 import { TABLE_DIALOG_EVENT, tableEditorDialogOpen } from "./editor/tables";
 import {
   extractHeadingsWithStatus,
@@ -151,10 +153,12 @@ import { createImageInsertion } from "./image-insertion";
 import { resolveImageUrl, resolveLocalImagePath } from "./image-url";
 import {
   acceptSingleFile,
+  beginOpeningGuard,
   cancelDocumentExport,
   checkForUpdates as checkForUpdatesInGo,
   chooseDocumentExport,
   closeWorkspace as closeWorkspaceInGo,
+  completeOpeningGuard,
   copyRichDocument,
   dismissOfferedFile,
   finishClose,
@@ -173,6 +177,7 @@ import {
   pickFolder,
   popupNativeMenu,
   readBacklinkCandidates,
+  readClipboardText,
   readFile,
   readReferenceSnapshot,
   readSingleFile,
@@ -185,15 +190,21 @@ import {
   saveHTMLExport,
   savePDFExport,
   saveWorkspaceTabs as saveTabsForRoot,
+  scanUnusedImages,
   setEditAccelerators,
   setExpandedFolders,
+  setPastePlainAccelerator,
   setSettingsAccelerator,
   setSidebarWidth,
+  takeInterruptedOpening,
   takePendingOpenedEntries,
   trashEntry,
+  trashUnusedImages,
   type AppInfo,
   type AssetDrop,
+  type OpeningRecord,
   type StoredTab,
+  type UnusedImagesReport,
   type WorkspaceBacklinkSnapshot,
 } from "./services/backend";
 import { copyText } from "./services/clipboard";
@@ -398,7 +409,224 @@ function setMode(next: EditorMode) {
 }
 
 const shortcutRevision = ref(0);
+const shortcutRecording = ref(false);
 setCommandKeybindings({}, () => { void shortcutRevision.value; });
+
+let interruptedOpening: OpeningRecord | null = null;
+let activeOpeningToken: number | null = null;
+let openingCompleteFrame: number | null = null;
+let openingCompleteFallback: ReturnType<typeof setTimeout> | null = null;
+
+function cancelOpeningGuardTimers() {
+  if (openingCompleteFrame !== null) {
+    cancelAnimationFrame(openingCompleteFrame);
+    openingCompleteFrame = null;
+  }
+  if (openingCompleteFallback !== null) {
+    clearTimeout(openingCompleteFallback);
+    openingCompleteFallback = null;
+  }
+}
+
+function finishActiveOpeningGuard() {
+  cancelOpeningGuardTimers();
+  const token = activeOpeningToken;
+  activeOpeningToken = null;
+  if (token !== null) {
+    void completeOpeningGuard(token).catch(() => {});
+  }
+}
+
+function scheduleOpeningGuardComplete(token: number) {
+  cancelOpeningGuardTimers();
+  activeOpeningToken = token;
+  const finish = () => {
+    if (activeOpeningToken !== token) return;
+    finishActiveOpeningGuard();
+  };
+  // Fallback timeout ensures minimized/occluded windows (where rAF is paused)
+  // still clear the opening marker once the mount has settled.
+  openingCompleteFallback = setTimeout(finish, 2000);
+  openingCompleteFrame = requestAnimationFrame(() => {
+    openingCompleteFrame = requestAnimationFrame(finish);
+  });
+}
+
+interface UnusedImagesState {
+  generation: number;
+  loading: boolean;
+  trashing: boolean;
+  error: string | null;
+  report: UnusedImagesReport | null;
+}
+
+const unusedImagesDialog = ref<UnusedImagesState | null>(null);
+
+function closeUnusedImagesDialog() {
+  if (unusedImagesDialog.value?.trashing) return;
+  unusedImagesDialog.value = null;
+}
+
+async function cleanupUnusedImages() {
+  const current = workspace.value;
+  if (current === null || isAnyModalBlocking({ includeDocumentDialog: true })) {
+    return;
+  }
+  closePopovers({
+    linkImage: true,
+    slash: true,
+    modeMenu: true,
+    formatToolbar: true,
+    outline: "focus-toggle",
+  });
+  const generation = current.generation;
+  unusedImagesDialog.value = {
+    generation,
+    loading: true,
+    trashing: false,
+    error: null,
+    report: null,
+  };
+  const overrides: Record<string, string> = {};
+  for (const tab of tabs.value) {
+    if (
+      tab.kind === "workspace" &&
+      tab.generation === generation &&
+      isDirty(tab)
+    ) {
+      overrides[tab.path] = tab.text;
+    }
+  }
+  try {
+    const report = await scanUnusedImages(generation, overrides);
+    if (
+      unusedImagesDialog.value === null ||
+      unusedImagesDialog.value.generation !== generation ||
+      workspace.value?.generation !== generation
+    ) {
+      return;
+    }
+    unusedImagesDialog.value = {
+      generation,
+      loading: false,
+      trashing: false,
+      error: null,
+      report,
+    };
+  } catch (error) {
+    if (
+      unusedImagesDialog.value === null ||
+      unusedImagesDialog.value.generation !== generation
+    ) {
+      return;
+    }
+    unusedImagesDialog.value = {
+      generation,
+      loading: false,
+      trashing: false,
+      error: `扫描未引用图片失败：${errorText(error)}`,
+      report: null,
+    };
+  }
+}
+
+async function confirmTrashUnusedImages(paths: string[]) {
+  const state = unusedImagesDialog.value;
+  if (
+    state === null ||
+    state.trashing ||
+    paths.length === 0 ||
+    workspace.value?.generation !== state.generation
+  ) {
+    return;
+  }
+  unusedImagesDialog.value = { ...state, trashing: true, error: null };
+  try {
+    const result = await trashUnusedImages(paths, state.generation);
+    for (const itemPath of result.trashed) {
+      await sidebar.value?.removePath(itemPath);
+    }
+    if (result.failed.length === 0) {
+      unusedImagesDialog.value = null;
+      if (result.trashed.length > 0) {
+        showNotice(
+          `已将 ${result.trashed.length} 张未引用图片${trashLabel(platform.value)}`,
+          "muted",
+        );
+      }
+      return;
+    }
+    const trashedSet = new Set(result.trashed);
+    const remaining = (state.report?.unused ?? []).filter(
+      (item) => !trashedSet.has(item.path),
+    );
+    const firstFailure = result.failed[0]!;
+    const summary =
+      result.trashed.length > 0
+        ? `已移走 ${result.trashed.length} 张，另有 ${result.failed.length} 张失败（${firstFailure.path}：${firstFailure.error}）`
+        : `${trashLabel(platform.value)}失败（${firstFailure.path}：${firstFailure.error}）`;
+    if (unusedImagesDialog.value?.generation === state.generation) {
+      unusedImagesDialog.value = {
+        ...state,
+        trashing: false,
+        error: summary,
+        report: state.report
+          ? { ...state.report, unused: remaining }
+          : state.report,
+      };
+    }
+  } catch (error) {
+    if (unusedImagesDialog.value?.generation === state.generation) {
+      unusedImagesDialog.value = {
+        ...state,
+        trashing: false,
+        error: `${trashLabel(platform.value)}失败：${errorText(error)}`,
+      };
+    }
+  }
+}
+
+async function pastePlainTextIntoInput(
+  field: HTMLInputElement | HTMLTextAreaElement,
+) {
+  if (field.readOnly || field.disabled) return;
+  try {
+    const text = await readClipboardText();
+    if (!text || document.activeElement !== field) return;
+    const normalized = text.replace(/\r\n?/g, "\n");
+    const start = field.selectionStart ?? field.value.length;
+    const end = field.selectionEnd ?? start;
+    if (typeof field.setRangeText === "function") {
+      field.setRangeText(normalized, start, end, "end");
+    } else {
+      field.value =
+        field.value.slice(0, start) + normalized + field.value.slice(end);
+    }
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  } catch {
+    showNotice("无法读取剪贴板文字", "danger");
+  }
+}
+
+async function pastePlainText() {
+  const target = editor;
+  if (
+    target === null ||
+    target.view.state.readOnly ||
+    target.view.compositionStarted ||
+    target.view.composing ||
+    documentDialogOpen()
+  ) {
+    return;
+  }
+  try {
+    const text = await readClipboardText();
+    if (editor !== target || !text) return;
+    target.insertPlainText(text);
+  } catch {
+    showNotice("无法读取剪贴板文字", "danger");
+  }
+}
 const statistics = ref<ReturnType<typeof writingStatistics> | null>(null);
 let statisticsTimer: ReturnType<typeof setTimeout> | null = null;
 let lastKeybindings = "";
@@ -813,6 +1041,7 @@ const popovers = usePopoversAndFocus({
   isSlashOpen: computed(() => slashState.value !== null),
   isRecoveryDialogOpen: () => recoveryDialog.value !== null,
   isRecoveryChecking: () => recoveryChecking.value,
+  isUnusedImagesDialogOpen: () => unusedImagesDialog.value !== null,
   isDocumentDialogOpen: documentDialogOpen,
   setOutlineVisiblePreference,
   closeLinkImageEditor,
@@ -1734,6 +1963,7 @@ function snapshotActiveEditor() {
 }
 
 function clearEditor() {
+  finishActiveOpeningGuard();
   frontmatterSession.value = null;
   closeLinkImageEditor({ restoreFocus: false });
   slashMenu?.destroy();
@@ -1762,28 +1992,53 @@ function clearEditor() {
 async function mountActive(
   focus = true,
   navigationIntent?: number,
+  preAcquiredOpeningToken?: number | null,
 ): Promise<WorkspaceActivation | null> {
   const sequence = ++mountSequence;
   clearEditor();
+  const releasePreAcquired = () => {
+    if (
+      typeof preAcquiredOpeningToken === "number" &&
+      preAcquiredOpeningToken > 0
+    ) {
+      void completeOpeningGuard(preAcquiredOpeningToken).catch(() => {});
+    }
+  };
   const target = findTab(activeTabId.value);
   if (target === null || !isEditableTab(target)) {
+    releasePreAcquired();
     return null;
   }
   lastActiveDocumentId = target.id;
   await nextTick();
   if (sequence !== mountSequence) {
+    releasePreAcquired();
     return null;
   }
   const tab = findTab(activeTabId.value);
   if (tab === null || tab.id !== target.id || !isEditableTab(tab)) {
+    releasePreAcquired();
     return null;
   }
   const host = editorHost.value;
   if (!host) {
+    releasePreAcquired();
     return null;
   }
   const restore = tab.snapshot;
   tab.snapshot = null;
+  const openingToken =
+    typeof preAcquiredOpeningToken === "number" && preAcquiredOpeningToken > 0
+      ? preAcquiredOpeningToken
+      : null;
+  const guardPromise =
+    openingToken === null && tab.kind === "workspace"
+      ? beginOpeningGuard(
+          "workspace",
+          workspace.value?.root ?? "",
+          tab.path,
+        ).catch(() => 0)
+      : null;
   host.replaceChildren();
   editor = createEditor({
     parent: host,
@@ -1844,6 +2099,39 @@ async function mountActive(
   findController.value = editor.search;
   if (focus) {
     editor.focus();
+  }
+  const mountedEditor = editor;
+  if (openingToken !== null) {
+    scheduleOpeningGuardComplete(openingToken);
+  } else if (guardPromise !== null) {
+    let guardSettled = false;
+    let guardToken: number | null = null;
+    const markSettled = () => {
+      guardSettled = true;
+      if (guardToken !== null) {
+        const token = guardToken;
+        guardToken = null;
+        if (activeOpeningToken === token) {
+          finishActiveOpeningGuard();
+        } else {
+          void completeOpeningGuard(token).catch(() => {});
+        }
+      }
+    };
+    cancelOpeningGuardTimers();
+    openingCompleteFallback = setTimeout(markSettled, 2000);
+    openingCompleteFrame = requestAnimationFrame(() => {
+      openingCompleteFrame = requestAnimationFrame(markSettled);
+    });
+    void guardPromise.then((token) => {
+      if (typeof token !== "number" || token <= 0) return;
+      if (editor !== mountedEditor || guardSettled) {
+        void completeOpeningGuard(token).catch(() => {});
+        return;
+      }
+      guardToken = token;
+      activeOpeningToken = token;
+    });
   }
   return activation;
 }
@@ -2156,6 +2444,7 @@ function applyWorkspaceState(folder: {
   root: string;
   generation: number;
 }) {
+  unusedImagesDialog.value = null;
   clearSnippetCommands();
   workspace.value = { root: folder.root, generation: folder.generation };
   missingLastFolder.value = null;
@@ -2250,8 +2539,25 @@ async function restoreTabsForRoot(
   if (!isCurrentWorkspace(root, generation)) {
     return null;
   }
-  const active =
+  let active =
     restored.find((tab) => tab.path === stored.active) ?? restored[0] ?? null;
+  if (
+    active !== null &&
+    interruptedOpening !== null &&
+    interruptedOpening.kind === "workspace" &&
+    interruptedOpening.root === root &&
+    interruptedOpening.path === active.path
+  ) {
+    const skippedName = absoluteBaseName(active.path);
+    interruptedOpening = null;
+    active = restored.find((tab) => tab.path !== active!.path) ?? null;
+    showNotice(
+      `上次打开“${skippedName}”时异常退出，已跳过自动载入`,
+      "danger",
+      NOTICE_DETAIL_DURATION_MS,
+      "可以先切换到源码模式，再点击该标签页手动打开",
+    );
+  }
   return { tabs: restored, activePath: active?.path ?? null };
 }
 
@@ -2383,7 +2689,32 @@ async function applyWorkspace(folder: {
       if (active?.kind === "workspace") {
         rememberRecentWorkspaceFile(context.root, active.path);
       }
-      await mountActive(true);
+      // During startup / workspace restore, flush the opening marker to disk
+      // before mounting CodeMirror so a poisoned document cannot crash-loop.
+      let restoredOpeningToken: number | null = null;
+      if (active?.kind === "workspace") {
+        try {
+          const token = await beginOpeningGuard(
+            "workspace",
+            context.root,
+            active.path,
+          );
+          restoredOpeningToken =
+            typeof token === "number" && token > 0 ? token : null;
+        } catch {
+          restoredOpeningToken = null;
+        }
+        if (
+          !isCurrentWorkspace(context.root, context.generation) ||
+          activeTabId.value !== active.id
+        ) {
+          if (restoredOpeningToken !== null) {
+            void completeOpeningGuard(restoredOpeningToken).catch(() => {});
+          }
+          return true;
+        }
+      }
+      await mountActive(true, undefined, restoredOpeningToken);
     } else if (keepSingle && lastWorkspaceActivePath === null) {
       lastWorkspaceActivePath = restored.activePath;
     }
@@ -2516,6 +2847,7 @@ async function closeWorkspace() {
   if (current === null) {
     return false;
   }
+  unusedImagesDialog.value = null;
   return startFolderOperation(async () => {
     const closing = tabs.value.filter(isDocumentTab);
     await saveAllTabs();
@@ -3513,7 +3845,32 @@ async function receiveOpenedFiles() {
 
 function handleEditCommand(event: Event) {
   const command = (event as CustomEvent<unknown>).detail;
-  if (command !== "undo" && command !== "redo") {
+  if (command !== "undo" && command !== "redo" && command !== "paste-plain") {
+    return;
+  }
+  const activeElement = document.activeElement;
+  if (command === "paste-plain") {
+    const target = editor;
+    if (target !== null && isTaskCheckboxFocused(target.view)) {
+      return;
+    }
+    if (target?.view.compositionStarted) {
+      return;
+    }
+    const editorFocused =
+      !documentDialogOpen() &&
+      target !== null &&
+      (target.view.hasFocus || target.view.dom.contains(activeElement));
+    if (editorFocused) {
+      void pastePlainText();
+      return;
+    }
+    if (
+      activeElement instanceof HTMLInputElement ||
+      activeElement instanceof HTMLTextAreaElement
+    ) {
+      void pastePlainTextIntoInput(activeElement);
+    }
     return;
   }
   if (documentDialogOpen()) {
@@ -3526,7 +3883,7 @@ function handleEditCommand(event: Event) {
   }
   const editorFocused =
     target !== null &&
-    (target.view.hasFocus || target.view.dom.contains(document.activeElement));
+    (target.view.hasFocus || target.view.dom.contains(activeElement));
   if (!editorFocused) {
     document.execCommand(command);
     return;
@@ -4166,6 +4523,8 @@ function commandContext(view: CommandContext["view"]): CommandContext {
       exportHTML: () => exportCurrentDocument("html"),
       exportPDF: () => exportCurrentDocument("pdf"),
       copyRichText: () => exportCurrentDocument("rich"),
+      pastePlainText,
+      cleanupUnusedImages,
       setFormatToolbarVisible,
       setMode,
       toggleTheme,
@@ -4271,7 +4630,12 @@ async function jumpToPaletteHeading(position: number) {
 }
 
 function documentDialogOpen(): boolean {
-  return referenceRenamePhase.value !== null || frontmatterSession.value !== null || (editor !== null && tableEditorDialogOpen(editor.view.dom));
+  return (
+    referenceRenamePhase.value !== null ||
+    frontmatterSession.value !== null ||
+    unusedImagesDialog.value !== null ||
+    (editor !== null && tableEditorDialogOpen(editor.view.dom))
+  );
 }
 
 function handleTableDialogChange(event: Event) {
@@ -4718,12 +5082,21 @@ async function openTabMenu(id: number, x: number, y: number) {
 // page. Re-send it when the real platform arrives after App.Info().
 watch(platform, pushNativeSettingsShortcut, { immediate: true });
 watch(platform, syncWritingEditorAndKeybindings);
-watch([platform, shortcutRevision], () => {
+watch([platform, shortcutRevision, shortcutRecording], () => {
+  if (shortcutRecording.value) {
+    void setEditAccelerators("", "").catch(() => {});
+    void setPastePlainAccelerator("").catch(() => {});
+    return;
+  }
   const undo = getCommand("edit.undo")!;
   const redo = getCommand("edit.redo")!;
+  const pastePlain = getCommand("edit.paste-plain")!;
   void setEditAccelerators(
     nativeAccelerator(undo, platform.value) ?? "",
     nativeAccelerator(redo, platform.value) ?? "",
+  ).catch(() => {});
+  void setPastePlainAccelerator(
+    nativeAccelerator(pastePlain, platform.value) ?? "",
   ).catch(() => {});
 });
 
@@ -4750,6 +5123,7 @@ onMounted(async () => {
     void handleFolderDrop(drop);
   });
   offSaveBeforeClose = onSaveBeforeClose(async (token) => {
+    finishActiveOpeningGuard();
     const started = Date.now();
     cancelOpenDialog();
     writeAllRecoveryCopies();
@@ -4781,6 +5155,11 @@ onMounted(async () => {
       appInfo.value = null;
     }
     await loadSettings();
+    try {
+      interruptedOpening = await takeInterruptedOpening();
+    } catch {
+      interruptedOpening = null;
+    }
     await restoreLastWorkspace();
     await maybeShowRecoveryDialog();
     appReady = true;
@@ -4792,6 +5171,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  finishActiveOpeningGuard();
   abortDocumentExport();
   if (statisticsTimer !== null) clearTimeout(statisticsTimer);
   settings.dispose();
@@ -4981,6 +5361,7 @@ defineExpose({
               @update:format-toolbar-visible="setFormatToolbarVisible"
               @update:slash-enabled="setSlashEnabledPreference"
               @check-for-updates="runCheckForUpdates"
+              @shortcut-recording-change="shortcutRecording = $event"
             />
             <div
               ref="editorHost"
@@ -5191,6 +5572,17 @@ defineExpose({
       <p class="m-0" role="status">正在核对并更新文件，完成前请稍候。</p>
     </AppDialog>
     <FrontmatterDialog v-if="frontmatterSession" :draft="frontmatterSession.draft" @cancel="frontmatterSession = null" @apply="applyFrontmatterChange" />
+
+    <UnusedImagesDialog
+      :open="unusedImagesDialog !== null"
+      :loading="unusedImagesDialog?.loading ?? false"
+      :trashing="unusedImagesDialog?.trashing ?? false"
+      :error="unusedImagesDialog?.error ?? null"
+      :report="unusedImagesDialog?.report ?? null"
+      :trash-label="trashLabel(platform)"
+      @cancel="closeUnusedImagesDialog"
+      @confirm="confirmTrashUnusedImages"
+    />
 
     <AppDialog
       :open="dialog !== null"

@@ -40,8 +40,9 @@ internal/
     writing_preferences.go  写作偏好的校验与默认值
     single_file.go        单文件授权
     recovery.go           恢复副本与磁盘哈希
+    opening_guard.go      文档挂载期毒文档防崩溃循环标记
     tabs.go               标签页布局存储
-    assets*.go            图片导入与平台文件操作
+    assets*.go            图片导入、剪贴板纯文本读取、未引用图片扫描清理与平台文件操作
     export.go             导出目标、PDF 打印与富文本剪贴板
     menu.go               原生菜单
     open_file.go          系统打开文件队列
@@ -107,6 +108,7 @@ src/
     LinkImageEditor.vue   链接与图片编辑弹框、定位与焦点
     SlashMenu.vue         slash 命令浮层的定位、渲染与点击选择
     RecoveryDialog.vue    崩溃恢复列表与三个选择
+    UnusedImagesDialog.vue  未引用 assets 图片扫描清单与显式移入废纸篓对话框
     EmptyState.vue        开始写作页与最近文件夹
     NoFilePlaceholder.vue 工作区已打开但无活动文件时的占位页
     NonMarkdownPlaceholder.vue  非 Markdown 文件的占位页
@@ -132,6 +134,7 @@ src/
     link-editor.ts        链接/图片目标、纯 UI 草稿会话、宿主边界与共用弹框定位
     link-completion.ts    工作区文件候选与标准链接补全
     markdown-context.ts   代码、HTML、前置元数据的公共上下文判断
+    paste.ts              智能粘贴（图片误判防护、富文本 HTML 与 TSV 转 Markdown、字面上下文降级）
     scroll.ts             滚动锚点与文档顶部内边距的坐标换算
     slash.ts              slash 菜单的触发、查询状态、筛选、键盘选择与定位计算
     theme.ts              编辑器语法高亮与 CSS 变量主题
@@ -265,9 +268,10 @@ Go（internal/app/，由根目录 main.go 启动）
 - `Recovery` 提供 `Save(copy, generation)`、`List(generation)`、`Delete(id, generation)`、`Discard(ids, generation)` 和 `RestoreSingleFile(id)`。工作区副本只接受当前根和 generation；单文件副本写入时核对 `SingleFileService` 的授权。副本请求可带 `baselineUnconfirmed`，此时 Go 不记录也不沿用磁盘哈希。`List` 由 Go 读磁盘并返回 `diskState`、`text` 和 `diskText`，页面不自行读盘；`changed`/`missing` 的结果是列表时的快照，用户在对话框里做出选择前页面会重新 `List`。格式、上限和恢复规则见[工作区与文件](specs/workspace.md#崩溃恢复)。
 - `Settings` 提供 `Get`、`MigrateLegacyTheme`、`SetTheme`、`SetEditorMode`、`SetOutlineVisible`、`SetFormatToolbarVisible`、`SetFonts`、`SetWritingPreferences`、`SetShowAllFiles`、`SetHideMarkdownExtension`、`SetSlashEnabled`、`SetSidebarWidth`、`SetExpandedFolders` 和 `RemoveRecentFolder`；最近列表由 `Workspace.open` 和 `Workspace.CloseWorkspace` 写入，页面只能通过 `RemoveRecentFolder` 移除记录；`SetTheme` 同时调用 `mygo.Theme.SetSource` 同步原生外观；`SetEditorMode` 和 `SetSlashEnabled` 只接受既定模式名，非法值在写盘前拒绝；`SetOutlineVisible` 保存宽布局的大纲开关，窄布局的临时浮层不写盘。`workspaceClosed` 由 Go 维护，页面只通过 `Get` 读取；语义见[设置存储](specs/workspace.md#设置存储)。
 - `WorkspaceTabs` 提供 `Get(root)` 和 `Save(root, tabs, active, recentFiles)`，只接受当前打开的根目录；标签和最近文件路径都是相对路径，只用于显示和恢复，不构成文件授权。格式和限制见[工作区与文件](specs/workspace.md#标签页存储)。
-- `NativeMenu.PopupNativeMenu` 在调用窗口的页面坐标显示原生菜单，返回选中项 ID 或空字符串；页面最多传 64 项，ID 唯一。`NativeMenu.SetSettingsAccelerator` 只把页面从命令注册表格式化的快捷键文本写到 macOS 应用菜单的“设置”项；该菜单项仍通过页面事件执行 `app.settings`，Go 不保存键位表。`SetEditAccelerators(undo, redo)` 同步原生撤销、重做菜单的生效键位，空值只停用该加速键。正文的 WebView 右键菜单由 `Page.OnContextMenu` 裁剪，见[安全](#安全)。
+- `NativeMenu.PopupNativeMenu` 在调用窗口的页面坐标显示原生菜单，返回选中项 ID 或空字符串；页面最多传 64 项，ID 唯一。`NativeMenu.SetSettingsAccelerator` 只把页面从命令注册表格式化的快捷键文本写到 macOS 应用菜单的“设置”项；该菜单项仍通过页面事件执行 `app.settings`，Go 不保存键位表。`SetEditAccelerators(undo, redo)` 与 `SetPastePlainAccelerator(accelerator)` 同步原生撤销、重做和“粘贴并匹配样式”菜单项的生效键位，空值只停用该加速键（录制快捷键期间暂停以免原生菜单抢键）。正文的 WebView 右键菜单由 `Page.OnContextMenu` 裁剪，见[安全](#安全)。
 - 搜索通过 `Workspace.Search(request)` 和 `*mygo.Channel[SearchPart]` 流式返回匹配行与最终汇总；请求只带 generation、查询和两个选项，不带路径。扫描范围、上限、取消和 UTF-16 位置协议见[工作区与文件](specs/workspace.md#搜索)。
-- `Assets` 提供 `PasteImage(docPath, generation)` 和 `ImportImages(docPath, generation, dropToken)`，返回保存后的工作区相对路径和 Markdown。粘贴时 Go 先读剪贴板里的本地文件列表；列表非空时只导入其中的图片，没有图片就返回“剪贴板没有图片”，只有列表为空时才读 PNG 位图；拖入时 Go 从 `Window.OnFileDrop` 保存的路径中按一次性 token 取文件。同一个原生 drop 还可能带文件夹 token，页面用它调用 `Workspace.OpenDroppedFolder`。页面不接触路径，图片字节也不经过 IPC；token 规则见[拖入文件夹](specs/workspace.md#拖入文件夹)。
+- `Assets` 提供 `PasteImage(docPath, generation)`、`ImportImages(docPath, generation, dropToken)`、`ReadClipboardText()`、`ScanUnusedImages(generation, unsavedOverrides)` 和 `TrashUnusedImages(paths, generation)`。粘贴时页面先排除同时含富文本/正文与预览 PNG 的剪贴板，仅在真实图片或文件管理器复制图片时走 `PasteImage`；Go 端先读剪贴板里的本地文件列表；列表非空时只导入其中的图片，没有图片就返回“剪贴板没有图片”，只有列表为空时才读 PNG 位图；拖入时 Go 从 `Window.OnFileDrop` 保存的路径中按一次性 token 取文件。同一个原生 drop 还可能带文件夹 token，页面用它调用 `Workspace.OpenDroppedFolder`。页面不接触路径，图片字节也不经过 IPC；token 规则见[拖入文件夹](specs/workspace.md#拖入文件夹)。未引用图片清理只能由用户显式触发，扫描对每篇 Markdown 叠加原始、HTML 实体解码、反斜杠转义解码与百分号编码/解码视图以匹配 Nicole 及标准写法，遇不可读或超限文档时 fail closed；确认后移入系统废纸篓并返回 `{trashed, failed}` 以便部分失败时保留剩余项重试。
+- `OpeningGuard` 提供 `Begin(kind, root, path)`（返回单调递增 token）、`Complete(token)`（`token == 0` 用于正常退出强制清理，正数只清除匹配 token，防止旧文档延迟回调清掉新文档保护）和 `TakeInterrupted()`，在 `PathUserData/opening.json` 记录当前正在挂载的工作区文档并在首帧渲染后（含回退定时器）、切换或关闭时清除；若上次进程在挂载期间异常退出，下次启动跳过自动激活该标签并提示，避免毒文档导致启动崩溃循环。
 - `src/services/backend.ts` 封装 `Assets.PasteImage`、`Assets.ImportImages` 和 `assets:file-drop`。DOM 拖放事件本身没有路径，只用于阻止浏览器默认行为；页面通过 `assets:file-drop` 从 Go 拿到一次性 token 和落点坐标，用 `EditorHandle.containsPoint` 确认在编辑区内后才创建插入凭据。绝对路径只保存在 Go，页面不记录拖放计数。
 - `DocumentExports` 提供 `Pick`、`SaveHTML`、`SavePDF`、`Cancel` 和 `CopyRichText`，由 `src/services/backend.ts` 封装。目标 token、取消、资源边界和原生打印方式见[文档工具](specs/document-tools.md#导出与富文本)；重命名引用批次的快照与执行接口见[工作区与文件](specs/workspace.md#重命名与引用更新)。
 

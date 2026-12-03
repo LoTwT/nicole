@@ -73,7 +73,12 @@ const SECTION_ORDER: readonly ShortcutSectionID[] = [
 export function shortcutSectionFor(
   command: CommandDefinition,
 ): ShortcutSectionID {
-  if (command.id === "edit.undo" || command.id === "edit.redo") return "edit";
+  if (
+    command.id === "edit.undo" ||
+    command.id === "edit.redo" ||
+    command.id === "edit.paste-plain"
+  )
+    return "edit";
   if (command.id.startsWith("edit.find")) return "find";
   if (command.id.startsWith("format.")) {
     return command.group === "paragraph" ? "paragraph" : "format";

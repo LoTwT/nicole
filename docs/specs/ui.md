@@ -645,6 +645,7 @@ A 红绿灯（macOS）　B 隐藏侧栏　C 标签页　D 模式切换与大纲�
 | 段落 | 引用 | ⇧⌘. | Ctrl+Shift+. |
 | 段落 | 代码块 | ⇧⌘C | Ctrl+Shift+C |
 | 编辑 | 撤销、重做 | ⌘Z、⇧⌘Z | Ctrl+Z、Ctrl+Y 或 Ctrl+Shift+Z |
+| 编辑 | 粘贴为纯文本 | ⌥⇧⌘V | Ctrl+Shift+V |
 | 编辑 | 打开 slash 菜单 | 行首或空格后输入 `/` 或 `、` | 同左 |
 | 通用 | 关闭最上层浮层 | Esc | Esc |
 

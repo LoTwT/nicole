@@ -97,6 +97,7 @@ const COMMAND_BY_ROW: Readonly<Record<string, string | readonly string[]>> = {
   "任务项": "format.task-list",
   "引用": "format.quote",
   "代码块": "format.code-block",
+  "粘贴为纯文本": "edit.paste-plain",
 };
 
 /** Rows whose commands are deliberately outside this registry PR. */

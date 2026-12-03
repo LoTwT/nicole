@@ -6,6 +6,7 @@ import {
   DocumentExports,
   NativeMenu,
   OpenedFiles,
+  OpeningGuard,
   Recovery,
   Settings,
   SingleFileService,
@@ -20,6 +21,7 @@ import {
   type FolderPick,
   type NativeMenuItem,
   type NativeMenuRequest,
+  type OpeningRecord,
   type PendingOpenedFile,
   type RecoveryCopy,
   type RecoveryItem,
@@ -28,6 +30,10 @@ import {
   type SingleFile,
   type StoredTab,
   type StoredTabs,
+  type TrashUnusedFailure,
+  type TrashUnusedResult,
+  type UnusedImageEntry,
+  type UnusedImagesReport,
   type WorkspaceBacklinkCandidate,
   type WorkspaceBacklinkSnapshot,
   type WorkspaceFolder,
@@ -44,6 +50,7 @@ export type {
   FolderPick,
   NativeMenuItem,
   NativeMenuRequest,
+  OpeningRecord,
   PendingOpenedFile,
   RecoveryCopy,
   RecoveryItem,
@@ -52,6 +59,10 @@ export type {
   SingleFile,
   StoredTab,
   StoredTabs,
+  TrashUnusedFailure,
+  TrashUnusedResult,
+  UnusedImageEntry,
+  UnusedImagesReport,
   WorkspaceBacklinkCandidate,
   WorkspaceBacklinkSnapshot,
   WorkspaceFolder,
@@ -104,6 +115,55 @@ export function importImages(
   dropToken: string,
 ): Promise<SavedImage[]> {
   return Assets.importImages(docPath, generation, dropToken);
+}
+
+/** Reads plain text from the system clipboard for "Paste as Plain Text". */
+export async function readClipboardText(): Promise<string> {
+  try {
+    return await Assets.readClipboardText();
+  } catch {
+    if (navigator.clipboard?.readText) {
+      return await navigator.clipboard.readText();
+    }
+    return "";
+  }
+}
+
+/** Scans workspace assets/ for images unreferenced by any Markdown file. */
+export function scanUnusedImages(
+  generation: number,
+  unsavedOverrides: Record<string, string>,
+): Promise<UnusedImagesReport> {
+  return Assets.scanUnusedImages(generation, unsavedOverrides);
+}
+
+/** Moves selected unreferenced assets/ images to the system trash. */
+export function trashUnusedImages(
+  paths: string[],
+  generation: number,
+): Promise<TrashUnusedResult> {
+  return Assets.trashUnusedImages(paths, generation);
+}
+
+// --- Opening guard ---
+
+/** Marks a workspace Markdown document as currently mounting so crashes do not loop. */
+export function beginOpeningGuard(
+  kind: "workspace",
+  root: string,
+  docPath: string,
+): Promise<number> {
+  return OpeningGuard.begin(kind, root, docPath);
+}
+
+/** Clears the active opening marker once the editor rendered cleanly. */
+export function completeOpeningGuard(token: number): Promise<void> {
+  return OpeningGuard.complete(token);
+}
+
+/** Consumes any leftover opening marker left by an interrupted startup. */
+export function takeInterruptedOpening(): Promise<OpeningRecord | null> {
+  return OpeningGuard.takeInterrupted();
 }
 
 /**
@@ -295,6 +355,11 @@ export function setEditAccelerators(
   redo: string,
 ): Promise<void> {
   return NativeMenu.setEditAccelerators(undo, redo);
+}
+
+/** Keeps macOS's native "Paste and Match Style" accelerator synced with the page. */
+export function setPastePlainAccelerator(accelerator: string): Promise<void> {
+  return NativeMenu.setPastePlainAccelerator(accelerator);
 }
 
 /**

@@ -26,6 +26,7 @@ type fakeClipboard struct {
 	imageErr error
 	files    []string
 	filesErr error
+	text     string
 }
 
 func (c fakeClipboard) Image() ([]byte, error) {
@@ -34,6 +35,10 @@ func (c fakeClipboard) Image() ([]byte, error) {
 
 func (c fakeClipboard) Files() ([]string, error) {
 	return c.files, c.filesErr
+}
+
+func (c fakeClipboard) Text() string {
+	return c.text
 }
 
 func testAssets(workspace *Workspace, clipboard clipboardSource) *Assets {

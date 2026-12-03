@@ -233,4 +233,114 @@ describe("SettingsView", () => {
       about.querySelector("[data-settings-version]")?.textContent?.trim(),
     ).toBe("未知");
   });
+
+  it("records shortcuts in place, offers one-click conflict replacement, and supports clearing", async () => {
+    const { calls } = mount();
+    await settle();
+    const details = host.querySelector<HTMLDetailsElement>(
+      "[data-writing-settings] details",
+    )!;
+    details.open = true;
+    await settle();
+
+    const boldRecorder = host.querySelector<HTMLButtonElement>(
+      '[data-shortcut-command="format.bold"]',
+    )!;
+    expect(boldRecorder.textContent?.trim()).toBe("⌘B");
+    boldRecorder.click();
+    await settle();
+    expect(boldRecorder.dataset.shortcutRecording).toBe("true");
+    expect(boldRecorder.textContent?.trim()).toBe("按下快捷键");
+
+    // Pressing Mod-i conflicts with format.italic and offers inline Replace/Cancel.
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "i",
+        code: "KeyI",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    const conflict = host.querySelector("[data-shortcut-conflict]")!;
+    expect(conflict).not.toBeNull();
+    expect(conflict.textContent).toContain("斜体");
+
+    // Pressing Tab while the conflict banner is shown must keep the banner open.
+    boldRecorder.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Tab",
+        code: "Tab",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(host.querySelector("[data-shortcut-conflict]")).not.toBeNull();
+
+    // Even if WebKit blurs the recorder with relatedTarget=null before click,
+    // clicking Replace must still commit atomically.
+    boldRecorder.dispatchEvent(new FocusEvent("blur", { relatedTarget: null }));
+    await settle();
+    const replaceBtn = host.querySelector<HTMLButtonElement>(
+      "[data-shortcut-conflict-replace]",
+    )!;
+    expect(replaceBtn).not.toBeNull();
+    replaceBtn.click();
+    await settle();
+    expect(calls).toContainEqual([
+      "writing-preferences",
+      { keybindings: { "format.bold": "Mod-i", "format.italic": "" } },
+    ]);
+
+    // Backspace while recording clears the binding.
+    boldRecorder.click();
+    await settle();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Backspace",
+        code: "Backspace",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(calls).toContainEqual([
+      "writing-preferences",
+      { keybindings: { "format.bold": "" } },
+    ]);
+  });
+
+  it("prompts for conflict replacement when resetting a displaced command", async () => {
+    const { calls } = mount({
+      writingPreferences: {
+        fontSize: 18,
+        lineHeight: 1.7,
+        contentWidth: 65,
+        focusMode: false,
+        typewriterMode: false,
+        cjkTypography: true,
+        customCss: "",
+        keybindings: { "format.bold": "Mod-i", "format.italic": "" },
+      },
+    });
+    await settle();
+    const resetItalic = host.querySelector<HTMLButtonElement>(
+      '[data-shortcut-reset="format.italic"]',
+    )!;
+    resetItalic.click();
+    await settle();
+    expect(host.querySelector("[data-shortcut-conflict]")?.textContent).toContain(
+      "加粗",
+    );
+    host
+      .querySelector<HTMLButtonElement>("[data-shortcut-conflict-replace]")!
+      .click();
+    await settle();
+    expect(calls).toContainEqual([
+      "writing-preferences",
+      { keybindings: { "format.bold": "" } },
+    ]);
+  });
 });

@@ -108,6 +108,8 @@ export interface EditorHandle {
   undo(): boolean;
   /** Applies the editor's history unless an IME composition is active. */
   redo(): boolean;
+  /** Inserts raw plain text at the current selection as one paste step. */
+  insertPlainText(text: string): boolean;
   /**
    * Reports whether the viewport point is inside the editor. Native drops
    * carry coordinates; this keeps a drop outside the editor from becoming an

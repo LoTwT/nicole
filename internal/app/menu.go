@@ -118,6 +118,10 @@ func customizeEditMenu(menu *mygo.Menu) {
 				item.ID = "edit.redo"
 				item.Role = ""
 				item.Click = dispatchPageEvent("nicole:edit-command", "redo")
+			case mygo.RolePasteAndMatchStyle:
+				item.ID = "edit.paste-plain"
+				item.Role = ""
+				item.Click = dispatchPageEvent("nicole:edit-command", "paste-plain")
 			}
 		}
 	}
@@ -195,9 +199,10 @@ type NativeMenuRequest struct {
 // navigation and platform look come from the system. It also forwards the
 // registry's shortcut text to the application menu's Settings item.
 type NativeMenu struct {
-	settingsItem *mygo.MenuItem
-	undoItem     *mygo.MenuItem
-	redoItem     *mygo.MenuItem
+	settingsItem   *mygo.MenuItem
+	undoItem       *mygo.MenuItem
+	redoItem       *mygo.MenuItem
+	pastePlainItem *mygo.MenuItem
 }
 
 // NewNativeMenu returns the service bound to the application menu.
@@ -206,9 +211,10 @@ func NewNativeMenu(menu *mygo.Menu) NativeMenu {
 		return NativeMenu{}
 	}
 	return NativeMenu{
-		settingsItem: menu.ItemByID("app.settings"),
-		undoItem:     menu.ItemByID("edit.undo"),
-		redoItem:     menu.ItemByID("edit.redo"),
+		settingsItem:   menu.ItemByID("app.settings"),
+		undoItem:       menu.ItemByID("edit.undo"),
+		redoItem:       menu.ItemByID("edit.redo"),
+		pastePlainItem: menu.ItemByID("edit.paste-plain"),
 	}
 }
 
@@ -220,6 +226,16 @@ func (m NativeMenu) SetEditAccelerators(undo, redo string) error {
 	}
 	if m.redoItem != nil {
 		m.redoItem.SetAccelerator(strings.TrimSpace(redo))
+	}
+	return nil
+}
+
+// SetPastePlainAccelerator keeps macOS's native "Paste and Match Style"
+// accelerator in step with the page's `edit.paste-plain` binding (and clears
+// it while recording shortcuts).
+func (m NativeMenu) SetPastePlainAccelerator(accelerator string) error {
+	if m.pastePlainItem != nil {
+		m.pastePlainItem.SetAccelerator(strings.TrimSpace(accelerator))
 	}
 	return nil
 }

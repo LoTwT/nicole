@@ -72,11 +72,12 @@ func newAssetDropHandler(assets *Assets, workspace *Workspace, emit func(AssetDr
 	}
 }
 
-// clipboardSource reads image data and local file paths from the system
-// clipboard. It is an interface so tests never touch the real clipboard.
+// clipboardSource reads image data, local file paths, and plain text from the
+// system clipboard. It is an interface so tests never touch the real clipboard.
 type clipboardSource interface {
 	Image() ([]byte, error)
 	Files() ([]string, error)
+	Text() string
 }
 
 type systemClipboard struct{}
@@ -91,6 +92,10 @@ func (systemClipboard) Image() ([]byte, error) {
 
 func (systemClipboard) Files() ([]string, error) {
 	return mygo.Clipboard.ReadFiles()
+}
+
+func (systemClipboard) Text() string {
+	return mygo.Clipboard.ReadText()
 }
 
 // SavedImage is an image added to the workspace. Path is relative to the
@@ -202,6 +207,13 @@ type pendingImage struct {
 	base string
 	ext  string
 	data []byte
+}
+
+// ReadClipboardText returns the current plain-text clipboard content so
+// "Paste as Plain Text" works reliably without WebView clipboard permission
+// prompts.
+func (a *Assets) ReadClipboardText() string {
+	return a.clipboard.Text()
 }
 
 // PasteImage saves an image from the system clipboard. If the clipboard
