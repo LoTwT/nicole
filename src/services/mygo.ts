@@ -165,6 +165,18 @@ export interface NativeMenuRequest {
 }
 
 /**
+ * OpeningRecord identifies the active workspace Markdown document being
+ * mounted. If the process crashes before the first frame finishes rendering,
+ * the next startup sees this record and skips auto-mounting that document to
+ * avoid a crash loop.
+ */
+export interface OpeningRecord {
+  kind: string;
+  root?: string;
+  path: string;
+}
+
+/**
  * PendingOpenedFile is one system-provided path and the specific offer that
  * delivered it. A later offer for the same path gets a new OfferID, so the
  * page can dismiss the occurrence it handled without consuming the new one.
@@ -333,6 +345,41 @@ export interface StoredTabs {
   tabs: StoredTab[];
   active?: string;
   recentFiles?: string[];
+}
+
+/** TrashUnusedFailure records a single asset file that failed to move to trash. */
+export interface TrashUnusedFailure {
+  path: string;
+  error: string;
+}
+
+/**
+ * TrashUnusedResult reports per-file outcomes so partial failures never lose
+ * track of items that were already moved to the system trash.
+ */
+export interface TrashUnusedResult {
+  trashed: string[];
+  failed: TrashUnusedFailure[];
+}
+
+/** UnusedImageEntry describes one unreferenced image inside workspace `assets/`. */
+export interface UnusedImageEntry {
+  path: string;
+  name: string;
+  size: number;
+  modifiedAt: string;
+}
+
+/**
+ * UnusedImagesReport summarizes an explicit unused-image scan for the current
+ * workspace. When BlockedReason is non-empty, Unused is empty so incomplete
+ * scans never misclassify referenced images.
+ */
+export interface UnusedImagesReport {
+  unused: UnusedImageEntry[];
+  totalAssets: number;
+  scannedMarkdown: number;
+  blockedReason?: string;
 }
 
 /**
@@ -660,6 +707,26 @@ export const Assets = {
    * the value OpenFolder or OpenDroppedFolder returned for that folder.
    */
   pasteImage: bind<[string, number], SavedImage[]>("Assets.PasteImage", (docPath: string, generation: number) => [docPath, generation]),
+  /**
+   * ReadClipboardText returns the current plain-text clipboard content so
+   * "Paste as Plain Text" works reliably without WebView clipboard permission
+   * prompts.
+   */
+  readClipboardText: bind<[], string>("Assets.ReadClipboardText", () => []),
+  /**
+   * ScanUnusedImages inspects `<root>/assets/` and all visible workspace
+   * Markdown files (applying unsavedOverrides for open dirty tabs) to find
+   * unreferenced images. It fails closed whenever any Markdown file cannot be
+   * verified so referenced images are never reported as unused.
+   */
+  scanUnusedImages: bind<[number, Record<string, string>], UnusedImagesReport>("Assets.ScanUnusedImages", (generation: number, unsavedOverrides: Record<string, string>) => [generation, unsavedOverrides]),
+  /**
+   * TrashUnusedImages moves selected unreferenced image files inside `<root>/assets/`
+   * to the system trash. Every path is validated before any file is moved, and
+   * per-file trash errors are returned in Failed alongside Trashed so partial
+   * progress is preserved.
+   */
+  trashUnusedImages: bind<[string[], number], TrashUnusedResult>("Assets.TrashUnusedImages", (paths: string[], generation: number) => [paths, generation]),
 } as const;
 
 /**
@@ -823,6 +890,31 @@ export const Recovery = {
 } as const;
 
 /**
+ * OpeningGuard tracks an in-progress document mount in a tiny file inside the
+ * user data directory. Monotonic tokens prevent an older Complete call from
+ * clearing a newer Begin marker across concurrent IPC goroutines.
+ */
+export const OpeningGuard = {
+  /**
+   * Begin records the workspace Markdown document that is about to be mounted
+   * and returns a monotonic token that Complete must present to clear it.
+   */
+  begin: bind<[string, string, string], number>("OpeningGuard.Begin", (kind: string, root: string, docPath: string) => [kind, root, docPath]),
+  /**
+   * Complete removes the active opening marker once the document rendered
+   * cleanly (or on clean exit). Passing token == 0 forces cleanup unconditionally
+   * (used on shutdown); a positive token only clears if no newer Begin ran.
+   */
+  complete: bind<[number], void>("OpeningGuard.Complete", (token: number) => [token]),
+  /**
+   * TakeInterrupted checks whether the previous run crashed while mounting a
+   * document. It consumes and deletes any leftover marker so the user is never
+   * stuck in a repeated warning.
+   */
+  takeInterrupted: bind<[], OpeningRecord | null>("OpeningGuard.TakeInterrupted", () => []),
+} as const;
+
+/**
  * OpenedFiles remembers files passed by the system until the page has taken
  * them. A file opened while the app is starting may arrive before the page
  * subscribes to the event, so the page also asks for what is pending.
@@ -853,6 +945,12 @@ export const NativeMenu = {
    * Empty disables an accelerator while keeping the menu action available.
    */
   setEditAccelerators: bind<[string, string], void>("NativeMenu.SetEditAccelerators", (undo: string, redo: string) => [undo, redo]),
+  /**
+   * SetPastePlainAccelerator keeps macOS's native "Paste and Match Style"
+   * accelerator in step with the page's `edit.paste-plain` binding (and clears
+   * it while recording shortcuts).
+   */
+  setPastePlainAccelerator: bind<[string], void>("NativeMenu.SetPastePlainAccelerator", (accelerator: string) => [accelerator]),
   /**
    * SetSettingsAccelerator copies the page's registry-formatted shortcut onto
    * the native Settings item. The page owns the registry; Go stores no second

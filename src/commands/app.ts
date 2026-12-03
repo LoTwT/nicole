@@ -113,6 +113,33 @@ export const appCommands: readonly CommandDefinition[] = [
     run: ({ app }) => { if (!app?.[action]) return false; void app[action](); return true; },
   })),
   {
+    id: "edit.paste-plain",
+    label: "粘贴为纯文本",
+    pinyin: "paste plain text match style zhantie chunwenben",
+    group: "app",
+    scope: "app",
+    keys: [{ mac: "Alt-Shift-Mod-v", win: "Shift-Mod-v", linux: "Shift-Mod-v" }],
+    requiresActiveMarkdown: true,
+    run: ({ app }) => {
+      if (!app?.pastePlainText) return false;
+      void app.pastePlainText();
+      return true;
+    },
+  },
+  {
+    id: "workspace.cleanup-unused-images",
+    label: "清理未引用图片",
+    pinyin: "cleanup unused images assets qingli weiyinyong tupian",
+    group: "app",
+    scope: "app",
+    requiresWorkspace: true,
+    run: ({ app }) => {
+      if (!app?.cleanupUnusedImages) return false;
+      void app.cleanupUnusedImages();
+      return true;
+    },
+  },
+  {
     id: "app.open-folder",
     label: "打开文件夹",
     group: "app",

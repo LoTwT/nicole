@@ -62,14 +62,17 @@ describe("settings shortcut sections", () => {
         (section) => section.id === "edit",
       )?.entries;
     expect(editEntries("macos")).toEqual([
+      { id: "edit.paste-plain", label: "粘贴为纯文本", keys: ["⌥⇧⌘V"] },
       { id: "edit.undo", label: "撤销", keys: ["⌘Z"] },
       { id: "edit.redo", label: "重做", keys: ["⇧⌘Z"] },
     ]);
     expect(editEntries("windows")).toEqual([
+      { id: "edit.paste-plain", label: "粘贴为纯文本", keys: ["Ctrl+Shift+V"] },
       { id: "edit.undo", label: "撤销", keys: ["Ctrl+Z"] },
       { id: "edit.redo", label: "重做", keys: ["Ctrl+Y"] },
     ]);
     expect(editEntries("linux")).toEqual([
+      { id: "edit.paste-plain", label: "粘贴为纯文本", keys: ["Ctrl+Shift+V"] },
       { id: "edit.undo", label: "撤销", keys: ["Ctrl+Z"] },
       { id: "edit.redo", label: "重做", keys: ["Ctrl+Y", "Ctrl+Shift+Z"] },
     ]);

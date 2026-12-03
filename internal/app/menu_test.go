@@ -115,17 +115,24 @@ func TestSettingsMenuItemUsesThePageRegistry(t *testing.T) {
 func TestCustomizedHistoryMenuUsesEffectiveAccelerators(t *testing.T) {
 	undo := &mygo.MenuItem{Role: mygo.RoleUndo, Accelerator: "CmdOrCtrl+Z"}
 	redo := &mygo.MenuItem{Role: mygo.RoleRedo, Accelerator: "Shift+CmdOrCtrl+Z"}
-	menu := mygo.NewMenu([]*mygo.MenuItem{{Role: mygo.RoleEditMenu, Submenu: []*mygo.MenuItem{undo, redo}}})
+	pastePlain := &mygo.MenuItem{Role: mygo.RolePasteAndMatchStyle, Accelerator: "Alt+Shift+Cmd+V"}
+	menu := mygo.NewMenu([]*mygo.MenuItem{{Role: mygo.RoleEditMenu, Submenu: []*mygo.MenuItem{undo, redo, pastePlain}}})
 	customizeEditMenu(menu)
 	service := NewNativeMenu(menu)
 	if err := service.SetEditAccelerators("Cmd+Alt+Z", ""); err != nil {
 		t.Fatal(err)
 	}
-	if undo.Accelerator != "Cmd+Alt+Z" || redo.Accelerator != "" {
-		t.Fatalf("native bindings not updated: %q %q", undo.Accelerator, redo.Accelerator)
+	if err := service.SetPastePlainAccelerator("Shift+Cmd+V"); err != nil {
+		t.Fatal(err)
 	}
-	if undo.Click == nil || redo.Click == nil {
+	if undo.Accelerator != "Cmd+Alt+Z" || redo.Accelerator != "" || pastePlain.Accelerator != "Shift+Cmd+V" {
+		t.Fatalf("native bindings not updated: %q %q %q", undo.Accelerator, redo.Accelerator, pastePlain.Accelerator)
+	}
+	if undo.Click == nil || redo.Click == nil || pastePlain.Click == nil {
 		t.Fatal("disabling a binding removed the menu action")
+	}
+	if pastePlain.Role != "" || pastePlain.ID != "edit.paste-plain" {
+		t.Fatalf("pastePlain = (%q, %q), want page command edit.paste-plain", pastePlain.Role, pastePlain.ID)
 	}
 }
 

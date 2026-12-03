@@ -88,6 +88,7 @@ import {
   startsBlockAtLine,
 } from "./immersive-guard";
 import { createCommandKeymap } from "./keymap";
+import { resolveSmartPaste } from "./paste";
 import { editorTheme, highlightStyle } from "./theme";
 import { writingExtensions } from "./writing";
 import { workspaceLinkCompletion } from "./link-completion";
@@ -645,15 +646,6 @@ function currentScrollAnchor(view: EditorView) {
   return { line, anchor };
 }
 
-function clipboardHasImage(data: DataTransfer | null): boolean {
-  if (!data) return false;
-  for (let index = 0; index < data.items.length; index++) {
-    const item = data.items[index];
-    if (item?.kind === "file" && item.type.startsWith("image/")) return true;
-  }
-  return [...data.files].some((file) => file.type.startsWith("image/"));
-}
-
 function transferHasFiles(data: DataTransfer | null): boolean {
   if (!data) return false;
   return data.files.length > 0 || [...data.types].includes("Files");
@@ -665,10 +657,23 @@ function imageHandlers(
 ): Extension {
   return EditorView.domEventHandlers({
     paste(event, view) {
-      if (!onPasteImage || !clipboardHasImage(event.clipboardData)) return false;
-      event.preventDefault();
-      onPasteImage(createTicketAt(view.state.selection.main.head));
-      return true;
+      if (view.state.readOnly || view.compositionStarted) return false;
+      const resolved = resolveSmartPaste(view.state, event.clipboardData);
+      if (resolved.kind === "image") {
+        if (!onPasteImage) return false;
+        event.preventDefault();
+        onPasteImage(createTicketAt(view.state.selection.main.head));
+        return true;
+      }
+      if (resolved.kind === "markdown") {
+        event.preventDefault();
+        view.dispatch(
+          view.state.replaceSelection(resolved.text),
+          { userEvent: "input.paste", scrollIntoView: true },
+        );
+        return true;
+      }
+      return false;
     },
     drop(event) {
       if (!transferHasFiles(event.dataTransfer)) return false;
@@ -1368,6 +1373,23 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     },
     redo() {
       return !view.compositionStarted && historyRedo(view);
+    },
+    insertPlainText(text) {
+      if (
+        destroyed ||
+        view.state.readOnly ||
+        view.compositionStarted ||
+        view.composing
+      ) {
+        return false;
+      }
+      const normalized = text.replace(/\r\n?/g, "\n");
+      if (normalized.length === 0) return false;
+      view.dispatch(view.state.replaceSelection(normalized), {
+        userEvent: "input.paste",
+        scrollIntoView: true,
+      });
+      return true;
     },
     containsPoint(x, y) {
       const element = document.elementFromPoint(x, y);

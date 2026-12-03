@@ -74,3 +74,39 @@ it("refreshes shortcuts in the existing view and suppresses the former default",
   expect(view.state.doc.toString()).toBe("**第一段**\n\n第二段");
   expect(editor.view).toBe(view);
 });
+
+it("keeps typewriter mode still on pointer clicks and double-clicks, then resumes on keyboard input", () => {
+  vi.useFakeTimers();
+  const editor = mount();
+  const view = editor.view;
+  view.focus();
+  editor.setWritingPreferences({ focusMode: false, typewriterMode: true });
+  vi.runAllTimers();
+
+  const dispatchSpy = vi.spyOn(view, "dispatch");
+  // Pointer click / double-click (even well past the old 800ms pause window)
+  // must not recenter the document under the mouse.
+  view.dom.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  vi.advanceTimersByTime(2000);
+  view.dispatch({ selection: { anchor: 5 }, userEvent: "select.pointer" });
+  dispatchSpy.mockClear();
+  vi.runAllTimers();
+  expect(dispatchSpy).not.toHaveBeenCalled();
+
+  // A pointer checkbox toggle (doc change while in pointer glance with no
+  // keyboard userEvent) must also stay still under the pointer.
+  view.dispatch({ changes: { from: 0, insert: " " } });
+  dispatchSpy.mockClear();
+  vi.runAllTimers();
+  expect(dispatchSpy).not.toHaveBeenCalled();
+
+  // Keyboard navigation or typing resumes typewriter recentering immediately.
+  view.dispatch({
+    changes: { from: 1, insert: "字" },
+    selection: { anchor: 2 },
+    userEvent: "input.type",
+  });
+  dispatchSpy.mockClear();
+  vi.runAllTimers();
+  expect(dispatchSpy).toHaveBeenCalledTimes(1);
+});

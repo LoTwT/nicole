@@ -81,6 +81,7 @@ export interface PopoversAndFocusOptions {
   isSlashOpen: ComputedRef<boolean>;
   isRecoveryDialogOpen: () => boolean;
   isRecoveryChecking: () => boolean;
+  isUnusedImagesDialogOpen?: () => boolean;
   isDocumentDialogOpen: () => boolean;
   setOutlineVisiblePreference: (visible: boolean) => void;
   closeLinkImageEditor: (options?: { restoreFocus?: boolean }) => void;
@@ -295,7 +296,11 @@ export function usePopoversAndFocus(
   let mounted = false;
 
   function isAppModalOpen(): boolean {
-    return dialog.value !== null || options.isRecoveryDialogOpen();
+    return (
+      dialog.value !== null ||
+      options.isRecoveryDialogOpen() ||
+      (options.isUnusedImagesDialogOpen?.() ?? false)
+    );
   }
 
   function isDocumentDialogOpen(): boolean {

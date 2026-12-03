@@ -146,6 +146,10 @@ func Run() {
 	}
 	recovery := NewRecovery(recoveryStore, singleFiles, diskHashes)
 	recovery.useWorkspace(workspace.openRoot, workspace.openGeneration)
+	openingGuard, err := startupOpeningGuard()
+	if err != nil {
+		log.Fatal(err)
+	}
 	settings := NewSettings(settingsStore)
 	openedFiles := NewOpenedFiles()
 	// The updater plugin adds the Sparkle-style update window and the menu
@@ -184,6 +188,7 @@ func Run() {
 		workspaceTabs,
 		singleFiles,
 		recovery,
+		openingGuard,
 		openedFiles,
 		NewNativeMenu(menu),
 	)
@@ -213,4 +218,5 @@ func Run() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+	_ = openingGuard.Complete(0)
 }

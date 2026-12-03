@@ -37,6 +37,7 @@ const emit = defineEmits<{
   "update:format-toolbar-visible": [value: boolean];
   "update:slash-enabled": [mode: SlashMode, value: boolean];
   "check-for-updates": [];
+  "shortcut-recording-change": [recording: boolean];
 }>();
 
 const displayVersion = computed(() => {
@@ -325,7 +326,12 @@ onMounted(() => {
               </label>
             </div>
           </fieldset>
-          <WritingSettings :value="writingPreferences ?? defaultWritingPreferences()" :platform="platform" @update="emit('update:writing-preferences',$event)" />
+          <WritingSettings
+            :value="writingPreferences ?? defaultWritingPreferences()"
+            :platform="platform"
+            @update="emit('update:writing-preferences', $event)"
+            @recording-change="emit('shortcut-recording-change', $event)"
+          />
         </div>
       </section>
 

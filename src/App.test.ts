@@ -69,6 +69,7 @@ const mocks = vi.hoisted(() => ({
   setSlashEnabled: vi.fn(),
   setSettingsAccelerator: vi.fn(),
   setEditAccelerators: vi.fn(),
+  setPastePlainAccelerator: vi.fn(),
   setSidebarWidth: vi.fn(),
   setExpandedFolders: vi.fn(),
   removeRecentFolder: vi.fn(),
@@ -90,6 +91,12 @@ const mocks = vi.hoisted(() => ({
   onWindowFileDrop: vi.fn(),
   pasteImage: vi.fn(),
   importImages: vi.fn(),
+  readClipboardText: vi.fn(),
+  scanUnusedImages: vi.fn(),
+  trashUnusedImages: vi.fn(),
+  beginOpeningGuard: vi.fn(),
+  completeOpeningGuard: vi.fn(),
+  takeInterruptedOpening: vi.fn(),
   watchWorkspace: vi.fn(),
   searchWorkspace: vi.fn(),
 }));
@@ -119,6 +126,7 @@ vi.mock("./services/backend", () => ({
   popupNativeMenu: mocks.popupNativeMenu,
   setSettingsAccelerator: mocks.setSettingsAccelerator,
   setEditAccelerators: mocks.setEditAccelerators,
+  setPastePlainAccelerator: mocks.setPastePlainAccelerator,
   readReferenceSnapshot: mocks.readReferenceSnapshot,
   readBacklinkCandidates: mocks.readBacklinkCandidates,
   renameEntryWithReferences: mocks.renameEntryWithReferences,
@@ -159,6 +167,12 @@ vi.mock("./services/backend", () => ({
   onWindowFileDrop: mocks.onWindowFileDrop,
   pasteImage: mocks.pasteImage,
   importImages: mocks.importImages,
+  readClipboardText: mocks.readClipboardText,
+  scanUnusedImages: mocks.scanUnusedImages,
+  trashUnusedImages: mocks.trashUnusedImages,
+  beginOpeningGuard: mocks.beginOpeningGuard,
+  completeOpeningGuard: mocks.completeOpeningGuard,
+  takeInterruptedOpening: mocks.takeInterruptedOpening,
 }));
 vi.mock("./services/clipboard", () => ({ copyText: mocks.copyText }));
 vi.mock("./app/document-export", () => ({ prepareDocumentExport: mocks.prepareDocumentExport, captureExportReadingStyle: () => ({ theme: "light" }) }));
@@ -1059,6 +1073,7 @@ beforeEach(() => {
   mocks.setSlashEnabled.mockResolvedValue(undefined);
   mocks.setSettingsAccelerator.mockResolvedValue(undefined);
   mocks.setEditAccelerators.mockResolvedValue(undefined);
+  mocks.setPastePlainAccelerator.mockResolvedValue(undefined);
   mocks.setSidebarWidth.mockResolvedValue(undefined);
   mocks.setExpandedFolders.mockResolvedValue(undefined);
   mocks.removeRecentFolder.mockResolvedValue(undefined);
@@ -1100,6 +1115,16 @@ beforeEach(() => {
   );
   mocks.pasteImage.mockResolvedValue([]);
   mocks.importImages.mockResolvedValue([]);
+  mocks.readClipboardText.mockResolvedValue("");
+  mocks.scanUnusedImages.mockResolvedValue({
+    unused: [],
+    totalAssets: 0,
+    scannedMarkdown: 0,
+  });
+  mocks.trashUnusedImages.mockResolvedValue({ trashed: [], failed: [] });
+  mocks.beginOpeningGuard.mockResolvedValue(1);
+  mocks.completeOpeningGuard.mockResolvedValue(undefined);
+  mocks.takeInterruptedOpening.mockResolvedValue(null);
   mocks.onSaveBeforeClose.mockImplementation(
     (handler: (token: number) => Promise<void>) => {
       closeHandler = handler;
@@ -11871,13 +11896,30 @@ describe("link and image editing", () => {
 });
 
 describe("settings tab", () => {
+  async function recordShortcut(
+    commandId: string,
+    init: KeyboardEventInit,
+  ) {
+    const button = host.querySelector<HTMLButtonElement>(
+      `[data-shortcut-command="${commandId}"]`,
+    )!;
+    button.click();
+    await settle();
+    button.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      }),
+    );
+    await settle();
+  }
+
   it("writing preferences allow an editor command to reuse a replaced application key", async () => {
     await mountApp();
     await openFile("a.md","hello\n");await openSettingsFromShortcut();
-    const save=host.querySelector<HTMLInputElement>('[aria-label="立即保存快捷键"]')!;
-    save.value="Mod-Alt-s";save.dispatchEvent(new Event("change"));await settle();
-    const bold=host.querySelector<HTMLInputElement>('[aria-label="加粗快捷键"]')!;
-    bold.value="Mod-s";bold.dispatchEvent(new Event("change"));await settle();
+    await recordShortcut("app.save", { key: "s", code: "KeyS", metaKey: true, altKey: true });
+    await recordShortcut("format.bold", { key: "s", code: "KeyS", metaKey: true });
     pressAppShortcut("w");await settle();
     editorView().dispatch({selection:{anchor:0,head:5}});
     pressMod("s","KeyS","macos");await settle();
@@ -11889,13 +11931,11 @@ describe("settings tab", () => {
     await openFile();
     expect(sidebarToggle("hide").title).not.toContain("⌥⌘S");
     await openSettingsFromShortcut();
-    const input=host.querySelector<HTMLInputElement>('[aria-label="显示或隐藏侧栏快捷键"]')!;
-    input.value="Mod-Alt-s";input.dispatchEvent(new Event("change"));await settle();
+    await recordShortcut("nav.toggle-sidebar", { key: "s", code: "KeyS", metaKey: true, altKey: true });
     expect(sidebarToggle("hide").title).toContain("⌥⌘S");
-    const undo=host.querySelector<HTMLInputElement>('[aria-label="撤销快捷键"]')!;
-    undo.value="Mod-Alt-z";undo.dispatchEvent(new Event("change"));await settle();
+    await recordShortcut("edit.undo", { key: "z", code: "KeyZ", metaKey: true, altKey: true });
     expect(mocks.setEditAccelerators.mock.calls.at(-1)?.[0]).toBe("Alt+Cmd+z");
-    expect(host.querySelector('[aria-label="设置快捷键"]')).toBeNull();
+    expect(host.querySelector('[data-shortcut-command="app.settings"]')).toBeNull();
     expect(settingsView()).not.toBeNull();
   });
 
@@ -13746,5 +13786,239 @@ describe("about version and manual update check", () => {
     expect(
       footer.querySelector('[title*="rpc disconnected"]'),
     ).not.toBeNull();
+  });
+
+  it("skips auto-activating a document flagged by an interrupted opening marker on startup", async () => {
+    mocks.takeInterruptedOpening.mockResolvedValueOnce({
+      kind: "workspace",
+      root: "/notes",
+      path: "crash.md",
+    });
+    mocks.getSettings.mockResolvedValueOnce(
+      defaultSettings({ recentFolders: ["/notes"] }),
+    );
+    mocks.openFolder.mockResolvedValueOnce(folder("/notes", 1));
+    mocks.listDirectory.mockResolvedValue({
+      entries: [entry("crash.md", "crash.md"), entry("safe.md", "safe.md")],
+    });
+    mocks.getWorkspaceTabs.mockResolvedValueOnce({
+      tabs: [
+        { kind: "markdown", path: "crash.md" },
+        { kind: "markdown", path: "safe.md" },
+      ],
+      active: "crash.md",
+    });
+    mocks.readFile.mockImplementation(async (rel: string) => `# ${rel}\n`);
+
+    await mountAppWithApi();
+    await settle();
+
+    // Should activate safe.md instead of crash.md and show a status notice.
+    expect(editorView().state.doc.toString()).toContain("safe.md");
+    expect(host.querySelector("footer")?.textContent).toContain("crash.md");
+    expect(mocks.beginOpeningGuard).toHaveBeenCalledWith(
+      "workspace",
+      "/notes",
+      "safe.md",
+    );
+  });
+
+  it("pastes plain clipboard text via the native paste-plain edit command", async () => {
+    await mountApp();
+    await setupWorkspace({ "a.md": "hello " });
+    await openPath("/notes/a.md");
+    editorView().focus();
+    editorView().dispatch({ selection: { anchor: 6 } });
+    mocks.readClipboardText.mockResolvedValueOnce("**raw**");
+
+    window.dispatchEvent(
+      new CustomEvent("nicole:edit-command", { detail: "paste-plain" }),
+    );
+    await settle();
+
+    expect(editorView().state.doc.toString()).toBe("hello **raw**");
+  });
+
+  it("scans and trashes unused assets through the explicit cleanup command", async () => {
+    await mountApp();
+    await setupWorkspace({ "a.md": "正文\n" });
+    mocks.scanUnusedImages.mockResolvedValueOnce({
+      unused: [
+        {
+          path: "assets/orphan.png",
+          name: "orphan.png",
+          size: 1024,
+          modifiedAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      totalAssets: 1,
+      scannedMarkdown: 1,
+    });
+    mocks.trashUnusedImages.mockResolvedValueOnce({
+      trashed: ["assets/orphan.png"],
+      failed: [],
+    });
+
+    pressAppShortcut("p", true);
+    await settle();
+    typePalette("清理未引用图片");
+    await settle();
+    const option = paletteOptions().find((item) =>
+      item.textContent?.includes("清理未引用图片"),
+    );
+    expect(option).toBeDefined();
+    option!.click();
+    await settle();
+
+    expect(mocks.scanUnusedImages).toHaveBeenCalledTimes(1);
+    const confirm = document.body.querySelector<HTMLButtonElement>(
+      "[data-unused-images-confirm]",
+    )!;
+    expect(confirm).not.toBeNull();
+    confirm.click();
+    await settle();
+
+    expect(mocks.trashUnusedImages).toHaveBeenCalledWith(
+      ["assets/orphan.png"],
+      expect.any(Number),
+    );
+    expect(host.querySelector("footer")?.textContent).toContain(
+      "已将 1 张未引用图片",
+    );
+  });
+
+  it("keeps failed images retryable when trashUnusedImages partially fails", async () => {
+    await mountApp();
+    await setupWorkspace({ "a.md": "正文\n" });
+    mocks.scanUnusedImages.mockResolvedValueOnce({
+      unused: [
+        {
+          path: "assets/ok.png",
+          name: "ok.png",
+          size: 512,
+          modifiedAt: "2026-12-01T00:00:00Z",
+        },
+        {
+          path: "assets/locked.png",
+          name: "locked.png",
+          size: 512,
+          modifiedAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      totalAssets: 2,
+      scannedMarkdown: 1,
+    });
+    mocks.trashUnusedImages.mockResolvedValueOnce({
+      trashed: ["assets/ok.png"],
+      failed: [{ path: "assets/locked.png", reason: "permission denied" }],
+    });
+
+    pressAppShortcut("p", true);
+    await settle();
+    typePalette("清理未引用图片");
+    await settle();
+    paletteOptions()
+      .find((item) => item.textContent?.includes("清理未引用图片"))!
+      .click();
+    await settle();
+
+    document.body
+      .querySelector<HTMLButtonElement>("[data-unused-images-confirm]")!
+      .click();
+    await settle();
+
+    // Error banner AND remaining failed item stay visible for retry.
+    const errorBanner = document.body.querySelector("[data-unused-images-error]");
+    expect(errorBanner?.textContent).toContain("assets/locked.png");
+    const remaining = document.body.querySelectorAll(
+      '[data-unused-images-list] input[type="checkbox"]',
+    );
+    expect(remaining).toHaveLength(1);
+    expect(
+      document.body.querySelector("[data-unused-images-list]")?.textContent,
+    ).toContain("assets/locked.png");
+  });
+
+  it("blocks paste-plain on a focused task checkbox and pastes plain text into regular inputs", async () => {
+    await mountApp();
+    await setupWorkspace({ "a.md": "- [ ] todo\n\nsecond line\n" });
+    await openPath("/notes/a.md");
+    // Move selection off line 1 so live-preview renders the task checkbox widget.
+    editorView().dispatch({ selection: { anchor: 15 } });
+    await settle();
+
+    const checkbox = editorView().dom.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]',
+    )!;
+    expect(checkbox).not.toBeNull();
+    checkbox.focus();
+    mocks.readClipboardText.mockClear();
+
+    window.dispatchEvent(
+      new CustomEvent("nicole:edit-command", { detail: "paste-plain" }),
+    );
+    await settle();
+    expect(mocks.readClipboardText).not.toHaveBeenCalled();
+    expect(editorView().state.doc.toString()).toBe(
+      "- [ ] todo\n\nsecond line\n",
+    );
+
+    // Focus the editor to open the find bar, then paste-plain into the find input.
+    editorView().focus();
+    pressMod("f", "KeyF", "macos");
+    await settle();
+    const search = findInput();
+    search.focus();
+    search.value = "ab";
+    search.setSelectionRange(1, 1);
+    mocks.readClipboardText.mockResolvedValueOnce("X");
+
+    window.dispatchEvent(
+      new CustomEvent("nicole:edit-command", { detail: "paste-plain" }),
+    );
+    await settle();
+    expect(search.value).toBe("aXb");
+  });
+
+  it("pauses and restores the native paste-plain accelerator while recording shortcuts", async () => {
+    await mountApp();
+    await openFile("a.md", "hello\n");
+    await openSettingsFromShortcut();
+    mocks.setPastePlainAccelerator.mockClear();
+
+    const button = host.querySelector<HTMLButtonElement>(
+      '[data-shortcut-command="edit.paste-plain"]',
+    )!;
+    button.click();
+    await settle();
+    expect(mocks.setPastePlainAccelerator).toHaveBeenCalledWith("");
+
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "v",
+        code: "KeyV",
+        metaKey: true,
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(mocks.setPastePlainAccelerator.mock.calls.at(-1)?.[0]).toBe(
+      "Alt+Cmd+v",
+    );
+  });
+
+  it("completes the opening guard token when closing the active tab", async () => {
+    await mountApp();
+    mocks.beginOpeningGuard.mockResolvedValueOnce(42);
+    await setupWorkspace({ "a.md": "hello\n" });
+    await openPath("/notes/a.md");
+    mocks.completeOpeningGuard.mockClear();
+
+    pressAppShortcut("w");
+    await settle();
+
+    expect(mocks.completeOpeningGuard).toHaveBeenCalledWith(42);
   });
 });

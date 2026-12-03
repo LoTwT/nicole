@@ -40,6 +40,19 @@ export function isWorkspaceSearchInput(target: EventTarget | null): boolean {
   );
 }
 
+export function isShortcutRecordingTarget(
+  target: EventTarget | null,
+  doc: Document = document,
+): boolean {
+  if (
+    target instanceof HTMLElement &&
+    target.closest('[data-shortcut-recording="true"]') !== null
+  ) {
+    return true;
+  }
+  return doc.querySelector('[data-shortcut-recording="true"]') !== null;
+}
+
 export interface LinkImageShortcutState {
   readonly preserveEditorFocus: boolean;
 }
@@ -257,6 +270,9 @@ export function useGlobalShortcuts(
   }
 
   function handleGlobalKeydown(event: KeyboardEvent) {
+    if (isShortcutRecordingTarget(event.target, doc)) {
+      return;
+    }
     if (
       event.key === "Escape" &&
       !event.isComposing &&
@@ -331,6 +347,9 @@ export function useGlobalShortcuts(
    * handler, where their overlay order is decided.
    */
   function handleAppShortcutCapture(event: KeyboardEvent) {
+    if (isShortcutRecordingTarget(event.target, doc)) {
+      return;
+    }
     if (options.isDocumentDialogOpen()) {
       if (matchCommand(event, options.platform.value, registry, "app")) {
         event.preventDefault();

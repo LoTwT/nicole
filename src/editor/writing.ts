@@ -61,12 +61,21 @@ const plugin = ViewPlugin.fromClass(
     decorations: DecorationSet;
     timer: ReturnType<typeof setTimeout> | null = null;
     userScrollUntil = 0;
+    /**
+     * Suppresses typewriter recentering during pointer interactions (click,
+     * double-click, drag selection, checkbox click) until the next keyboard
+     * input, navigation, or mode enable ("Glance" stability).
+     */
+    pointerGlance = false;
     constructor(readonly view: EditorView) {
       this.decorations = focusDecorations(view);
     }
     update(update: ViewUpdate) {
       const changed =
         update.startState.facet(modes) !== update.state.facet(modes);
+      const typewriterOn = update.state.facet(modes).typewriterMode;
+      const turnedTypewriterOn =
+        changed && typewriterOn && !update.startState.facet(modes).typewriterMode;
       if (
         update.docChanged ||
         update.selectionSet ||
@@ -74,21 +83,50 @@ const plugin = ViewPlugin.fromClass(
         changed
       )
         this.decorations = focusDecorations(this.view);
+      if (!typewriterOn) {
+        this.pointerGlance = false;
+        this.clearTimer();
+        return;
+      }
+      if (turnedTypewriterOn) {
+        this.pointerGlance = false;
+      }
+      const isPointerSelect =
+        update.transactions.length > 0 &&
+        update.transactions.every((tr) => tr.isUserEvent("select.pointer"));
+      const isKeyboardOrEdit = update.transactions.some(
+        (tr) =>
+          tr.isUserEvent("input") ||
+          tr.isUserEvent("delete") ||
+          tr.isUserEvent("select.keyboard") ||
+          tr.isUserEvent("undo") ||
+          tr.isUserEvent("redo"),
+      );
+      if (isPointerSelect) {
+        this.pointerGlance = true;
+        this.clearTimer();
+        return;
+      }
+      if (isKeyboardOrEdit) {
+        this.pointerGlance = false;
+      } else if (this.pointerGlance && !turnedTypewriterOn) {
+        return;
+      }
       if (
-        !(update.docChanged || update.selectionSet || changed) ||
-        !update.state.facet(modes).typewriterMode ||
+        !(update.docChanged || update.selectionSet || turnedTypewriterOn) ||
         this.view.compositionStarted ||
         this.view.composing ||
         Date.now() < this.userScrollUntil
       )
         return;
-      if (this.timer !== null) clearTimeout(this.timer);
+      this.clearTimer();
       this.timer = setTimeout(() => {
         this.timer = null;
         if (
           !this.view.hasFocus ||
           this.view.compositionStarted ||
           this.view.composing ||
+          this.pointerGlance ||
           Date.now() < this.userScrollUntil ||
           !this.view.state.facet(modes).typewriterMode
         )
@@ -101,26 +139,47 @@ const plugin = ViewPlugin.fromClass(
         });
       }, 0);
     }
-    pause() {
-      this.userScrollUntil = Date.now() + 800;
+    clearTimer() {
       if (this.timer !== null) clearTimeout(this.timer);
       this.timer = null;
     }
+    pauseScroll() {
+      this.userScrollUntil = Date.now() + 800;
+      this.clearTimer();
+    }
+    beginPointerGlance() {
+      this.pointerGlance = true;
+      this.clearTimer();
+    }
+    endPointerGlance(event: KeyboardEvent) {
+      if (
+        event.key === "Shift" ||
+        event.key === "Control" ||
+        event.key === "Alt" ||
+        event.key === "Meta"
+      ) {
+        return;
+      }
+      this.pointerGlance = false;
+    }
     destroy() {
-      if (this.timer !== null) clearTimeout(this.timer);
+      this.clearTimer();
     }
   },
   {
     decorations: (value) => value.decorations,
     eventHandlers: {
       wheel() {
-        this.pause();
+        this.pauseScroll();
       },
       pointerdown() {
-        this.pause();
+        this.beginPointerGlance();
       },
       touchstart() {
-        this.pause();
+        this.pauseScroll();
+      },
+      keydown(event) {
+        this.endPointerGlance(event);
       },
     },
   },

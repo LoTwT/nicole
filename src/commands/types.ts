@@ -48,6 +48,8 @@ export interface AppCommandActions {
   exportHTML?(): void | Promise<void>;
   exportPDF?(): void | Promise<void>;
   copyRichText?(): void | Promise<void>;
+  pastePlainText?(): void | Promise<void>;
+  cleanupUnusedImages?(): void | Promise<void>;
   setFormatToolbarVisible(visible: boolean): void | Promise<void>;
   setMode(mode: CommandEditorMode): void | Promise<void>;
   toggleTheme(): void | Promise<void>;
