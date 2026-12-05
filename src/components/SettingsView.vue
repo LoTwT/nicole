@@ -3,16 +3,13 @@ import { computed, onMounted, ref } from "vue";
 
 import type { AppPlatform } from "../app/platform";
 import type { FontField, SlashMode } from "../app/settings-display";
-import { commandRegistry } from "../commands/registry";
 import {
-  ESCAPE_HELP,
-  SHORTCUT_SECTION_LABELS,
-  shortcutSections,
-} from "../commands/shortcuts";
+  defaultWritingPreferences,
+  type WritingPreferences,
+} from "../app/writing-preferences";
 import type { ThemeSetting } from "../services/backend";
-import KeyHint from "./KeyHint.vue";
+import ShortcutSettings from "./ShortcutSettings.vue";
 import WritingSettings from "./WritingSettings.vue";
-import { defaultWritingPreferences, type WritingPreferences } from "../app/writing-preferences";
 
 const props = defineProps<{
   platform: AppPlatform;
@@ -46,27 +43,9 @@ const displayVersion = computed(() => {
 });
 
 const themeSelect = ref<HTMLSelectElement | null>(null);
-const sections = computed(() => {
-  const list = shortcutSections(commandRegistry, props.platform);
-  const escapeEntry = {
-    id: "general.escape",
-    label: ESCAPE_HELP.label,
-    keys: [ESCAPE_HELP.displayKey],
-  };
-  const editIndex = list.findIndex((section) => section.id === "edit");
-  if (editIndex >= 0) {
-    const edit = list[editIndex]!;
-    return [
-      ...list.slice(0, editIndex),
-      { ...edit, entries: [...edit.entries, escapeEntry] },
-      ...list.slice(editIndex + 1),
-    ];
-  }
-  return [
-    { id: "edit" as const, label: SHORTCUT_SECTION_LABELS.edit, entries: [escapeEntry] },
-    ...list,
-  ];
-});
+const resolvedWritingPreferences = computed(
+  () => props.writingPreferences ?? defaultWritingPreferences(),
+);
 
 const slashModes: readonly { id: SlashMode; label: string }[] = [
   { id: "live", label: "实时预览" },
@@ -327,50 +306,18 @@ onMounted(() => {
             </div>
           </fieldset>
           <WritingSettings
-            :value="writingPreferences ?? defaultWritingPreferences()"
-            :platform="platform"
+            :value="resolvedWritingPreferences"
             @update="emit('update:writing-preferences', $event)"
-            @recording-change="emit('shortcut-recording-change', $event)"
           />
         </div>
       </section>
 
-      <section
-        class="mt-7"
-        aria-labelledby="settings-shortcuts"
-        data-settings-group="shortcuts"
-      >
-        <h2
-          id="settings-shortcuts"
-          class="m-0 text-[13px] font-semibold text-[var(--text-primary)]"
-        >
-          快捷键
-        </h2>
-        <div class="mt-3 space-y-5">
-          <div v-for="section in sections" :key="section.id">
-            <h3 class="m-0 text-[12px] font-semibold text-[var(--text-muted)]">
-              {{ section.label }}
-            </h3>
-            <dl class="m-0 mt-2 space-y-1">
-              <div
-                v-for="entry in section.entries"
-                :key="entry.id"
-                class="flex items-baseline justify-between gap-4 text-[13px]"
-                :data-shortcut-id="entry.id"
-              >
-                <dt class="text-[var(--text-primary)]">{{ entry.label }}</dt>
-                <dd class="m-0 flex flex-wrap justify-end gap-x-3">
-                  <KeyHint
-                    v-for="key in entry.keys"
-                    :key="key"
-                    :shortcut="key"
-                  />
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </div>
-      </section>
+      <ShortcutSettings
+        :keybindings="resolvedWritingPreferences.keybindings"
+        :platform="platform"
+        @update="emit('update:writing-preferences', $event)"
+        @recording-change="emit('shortcut-recording-change', $event)"
+      />
 
       <section
         class="mt-7"

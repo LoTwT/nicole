@@ -5406,7 +5406,12 @@ defineExpose({
           :class="
             outlineWide
               ? 'h-full shrink-0 bg-[var(--reading-bg)]'
-              : 'absolute right-2 top-2 z-[var(--z-popover)] max-h-[calc(100%-1rem)] rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[13px] shadow-[var(--shadow-lg)]'
+              : [
+                  'absolute right-2 z-[var(--z-popover)] rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[13px] shadow-[var(--shadow-lg)]',
+                  formatToolbarVisible
+                    ? 'top-[44px] max-h-[calc(100%-3.25rem)]'
+                    : 'top-2 max-h-[calc(100%-1rem)]',
+                ]
           "
         >
           <div
@@ -5579,6 +5584,7 @@ defineExpose({
       :trashing="unusedImagesDialog?.trashing ?? false"
       :error="unusedImagesDialog?.error ?? null"
       :report="unusedImagesDialog?.report ?? null"
+      :generation="unusedImagesDialog?.generation ?? 0"
       :trash-label="trashLabel(platform)"
       @cancel="closeUnusedImagesDialog"
       @confirm="confirmTrashUnusedImages"

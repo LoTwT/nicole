@@ -354,6 +354,77 @@ function isCalloutHeaderMarker(state: EditorState, node: SyntaxNode): boolean {
   return false;
 }
 
+const frontmatterLine = Decoration.line({ class: "cm-nicole-frontmatter" });
+const frontmatterStartLine = Decoration.line({
+  class: "cm-nicole-frontmatter cm-nicole-frontmatter-start",
+});
+const frontmatterEndLine = Decoration.line({
+  class: "cm-nicole-frontmatter cm-nicole-frontmatter-end",
+});
+
+function buildFrontmatterDecorations(
+  view: EditorView,
+  end: number | null,
+): DecorationSet {
+  if (end === null) return Decoration.none;
+  const lastNumber = view.state.doc.lineAt(end).number;
+  const builder = new RangeSetBuilder<Decoration>();
+  let addedUntil = 0;
+  for (const { from, to } of view.visibleRanges) {
+    if (from > end) break;
+    const rangeStart = Math.max(1, view.state.doc.lineAt(from).number);
+    const rangeEnd = Math.min(
+      lastNumber,
+      view.state.doc.lineAt(Math.min(to, end)).number,
+    );
+    for (
+      let number = Math.max(rangeStart, addedUntil + 1);
+      number <= rangeEnd;
+      number++
+    ) {
+      const line = view.state.doc.line(number);
+      const deco =
+        number === 1
+          ? frontmatterStartLine
+          : number === lastNumber
+            ? frontmatterEndLine
+            : frontmatterLine;
+      builder.add(line.from, line.from, deco);
+      addedUntil = number;
+    }
+  }
+  return builder.finish();
+}
+
+const frontmatterLinePlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    private cachedDoc: EditorState["doc"];
+    private cachedEnd: number | null;
+    constructor(view: EditorView) {
+      this.cachedDoc = view.state.doc;
+      this.cachedEnd = frontmatterEnd(view.state);
+      this.decorations = buildFrontmatterDecorations(view, this.cachedEnd);
+    }
+    update(update: ViewUpdate) {
+      if (update.state.doc !== this.cachedDoc) {
+        this.cachedDoc = update.state.doc;
+        this.cachedEnd = frontmatterEnd(update.state);
+        this.decorations = buildFrontmatterDecorations(
+          update.view,
+          this.cachedEnd,
+        );
+      } else if (update.viewportChanged) {
+        this.decorations = buildFrontmatterDecorations(
+          update.view,
+          this.cachedEnd,
+        );
+      }
+    }
+  },
+  { decorations: (value) => value.decorations },
+);
+
 function buildDecorations(
   view: EditorView,
   reveal: boolean,
@@ -1199,6 +1270,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     syntaxHighlighting(highlightStyle),
     codeLanguageHighlighting,
     findSearchExtension,
+    frontmatterLinePlugin,
     codeBlockPlugin,
     codeBlockBackground,
     selectionLayerClip,

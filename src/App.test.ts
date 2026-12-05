@@ -14021,4 +14021,51 @@ describe("about version and manual update check", () => {
 
     expect(mocks.completeOpeningGuard).toHaveBeenCalledWith(42);
   });
+
+  it("offsets the floating outline below the fixed format toolbar so buttons stay unobstructed", async () => {
+    const originalWidth = window.innerWidth;
+    try {
+      mocks.getSettings.mockResolvedValueOnce({
+        theme: "system",
+        uiFont: "",
+        readingFont: "",
+        codeFont: "",
+        showAllFiles: true,
+        hideMarkdownExtension: false,
+        formatToolbarVisible: true,
+        slashEnabled: { live: true, immersive: true, source: true },
+        outlineVisible: true,
+        writingPreferences: {},
+      } as never);
+      await mountApp();
+      await setupWorkspace({ "a.md": "# 标题\n\n## 第一节\n" });
+      await openPath("/notes/a.md");
+      window.innerWidth = 640;
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      outlineToggle()!.click();
+      await settle();
+
+      const outline = host.querySelector<HTMLElement>("[data-outline-panel]")!;
+      expect(outline).not.toBeNull();
+      expect(outline.dataset.placement).toBe("floating");
+      expect(outline.classList.contains("top-[44px]")).toBe(true);
+      expect(outline.classList.contains("top-2")).toBe(false);
+    } finally {
+      window.innerWidth = originalWidth;
+    }
+  });
+
+  it("matches comparison command when searching 只读对照 in command palette", async () => {
+    await mountApp();
+    await openFile("a.md", "# 标题\n");
+    pressAppShortcut("p", true);
+    await settle();
+    const input = paletteInput();
+    input.value = "只读对照";
+    input.dispatchEvent(new Event("input"));
+    await settle();
+    const items = paletteOptions().map((item) => item.textContent?.trim() ?? "");
+    expect(items.some((text) => text.includes("只读对照"))).toBe(true);
+  });
 });

@@ -42,6 +42,7 @@ const actionClass =
           </span>
         </div>
         <div
+          v-if="item.location && item.location !== item.name"
           class="mt-0.5 break-all text-[12px] text-[var(--text-muted)]"
           :title="item.location"
         >

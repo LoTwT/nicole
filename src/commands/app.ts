@@ -356,8 +356,8 @@ export const appCommands: readonly CommandDefinition[] = [
   },
   {
     id: "nav.toggle-comparison",
-    label: "显示或隐藏文档对照",
-    pinyin: "duizhao compare split preview",
+    label: "显示或隐藏只读对照",
+    pinyin: "zhidu duizhao wendangduizhao compare split preview readonly",
     group: "app",
     scope: "app",
     requiresActiveMarkdown: true,

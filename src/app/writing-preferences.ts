@@ -30,7 +30,12 @@ export interface WritingPreferences {
   customCss: string;
 }
 
-export function defaultWritingPreferences(): WritingPreferences {
+export type WritingTypographyPreferences = Omit<
+  WritingPreferences,
+  "keybindings" | "customCss"
+>;
+
+export function defaultWritingTypographyPreferences(): WritingTypographyPreferences {
   return {
     focusMode: false,
     typewriterMode: false,
@@ -38,6 +43,12 @@ export function defaultWritingPreferences(): WritingPreferences {
     fontSize: READING_TYPOGRAPHY_LIMITS.fontSize.default,
     lineHeight: READING_TYPOGRAPHY_LIMITS.lineHeight.default,
     contentWidth: READING_TYPOGRAPHY_LIMITS.contentWidth.default,
+  };
+}
+
+export function defaultWritingPreferences(): WritingPreferences {
+  return {
+    ...defaultWritingTypographyPreferences(),
     keybindings: {},
     customCss: "",
   };

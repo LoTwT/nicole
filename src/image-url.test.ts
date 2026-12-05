@@ -6,6 +6,7 @@ import {
   parseMarkdownDestination,
   resolveImageUrl,
   resolveLocalImagePath,
+  workspaceImageUrl,
 } from "./image-url";
 
 const DOC = "notes/chapter/one.md";
@@ -237,5 +238,33 @@ describe("formatImageDestination", () => {
     expect(resolveLocalImagePath(encoded, "notes/a.md")).toBe(
       "notes/assets/图 1.png",
     );
+  });
+});
+
+describe("workspaceImageUrl", () => {
+  it("encodes each path segment including spaces, leading space, Chinese, # and %", () => {
+    expect(workspaceImageUrl("assets/截图 #1% 100.png", 9)).toBe(
+      "nicole-image://localhost/9/assets/%E6%88%AA%E5%9B%BE%20%231%25%20100.png",
+    );
+    expect(workspaceImageUrl(" cover.png", 1)).toBe(
+      "nicole-image://localhost/1/%20cover.png",
+    );
+    expect(resolveImageUrl("%20cover.png", "a.md", 1)).toBe(
+      "nicole-image://localhost/1/%20cover.png",
+    );
+    expect(resolveLocalImagePath("%20cover.png", "a.md")).toBe(" cover.png");
+  });
+
+  it("rejects invalid generations, traversal, backslashes, colons, hidden folders, and non-images", () => {
+    expect(workspaceImageUrl("assets/a.png", 0)).toBeNull();
+    expect(workspaceImageUrl("assets/a.png", 1.5)).toBeNull();
+    expect(workspaceImageUrl("assets/a.png", Number.NaN)).toBeNull();
+    expect(workspaceImageUrl("/assets/a.png", 1)).toBeNull();
+    expect(workspaceImageUrl("assets\\a.png", 1)).toBeNull();
+    expect(workspaceImageUrl("C:/assets/a.png", 1)).toBeNull();
+    expect(workspaceImageUrl("../a.png", 1)).toBeNull();
+    expect(workspaceImageUrl(".hidden/a.png", 1)).toBeNull();
+    expect(workspaceImageUrl("node_modules/pkg/a.png", 1)).toBeNull();
+    expect(workspaceImageUrl("assets/a.txt", 1)).toBeNull();
   });
 });
