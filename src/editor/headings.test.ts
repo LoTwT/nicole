@@ -1,11 +1,17 @@
-import { markdown } from "@codemirror/lang-markdown";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { DocInput, syntaxTree, syntaxTreeAvailable } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
-import { describe, expect, it } from "vitest";
+import type { MarkdownParser } from "@lezer/markdown";
+import { describe, expect, it, vi } from "vitest";
 
 import { extractHeadingsWithStatus } from "./headings";
+import { mathMarkdown } from "./rendering/syntax";
 
 function state(doc: string): EditorState {
-  return EditorState.create({ doc, extensions: [markdown()] });
+  return EditorState.create({
+    doc,
+    extensions: [markdown({ base: markdownLanguage, extensions: [mathMarkdown] })],
+  });
 }
 
 function extractHeadings(docState: EditorState) {
@@ -15,8 +21,11 @@ function extractHeadings(docState: EditorState) {
 describe("extractHeadings", () => {
   it("does not treat Frontmatter fields or comments as document headings", () => {
     const source = "---\ntitle: 标题\n# 元数据注释\ncustom: [a, b]\n---\n\n# 正文\n";
-    expect(extractHeadings(state(source))).toEqual([{ level: 1, text: "正文", position: source.indexOf("# 正文"), line: 7 }]);
+    expect(extractHeadings(state(source))).toEqual([
+      { level: 1, text: "正文", position: source.indexOf("# 正文"), line: 7 },
+    ]);
   });
+
   it("reads ATX and Setext headings in document order", () => {
     const doc = [
       "# 标题",
@@ -123,5 +132,303 @@ describe("extractHeadings", () => {
       0,
     );
     expect(result.complete).toBe(false);
+  });
+
+  it("matches full production markdown+mathMarkdown parser across tricky block constructs without expanding EditorState syntaxTree", () => {
+    const cases = [
+      // Unclosed block math, paragraph-interruption rules, and single-line block math + Setext
+      "$$\n# Real\n",
+      "$$x$$\n---\n",
+      "$$\n# Hidden Math\n$$\n\n# After Math\n",
+      "intro\n$$\n# Real\n$$\n",
+      "intro\n$$x$$\n---\n",
+      "> para\n$$\n# Real\n$$\n",
+      // Container-crossing fences
+      "- ~~~\n  x\n# Real\n",
+      "~~~\n> ~~~\n# Fake\n~~~\n",
+      // List / indent / lazy continuation / Setext / paragraph interruption boundaries
+      "-     # Fake\n",
+      "1. item\n\n    # Real\n",
+      "- item\n\n\t# Real\n",
+      ">\t# Real\n",
+      ">\t\t# Fake\n",
+      "- Item\n---\n",
+      "> One\nlazy\n> ===\n",
+      "text\n2. # fake\n",
+      "text\n1. # real\n",
+      // HTML blocks (types 1-7), space-only blank lines, and comments inside quotes
+      "<div>\n# Fake\n</div>\n\n# Real\n",
+      "<div>\n     \n# First\n## Second\n",
+      "> <!--\n# Real\n",
+      "<?proc\n# hidden\n?>\n",
+      "<!DOCTYPE html\n# hidden\n>\n",
+      "<![CDATA[\n# hidden\n]]>\n",
+      "<custom>\n# hidden\n</custom>\n",
+      "para\n<custom>\n# real\n</custom>\n",
+      // Link references (single-line and multi-line) and GFM tables before Setext underlines
+      "[ref]: /url\n---\n",
+      "[ref]: /url extra\n---\n",
+      '[ref]: /url "title"\n---\n',
+      "[r]:\n  /url\n---\n",
+      '[r]:\n  /url\n  "title"\n---\n',
+      "[r]:\n  not a url extra\n---\n",
+      "[r]:\n---\n",
+      "[r\n2]: /url\n---\n",
+      '[r]: /url\n"title"\n---\n',
+      "[r]: /url\npara\n---\n",
+      "Intro\n| a |\n|---|\n| x |\n===\n",
+      "Intro\n|a|b|\n|-|\n===\n",
+      "> para\n| a |\n|---|\n===\n",
+      // U+2028 line separator inside ATX heading
+      "# A\u2028B\n",
+    ];
+
+    // Pad with enough trailing text so each case forces the unparsed block-only path.
+    const fullProdParser = (
+      markdownLanguage.parser as MarkdownParser
+    ).configure(mathMarkdown);
+    const trailer = `\n${"普通正文段落。\n".repeat(1_500)}\n## 结尾标题\n`;
+    for (const sample of cases) {
+      const fullDoc = `${sample}${trailer}`;
+      const unparsedState = state(fullDoc);
+      const doc = unparsedState.doc;
+      const fullTree = fullProdParser.parse(new DocInput(doc));
+      expect(fullTree.length).toBe(fullDoc.length);
+      const expected: { level: number; text: string; position: number; line: number }[] = [];
+      fullTree.iterate({
+        enter(node) {
+          const match = /^(?:ATXHeading|SetextHeading)([1-6])$/.exec(node.name);
+          if (!match) return;
+          const line = doc.lineAt(node.from);
+          const marks = [];
+          for (let c = node.node.firstChild; c; c = c.nextSibling) {
+            if (c.name === "HeaderMark") marks.push(c);
+          }
+          const text = node.name.startsWith("ATX")
+            ? doc
+                .sliceString(
+                  marks[0]?.to ?? node.from,
+                  marks.length > 1 ? marks[marks.length - 1]!.from : node.to,
+                )
+                .trim()
+            : doc
+                .sliceString(node.from, marks[0]?.from ?? node.to)
+                .split("\n")
+                .map((l) => l.replace(/^(?:[ \t]*>[ \t]?)+/, "").trim())
+                .join(" ")
+                .trim();
+          expected.push({
+            level: Number(match[1]),
+            text,
+            position: line.from,
+            line: line.number,
+          });
+          return false;
+        },
+      });
+
+      const beforeLen = syntaxTree(unparsedState).length;
+      expect(syntaxTreeAvailable(unparsedState, fullDoc.length)).toBe(false);
+      const actual = extractHeadingsWithStatus(unparsedState, 5_000);
+      expect(actual.complete).toBe(true);
+      expect(actual.headings).toEqual(expected);
+      expect(syntaxTree(unparsedState).length).toBe(beforeLen);
+      expect(syntaxTreeAvailable(unparsedState, fullDoc.length)).toBe(false);
+    }
+  });
+
+  it("yields mid-line on a long final ATX heading, BlockMath lookahead, and large Setext join before completing", () => {
+    // 1. Long final ATX heading line (20,000 spaces) yields on first tight deadline.
+    const longFinalAtx = `${"普通正文段落。\n".repeat(1_500)}# a${" ".repeat(20_000)}B`;
+    const atxState = state(longFinalAtx);
+    expect(syntaxTreeAvailable(atxState, longFinalAtx.length)).toBe(false);
+
+    let now = 0;
+    const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => {
+      now += 10;
+      return now;
+    });
+    try {
+      const firstAtx = extractHeadingsWithStatus(atxState, 5);
+      expect(firstAtx.complete).toBe(false);
+
+      let latestAtx = firstAtx;
+      let atxCalls = 1;
+      while (!latestAtx.complete && atxCalls < 20) {
+        latestAtx = extractHeadingsWithStatus(atxState, 5);
+        atxCalls += 1;
+      }
+      expect(atxCalls).toBeGreaterThanOrEqual(3);
+      expect(latestAtx.complete).toBe(true);
+      expect(latestAtx.headings).toHaveLength(1);
+      expect(latestAtx.headings[0]?.text).toBe(`a${" ".repeat(20_000)}B`);
+
+      // 2. Unclosed BlockMath lookahead (~19,000 chars) yields and resumes cleanly.
+      const mathDoc = `$$\n${"x".repeat(100)}\n`.repeat(1) + `${"x".repeat(90)}\n`.repeat(220) + "# 数学后标题\n";
+      const mathState = state(mathDoc);
+      expect(syntaxTreeAvailable(mathState, mathDoc.length)).toBe(false);
+      const firstMath = extractHeadingsWithStatus(mathState, 5);
+      expect(firstMath.complete).toBe(false);
+      let latestMath = firstMath;
+      let mathCalls = 1;
+      while (!latestMath.complete && mathCalls < 20) {
+        latestMath = extractHeadingsWithStatus(mathState, 5);
+        mathCalls += 1;
+      }
+      expect(mathCalls).toBeGreaterThanOrEqual(2);
+      expect(latestMath.complete).toBe(true);
+      expect(latestMath.headings.map((h) => h.text)).toEqual(["数学后标题"]);
+
+      // 3. Large multi-line Setext heading (>16,384 chars) yields during join and completes.
+      const setextDoc = `${"行内容abcdefg\n".repeat(1_800)}===\n`;
+      const setextState = state(setextDoc);
+      expect(syntaxTreeAvailable(setextState, setextDoc.length)).toBe(false);
+      const firstSetext = extractHeadingsWithStatus(setextState, 5);
+      expect(firstSetext.complete).toBe(false);
+      let latestSetext = firstSetext;
+      let setextCalls = 1;
+      while (!latestSetext.complete && setextCalls < 20) {
+        latestSetext = extractHeadingsWithStatus(setextState, 5);
+        setextCalls += 1;
+      }
+      expect(setextCalls).toBeGreaterThanOrEqual(3);
+      expect(latestSetext.complete).toBe(true);
+      expect(latestSetext.headings).toHaveLength(1);
+      expect(latestSetext.headings[0]?.level).toBe(1);
+      expect(latestSetext.headings[0]?.line).toBe(1);
+
+      // 4. Long single-line link reference definition (`[asset]: /aaa...`) yields mid-line and completes.
+      const longLinkRefDoc = `[asset]: /${"a".repeat(20_000)}\n---\n# After LinkRef\n`;
+      const linkRefState = state(longLinkRefDoc);
+      expect(syntaxTreeAvailable(linkRefState, longLinkRefDoc.length)).toBe(false);
+      const firstLinkRef = extractHeadingsWithStatus(linkRefState, 5);
+      expect(firstLinkRef.complete).toBe(false);
+      let latestLinkRef = firstLinkRef;
+      let linkRefCalls = 1;
+      while (!latestLinkRef.complete && linkRefCalls < 20) {
+        latestLinkRef = extractHeadingsWithStatus(linkRefState, 5);
+        linkRefCalls += 1;
+      }
+      expect(linkRefCalls).toBeGreaterThanOrEqual(2);
+      expect(latestLinkRef.complete).toBe(true);
+      expect(latestLinkRef.headings.map((h) => h.text)).toEqual(["After LinkRef"]);
+
+      // 5. Long fence info string and 20,000-space HTML blank terminator yield mid-line and complete.
+      const longFenceDoc = `\`\`\`${"a".repeat(20_000)}\n# Hidden\n\`\`\`\n# Visible\n`;
+      const fenceState = state(longFenceDoc);
+      expect(syntaxTreeAvailable(fenceState, longFenceDoc.length)).toBe(false);
+      const firstFence = extractHeadingsWithStatus(fenceState, 5);
+      expect(firstFence.complete).toBe(false);
+      let latestFence = firstFence;
+      let fenceCalls = 1;
+      while (!latestFence.complete && fenceCalls < 20) {
+        latestFence = extractHeadingsWithStatus(fenceState, 5);
+        fenceCalls += 1;
+      }
+      expect(latestFence.complete).toBe(true);
+      expect(latestFence.headings.map((h) => h.text)).toEqual(["Visible"]);
+
+      const longBlankHtmlDoc = `<div>\n${" ".repeat(20_000)}\n# After Blank\n`;
+      const blankHtmlState = state(longBlankHtmlDoc);
+      expect(syntaxTreeAvailable(blankHtmlState, longBlankHtmlDoc.length)).toBe(false);
+      const firstBlankHtml = extractHeadingsWithStatus(blankHtmlState, 5);
+      expect(firstBlankHtml.complete).toBe(false);
+      let latestBlankHtml = firstBlankHtml;
+      let blankHtmlCalls = 1;
+      while (!latestBlankHtml.complete && blankHtmlCalls < 20) {
+        latestBlankHtml = extractHeadingsWithStatus(blankHtmlState, 5);
+        blankHtmlCalls += 1;
+      }
+      expect(latestBlankHtml.complete).toBe(true);
+      expect(latestBlankHtml.headings.map((h) => h.text)).toEqual(["After Blank"]);
+
+      // 6. Long whitespace between `:` and URL (`[asset]:   .../a`) yields and completes.
+      const longColonWsDoc = `[asset]:${" ".repeat(20_000)}/a\n---\n# After Colon Spaces\n`;
+      const colonWsState = state(longColonWsDoc);
+      expect(syntaxTreeAvailable(colonWsState, longColonWsDoc.length)).toBe(false);
+      const firstColonWs = extractHeadingsWithStatus(colonWsState, 5);
+      expect(firstColonWs.complete).toBe(false);
+      let latestColonWs = firstColonWs;
+      let colonWsCalls = 1;
+      while (!latestColonWs.complete && colonWsCalls < 20) {
+        latestColonWs = extractHeadingsWithStatus(colonWsState, 5);
+        colonWsCalls += 1;
+      }
+      expect(colonWsCalls).toBeGreaterThanOrEqual(2);
+      expect(latestColonWs.complete).toBe(true);
+      expect(latestColonWs.headings.map((h) => h.text)).toEqual(["After Colon Spaces"]);
+
+      // 7. Standalone link title > 16,384 chars yields and matches short-title behavior (only `# Real`).
+      const longTitleDoc = `[r]: /url\n"${"a".repeat(20_000)}"\n---\n# Real\n`;
+      const longTitleState = state(longTitleDoc);
+      expect(syntaxTreeAvailable(longTitleState, longTitleDoc.length)).toBe(false);
+      const firstTitle = extractHeadingsWithStatus(longTitleState, 5);
+      expect(firstTitle.complete).toBe(false);
+      let latestTitle = firstTitle;
+      let titleCalls = 1;
+      while (!latestTitle.complete && titleCalls < 20) {
+        latestTitle = extractHeadingsWithStatus(longTitleState, 5);
+        titleCalls += 1;
+      }
+      expect(titleCalls).toBeGreaterThanOrEqual(2);
+      expect(latestTitle.complete).toBe(true);
+      expect(latestTitle.headings.map((h) => h.text)).toEqual(["Real"]);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("handles long whitespace ATX headings in linear time without ReDoS", () => {
+    const longHeading = `${"普通正文段落。\n".repeat(1_500)}\n# a${" ".repeat(20_000)}B\n\n## 结尾\n`;
+    const docState = state(longHeading);
+    expect(syntaxTreeAvailable(docState, longHeading.length)).toBe(false);
+    const start = performance.now();
+    const result = extractHeadingsWithStatus(docState, 500);
+    const elapsedMs = performance.now() - start;
+    expect(result.complete).toBe(true);
+    expect(result.headings[0]?.text).toBe(`a${" ".repeat(20_000)}B`);
+    expect(result.headings.at(-1)?.text).toBe("结尾");
+    expect(elapsedMs).toBeLessThan(200);
+  });
+
+  it("resumes incremental parsing across tight deadlines on the same Text until complete", () => {
+    const doc = `${"# 节标题\n\n普通正文内容。\n\n".repeat(4_000)}\n## 最终结尾\n`;
+    const docState = state(doc);
+    const beforeLen = syntaxTree(docState).length;
+    expect(syntaxTreeAvailable(docState, doc.length)).toBe(false);
+
+    let now = 0;
+    const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => {
+      now += 10;
+      return now;
+    });
+    try {
+      const first = extractHeadingsWithStatus(docState, 5);
+      expect(first.complete).toBe(false);
+      expect(first.headings.length).toBeGreaterThan(0);
+
+      const second = extractHeadingsWithStatus(docState, 5);
+      expect(second.headings.length).toBeGreaterThan(first.headings.length);
+
+      let latest = second;
+      let attempts = 2;
+      while (!latest.complete && attempts < 200) {
+        latest = extractHeadingsWithStatus(docState, 5);
+        attempts += 1;
+      }
+      expect(attempts).toBeGreaterThan(2);
+      expect(latest.complete).toBe(true);
+      expect(latest.headings.at(-1)?.text).toBe("最终结尾");
+      expect(syntaxTree(docState).length).toBe(beforeLen);
+
+      // Subsequent call hits the WeakMap cache immediately with zero extra advances.
+      const callsBeforeCache = nowSpy.mock.calls.length;
+      const cached = extractHeadingsWithStatus(docState, 5);
+      expect(cached.complete).toBe(true);
+      expect(cached.headings).toEqual(latest.headings);
+      expect(nowSpy.mock.calls.length).toBe(callsBeforeCache);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
