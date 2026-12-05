@@ -102,6 +102,7 @@ import { createCommandKeymap } from "./keymap";
 import { resolveSmartPaste } from "./paste";
 import { editorTheme, highlightStyle } from "./theme";
 import { writingExtensions } from "./writing";
+import { viewportWindowExtension } from "./viewport-window";
 import { workspaceLinkCompletion } from "./link-completion";
 import { frontmatterEnd } from "./markdown-context";
 import {
@@ -1289,6 +1290,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       }),
     ),
     editorSetup,
+    viewportWindowExtension,
     options.linkCompletion ? workspaceLinkCompletion(options.linkCompletion) : [],
     readOnlyCompartment.of([]),
     EditorView.lineWrapping,

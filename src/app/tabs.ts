@@ -2,6 +2,7 @@ import { history, historyField, isolateHistory } from "@codemirror/commands";
 import { ChangeSet, EditorState } from "@codemirror/state";
 
 import type { SavedSelection, EditorRestoreState } from "../editor";
+import type { LargeDocumentAssessment } from "../editor/large-document";
 import type { LineEnding } from "./line-endings";
 import type { ReferenceDocumentUpdate } from "./link-references";
 import { pathBaseName } from "./paths";
@@ -40,6 +41,10 @@ export interface DocumentTabModel {
   recoveryId: string | null;
   previewSize?: number;
   previewFolder?: string;
+  /** Cached size/line-length assessment for large-document guardrails. */
+  largeDocument?: LargeDocumentAssessment;
+  /** True after the user dismisses the soft warning banner on this tab. */
+  largeWarningDismissed?: boolean;
   /** Present while the tab is in the background. */
   snapshot: EditorRestoreState | null;
 }

@@ -13,7 +13,10 @@
   - **CI 门禁**（每次 PR / push 自动执行）：失败阻塞合并。
   - **发版前 macOS 固定协议**（每次正式发版打标签前运行一次，约 10–15 分钟）：任一红线未达标时阻塞发布，须定位修复或由用户明确批准豁免并记录未决事项。
   - **30 分钟长时序列**：仅在改动编辑器内核、标签生命周期或验证长时泄漏修复时执行。
-- 截至 2026-12-05，优化后的构建已通过空载（`103 MB`）、常规写作（`155 MB`）、30 图长文（`150 → 155 → 152 MB`）、富媒体（`219 MB`）和 10×100 KB 压力峰值（`301 MB`）；但**压力后 60 秒回落（`259 MB`）与关闭全部标签后 60 秒回落（`243 MB`，WebContent `184 MB`、GPU 已回落至 `14 MB`）尚未达标**，保留为明确待排查项（需堆快照区分 JSC 高水位保留与对象引用链）。
+- 截至 2026-12-05，完成 `Outline.vue` 挂载延迟解析（`> 32,768` UTF-16 码元文档先读已有语法树、停留 `800 ms` 后再有界补齐）、大文档降级护栏，以及表格/富内容 `StateField` 视口缓冲窗口裁剪（`src/editor/viewport-window.ts`，对 `> 16,384` UTF-16 码元文档仅装饰视口上下各 `6,000` 字符范围，跨模式切换保留窗口），并修正固定协议脚本为真实三模式切换（`⌃⌘1/2/3` + `settings.json` 校验 + 轮中采样）后：
+  - **已通过门禁**：空载（`107 MB` ≤ 120）、典型写作（`154 MB` ≤ 180）、30 图长文（`150 → 154 → 151 MB`，增量 `+4` ≤ 30）、富媒体（`212 MB` ≤ 240）、10×100 KB 真实三模式快切峰值（`280 MB` ≤ 320，且第 2 轮 `262 MB` 低于第 1 轮 `267 MB`）。
+  - **对比观测（纯快切、不切模式）**：在未触发 800 ms 补齐的纯快切负载下，峰值降至 `233 MB`、60 秒静置降至 `194 MB`（距静态 `192 MB` 仅 `+2 MB`）、关全部标签降至 `159 MB`（WebContent `100 MB`）。
+  - **仍未通过门禁（真实三模式切换协议）**：10×100 KB 真实切模式压力后 **60 秒静置已从 `264 MB` 降至 `234 MB`**（仍高于 `188 + 30 = 218 MB` 约 `16 MB`，**FAIL**）、**关闭全部标签后 60 秒回落已从 `239 MB` 降至 `224 MB`**（仍高于 `107 + 25 = 132 MB`，WebContent `166 MB`，**FAIL**）；剩余留存留待后续结合更深层堆采样或 30 分钟长时序列继续定位（详见[内存基线](../references/memory-baseline.md#2026-12-05outline-挂载延迟解析视口裁剪与-webcontent-留存排查)）。
 
 ## 预算与门禁
 
@@ -22,7 +25,7 @@
 | 检查项 | 命令 | 红线 | 说明 |
 | --- | --- | --- | --- |
 | 首屏静态 JS 依赖闭包 | `bun run build:web && bun run check:bundle` | 原始十进制字节 **≤ 1,150,000 B**（目标逐步压至 `≤ 1,000,000 B`） | 递归统计 `dist/index.html` 的入口模块、`modulepreload` 与全部静态 `import`/`export` 边，防止拆分同步 chunk 绕过；同时断言 `yaml`、`markdown-it`、`DOMPurify`、`katex`、`mermaid` 不得泄漏进首屏静态闭包 |
-| 编辑器热路径回归 | `bun run test`（[performance.test.ts](../../src/editor/performance.test.ts)） | 全部通过 | 锁定 `getLayoutSnapshot()` 不序列化全文与历史、`frontmatterEnd` 按 `Text` 共享缓存、`rendering/index.ts` 选区未跨敏感块时零重建、长引用与全选裁剪视口、文内查找缓存匹配位置 |
+| 编辑器热路径回归 | `bun run test`（[performance.test.ts](../../src/editor/performance.test.ts)） | 全部通过 | 锁定 `getLayoutSnapshot()` 不序列化全文与历史、`frontmatterEnd` 按 `Text` 共享缓存、`rendering/index.ts` 选区未跨敏感块时零重建、`tables/index.ts` 与 `rendering/index.ts` 对大文档按视口缓冲窗口裁剪、长引用与全选裁剪视口、文内查找缓存匹配位置 |
 
 ### 2. 发版前 macOS 固定协议门禁
 
@@ -45,11 +48,13 @@
 - **安装包体积**：作为发布核对项观察（当前 macOS DMG 16.3 MiB、Win 7.8 MiB、Linux 9.6 MiB）。
 - **跨平台口径**：上述数字门禁仅适用 macOS 固定参考环境；Windows（WebView2 进程模型不同）待建立基线后只观察，Linux（WebKitGTK）不设数字门禁。
 
-性能和低占用仍是[硬性要求](product.md#范围)。大文档降级护栏（按总字节与超长单行降级源码模式）属于编辑器产品行为，后续单独纳入[编辑模式](editor-modes.md)。
+性能和低占用仍是[硬性要求](product.md#范围)。大文档降级护栏（按总字节与超长单行降级源码模式）已纳入[编辑模式](editor-modes.md#大文档降级)。
 
 ## 控制内存与热路径的手段
 
-- 只渲染可见内容：行内预览、引用行装饰、活跃行集合和代码块背景均裁剪到 `visibleRanges`。
+- 只渲染可见内容：行内预览、引用行装饰、活跃行集合和代码块背景均裁剪到 `visibleRanges`；表格与公式/图表/Callout 的 `StateField` 块级装饰对 `> 16,384` UTF-16 码元文档通过 `src/editor/viewport-window.ts` 裁剪到视口上下各 `6,000` 字符的缓冲窗口（滚动带 `1,500` 字符滞回，组合输入期间推迟更新，且位于 `modeCompartment` 之外以在切模式时保留窗口）。
+- 大纲按需延迟解析：`> 32,768` 个 UTF-16 码元的文档挂载大纲时先展示已解析语法树中的标题（不阻塞切换标签），停留 `800 ms` 后再以有界时间预算补齐；标题与 Frontmatter 直接读取 CodeMirror `Text`、复用 `WeakMap` 缓存的 Frontmatter 边界并用 `shallowRef` 存储，避免快速切换标签时触发整篇语法树与大批量离屏表格解析。
+- 大文档降级保护：超过 `1 MiB` / 单行 `10,000` 字符时提示切换源码模式，超过 `5 MiB` / 单行 `50,000` 字符时强制源码模式并禁用只读对照预览（见[编辑模式](editor-modes.md#大文档降级)）。
 - Widget 实现 `eq`，避免不必要的重建；富内容与表格 `StateField` 缓存选区敏感区间，普通光标移动跳过全树遍历；`frontmatterEnd` 按不可变 `Text` 在 `WeakMap` 中共享缓存；文内查找缓存文档匹配位置。
 - 布局持久化调用轻量 `getLayoutSnapshot()`（仅选区与滚动锚点），不导出全文和撤销历史；后台标签切换才通过 `getRestoreState()` 序列化撤销历史并销毁 `EditorView`（见[界面与交互](ui.md#后台标签页与恢复)）。
 - 按需懒加载：公式（KaTeX）、图表（Mermaid）、拼音（`pinyin-pro`）、Frontmatter YAML 解析（`yaml`）、只读预览与表格单元渲染（`markdown-it` + `DOMPurify`）、导出模块、代码语言解析器均动态导入，不进入首屏静态闭包。

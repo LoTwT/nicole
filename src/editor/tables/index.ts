@@ -5,6 +5,11 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, typ
 
 import { editorCompositionBridge, isEditorComposing } from "../composition-state";
 import type { EditorMode, ImageResolver } from "../types";
+import {
+  getViewportWindow,
+  viewportWindowChanged,
+  type ViewportWindow,
+} from "../viewport-window";
 import { cloneMarkdownTable, extractTableFromNode, serializeMarkdownTable, type MarkdownTable, type TableAlignment } from "./model";
 
 export interface TableEditingOptions {
@@ -46,10 +51,15 @@ export function tableEditorDialogOpen(root: ParentNode = document): boolean {
   return root.querySelector("[data-nicole-table-dialog]") !== null;
 }
 
-export function tableRanges(state: EditorState): TableRange[] {
+export function tableRanges(
+  state: EditorState,
+  window: ViewportWindow | null = null,
+): TableRange[] {
   const ranges: TableRange[] = [];
   const tree = syntaxTree(state);
   tree.iterate({
+    from: window?.from,
+    to: window?.to,
     enter(node) {
       if (node.name !== "Table") return;
       if (node.to >= tree.length && tree.length < state.doc.length) return false;
@@ -190,7 +200,12 @@ class TableController {
     const cached = !isEditorComposing(this.view.state) ? this.getRanges?.() : undefined;
     const fromCache = cached?.find((candidate) => pos >= candidate.from && pos <= candidate.to);
     if (fromCache && this.valid(fromCache)) return fromCache;
-    return tableRanges(this.view.state).find((candidate) => pos >= candidate.from && pos <= candidate.to) ?? null;
+    const line = this.view.state.doc.lineAt(pos);
+    return (
+      tableRanges(this.view.state, { from: line.from, to: line.to }).find(
+        (candidate) => pos >= candidate.from && pos <= candidate.to,
+      ) ?? null
+    );
   }
 
   rangeAtDOM(dom: HTMLElement): TableRange | null {
@@ -435,7 +450,7 @@ export function tableEditing(mode: EditorMode, options: TableEditingOptions = {}
     return [lifecycle, tableTheme];
   }
   const createState = (state: EditorState): TableState => {
-    const ranges = tableRanges(state);
+    const ranges = tableRanges(state, getViewportWindow(state));
     const visible = ranges.map((range) => selected(state, range) || range.sourceOnly);
     return { ranges, sourceVisible: visible, decorations: buildTableDecorations(ranges, visible, options) };
   };
@@ -452,6 +467,7 @@ export function tableEditing(mode: EditorMode, options: TableEditingOptions = {}
       if (
         wasComposing ||
         transaction.docChanged ||
+        viewportWindowChanged(transaction) ||
         syntaxTree(transaction.state) !== syntaxTree(transaction.startState)
       ) {
         return createState(transaction.state);

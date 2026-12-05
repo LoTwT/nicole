@@ -1,5 +1,6 @@
 import { nextTick, ref, type ComputedRef, type Ref } from "vue";
 
+import { assessDocumentSize } from "../editor/large-document";
 import {
   deleteRecovery,
   discardRecovery,
@@ -607,6 +608,11 @@ export function useCrashRecovery(
 
     const active = tab.id === options.activeTabId.value;
     tab.text = text;
+    const assessment = assessDocumentSize(text);
+    tab.largeDocument = assessment;
+    if (assessment.tier === "normal") {
+      tab.largeWarningDismissed = false;
+    }
     tab.originalText = diskText;
     tab.lineEnding = detected.ending;
     tab.mixedLineEndings = detected.mixed;

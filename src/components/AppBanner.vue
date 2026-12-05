@@ -30,6 +30,8 @@ const labels: Record<Banner["actions"][number], string> = {
   "close-tab": "关闭标签页",
   "keep-restored": "保留恢复内容",
   "use-disk": "使用磁盘版本",
+  "switch-source": "切换到源码模式",
+  "dismiss-large-warning": "忽略提示",
 };
 </script>
 

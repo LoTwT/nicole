@@ -1,5 +1,9 @@
-import { scanFrontmatter } from "../editor/frontmatter";
+import {
+  scanFrontmatter,
+  type FrontmatterLineDocument,
+} from "../editor/frontmatter";
 import type { DocumentHeading } from "../editor/headings";
+import { cachedFrontmatterLines } from "../editor/markdown-context";
 
 /** Content width at or above which the outline occupies layout on the right. */
 export const OUTLINE_FIXED_MIN_WIDTH = 840;
@@ -36,10 +40,11 @@ function firstNonEmptyBodyLine(
   doc: string,
   bodyStart: number,
   bodyStartLine: number,
+  maxLine: number,
 ): number | null {
   let line = bodyStartLine;
   let position = bodyStart;
-  while (position <= doc.length) {
+  while (position <= doc.length && line < maxLine) {
     const bounds = lineBounds(doc, position);
     const text = doc.slice(position, bounds.end);
     line += 1;
@@ -54,6 +59,20 @@ function firstNonEmptyBodyLine(
   return null;
 }
 
+function firstNonEmptyBodyLineInDoc(
+  doc: FrontmatterLineDocument,
+  bodyStartLine: number,
+  maxLine: number,
+): number | null {
+  const limit = Math.min(doc.lines, maxLine);
+  for (let number = bodyStartLine + 1; number <= limit; number += 1) {
+    if (doc.line(number).text.trim() !== "") {
+      return number;
+    }
+  }
+  return null;
+}
+
 /**
  * Headings shown in the outline: H1–H3, without frontmatter lines and without
  * the document's single leading H1 when that H1 is the article title. The
@@ -61,29 +80,44 @@ function firstNonEmptyBodyLine(
  * frontmatter is an H1 and no other H1 exists in the body.
  */
 export function outlineHeadings(
-  doc: string,
+  doc: string | FrontmatterLineDocument,
   headings: readonly DocumentHeading[],
 ): DocumentHeading[] {
-  const frontmatter = scanFrontmatter(doc);
-  const frontmatterEnd = frontmatter?.closed ? frontmatter.endLine : null;
-  const firstBodyLine = firstNonEmptyBodyLine(
-    doc,
-    frontmatter?.closed ? frontmatter.to : 0,
-    frontmatter?.closed ? frontmatter.endLine : 0,
-  );
+  if (headings.length === 0) {
+    return [];
+  }
+  const frontmatter =
+    typeof doc === "string"
+      ? scanFrontmatter(doc)
+      : cachedFrontmatterLines(doc);
+  const frontmatterEndLine = frontmatter?.closed ? frontmatter.endLine : null;
   const visible = headings.filter(
     (heading) =>
       heading.level <= 3 &&
-      (frontmatterEnd === null || heading.line > frontmatterEnd),
+      (frontmatterEndLine === null || heading.line > frontmatterEndLine),
   );
-  if (firstBodyLine === null) {
-    return visible;
-  }
   const levelOne = visible.filter((heading) => heading.level === 1);
-  if (levelOne.length !== 1 || levelOne[0]!.line !== firstBodyLine) {
+  if (levelOne.length !== 1) {
     return visible;
   }
-  return visible.filter((heading) => heading !== levelOne[0]);
+  const soleH1 = levelOne[0]!;
+  const firstBodyLine =
+    typeof doc === "string"
+      ? firstNonEmptyBodyLine(
+          doc,
+          frontmatter?.closed ? frontmatter.to : 0,
+          frontmatter?.closed ? frontmatter.endLine : 0,
+          soleH1.line,
+        )
+      : firstNonEmptyBodyLineInDoc(
+          doc,
+          frontmatter?.closed ? frontmatter.endLine : 0,
+          soleH1.line,
+        );
+  if (firstBodyLine === null || soleH1.line !== firstBodyLine) {
+    return visible;
+  }
+  return visible.filter((heading) => heading !== soleH1);
 }
 
 /**

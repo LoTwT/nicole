@@ -39,6 +39,7 @@ const props = defineProps<{
   showSidebarToggle: boolean;
   showOpenFolder: boolean;
   showMode: boolean;
+  forceSource?: boolean;
   showOutline: boolean;
   outlineEnabled: boolean;
   outlineOn: boolean;
@@ -142,7 +143,16 @@ function tabControlHoverClass(tabId: number): string {
     : "hover:bg-[var(--surface-muted)]";
 }
 
+const FORCE_SOURCE_REASON = "文档过大或包含超长单行，已自动使用源码模式";
+
+function isModeDisabled(id: EditorMode): boolean {
+  return props.forceSource === true && id !== "source";
+}
+
 function modeTitle(id: EditorMode): string {
+  if (isModeDisabled(id)) {
+    return FORCE_SOURCE_REASON;
+  }
   const item = modes.find((entry) => entry.id === id) ?? modes[0]!;
   return `${item.full} ${commandShortcut(item.command, props.platform)}`;
 }
@@ -155,6 +165,7 @@ const modeDropdown = useDropdownMenu({
 });
 
 function chooseMode(next: EditorMode) {
+  if (isModeDisabled(next)) return;
   closeModeMenu();
   emit("set-mode", next);
 }
@@ -426,8 +437,10 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
               type="button"
               role="menuitemradio"
               :aria-checked="mode === item.id"
-              :aria-label="`${item.full} ${commandShortcut(item.command, platform)}`"
-              class="focus-ring flex w-full items-center gap-2 rounded-[var(--radius-control)] px-2 py-1.5 text-left hover:bg-[var(--surface-subtle)]"
+              :disabled="isModeDisabled(item.id)"
+              :title="modeTitle(item.id)"
+              :aria-label="isModeDisabled(item.id) ? `${item.full}（${FORCE_SOURCE_REASON}）` : `${item.full} ${commandShortcut(item.command, platform)}`"
+              class="focus-ring flex w-full items-center gap-2 rounded-[var(--radius-control)] px-2 py-1.5 text-left hover:bg-[var(--surface-subtle)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
               @click="chooseMode(item.id)"
             >
               <AppIcon :name="item.icon" :size="14" />
@@ -441,9 +454,10 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
             v-for="item in modes"
             :key="item.id"
             type="button"
-            class="focus-ring rounded-[4px] px-2 py-0.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            class="focus-ring rounded-[4px] px-2 py-0.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-[var(--text-muted)]"
             :class="{ 'bg-[var(--surface-subtle)] text-[var(--text-primary)]': mode === item.id }"
             :aria-pressed="mode === item.id"
+            :disabled="isModeDisabled(item.id)"
             :title="modeTitle(item.id)"
             @click="chooseMode(item.id)"
           >

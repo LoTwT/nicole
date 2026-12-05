@@ -337,4 +337,16 @@ describe("table display and editing", () => {
       view.destroy();
     }
   });
+
+  it("opens the table editor from leading indentation spaces in source mode", () => {
+    const indented = "  | A | B |\n  | --- | --- |\n  | 1 | 2 |\n";
+    editor = createEditor({ parent: host, doc: indented, mode: "source" });
+    for (const pos of [0, 1, 2]) {
+      editor.view.dispatch({ selection: EditorSelection.cursor(pos) });
+      expect(editTableAtCursor(editor.view)).toBe(true);
+      expect(dialog()).not.toBeNull();
+      click("取消");
+      expect(dialog()).toBeNull();
+    }
+  });
 });

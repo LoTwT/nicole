@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type { EditorView } from "@codemirror/view";
 import { synchronizeReadingScroll } from "../app/scroll-synchronization";
+import type { LargeDocumentTier } from "../editor/large-document";
 
 let previewModule: Promise<typeof import("../editor/rendering/preview")> | null = null;
 function loadPreviewModule() {
@@ -15,6 +16,7 @@ export interface ComparisonDocument {
   text: string;
   /** Changes when a document's image/navigation context changes. */
   sourceKey: string;
+  largeDocumentTier?: LargeDocumentTier;
 }
 
 const props = withDefaults(
@@ -34,6 +36,7 @@ const emit = defineEmits<{
   "open-link": [href: string, documentId: number];
 }>();
 const selected = computed(() => props.documents.find((doc) => doc.id === props.selectedId));
+const previewBlocked = computed(() => selected.value?.largeDocumentTier === "force-source");
 const html = ref("");
 const pending = ref(false);
 const failed = ref(false);
@@ -51,10 +54,16 @@ function cancelRender() {
 }
 
 watch(
-  () => [selected.value?.id, selected.value?.sourceKey, selected.value?.text] as const,
+  () => [selected.value?.id, selected.value?.sourceKey, selected.value?.text, selected.value?.largeDocumentTier] as const,
   (next, previous) => {
     cancelRender();
     const doc = selected.value;
+    if (doc?.largeDocumentTier === "force-source") {
+      html.value = "";
+      failed.value = false;
+      pending.value = false;
+      return;
+    }
     // Keep a stable reading surface while typing in the same document.
     // A different document or image authority must clear the previous preview.
     if (next[0] !== previous?.[0] || next[1] !== previous?.[1]) html.value = "";
@@ -100,13 +109,13 @@ function handleLink(event: MouseEvent) {
   if (href && doc) emit("open-link", href, doc.id);
 }
 
-watch(() => [synchronized.value, props.editorView, props.activeDocumentId, selected.value?.id, html.value, pending.value] as const, async (_next, _previous, onCleanup) => {
+watch(() => [synchronized.value, props.editorView, props.activeDocumentId, selected.value?.id, html.value, pending.value, previewBlocked.value] as const, async (_next, _previous, onCleanup) => {
   stopSynchronization?.();
   stopSynchronization = null;
   let canceled = false;
   onCleanup(() => { canceled = true; });
   await nextTick();
-  if (canceled || !synchronized.value || pending.value || !props.editorView || !readingHost.value) return;
+  if (canceled || previewBlocked.value || !synchronized.value || pending.value || !props.editorView || !readingHost.value) return;
   stopSynchronization = synchronizeReadingScroll(props.editorView, readingHost.value, props.activeDocumentId === selected.value?.id);
 });
 onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
@@ -124,11 +133,12 @@ onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
       >
         <option v-for="doc in documents" :key="doc.id" :value="doc.id">{{ doc.name }}</option>
       </select>
-      <button type="button" class="focus-ring shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12px] hover:bg-[var(--surface-subtle)] disabled:opacity-50" :aria-pressed="synchronized" :disabled="!editorView" title="同一文档按源码位置同步，不同文档按滚动比例同步" @click="synchronized = !synchronized">同步滚动</button>
+      <button type="button" class="focus-ring shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12px] hover:bg-[var(--surface-subtle)] disabled:opacity-50" :aria-pressed="synchronized" :disabled="!editorView || previewBlocked" title="同一文档按源码位置同步，不同文档按滚动比例同步" @click="synchronized = !synchronized">同步滚动</button>
       <button type="button" class="focus-ring shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)]" aria-label="关闭文档对照" @click="emit('close')">关闭</button>
     </div>
     <div ref="readingHost" data-nicole-reading class="min-h-0 flex-1 overflow-auto px-5 py-5" tabindex="0" aria-label="对照文档正文" :aria-busy="pending">
-      <p v-if="pending && !html" role="status" class="text-[13px] text-[var(--text-muted)]">正在生成预览…</p>
+      <p v-if="previewBlocked" role="status" class="text-[13px] text-[var(--text-muted)]">文档过大或包含超长单行，暂不支持只读对照预览。</p>
+      <p v-else-if="pending && !html" role="status" class="text-[13px] text-[var(--text-muted)]">正在生成预览…</p>
       <template v-else-if="failed">
         <p role="status" class="text-[13px] text-[var(--text-muted)]">暂时无法预览，以下显示 Markdown 原文。</p>
         <pre class="whitespace-pre-wrap break-words text-[13px]">{{ selected?.text }}</pre>

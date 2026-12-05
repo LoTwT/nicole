@@ -1,6 +1,9 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
-import { scanFrontmatterLines } from "./frontmatter";
+import {
+  scanFrontmatterLines,
+  type FrontmatterLineDocument,
+} from "./frontmatter";
 
 // Slash-menu context intentionally keeps its original point rules: an inline
 // code delimiter is not "inside" code, and only the three block kinds below
@@ -21,16 +24,28 @@ const RANGE_EXCLUDED_NODES = new Set([
   "ProcessingInstruction",
 ]);
 
-const frontmatterEndCache = new WeakMap<EditorState["doc"], number | null>();
+type CachedFrontmatter = ReturnType<typeof scanFrontmatterLines>;
+
+const frontmatterBlockCache = new WeakMap<
+  FrontmatterLineDocument,
+  CachedFrontmatter
+>();
+
+/** Cached leading `---` frontmatter block for an immutable CodeMirror Text. */
+export function cachedFrontmatterLines(
+  doc: FrontmatterLineDocument,
+): CachedFrontmatter {
+  const cached = frontmatterBlockCache.get(doc);
+  if (cached !== undefined) return cached;
+  const block = scanFrontmatterLines(doc);
+  frontmatterBlockCache.set(doc, block);
+  return block;
+}
 
 /** End of a leading `---` frontmatter block, or null when there is none. */
 export function frontmatterEnd(state: EditorState): number | null {
-  const cached = frontmatterEndCache.get(state.doc);
-  if (cached !== undefined) return cached;
-  const block = scanFrontmatterLines(state.doc);
-  const end = block?.closed ? block.closingEnd : null;
-  frontmatterEndCache.set(state.doc, end);
-  return end;
+  const block = cachedFrontmatterLines(state.doc);
+  return block?.closed ? block.closingEnd : null;
 }
 
 function inExcludedNode(

@@ -76,14 +76,18 @@ function setextText(state: EditorState, node: HeadingNode): string {
 /**
  * Reads ATX and Setext headings from the Markdown syntax tree. The parser may
  * still be working on a document that has no view, so ask it to parse the rest
- * first. `complete` reports whether that parse reached the end; partial trees
- * still contribute the headings they already contain.
+ * first when a positive budget is given. `complete` reports whether that parse
+ * reached the end; partial trees still contribute the headings they already
+ * contain.
  */
 export function extractHeadingsWithStatus(
   state: EditorState,
   timeoutMs = SYNTAX_TREE_TIMEOUT_MS,
 ): HeadingExtraction {
-  const ensured = ensureSyntaxTree(state, state.doc.length, timeoutMs);
+  const ensured =
+    timeoutMs > 0
+      ? ensureSyntaxTree(state, state.doc.length, timeoutMs)
+      : null;
   const tree = ensured ?? syntaxTree(state);
   const headings: DocumentHeading[] = [];
   const metadataEnd = frontmatterEnd(state) ?? 0;
@@ -109,5 +113,8 @@ export function extractHeadingsWithStatus(
     },
   });
 
-  return { headings, complete: ensured !== null };
+  return {
+    headings,
+    complete: ensured !== null || tree.length >= state.doc.length,
+  };
 }
