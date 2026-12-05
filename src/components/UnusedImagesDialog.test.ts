@@ -151,4 +151,210 @@ describe("UnusedImagesDialog", () => {
       document.body.querySelector("[data-unused-images-confirm]"),
     ).not.toBeNull();
   });
+
+  it("renders lazy 24x24 thumbnails with URL encoding, enforces the 8 MiB cap, handles error fallback, and hides zero dimensions", async () => {
+    const Comp = defineComponent({
+      setup() {
+        return () =>
+          h(UnusedImagesDialog, {
+            open: true,
+            loading: false,
+            trashing: false,
+            error: null,
+            generation: 7,
+            trashLabel: "移到废纸篓",
+            report: {
+              unused: [
+                {
+                  path: "assets/草稿 #1% 100.png",
+                  name: "草稿 #1% 100.png",
+                  size: 1600,
+                  modifiedAt: "2026-12-01T00:00:00Z",
+                },
+                {
+                  path: "assets/huge.png",
+                  name: "huge.png",
+                  size: 8 * 1024 * 1024 + 1,
+                  modifiedAt: "2026-12-01T00:00:00Z",
+                },
+                {
+                  path: "assets/icon.svg",
+                  name: "icon.svg",
+                  size: 512,
+                  modifiedAt: "2026-12-01T00:00:00Z",
+                },
+                {
+                  path: "assets/broken.png",
+                  name: "broken.png",
+                  size: 1024,
+                  modifiedAt: "2026-12-01T00:00:00Z",
+                },
+              ],
+              totalAssets: 4,
+              scannedMarkdown: 2,
+            },
+          });
+      },
+    });
+    app = createApp(Comp);
+    app.mount(host);
+    await settle();
+
+    const rows = document.body.querySelectorAll<HTMLLIElement>(
+      "[data-unused-images-list] li",
+    );
+    expect(rows).toHaveLength(4);
+
+    // Row 0: segment-encoded URL, lazy + async + aria-hidden, shows dimensions on non-zero load.
+    const firstImg = rows[0]!.querySelector<HTMLImageElement>(
+      "[data-unused-image-thumb]",
+    )!;
+    expect(firstImg).not.toBeNull();
+    expect(firstImg.getAttribute("src")).toBe(
+      "nicole-image://localhost/7/assets/%E8%8D%89%E7%A8%BF%20%231%25%20100.png",
+    );
+    expect(firstImg.getAttribute("loading")).toBe("lazy");
+    expect(firstImg.getAttribute("decoding")).toBe("async");
+    expect(firstImg.getAttribute("alt")).toBe("");
+    expect(firstImg.getAttribute("aria-hidden")).toBe("true");
+    Object.defineProperty(firstImg, "naturalWidth", { value: 960 });
+    Object.defineProperty(firstImg, "naturalHeight", { value: 540 });
+    firstImg.dispatchEvent(new Event("load"));
+    await settle();
+    expect(
+      rows[0]!.querySelector("[data-unused-image-dimensions]")?.textContent?.trim(),
+    ).toBe("960×540");
+
+    // Row 1: oversized (> 8 MiB) skips <img> and renders neutral fallback icon.
+    expect(rows[1]!.querySelector("[data-unused-image-thumb]")).toBeNull();
+    expect(rows[1]!.querySelector("[data-unused-image-fallback]")).not.toBeNull();
+
+    // Row 2: dimensionless SVG (0x0) must not display "0×0".
+    const svgImg = rows[2]!.querySelector<HTMLImageElement>(
+      "[data-unused-image-thumb]",
+    )!;
+    Object.defineProperty(svgImg, "naturalWidth", { value: 0 });
+    Object.defineProperty(svgImg, "naturalHeight", { value: 0 });
+    svgImg.dispatchEvent(new Event("load"));
+    await settle();
+    expect(rows[2]!.querySelector("[data-unused-image-dimensions]")).toBeNull();
+
+    // Row 3: load error switches cleanly to neutral fallback icon.
+    const brokenImg = rows[3]!.querySelector<HTMLImageElement>(
+      "[data-unused-image-thumb]",
+    )!;
+    brokenImg.dispatchEvent(new Event("error"));
+    await settle();
+    expect(rows[3]!.querySelector("[data-unused-image-thumb]")).toBeNull();
+    expect(rows[3]!.querySelector("[data-unused-image-fallback]")).not.toBeNull();
+  });
+
+  it("preserves user exclusions and loaded thumbnail dimensions across partial-failure report refreshes", async () => {
+    const confirmed: string[][] = [];
+    const props = reactive({
+      open: true,
+      loading: false,
+      trashing: false,
+      error: null as string | null,
+      generation: 5,
+      trashLabel: "移到废纸篓",
+      report: {
+        unused: [
+          {
+            path: "assets/a.png",
+            name: "a.png",
+            size: 1000,
+            modifiedAt: "2026-12-01T00:00:00Z",
+          },
+          {
+            path: "assets/b.png",
+            name: "b.png",
+            size: 2000,
+            modifiedAt: "2026-12-01T00:00:00Z",
+          },
+          {
+            path: "assets/c.png",
+            name: "c.png",
+            size: 3000,
+            modifiedAt: "2026-12-01T00:00:00Z",
+          },
+        ],
+        totalAssets: 3,
+        scannedMarkdown: 1,
+      },
+    });
+    const Comp = defineComponent({
+      setup() {
+        return () =>
+          h(UnusedImagesDialog, {
+            ...props,
+            onConfirm: (paths: string[]) => confirmed.push(paths),
+          });
+      },
+    });
+    app = createApp(Comp);
+    app.mount(host);
+    await settle();
+
+    // Load thumbnail dimensions for B and uncheck C.
+    const initialRows = document.body.querySelectorAll<HTMLLIElement>(
+      "[data-unused-images-list] li",
+    );
+    const imgB = initialRows[1]!.querySelector<HTMLImageElement>(
+      "[data-unused-image-thumb]",
+    )!;
+    Object.defineProperty(imgB, "naturalWidth", { value: 640 });
+    Object.defineProperty(imgB, "naturalHeight", { value: 480 });
+    imgB.dispatchEvent(new Event("load"));
+    const boxC = initialRows[2]!.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]',
+    )!;
+    boxC.checked = false;
+    boxC.dispatchEvent(new Event("change"));
+    await settle();
+
+    // Simulate A succeeding and B failing: parent replaces report with [B, C].
+    props.error = "以下图片未能移到废纸篓：assets/b.png";
+    props.report = {
+      unused: [
+        {
+          path: "assets/b.png",
+          name: "b.png",
+          size: 2000,
+          modifiedAt: "2026-12-01T00:00:00Z",
+        },
+        {
+          path: "assets/c.png",
+          name: "c.png",
+          size: 3000,
+          modifiedAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      totalAssets: 2,
+      scannedMarkdown: 1,
+    };
+    await settle();
+
+    const remainingRows = document.body.querySelectorAll<HTMLLIElement>(
+      "[data-unused-images-list] li",
+    );
+    expect(remainingRows).toHaveLength(2);
+    // B keeps its loaded dimensions without a second load event.
+    expect(
+      remainingRows[0]!.querySelector("[data-unused-image-dimensions]")?.textContent?.trim(),
+    ).toBe("640×480");
+    // C remains unchecked so retrying only trashes B.
+    expect(
+      remainingRows[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
+    ).toBe(true);
+    expect(
+      remainingRows[1]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
+    ).toBe(false);
+
+    document.body
+      .querySelector<HTMLButtonElement>("[data-unused-images-confirm]")!
+      .click();
+    await settle();
+    expect(confirmed).toEqual([["assets/b.png"]]);
+  });
 });

@@ -150,31 +150,102 @@ describe("SettingsView", () => {
     expect(calls).toContainEqual(["font", "ui", ""]);
   });
 
-  it("lists every platform binding, including second bindings and history help", async () => {
+  it("lists every command in the unified shortcuts group, keeping fixed bindings read-only and customizable commands interactive", async () => {
     mount();
     await settle();
-    const next = host.querySelector('[data-shortcut-id="tab.next"]')!;
+    const shortcutsGroup = host.querySelector<HTMLElement>(
+      '[data-settings-group="shortcuts"]',
+    )!;
+    expect(shortcutsGroup).not.toBeNull();
+    // No duplicate shortcut accordion inside Editing -> WritingSettings.
+    expect(
+      host.querySelector('[data-writing-settings] [data-shortcut-recorder]'),
+    ).toBeNull();
+
+    const next = shortcutsGroup.querySelector('[data-shortcut-id="tab.next"]')!;
     expect(next.textContent).toContain("⌃Tab");
     expect(next.textContent).toContain("⇧⌘]");
-    expect(host.querySelector('[data-shortcut-id="app.settings"]')).not.toBeNull();
-    expect(host.querySelector('[data-shortcut-id="edit.undo"]')).not.toBeNull();
-    expect(host.querySelector('[data-shortcut-id="general.escape"]')).not.toBeNull();
-    const headings = [...host.querySelectorAll("h3")].map((item) =>
+    expect(next.querySelector("[data-shortcut-command]")).toBeNull();
+    expect(
+      shortcutsGroup.querySelector('[data-shortcut-id="app.settings"]'),
+    ).not.toBeNull();
+    expect(
+      shortcutsGroup.querySelector('[data-shortcut-command="app.settings"]'),
+    ).toBeNull();
+    expect(
+      shortcutsGroup.querySelector('[data-shortcut-id="edit.undo"]'),
+    ).not.toBeNull();
+    expect(
+      shortcutsGroup.querySelector('[data-shortcut-id="general.escape"]'),
+    ).not.toBeNull();
+    const headings = [...shortcutsGroup.querySelectorAll("h3")].map((item) =>
       item.textContent?.trim(),
     );
-    for (const label of ["编辑", "文件", "导航", "标签页", "查找", "格式", "段落"]) {
+    for (const label of ["编辑", "文件", "导航", "标签页", "查找", "格式", "段落", "插入"]) {
       expect(headings).toContain(label);
     }
-    const sections = shortcutSections(commandRegistry, "macos");
+    const sections = shortcutSections(commandRegistry, "macos", {
+      includeUnbound: true,
+    });
     const expected = sections.flatMap((section) =>
       section.entries.map((entry) => entry.id),
     );
     const rendered = [
-      ...host.querySelectorAll<HTMLElement>("[data-shortcut-id]"),
+      ...shortcutsGroup.querySelectorAll<HTMLElement>("[data-shortcut-id]"),
     ]
       .map((item) => item.dataset.shortcutId)
       .filter((id) => id !== "general.escape");
     expect(rendered).toEqual(expected);
+  });
+
+  it("scopes writing-typography reset without wiping custom keybindings or CSS and uses unified controls", async () => {
+    const { calls } = mount({
+      writingPreferences: {
+        fontSize: 22,
+        lineHeight: 2.0,
+        contentWidth: 80,
+        focusMode: true,
+        typewriterMode: true,
+        cjkTypography: false,
+        customCss: ".cm-content { color: #333; }",
+        keybindings: { "format.bold": "Mod-Alt-b" },
+      },
+    });
+    await settle();
+
+    const writing = host.querySelector<HTMLElement>("[data-writing-settings]")!;
+    const checkboxes = writing.querySelectorAll<HTMLInputElement>(
+      'input[type="checkbox"]',
+    );
+    expect(checkboxes).toHaveLength(3);
+    for (const box of checkboxes) {
+      expect(box.classList.contains("focus-ring")).toBe(true);
+      expect(box.classList.contains("size-4")).toBe(true);
+    }
+
+    const resetTypography = writing.querySelector<HTMLButtonElement>(
+      "[data-reset-writing-typography]",
+    )!;
+    expect(resetTypography).not.toBeNull();
+    expect(resetTypography.classList.contains("button-secondary")).toBe(true);
+    resetTypography.click();
+    await settle();
+
+    const lastPatch = [...calls]
+      .reverse()
+      .find((entry) => entry[0] === "writing-preferences")?.[1] as
+      | Record<string, unknown>
+      | undefined;
+    expect(lastPatch).toEqual({
+      focusMode: false,
+      typewriterMode: false,
+      cjkTypography: true,
+      fontSize: 18,
+      lineHeight: 1.7,
+      contentWidth: 65,
+    });
+    expect("keybindings" in (lastPatch ?? {})).toBe(false);
+    expect("customCss" in (lastPatch ?? {})).toBe(false);
   });
 
   it("renders the CJK visual typography toggle with scope description and emits updates", async () => {
@@ -234,14 +305,14 @@ describe("SettingsView", () => {
     ).toBe("未知");
   });
 
-  it("records shortcuts in place, offers one-click conflict replacement, and supports clearing", async () => {
+  it("records shortcuts in place in the unified shortcuts group, offers conflict replacement, and shows reset only for customized rows", async () => {
     const { calls } = mount();
     await settle();
-    const details = host.querySelector<HTMLDetailsElement>(
-      "[data-writing-settings] details",
-    )!;
-    details.open = true;
-    await settle();
+
+    // Untouched default commands do not render per-row reset clutter.
+    expect(
+      host.querySelector('[data-shortcut-reset="format.bold"]'),
+    ).toBeNull();
 
     const boldRecorder = host.querySelector<HTMLButtonElement>(
       '[data-shortcut-command="format.bold"]',
@@ -342,5 +413,88 @@ describe("SettingsView", () => {
       "writing-preferences",
       { keybindings: { "format.bold": "" } },
     ]);
+  });
+
+  it("cancels conflict recording when focus moves to another row instead of committing replacement on Enter", async () => {
+    const { calls } = mount();
+    await settle();
+    const boldRecorder = host.querySelector<HTMLButtonElement>(
+      '[data-shortcut-command="format.bold"]',
+    )!;
+    const italicRecorder = host.querySelector<HTMLButtonElement>(
+      '[data-shortcut-command="format.italic"]',
+    )!;
+    boldRecorder.click();
+    await settle();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "i",
+        code: "KeyI",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(host.querySelector("[data-shortcut-conflict]")).not.toBeNull();
+
+    // Moving focus onto another row ends recording cleanly.
+    italicRecorder.focus();
+    italicRecorder.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await settle();
+    expect(host.querySelector("[data-shortcut-conflict]")).toBeNull();
+
+    italicRecorder.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(
+      calls.filter((entry) => entry[0] === "writing-preferences"),
+    ).toHaveLength(0);
+  });
+
+  it("displays all default Linux bindings for redo and updates through rebind, clear, and reset", async () => {
+    const writingPreferences = reactive({
+      fontSize: 18,
+      lineHeight: 1.7,
+      contentWidth: 65,
+      focusMode: false,
+      typewriterMode: false,
+      cjkTypography: true,
+      customCss: "",
+      keybindings: {} as Record<string, string>,
+    });
+    mount({
+      platform: "linux",
+      writingPreferences,
+    });
+    await settle();
+    const redoBtn = () =>
+      host.querySelector<HTMLButtonElement>(
+        '[data-shortcut-command="edit.redo"]',
+      )!;
+    expect(redoBtn().textContent?.trim()).toBe("Ctrl+Y / Ctrl+Shift+Z");
+
+    // Rebound to a single chord (Mod-Shift-y avoids Linux Ctrl+Alt/AltGr rule).
+    writingPreferences.keybindings = { "edit.redo": "Mod-Shift-y" };
+    await settle();
+    expect(redoBtn().textContent?.trim()).toBe("Ctrl+Shift+Y");
+
+    // Cleared shows dashed strong-border "未设置" and reset control.
+    writingPreferences.keybindings = { "edit.redo": "" };
+    await settle();
+    expect(redoBtn().textContent?.trim()).toBe("未设置");
+    expect(redoBtn().className).toContain("border-[var(--border-strong)]");
+    expect(host.querySelector('[data-shortcut-reset="edit.redo"]')).not.toBeNull();
+
+    // Resetting restores both Linux default bindings.
+    writingPreferences.keybindings = {};
+    await settle();
+    expect(redoBtn().textContent?.trim()).toBe("Ctrl+Y / Ctrl+Shift+Z");
   });
 });

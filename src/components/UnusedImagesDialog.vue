@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { workspaceImageUrl } from "../image-url";
 import type { UnusedImagesReport } from "../services/backend";
 import AppDialog from "./AppDialog.vue";
+import AppIcon from "./AppIcon.vue";
+
+type UnusedImageItem = UnusedImagesReport["unused"][number];
+
+/** Skip decoding oversized local images in the 24x24 preview list. */
+const MAX_THUMBNAIL_BYTES = 8 * 1024 * 1024;
 
 const props = defineProps<{
   open: boolean;
@@ -10,6 +17,7 @@ const props = defineProps<{
   error: string | null;
   report: UnusedImagesReport | null;
   trashLabel: string;
+  generation?: number;
 }>();
 
 const emit = defineEmits<{
@@ -18,15 +26,69 @@ const emit = defineEmits<{
 }>();
 
 const selected = ref<Set<string>>(new Set());
+const failedPaths = ref<Set<string>>(new Set());
+const dimensions = ref<Record<string, { width: number; height: number }>>({});
+let hadReport = false;
+let lastGeneration = 0;
+let lastItemMeta = new Map<string, { size: number; modifiedAt: string }>();
 
 watch(
-  () => [props.open, props.report] as const,
-  ([open, report]) => {
+  () => [props.open, props.report, props.generation ?? 0] as const,
+  ([open, report, generation]) => {
     if (!open || !report) {
       selected.value = new Set();
+      failedPaths.value = new Set();
+      dimensions.value = {};
+      hadReport = false;
+      lastGeneration = 0;
+      lastItemMeta = new Map();
       return;
     }
-    selected.value = new Set(report.unused.map((item) => item.path));
+
+    const nextMeta = new Map(
+      report.unused.map((item) => [
+        item.path,
+        { size: item.size, modifiedAt: item.modifiedAt },
+      ]),
+    );
+    const sameSession = hadReport && generation === lastGeneration;
+
+    if (!sameSession) {
+      selected.value = new Set(report.unused.map((item) => item.path));
+      failedPaths.value = new Set();
+      dimensions.value = {};
+    } else {
+      // Partial trash retry refreshes the report in place: keep only paths the
+      // user still had selected instead of re-checking items they excluded.
+      selected.value = new Set(
+        report.unused
+          .map((item) => item.path)
+          .filter((path) => selected.value.has(path)),
+      );
+      const unchanged = (path: string) => {
+        const prev = lastItemMeta.get(path);
+        const next = nextMeta.get(path);
+        return (
+          prev !== undefined &&
+          next !== undefined &&
+          prev.size === next.size &&
+          prev.modifiedAt === next.modifiedAt
+        );
+      };
+      failedPaths.value = new Set(
+        [...failedPaths.value].filter((path) => unchanged(path)),
+      );
+      const nextDimensions: Record<string, { width: number; height: number }> =
+        {};
+      for (const [path, dim] of Object.entries(dimensions.value)) {
+        if (unchanged(path)) nextDimensions[path] = dim;
+      }
+      dimensions.value = nextDimensions;
+    }
+
+    hadReport = true;
+    lastGeneration = generation;
+    lastItemMeta = nextMeta;
   },
   { immediate: true },
 );
@@ -46,6 +108,31 @@ const selectedBytes = computed(() => {
 const allSelected = computed(
   () => items.value.length > 0 && selectedCount.value === items.value.length,
 );
+
+function thumbnailUrl(item: UnusedImageItem): string | null {
+  const generation = props.generation ?? 0;
+  if (generation <= 0) return null;
+  if (item.size > MAX_THUMBNAIL_BYTES) return null;
+  if (failedPaths.value.has(item.path)) return null;
+  return workspaceImageUrl(item.path, generation);
+}
+
+function handleThumbLoad(path: string, event: Event) {
+  const img = event.target as HTMLImageElement | null;
+  if (!img) return;
+  const width = img.naturalWidth;
+  const height = img.naturalHeight;
+  if (width > 0 && height > 0) {
+    dimensions.value = { ...dimensions.value, [path]: { width, height } };
+  }
+}
+
+function handleThumbError(path: string) {
+  if (failedPaths.value.has(path)) return;
+  const next = new Set(failedPaths.value);
+  next.add(path);
+  failedPaths.value = next;
+}
 
 function toggleItem(path: string, checked: boolean) {
   const next = new Set(selected.value);
@@ -143,8 +230,38 @@ function submit() {
               toggleItem(item.path, ($event.target as HTMLInputElement).checked)
             "
           />
+          <span
+            class="flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-[4px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[var(--text-muted)]"
+            aria-hidden="true"
+          >
+            <img
+              v-if="thumbnailUrl(item)"
+              :src="thumbnailUrl(item)!"
+              alt=""
+              aria-hidden="true"
+              loading="lazy"
+              decoding="async"
+              data-unused-image-thumb
+              class="h-full w-full object-cover"
+              @load="handleThumbLoad(item.path, $event)"
+              @error="handleThumbError(item.path)"
+            />
+            <AppIcon
+              v-else
+              name="image"
+              :size="14"
+              data-unused-image-fallback
+            />
+          </span>
           <span class="min-w-0 flex-1 truncate" :title="item.path">
             {{ item.name }}
+          </span>
+          <span
+            v-if="dimensions[item.path]"
+            class="shrink-0 tabular-nums text-[11px] text-[var(--text-muted)]"
+            data-unused-image-dimensions
+          >
+            {{ dimensions[item.path]!.width }}×{{ dimensions[item.path]!.height }}
           </span>
           <span class="shrink-0 tabular-nums text-[var(--text-muted)]">
             {{ formatSize(item.size) }}
@@ -174,7 +291,7 @@ function submit() {
         :disabled="trashing || selectedCount === 0"
         @click="submit"
       >
-        {{ trashLabel }}
+        {{ trashing ? "正在移除…" : trashLabel }}
       </button>
     </template>
   </AppDialog>

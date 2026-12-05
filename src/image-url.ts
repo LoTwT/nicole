@@ -172,6 +172,46 @@ function resolveImageSource(
 }
 
 /**
+ * Builds a generation-bound `nicole-image` URL for an already-normalized
+ * workspace-relative image path (such as `assets/photo.png`), encoding each
+ * segment once. Returns null for invalid paths, hidden/node_modules segments,
+ * unsupported extensions, or a non-positive generation.
+ */
+export function workspaceImageUrl(
+  workspacePath: string,
+  generation: number,
+): string | null {
+  if (!Number.isSafeInteger(generation) || generation <= 0) return null;
+  // Preserve leading/trailing whitespace on already-decoded filenames (e.g.
+  // `%20cover.png` -> `" cover.png"`), while mirroring Go's path guard for
+  // root-relative slashes, backslashes, and colons.
+  if (
+    workspacePath === "" ||
+    workspacePath.startsWith("/") ||
+    workspacePath.includes("\\") ||
+    workspacePath.includes(":")
+  ) {
+    return null;
+  }
+  const segments = workspacePath.split("/");
+  for (let index = 0; index < segments.length; index++) {
+    const part = segments[index]!;
+    if (part === "" || part === "." || part === "..") return null;
+    if (
+      index < segments.length - 1 &&
+      (part.startsWith(".") || part === "node_modules")
+    ) {
+      return null;
+    }
+  }
+  const name = segments[segments.length - 1];
+  if (name === undefined || imageExtension(name) === null) return null;
+  return `${IMAGE_ORIGIN}/${generation}/${segments
+    .map((part) => encodeURIComponent(part))
+    .join("/")}`;
+}
+
+/**
  * Turns an image URL from a Markdown document into something the editor can
  * display. Relative paths resolve against the document's folder and become a
  * generation-bound nicole-image URL; http(s) and image data URLs are left
@@ -185,11 +225,7 @@ export function resolveImageUrl(
   const source = resolveImageSource(src, docPath);
   if (source === null) return null;
   if (source.kind === "remote") return source.url;
-  if (generation <= 0) return null;
-  return `${IMAGE_ORIGIN}/${generation}/${source.path
-    .split("/")
-    .map((part) => encodeURIComponent(part))
-    .join("/")}`;
+  return workspaceImageUrl(source.path, generation);
 }
 
 /**

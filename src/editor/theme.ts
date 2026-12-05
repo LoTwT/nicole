@@ -130,6 +130,23 @@ export const editorTheme = EditorView.theme({
     paddingLeft: "1rem",
     color: "var(--reading-fg-muted)",
   },
+  // Closed leading YAML frontmatter stays editable source across all three
+  // modes, styled at muted metadata weight so it does not compete with body
+  // typography or consume the opening viewport.
+  ".cm-nicole-frontmatter": {
+    fontFamily: "var(--reading-font-mono)",
+    fontSize: "12.5px",
+    lineHeight: "1.5",
+    color: "var(--text-muted)",
+    borderLeft: "2px solid var(--border-subtle)",
+    paddingLeft: "0.75rem",
+  },
+  ".cm-nicole-frontmatter-start, .cm-nicole-frontmatter-end": {
+    color: "var(--nicole-syntax-mark)",
+  },
+  ".cm-nicole-frontmatter-end": {
+    paddingBottom: "0.25rem",
+  },
   ".cm-nicole-bullet": {
     display: "inline-block",
     width: "1em",

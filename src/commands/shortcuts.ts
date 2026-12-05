@@ -95,13 +95,14 @@ export function shortcutSectionFor(
 export function shortcutSections(
   commands: readonly CommandDefinition[],
   platform: AppPlatform,
+  options: { includeUnbound?: boolean } = {},
 ): ShortcutSection[] {
   const grouped = new Map<ShortcutSectionID, ShortcutEntry[]>();
   for (const command of commands) {
     const keys = commandBindings(command)
       .map((binding) => formatKeyBinding(binding, platform))
       .filter((key): key is string => key !== null);
-    if (keys.length === 0) continue;
+    if (keys.length === 0 && !options.includeUnbound) continue;
     const section = shortcutSectionFor(command);
     const entries = grouped.get(section) ?? [];
     entries.push({ id: command.id, label: command.label, keys });
