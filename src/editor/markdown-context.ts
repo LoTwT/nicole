@@ -21,10 +21,16 @@ const RANGE_EXCLUDED_NODES = new Set([
   "ProcessingInstruction",
 ]);
 
+const frontmatterEndCache = new WeakMap<EditorState["doc"], number | null>();
+
 /** End of a leading `---` frontmatter block, or null when there is none. */
 export function frontmatterEnd(state: EditorState): number | null {
+  const cached = frontmatterEndCache.get(state.doc);
+  if (cached !== undefined) return cached;
   const block = scanFrontmatterLines(state.doc);
-  return block?.closed ? block.closingEnd : null;
+  const end = block?.closed ? block.closingEnd : null;
+  frontmatterEndCache.set(state.doc, end);
+  return end;
 }
 
 function inExcludedNode(

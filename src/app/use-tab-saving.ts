@@ -360,7 +360,12 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
   }
 
   function endWrite(tabId: number) {
-    writesInFlight.set(tabId, Math.max(0, (writesInFlight.get(tabId) ?? 0) - 1));
+    const remaining = (writesInFlight.get(tabId) ?? 0) - 1;
+    if (remaining > 0) {
+      writesInFlight.set(tabId, remaining);
+    } else {
+      writesInFlight.delete(tabId);
+    }
     clearSavingDisplay(tabId);
   }
 

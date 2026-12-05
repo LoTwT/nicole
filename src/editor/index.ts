@@ -304,11 +304,19 @@ class HorizontalRuleWidget extends WidgetType {
 
 const hide = Decoration.replace({});
 
-function activeLines(state: EditorState) {
+function activeLines(
+  state: EditorState,
+  visibleRanges: readonly { from: number; to: number }[],
+) {
   const lines = new Set<number>();
+  if (visibleRanges.length === 0) return lines;
+  const minLine = state.doc.lineAt(visibleRanges[0]!.from).number;
+  const maxLine = state.doc.lineAt(
+    visibleRanges[visibleRanges.length - 1]!.to,
+  ).number;
   for (const range of state.selection.ranges) {
-    const from = state.doc.lineAt(range.from).number;
-    const to = state.doc.lineAt(range.to).number;
+    const from = Math.max(minLine, state.doc.lineAt(range.from).number);
+    const to = Math.min(maxLine, state.doc.lineAt(range.to).number);
     for (let line = from; line <= to; line++) lines.add(line);
   }
   return lines;
@@ -432,12 +440,15 @@ function buildDecorations(
 ): DecorationSet {
   const { state } = view;
   const metadataEnd = frontmatterEnd(state) ?? 0;
-  const active = reveal ? activeLines(state) : new Set<number>();
+  const active = reveal ? activeLines(state, view.visibleRanges) : new Set<number>();
+  const quotedLines = new Set<number>();
   const ranges: { from: number; to: number; decoration: Decoration }[] = [];
   const add = (from: number, to: number, decoration: Decoration) =>
     ranges.push({ from, to, decoration });
 
   for (const { from, to } of view.visibleRanges) {
+    const visibleFromLine = state.doc.lineAt(from).number;
+    const visibleToLine = state.doc.lineAt(to).number;
     syntaxTree(state).iterate({
       from,
       to,
@@ -459,11 +470,15 @@ function buildDecorations(
         }
 
         if (node.name === "Blockquote") {
-          const last = state.doc.lineAt(node.to).number;
-          for (let number = line.number; number <= last; number++) {
+          const start = Math.max(line.number, visibleFromLine);
+          const last = Math.min(state.doc.lineAt(node.to).number, visibleToLine);
+          for (let number = start; number <= last; number++) {
+            if (quotedLines.has(number)) continue;
+            quotedLines.add(number);
+            const target = state.doc.line(number);
             add(
-              state.doc.line(number).from,
-              state.doc.line(number).from,
+              target.from,
+              target.from,
               Decoration.line({ class: "cm-nicole-quote" }),
             );
           }
@@ -1473,6 +1488,14 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       return createTicketAt(at);
     },
     insertImages,
+    getLayoutSnapshot() {
+      const { anchor } = currentScrollAnchor(view);
+      return {
+        selection: view.state.selection.toJSON() as SavedSelection,
+        scrollTopLine: anchor.line,
+        scrollTopOffset: anchor.offset,
+      };
+    },
     getRestoreState() {
       const { anchor } = currentScrollAnchor(view);
       const stateJSON = view.state.toJSON({ history: historyField });

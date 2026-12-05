@@ -101,6 +101,8 @@ export interface CrashRecoveryController {
   startRecoveryTimer: (tabId: number) => void;
   stopAllRecoveryTimers: () => void;
   forgetRecoveryForTab: (tab: TabModel) => void;
+  /** Drops epoch tracking for a tab ID already removed from the open tabs list. */
+  pruneClosedTabRecovery: (tabId: number) => void;
   writeRecoveryCopy: (tabId: number) => void;
   writeAllRecoveryCopies: () => void;
   resumeRecoveryCopies: (closing: readonly TabModel[]) => void;
@@ -356,6 +358,12 @@ export function useCrashRecovery(
     recoveryWrites.delete(tab.id);
     recoveryEpoch.set(tab.id, (recoveryEpoch.get(tab.id) ?? 0) + 1);
     deleteRecoveryForTab(tab);
+  }
+
+  function pruneClosedTabRecovery(tabId: number) {
+    recoveryTicker.stop(tabId);
+    recoveryWrites.delete(tabId);
+    recoveryEpoch.delete(tabId);
   }
 
   function writeRecoveryCopy(tabId: number) {
@@ -852,6 +860,7 @@ export function useCrashRecovery(
     startRecoveryTimer,
     stopAllRecoveryTimers,
     forgetRecoveryForTab,
+    pruneClosedTabRecovery,
     writeRecoveryCopy,
     writeAllRecoveryCopies,
     resumeRecoveryCopies,

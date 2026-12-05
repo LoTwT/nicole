@@ -4,7 +4,9 @@ import {
   defaultWritingPreferences,
   normalizeWritingPreferences,
   useWritingPreferences,
+  writingDocumentStatistics,
   writingStatistics,
+  writingStatisticsForSelection,
 } from "./writing-preferences";
 
 afterEach(() => vi.useRealTimers());
@@ -66,6 +68,13 @@ describe("writing preferences", () => {
       hasSelection: true,
       minutes: 1,
     });
+    const base = writingDocumentStatistics("你好 hello world");
+    expect(writingStatisticsForSelection(base, "")).toEqual(
+      writingStatistics("你好 hello world", ""),
+    );
+    expect(writingStatisticsForSelection(base, "你好")).toEqual(
+      writingStatistics("你好 hello world", "你好"),
+    );
     expect(writingStatistics("")).toEqual({
       words: 0,
       selectedWords: 0,

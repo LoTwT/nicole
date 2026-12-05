@@ -492,6 +492,7 @@ def main(argv: list[str]) -> int:
 
         candidates: list[tuple[int, str, int]] = []
         foreign_count = 0
+        coalition_lookup_failed = 0
         foreign_pids: list[int] = []
         for pid, name in list_webkit_processes().items():
             if pid in before_webkit:
@@ -502,8 +503,8 @@ def main(argv: list[str]) -> int:
             if main_coalition is not None:
                 cand_coalition = coalition_id(pid)
                 if cand_coalition is None:
-                    warn(f"could not read the resource coalition of {name} (pid {pid}); skipped")
-                    foreign_count += 1
+                    warn(f"could not read the resource coalition of {name} (pid {pid}); attribution incomplete")
+                    coalition_lookup_failed += 1
                     continue
                 if cand_coalition != main_coalition:
                     foreign_count += 1
@@ -549,8 +550,19 @@ def main(argv: list[str]) -> int:
             totals[role] += mb
             role_pids[role].append(str(pid))
 
-        attribution = "coalition" if main_coalition is not None else "pid-diff"
+        if main_coalition is None:
+            attribution = "pid-diff"
+        elif coalition_lookup_failed > 0:
+            attribution = "coalition-incomplete"
+        else:
+            attribution = "coalition"
         total_mb = main_mb + sum(totals.values())
+
+        if not role_pids["web"]:
+            fail(
+                f"no WebContent process attributed to pid {main_pid} "
+                f"(attribution={attribution}, coalition_lookup_failed={coalition_lookup_failed}); sample invalid"
+            )
 
         print()
         print(f"{'Role':<12} {'PID(s)':<28} {'MB':>10}")
@@ -575,11 +587,14 @@ def main(argv: list[str]) -> int:
                 print(f"Total {total_mb} MB exceeds the {args.budget} MB budget.", file=sys.stderr)
             else:
                 within_budget = "true"
+        if attribution == "coalition-incomplete" and status == 0:
+            status = 1
 
         print(
             f"\nSUMMARY total_mb={total_mb} main_mb={main_mb} gpu_mb={totals['gpu']} "
             f"webcontent_mb={totals['web']} networking_mb={totals['net']} other_mb={totals['other']} "
             f"webkit_processes={webkit_count} foreign_webkit_processes={foreign_count} "
+            f"coalition_lookup_failed={coalition_lookup_failed} "
             f"survivor_webkit_processes={len(survivors)} survivor_excluded_mb={survivor_excluded_mb} "
             f"attribution={attribution} budget_mb={budget_display} within_budget={within_budget}"
         )

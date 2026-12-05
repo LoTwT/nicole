@@ -134,16 +134,41 @@ export function compileReadingCSS(source: string): {
   return { css: rules.join("\n"), error: null };
 }
 
-/** Mixed text estimate: CJK250 characters/minute, other words200/minute. */
-export function writingStatistics(text: string, selection = "") {
+export interface WritingDocumentStatistics {
+  readonly words: number;
+  readonly minutes: number;
+}
+
+/** Mixed text estimate: CJK 250 characters/minute, other words 200/minute. */
+export function writingDocumentStatistics(
+  text: string,
+): WritingDocumentStatistics {
   const { words, cjk } = countWordsWithBreakdown(text);
   return {
     words,
-    selectedWords: countWords(selection),
-    hasSelection: selection.length > 0,
     minutes:
       words === 0 ? 0 : Math.max(1, Math.ceil(cjk / 250 + (words - cjk) / 200)),
   };
+}
+
+export function writingStatisticsForSelection(
+  base: WritingDocumentStatistics,
+  selection = "",
+) {
+  return {
+    words: base.words,
+    selectedWords: selection.length > 0 ? countWords(selection) : 0,
+    hasSelection: selection.length > 0,
+    minutes: base.minutes,
+  };
+}
+
+/** Mixed text estimate: CJK250 characters/minute, other words200/minute. */
+export function writingStatistics(text: string, selection = "") {
+  return writingStatisticsForSelection(
+    writingDocumentStatistics(text),
+    selection,
+  );
 }
 
 /** Field intents are held until a real stored baseline is known. */

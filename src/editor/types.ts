@@ -21,11 +21,14 @@ export interface SavedSelection {
  * line's top, so the document's top padding makes it negative for the first
  * lines at the top of the document.
  */
-export interface EditorRestoreState {
+export interface EditorLayoutSnapshot {
   selection: SavedSelection | null;
-  history: unknown;
   scrollTopLine: number | null;
   scrollTopOffset: number | null;
+}
+
+export interface EditorRestoreState extends EditorLayoutSnapshot {
+  history: unknown;
 }
 
 /** Resolves a Markdown image URL for rendering; return null to keep the source visible. */
@@ -127,6 +130,11 @@ export interface EditorHandle {
    * interrupt the candidate window. An empty list releases the ticket.
    */
   insertImages(ticket: InsertionTicket, markdown: readonly string[]): void;
+  /**
+   * Captures selection and top visible scroll anchor without serializing the
+   * document text or undo history. Used when persisting tab layout to disk.
+   */
+  getLayoutSnapshot(): EditorLayoutSnapshot;
   /**
    * Captures what a background tab keeps: selection, top visible line with
    * its pixel offset, and the serialized undo history.
