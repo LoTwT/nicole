@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { workspaceImageUrl } from "../image-url";
 import type { UnusedImagesReport } from "../services/backend";
 import AppDialog from "./AppDialog.vue";
@@ -9,6 +9,10 @@ type UnusedImageItem = UnusedImagesReport["unused"][number];
 
 /** Skip decoding oversized local images in the 24x24 preview list. */
 const MAX_THUMBNAIL_BYTES = 8 * 1024 * 1024;
+
+function supportsIntersectionObserver(): boolean {
+  return typeof IntersectionObserver === "function";
+}
 
 const props = defineProps<{
   open: boolean;
@@ -28,9 +32,70 @@ const emit = defineEmits<{
 const selected = ref<Set<string>>(new Set());
 const failedPaths = ref<Set<string>>(new Set());
 const dimensions = ref<Record<string, { width: number; height: number }>>({});
+const listEl = ref<HTMLUListElement | null>(null);
+const visiblePaths = ref<Set<string>>(new Set());
+const rowElements = new Map<string, HTMLElement>();
+let observer: IntersectionObserver | null = null;
 let hadReport = false;
 let lastGeneration = 0;
 let lastItemMeta = new Map<string, { size: number; modifiedAt: string }>();
+
+function disconnectObserver() {
+  observer?.disconnect();
+  observer = null;
+  visiblePaths.value = new Set();
+}
+
+function setRowRef(path: string, el: unknown) {
+  const previous = rowElements.get(path);
+  const next = el instanceof HTMLElement ? el : null;
+  if (previous === next) return;
+  if (previous) {
+    observer?.unobserve(previous);
+    rowElements.delete(path);
+  }
+  if (next) {
+    next.dataset.unusedImagePath = path;
+    rowElements.set(path, next);
+    observer?.observe(next);
+  }
+}
+
+watch(listEl, (el) => {
+  disconnectObserver();
+  if (!el || !supportsIntersectionObserver()) return;
+  // WKWebView ignores native `loading="lazy"` inside overflow-y scroll containers
+  // and eagerly decodes every image. Only mount `<img>` for rows near the visible
+  // scroll viewport so large assets folders stay bounded in memory.
+  observer = new IntersectionObserver(
+    (entries) => {
+      let changed = false;
+      const next = new Set(visiblePaths.value);
+      for (const entry of entries) {
+        const path = (entry.target as HTMLElement).dataset.unusedImagePath;
+        if (!path) continue;
+        if (entry.isIntersecting) {
+          if (!next.has(path)) {
+            next.add(path);
+            changed = true;
+          }
+        } else if (next.delete(path)) {
+          changed = true;
+        }
+      }
+      if (changed) visiblePaths.value = next;
+    },
+    { root: el, rootMargin: "120px 0px" },
+  );
+  for (const row of rowElements.values()) {
+    observer.observe(row);
+  }
+});
+
+onBeforeUnmount(() => {
+  disconnectObserver();
+  rowElements.clear();
+});
 
 watch(
   () => [props.open, props.report, props.generation ?? 0] as const,
@@ -114,6 +179,9 @@ function thumbnailUrl(item: UnusedImageItem): string | null {
   if (generation <= 0) return null;
   if (item.size > MAX_THUMBNAIL_BYTES) return null;
   if (failedPaths.value.has(item.path)) return null;
+  if (supportsIntersectionObserver() && !visiblePaths.value.has(item.path)) {
+    return null;
+  }
   return workspaceImageUrl(item.path, generation);
 }
 
@@ -214,11 +282,13 @@ function submit() {
         </button>
       </div>
       <ul
+        ref="listEl"
         class="m-0 max-h-64 list-none space-y-1 overflow-y-auto rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2"
       >
         <li
           v-for="item in items"
           :key="item.path"
+          :ref="(el) => setRowRef(item.path, el)"
           class="flex items-center gap-2 rounded px-1.5 py-1 text-[12px] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
         >
           <input
