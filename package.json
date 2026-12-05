@@ -9,6 +9,7 @@
     "icons": "go run ./scripts/generate-icons.go",
     "dev:web": "vite",
     "build:web": "vue-tsc --noEmit && vite build",
+    "check:bundle": "node scripts/check-entry-bundle.mjs",
     "licenses": "bun scripts/generate-third-party-licenses.mjs",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run"

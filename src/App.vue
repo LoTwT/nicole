@@ -27,7 +27,7 @@ import { buildContextMenu } from "./app/context-menu";
 import { classifyLinkDestination, findHeadingByFragment } from "./app/link-navigation";
 import { OUTLINE_PANEL_WIDTH, outlinePlacement } from "./app/outline";
 import { planLinkReferenceUpdates } from "./app/link-references";
-import { readFrontmatter, type FrontmatterDraft } from "./app/frontmatter";
+import type { FrontmatterDraft, FrontmatterField } from "./app/frontmatter";
 import { isolateHistory } from "@codemirror/commands";
 import {
   absoluteBaseName,
@@ -272,7 +272,18 @@ const notice = ref<Notice | null>(null);
 const comparisonOpen = ref(false);
 const comparisonTabId = ref<number | null>(null);
 let comparisonNavigationSequence = 0;
-const frontmatterSession = shallowRef<{ tabId: number; view: EditorView; doc: Text; draft: FrontmatterDraft } | null>(null);
+type ApplyFrontmatterFn = (
+  draft: FrontmatterDraft,
+  fields: readonly FrontmatterField[],
+) => { from: number; to: number; insert: string } | null;
+
+const frontmatterSession = shallowRef<{
+  tabId: number;
+  view: EditorView;
+  doc: Text;
+  draft: FrontmatterDraft;
+  applyFrontmatter: ApplyFrontmatterFn;
+} | null>(null);
 const exportJob = shallowRef<{ controller: AbortController; token: string; current: () => boolean } | null>(null);
 const referenceRenamePhase = ref<"preparing" | "confirming" | "writing" | null>(null);
 const referenceRenameEvents: WorkspaceFileEvent[] = [];
@@ -913,12 +924,27 @@ const comparisonDocument = computed(() =>
 );
 const comparisonDisplayed = computed(() => comparisonOpen.value && isMarkdownOpen.value);
 
-function openFrontmatter() {
+let frontmatterOpenSequence = 0;
+async function openFrontmatter() {
   const tab = currentMarkdown.value;
   const view = editor?.view;
   if (!tab || !view || view.compositionStarted || view.composing || documentDialogOpen()) return;
+  const doc = view.state.doc;
+  const request = ++frontmatterOpenSequence;
   try {
-    const draft = readFrontmatter(view.state.doc.toString());
+    const { readFrontmatter, applyFrontmatter } = await import("./app/frontmatter");
+    if (
+      request !== frontmatterOpenSequence ||
+      currentMarkdown.value?.id !== tab.id ||
+      editor?.view !== view ||
+      view.state.doc !== doc ||
+      view.compositionStarted ||
+      view.composing ||
+      documentDialogOpen()
+    ) {
+      return;
+    }
+    const draft = readFrontmatter(doc.toString());
     closePopovers({
       linkImage: true,
       slash: true,
@@ -927,7 +953,7 @@ function openFrontmatter() {
       outline: "focus-toggle",
       find: "keep-focus",
     });
-    frontmatterSession.value = { tabId: tab.id, view, doc: view.state.doc, draft };
+    frontmatterSession.value = { tabId: tab.id, view, doc, draft, applyFrontmatter };
   } catch (cause) { showNotice(errorText(cause), "danger"); }
 }
 
@@ -5605,9 +5631,10 @@ defineExpose({
     />
 
     <RecoveryDialog
-      :open="recoveryDialog !== null"
-      :items="recoveryDialog?.items ?? []"
-      :other-folders="recoveryDialog?.otherFolders ?? 0"
+      v-if="recoveryDialog !== null"
+      :open="true"
+      :items="recoveryDialog.items"
+      :other-folders="recoveryDialog.otherFolders"
       @discard="discardRecoveryCopies"
       @review="finishRecovery('review')"
       @restore="finishRecovery('restore')"
@@ -5616,15 +5643,16 @@ defineExpose({
     <AppDialog :open="referenceRenamePhase === 'preparing' || referenceRenamePhase === 'writing'" title="正在重命名并更新引用">
       <p class="m-0" role="status">正在核对并更新文件，完成前请稍候。</p>
     </AppDialog>
-    <FrontmatterDialog v-if="frontmatterSession" :draft="frontmatterSession.draft" @cancel="frontmatterSession = null" @apply="applyFrontmatterChange" />
+    <FrontmatterDialog v-if="frontmatterSession" :draft="frontmatterSession.draft" :apply-frontmatter="frontmatterSession.applyFrontmatter" @cancel="frontmatterSession = null" @apply="applyFrontmatterChange" />
 
     <UnusedImagesDialog
-      :open="unusedImagesDialog !== null"
-      :loading="unusedImagesDialog?.loading ?? false"
-      :trashing="unusedImagesDialog?.trashing ?? false"
-      :error="unusedImagesDialog?.error ?? null"
-      :report="unusedImagesDialog?.report ?? null"
-      :generation="unusedImagesDialog?.generation ?? 0"
+      v-if="unusedImagesDialog !== null"
+      :open="true"
+      :loading="unusedImagesDialog.loading"
+      :trashing="unusedImagesDialog.trashing"
+      :error="unusedImagesDialog.error"
+      :report="unusedImagesDialog.report"
+      :generation="unusedImagesDialog.generation"
       :trash-label="trashLabel(platform)"
       @cancel="closeUnusedImagesDialog"
       @confirm="confirmTrashUnusedImages"
