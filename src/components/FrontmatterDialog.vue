@@ -1,19 +1,33 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import AppDialog from "./AppDialog.vue";
-import { applyFrontmatter, type FrontmatterDraft, type FrontmatterField } from "../app/frontmatter";
+import type { FrontmatterDraft, FrontmatterField } from "../app/frontmatter";
 
-const props = defineProps<{ draft: FrontmatterDraft }>();
+type ApplyFrontmatterFn = (
+  draft: FrontmatterDraft,
+  fields: readonly FrontmatterField[],
+) => { from: number; to: number; insert: string } | null;
+
+const props = defineProps<{
+  draft: FrontmatterDraft;
+  applyFrontmatter?: ApplyFrontmatterFn;
+}>();
 const emit = defineEmits<{ cancel: []; apply: [change: { from: number; to: number; insert: string } | null] }>();
 const fields = ref<FrontmatterField[]>(props.draft.fields.map((field) => ({ ...field })));
 const error = ref("");
 let nextId = props.draft.fields.length;
 const composing = ref(false);
 function addField() { fields.value.push({ id: nextId++, key: "", kind: "text", value: "" }); }
-function apply() {
+async function apply() {
   if (composing.value) return;
-  try { emit("apply", applyFrontmatter(props.draft, fields.value)); }
-  catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
+  try {
+    const fn =
+      props.applyFrontmatter ??
+      (await import("../app/frontmatter")).applyFrontmatter;
+    emit("apply", fn(props.draft, fields.value));
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause);
+  }
 }
 function handleKeydown(event: KeyboardEvent) {
   if (composing.value || event.isComposing || event.keyCode === 229) return;

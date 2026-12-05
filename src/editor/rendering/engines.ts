@@ -4,10 +4,14 @@ import { languages } from "@codemirror/language-data";
 import {
   escapeHtml,
   normalizeCssForInspection,
-  sanitizePreview,
-  sanitizeSvg,
   throwIfAborted,
-} from "./sanitize";
+} from "./text-utils";
+
+let sanitizeModule: Promise<typeof import("./sanitize")> | null = null;
+function loadSanitize() {
+  sanitizeModule ??= import("./sanitize");
+  return sanitizeModule;
+}
 
 const MAX_FORMULA_LENGTH = 20_000;
 const MAX_DIAGRAM_LENGTH = 30_000;
@@ -23,9 +27,10 @@ export async function renderMath(
   if (source.length > MAX_FORMULA_LENGTH) {
     return '<code class="nicole-render-error">公式过长，保留源码</code>';
   }
-  const [{ default: katex }] = await Promise.all([
+  const [{ default: katex }, , { sanitizePreview }] = await Promise.all([
     import("katex"),
     import("katex/dist/katex.min.css"),
+    loadSanitize(),
   ]);
   throwIfAborted(signal);
   try {
@@ -92,7 +97,10 @@ export async function renderMermaid(
   ) return '<pre class="nicole-render-error">图表过长或包含不支持的配置、样式或外部资源\n' +
     escapeHtml(source.slice(0, MAX_DIAGRAM_LENGTH)) + "</pre>";
   try {
-    const mermaid = await loadMermaid();
+    const [mermaid, { sanitizeSvg }] = await Promise.all([
+      loadMermaid(),
+      loadSanitize(),
+    ]);
     throwIfAborted(signal);
     const { svg } = await mermaid.render("nicole-diagram-" + ++diagramId, source);
     throwIfAborted(signal);

@@ -27,6 +27,10 @@ jobs:
         uses: ./.github/actions/setup-toolchain
       - name: Type check
         run: bun run typecheck
+      - name: Check entry bundle closure
+        run: |
+          bun run build:web
+          bun run check:bundle
       - name: Test frontend
         run: bun run test
       - name: Check generated third-party licenses

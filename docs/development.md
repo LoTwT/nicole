@@ -197,9 +197,11 @@ favicon 使用已解析的亮暗主题，跟随系统或手动选择均会同步
 ## 测试与检查
 
 ```sh
-bun run typecheck   # vue-tsc --noEmit
-bun run test        # Vitest（jsdom）
-gofmt -l .          # 应无输出
+bun run typecheck     # vue-tsc --noEmit
+bun run build:web     # vue-tsc --noEmit && vite build
+bun run check:bundle  # 首屏静态 JS 闭包字节上限与按需引擎零泄漏校验
+bun run test          # Vitest（jsdom）
+gofmt -l .            # 应无输出
 GOTOOLCHAIN=auto go vet ./...
 GOTOOLCHAIN=auto go test ./...
 ```
@@ -228,19 +230,20 @@ Vitest 覆盖三种模式的切换；挂载 `App.vue` 后切换亮暗主题，�
 ### 内存测量
 
 ```sh
-GOTOOLCHAIN=auto bun run build -- -skip-dmg
+NICOLE_DISABLE_UPDATES=1 GOTOOLCHAIN=auto bun run build -- -skip-dmg
 scripts/measure-memory.py --budget 120
+python3 scripts/measure-memory-protocol.py --settle-seconds 60
 ```
 
-脚本通过 `open -n --env NICOLE_USER_DATA_DIR=...` 启动被测 `.app`，默认临时目录并清理；`--user-data-dir` 可以指定保留的绝对路径。窗口状态因此从默认尺寸开始，不读取安装版的设置或窗口状态。
+两份脚本均通过 `NICOLE_USER_DATA_DIR` 指向临时目录并自动清理（`measure-memory.py` 支持 `--user-data-dir` 保留目录），窗口从默认尺寸开始，不读取安装版的设置或窗口状态。
 
-测量约定见[性能预算与测量](specs/performance.md#测量方法)。
+测量约定与门禁见[性能预算与测量](specs/performance.md#测量方法)。
 
 ## CI
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 PR 和 push 到 `main` 时运行，分为两个 job：
 
-- `checks`（`ubuntu-latest`）：执行与操作系统无关的前端检查、许可检查和格式检查——`bun install --frozen-lockfile`、`bun run typecheck`、`bun run test`、`bun run licenses` 加 `git diff --exit-code`，以及 `gofmt -l .`。
+- `checks`（`ubuntu-latest`）：执行与操作系统无关的前端检查、首屏包体积门禁、许可检查和格式检查——`bun install --frozen-lockfile`、`bun run typecheck`、`bun run build:web`、`bun run check:bundle`、`bun run test`、`bun run licenses` 加 `git diff --exit-code`，以及 `gofmt -l .`。
 - `go`（`macos-latest`、`windows-latest`、`ubuntu-latest` 矩阵）：在三个目标平台上分别执行 `go vet ./...` 和 `go test ./...`；其中 `ubuntu-latest` 额外执行 `go test -race ./...` 检查 Go 后端并发竞态。
 
 工作流只有 `contents: read` 权限，所有 action 都用提交 SHA 固定版本，Go/Bun 工具链安装由本地 composite action [`.github/actions/setup-toolchain/action.yml`](../.github/actions/setup-toolchain/action.yml) 统一维护。打包与发布由两个独立工作流承担：[`package.yml`](../.github/workflows/package.yml) 手动打测试安装包，[`release.yml`](../.github/workflows/release.yml) 由 `test-v*` / `v*` 标签触发发布，见[打包 workflow](#打包-workflow)与[发布与自动更新](release.md)。

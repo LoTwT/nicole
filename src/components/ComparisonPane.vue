@@ -2,7 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type { EditorView } from "@codemirror/view";
 import { synchronizeReadingScroll } from "../app/scroll-synchronization";
-import { renderMarkdownPreview } from "../editor/rendering/preview";
+
+let previewModule: Promise<typeof import("../editor/rendering/preview")> | null = null;
+function loadPreviewModule() {
+  previewModule ??= import("../editor/rendering/preview");
+  return previewModule;
+}
 
 export interface ComparisonDocument {
   id: number;
@@ -62,6 +67,8 @@ watch(
     timer = setTimeout(async () => {
       timer = null;
       try {
+        const { renderMarkdownPreview } = await loadPreviewModule();
+        if (controller.signal.aborted) return;
         const next = await renderMarkdownPreview(doc.text, {
           resolveImage: (source) => props.resolveImage(source, doc.id),
           signal: controller.signal,

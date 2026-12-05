@@ -57,7 +57,18 @@ import {
   mathMarkdown,
   richCalloutMarkerReplaces,
 } from "./rendering";
-import { renderInlineMarkdownPreview } from "./rendering/preview";
+let inlinePreviewModule: Promise<typeof import("./rendering/preview")> | null = null;
+function renderInlineMarkdownPreviewLazy(
+  source: string,
+  options?: Parameters<
+    typeof import("./rendering/preview").renderInlineMarkdownPreview
+  >[1],
+): Promise<string> {
+  inlinePreviewModule ??= import("./rendering/preview");
+  return inlinePreviewModule.then(({ renderInlineMarkdownPreview }) =>
+    renderInlineMarkdownPreview(source, options),
+  );
+}
 import { calloutHeading } from "./rendering/syntax";
 import type { SyntaxNode } from "@lezer/common";
 import { tableEditing } from "./tables";
@@ -693,7 +704,7 @@ function modeExtension(
   resolveImage: ImageResolver,
   onOpenLink?: (source: string) => void,
 ): Extension {
-  const tables = tableEditing(mode, { resolveImage, onOpenLink, renderInline: renderInlineMarkdownPreview });
+  const tables = tableEditing(mode, { resolveImage, onOpenLink, renderInline: renderInlineMarkdownPreviewLazy });
   switch (mode) {
     case "source":
       return tables;
