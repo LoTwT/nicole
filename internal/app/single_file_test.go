@@ -179,6 +179,28 @@ func TestSingleFileReleaseAndDeletion(t *testing.T) {
 	}
 }
 
+func TestSingleFileReleaseForgetsRecordedHash(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "note.md")
+	mustWriteFile(t, path, []byte("hello"))
+
+	hashes := newDiskHashes()
+	service := NewSingleFileService()
+	service.useDiskHashes(hashes)
+	file := acceptOffered(t, service, path)
+	if _, err := service.ReadSingleFile(file.Path); err != nil {
+		t.Fatalf("ReadSingleFile = %v", err)
+	}
+	if _, ok := hashes.lookup(file.Path); !ok {
+		t.Fatalf("expected recorded hash for %q after read", file.Path)
+	}
+
+	service.ReleaseSingleFile(file.Path)
+	if _, ok := hashes.lookup(file.Path); ok {
+		t.Errorf("expected recorded hash for %q to be forgotten on release", file.Path)
+	}
+}
+
 func TestSingleFileWriteRejectsAReplacedSymlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symlinks needs a developer mode or administrator rights")

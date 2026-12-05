@@ -269,28 +269,78 @@ export const findSearchExtension: Extension = [
   }),
 ];
 
-interface Counts {
-  current: number;
-  total: number;
+interface CachedMatchScan {
+  doc: EditorState["doc"];
+  search: string;
+  caseSensitive: boolean;
+  regexp: boolean;
+  matches: readonly { from: number; to: number }[];
   error: FindReplaceError | null;
 }
 
-function countMatches(state: EditorState, query: SearchQuery): Counts {
+function findMatchNumber(
+  matches: readonly { from: number; to: number }[],
+  from: number,
+  to: number,
+): number {
+  let low = 0;
+  let high = matches.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const candidate = matches[mid]!;
+    if (candidate.from < from) {
+      low = mid + 1;
+    } else if (candidate.from > from) {
+      high = mid - 1;
+    } else {
+      let index = mid;
+      while (index > 0 && matches[index - 1]!.from === from) index--;
+      while (index < matches.length && matches[index]!.from === from) {
+        if (matches[index]!.to === to) return index + 1;
+        index++;
+      }
+      return 0;
+    }
+  }
+  return 0;
+}
+
+function scanMatches(
+  state: EditorState,
+  query: SearchQuery,
+): CachedMatchScan {
   if (query.search === "") {
-    return { current: 0, total: 0, error: null };
+    return {
+      doc: state.doc,
+      search: query.search,
+      caseSensitive: query.caseSensitive,
+      regexp: query.regexp,
+      matches: [],
+      error: null,
+    };
   }
   if (!query.valid) {
-    return { current: 0, total: 0, error: "invalid-regexp" };
+    return {
+      doc: state.doc,
+      search: query.search,
+      caseSensitive: query.caseSensitive,
+      regexp: query.regexp,
+      matches: [],
+      error: "invalid-regexp",
+    };
   }
-
-  let total = 0;
-  let current = 0;
-  const main = state.selection.main;
+  const matches: { from: number; to: number }[] = [];
   forEachMatch(query, state, 0, state.doc.length, (match) => {
-    total += 1;
-    if (match.from === main.from && match.to === main.to) current = total;
+    matches.push({ from: match.from, to: match.to });
   });
-  return { current, total, error: null };
+  return {
+    doc: state.doc,
+    search: query.search,
+    caseSensitive: query.caseSensitive,
+    regexp: query.regexp,
+    matches,
+    error: null,
+  };
 }
 
 export function createFindReplaceController(
@@ -311,6 +361,7 @@ export function createFindReplaceController(
   let opener: HTMLElement | null = null;
   const listeners = new Set<(state: FindReplaceState) => void>();
   let lastState: FindReplaceState | null = null;
+  let matchCache: CachedMatchScan | null = null;
 
   function snapshot(): FindReplaceState {
     return {
@@ -386,11 +437,23 @@ export function createFindReplaceController(
 
   function refresh() {
     if (open) {
-      const counts = countMatches(view.state, buildQuery());
-      current = counts.current;
-      total = counts.total;
-      error = counts.error;
+      const state = view.state;
+      if (
+        matchCache === null ||
+        matchCache.doc !== state.doc ||
+        matchCache.search !== query ||
+        matchCache.caseSensitive !== caseSensitive ||
+        matchCache.regexp !== regexp
+      ) {
+        matchCache = scanMatches(state, buildQuery());
+      }
+      error = matchCache.error;
+      total = matchCache.matches.length;
+      const main = state.selection.main;
+      current =
+        total > 0 ? findMatchNumber(matchCache.matches, main.from, main.to) : 0;
     } else {
+      matchCache = null;
       current = 0;
       total = 0;
       error = null;
@@ -538,6 +601,7 @@ export function createFindReplaceController(
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      matchCache = null;
       opener = null;
       listeners.clear();
       controllers.delete(view);

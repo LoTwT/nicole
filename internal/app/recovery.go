@@ -85,6 +85,15 @@ func (h *diskHashes) lookup(absolute string) (string, bool) {
 	return value, ok
 }
 
+func (h *diskHashes) forget(absolute string) {
+	if h == nil || absolute == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.hashes, filepath.Clean(absolute))
+}
+
 // clearUnder forgets every recorded path below root except the paths still
 // open as single-file tabs. Switching workspaces drops the old root's hashes
 // so a new folder cannot reuse them.

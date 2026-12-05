@@ -42,7 +42,12 @@ import {
   setCommandKeybindings,
   validatedKeybindings,
 } from "./commands/keybinding-settings";
-import { writingStatistics } from "./app/writing-preferences";
+import {
+  writingDocumentStatistics,
+  writingStatistics,
+  writingStatisticsForSelection,
+  type WritingDocumentStatistics,
+} from "./app/writing-preferences";
 import {
   EMPTY_FORMAT_TOOLBAR_STATE,
   formatToolbarStateFor,
@@ -628,6 +633,10 @@ async function pastePlainText() {
   }
 }
 const statistics = ref<ReturnType<typeof writingStatistics> | null>(null);
+let cachedDocumentStats: {
+  text: string;
+  base: WritingDocumentStatistics;
+} | null = null;
 let statisticsTimer: ReturnType<typeof setTimeout> | null = null;
 let lastKeybindings = "";
 function syncWritingEditorAndKeybindings() {
@@ -649,10 +658,24 @@ function refreshWritingStatistics() {
   statisticsTimer = setTimeout(() => {
     statisticsTimer = null;
     const tab = currentMarkdown.value;
+    if (tab === null) {
+      cachedDocumentStats = null;
+      statistics.value = null;
+      return;
+    }
     const state = editor?.view.state;
     const selected = state?.selection.ranges.filter((range) => !range.empty)
       .map((range) => state.sliceDoc(range.from, range.to)).join(" ") ?? "";
-    statistics.value = tab === null ? null : writingStatistics(tab.text, selected);
+    if (cachedDocumentStats === null || cachedDocumentStats.text !== tab.text) {
+      cachedDocumentStats = {
+        text: tab.text,
+        base: writingDocumentStatistics(tab.text),
+      };
+    }
+    statistics.value = writingStatisticsForSelection(
+      cachedDocumentStats.base,
+      selected,
+    );
   }, 150);
 }
 function handleWritingSelectionChange() {
@@ -866,6 +889,7 @@ const {
   startRecoveryTimer,
   stopAllRecoveryTimers,
   forgetRecoveryForTab,
+  pruneClosedTabRecovery,
   writeRecoveryCopy,
   writeAllRecoveryCopies,
   resumeRecoveryCopies,
@@ -2597,7 +2621,15 @@ async function applyWorkspace(folder: {
         settingsTab,
       );
     }
+    const retainedIds = new Set(retained.map((tab) => tab.id));
+    const droppedIds = tabs.value
+      .filter((tab) => !retainedIds.has(tab.id))
+      .map((tab) => tab.id);
     tabs.value = retained;
+    for (const id of droppedIds) {
+      externalReadSequence.delete(id);
+      pruneClosedTabRecovery(id);
+    }
     const restoreStartActiveId = keepSingle
       ? previous.id
       : settingsTab?.id ?? null;
@@ -2923,6 +2955,10 @@ async function closeWorkspace() {
     clearEditor();
     const currentSettingsTab = findSettingsTab();
     tabs.value = currentSettingsTab === null ? [] : [currentSettingsTab];
+    for (const tab of closing) {
+      externalReadSequence.delete(tab.id);
+      pruneClosedTabRecovery(tab.id);
+    }
     activeTabId.value = currentSettingsTab?.id ?? null;
     lastActiveDocumentId = null;
     lastWorkspaceActivePath = null;
@@ -3426,6 +3462,10 @@ async function closeTabsById(
     }
   }
   tabs.value = tabs.value.filter((tab) => !closing.has(tab.id));
+  for (const id of closing) {
+    externalReadSequence.delete(id);
+    pruneClosedTabRecovery(id);
+  }
   if (activeBefore !== null && closing.has(activeBefore)) {
     if (tabs.value.length === 0) {
       activeTabId.value = null;
@@ -4024,7 +4064,7 @@ async function handleFolderDrop(drop: AssetDrop) {
  */
 function refreshFormatToolbarState() {
   formatToolbarState.value =
-    editor === null
+    editor === null || !formatToolbarVisible.value
       ? EMPTY_FORMAT_TOOLBAR_STATE
       : formatToolbarStateFor(editor.view.state);
 }
@@ -4915,7 +4955,7 @@ function storedTabsPayload(): {
     }
     const snapshot =
       tab.id === activeTabId.value && editor !== null
-        ? editor.getRestoreState()
+        ? editor.getLayoutSnapshot()
         : tab.snapshot;
     const clean = tab.text === tab.originalText;
     return {

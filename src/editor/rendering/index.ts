@@ -58,9 +58,16 @@ export function richCalloutMarkerReplaces(state: EditorState, from: number, to: 
 const calloutToggle = StateEffect.define<{ from: number; expanded: boolean; sign: "+" | "-" }>();
 type CalloutFolds = ReadonlyMap<number, { expanded: boolean; sign: "+" | "-" }>;
 
+interface SensitiveRange {
+  readonly from: number;
+  readonly to: number;
+}
+
 interface RichState {
   decorations: DecorationSet;
   folds: CalloutFolds;
+  sensitiveRanges: readonly SensitiveRange[];
+  sensitiveTouched: readonly boolean[];
 }
 
 const widgetControllers = new WeakMap<HTMLElement, AbortController>();
@@ -238,8 +245,25 @@ function selectionTouches(state: EditorState, from: number, to: number): boolean
   );
 }
 
-function decorations(state: EditorState, folds: CalloutFolds): DecorationSet {
+interface BuiltRichDecorations {
+  decorations: DecorationSet;
+  sensitiveRanges: readonly SensitiveRange[];
+  sensitiveTouched: readonly boolean[];
+}
+
+function buildRichDecorations(
+  state: EditorState,
+  folds: CalloutFolds,
+): BuiltRichDecorations {
   const ranges: Range<Decoration>[] = [];
+  const sensitiveRanges: SensitiveRange[] = [];
+  const sensitiveTouched: boolean[] = [];
+  const recordSensitive = (from: number, to: number): boolean => {
+    const touched = selectionTouches(state, from, to);
+    sensitiveRanges.push({ from, to });
+    sensitiveTouched.push(touched);
+    return touched;
+  };
   const metadataEnd = frontmatterEnd(state) ?? 0;
   syntaxTree(state).iterate({
     enter(node) {
@@ -250,10 +274,8 @@ function decorations(state: EditorState, folds: CalloutFolds): DecorationSet {
         const bodies = node.node.getChildren("MathText");
         const block = node.name === "BlockMath";
         const from = block ? state.doc.lineAt(node.from).from : node.from;
-        if (
-          marks.length !== 2 || !bodies.length ||
-          selectionTouches(state, from, node.to)
-        ) return false;
+        if (marks.length !== 2 || !bodies.length) return false;
+        if (recordSensitive(from, node.to)) return false;
         const source = bodies.map((body) => state.doc.sliceString(body.from, body.to)).join("");
         const content = bodies.find((body) => /\S/.test(state.doc.sliceString(body.from, body.to))) ?? bodies[0]!;
         const firstContent = state.doc.sliceString(content.from, content.to).search(/\S/);
@@ -276,9 +298,8 @@ function decorations(state: EditorState, folds: CalloutFolds): DecorationSet {
         const marks = node.node.getChildren("CodeMark");
         const firstLine = state.doc.lineAt(node.from);
         const replacementFrom = firstLine.from;
-        if (
-          marks.length < 2 || selectionTouches(state, replacementFrom, node.to)
-        ) return false;
+        if (marks.length < 2) return false;
+        if (recordSensitive(replacementFrom, node.to)) return false;
         const bodies = node.node.getChildren("CodeText");
         const source = bodies.map((body) => state.doc.sliceString(body.from, body.to)).join("");
         const editAt = bodies.find((body) => /\S/.test(state.doc.sliceString(body.from, body.to)))?.from ?? marks[0]!.to;
@@ -301,7 +322,10 @@ function decorations(state: EditorState, folds: CalloutFolds): DecorationSet {
       const saved = folds.get(node.from);
       const expanded = heading.fold === null ||
         (saved?.sign === heading.fold ? saved.expanded : heading.fold === "+");
-      const bodySelected = selectionTouches(state, first.to + 1, node.to);
+      const bodySelected =
+        !expanded && first.to < node.to
+          ? recordSensitive(first.to + 1, node.to)
+          : false;
       const folded = !expanded && !bodySelected && first.to < node.to;
       const last = state.doc.lineAt(node.to).number;
       for (let number = first.number; number <= (folded ? first.number : last); number++) {
@@ -309,7 +333,7 @@ function decorations(state: EditorState, folds: CalloutFolds): DecorationSet {
           class: "cm-nicole-callout cm-nicole-callout-" + heading.type,
         }).range(state.doc.line(number).from));
       }
-      const headerSelected = selectionTouches(state, first.from, first.to);
+      const headerSelected = recordSensitive(first.from, first.to);
       if (heading.fold !== null) {
         const widget = new CalloutToggle(!folded, heading.fold, heading.label, !headerSelected);
         ranges.push(headerSelected
@@ -326,7 +350,25 @@ function decorations(state: EditorState, folds: CalloutFolds): DecorationSet {
       }
     },
   });
-  return Decoration.set(ranges, true);
+  return {
+    decorations: Decoration.set(ranges, true),
+    sensitiveRanges,
+    sensitiveTouched,
+  };
+}
+
+function sensitiveTouchChanged(
+  state: EditorState,
+  ranges: readonly SensitiveRange[],
+  previous: readonly boolean[],
+): boolean {
+  for (let index = 0; index < ranges.length; index++) {
+    const range = ranges[index]!;
+    if (selectionTouches(state, range.from, range.to) !== previous[index]) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -338,7 +380,10 @@ export function createRichRenderingExtensions(
 ): Extension {
   if (options.mode === "source") return [];
   const field = StateField.define<RichState>({
-    create: (state) => ({ folds: new Map(), decorations: decorations(state, new Map()) }),
+    create: (state) => {
+      const folds = new Map();
+      return { folds, ...buildRichDecorations(state, folds) };
+    },
     update(value, transaction) {
       const wasComposing = isEditorComposing(transaction.startState);
       const composing = isEditorComposing(transaction.state);
@@ -360,19 +405,39 @@ export function createRichRenderingExtensions(
       }
       if (composing) {
         return {
+          ...value,
           folds,
           decorations: transaction.docChanged
             ? value.decorations.map(transaction.changes)
             : value.decorations,
         };
       }
-      const rebuild = wasComposing || refresh || transaction.docChanged ||
-        transaction.selection !== undefined ||
+      const structuralChange =
+        wasComposing ||
+        refresh ||
+        transaction.docChanged ||
         syntaxTree(transaction.startState) !== syntaxTree(transaction.state);
-      return {
-        folds,
-        decorations: rebuild ? decorations(transaction.state, folds) : value.decorations,
-      };
+      if (structuralChange) {
+        return {
+          folds,
+          ...buildRichDecorations(transaction.state, folds),
+        };
+      }
+      if (
+        transaction.selection !== undefined &&
+        value.sensitiveRanges.length > 0 &&
+        sensitiveTouchChanged(
+          transaction.state,
+          value.sensitiveRanges,
+          value.sensitiveTouched,
+        )
+      ) {
+        return {
+          folds,
+          ...buildRichDecorations(transaction.state, folds),
+        };
+      }
+      return folds === value.folds ? value : { ...value, folds };
     },
     provide: (value) => EditorView.decorations.from(value, (state) => state.decorations),
   });

@@ -146,11 +146,16 @@ func (s *SingleFileService) RevealSingleFile(path string) error {
 // system offer is a separate occurrence and is not consumed here.
 func (s *SingleFileService) ReleaseSingleFile(path string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	clean := filepath.Clean(path)
 	delete(s.grants, clean)
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err == nil {
 		delete(s.grants, resolved)
+	}
+	s.mu.Unlock()
+	s.hashes.forget(clean)
+	if err == nil && resolved != clean {
+		s.hashes.forget(resolved)
 	}
 }
 
