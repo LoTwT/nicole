@@ -362,7 +362,7 @@ Go 在 `PathUserData/recovery/` 保存未保存内容的副本；界面流程见
 - `http`、`https` 和 `data:image/*` 原样保留。其他绝对 URL、协议相对 URL（`//`）、越出工作区、隐藏目录、`node_modules`、不支持的扩展名，以及含 `?` 或 `#` 的本地路径都返回 null，编辑器保留 Markdown 原文。
 - 协议只提供当前工作区里的图片，扩展名清单为 `.png`、`.jpg`、`.jpeg`、`.gif`、`.webp`、`.svg`，比较不区分大小写。路径经与[路径守卫](#路径守卫)相同的检查和 `os.Root` 打开；越界、隐藏目录、`node_modules`、符号链接逃逸、非图片扩展名和旧 generation 都返回 404。响应带正确的 `Content-Type`；安全约束见[架构](../architecture.md#安全)。
 - 图片弹框的“在 Finder 中显示”只在当前文档属于工作区且路径能解析成本地图片时启用；remote、data、无根和工作区外单文件不启用。页面把相对当前文档目录或工作区根得到的未转义相对路径交给 `RevealImage`，Go 在显示前重新执行图片路径守卫并确认目标是普通图片文件，不把任意 `RevealEntry` 当作图片授权。
-- **未引用图片显式清理**：通过命令面板的 `workspace.cleanup-unused-images`（“清理未引用图片”）手动触发，绝不在启动时自动删除。Go 扫描 `assets/` 下的普通图片与全部可见 Markdown 文件（叠加当前未保存的工作区标签内容），保守识别原始与百分号编码引用；遇不可读、非法 UTF-8 或超限文件时 fail closed 并说明原因，不产生误报；用户确认勾选后仅调用系统废纸篓移走所选项。弹窗行首通过现有 `nicole-image://` 协议以纯前端 `<img>`（`loading="lazy"`、`decoding="async"`）展示 24×24 缩略图，并在加载出非零固有宽高时轻展示分辨率；超过 8 MiB 或加载失败时回退中性图标，不额外增加后端解码 I/O。
+- **未引用图片显式清理**：通过命令面板的 `workspace.cleanup-unused-images`（“清理未引用图片”）手动触发，绝不在启动时自动删除。Go 扫描 `assets/` 下的普通图片与全部可见 Markdown 文件（叠加当前未保存的工作区标签内容），保守识别原始与百分号编码引用；遇不可读、非法 UTF-8 或超限文件时 fail closed 并说明原因，不产生误报；用户确认勾选后仅调用系统废纸篓移走所选项。弹窗行首通过现有 `nicole-image://` 协议以纯前端 `<img>`（配合滚动容器 `IntersectionObserver` 仅对可见区域附近挂载，避免 WKWebView 在 `overflow-y` 容器内忽略 `loading="lazy"` 导致大图集一次性全量解码）展示 24×24 缩略图，并在加载出非零固有宽高时轻展示分辨率；超过 8 MiB 或加载失败时回退中性图标，不额外增加后端解码 I/O。
 
 ## 链接导航
 

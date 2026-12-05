@@ -357,4 +357,127 @@ describe("UnusedImagesDialog", () => {
     await settle();
     expect(confirmed).toEqual([["assets/b.png"]]);
   });
+
+  it("defers mounting offscreen thumbnail images via IntersectionObserver while retaining cached dimensions", async () => {
+    const originalIO = globalThis.IntersectionObserver;
+    const observed = new Set<Element>();
+    let ioCallback: IntersectionObserverCallback | null = null;
+    let ioOptions: IntersectionObserverInit | undefined;
+
+    class MockIntersectionObserver implements IntersectionObserver {
+      readonly root: Element | Document | null;
+      readonly rootMargin: string;
+      readonly scrollMargin = "0px";
+      readonly thresholds: readonly number[] = [0];
+      constructor(
+        callback: IntersectionObserverCallback,
+        options?: IntersectionObserverInit,
+      ) {
+        ioCallback = callback;
+        ioOptions = options;
+        this.root = options?.root ?? null;
+        this.rootMargin = options?.rootMargin ?? "0px";
+      }
+      observe(target: Element) {
+        observed.add(target);
+      }
+      unobserve(target: Element) {
+        observed.delete(target);
+      }
+      disconnect() {
+        observed.clear();
+      }
+      takeRecords(): IntersectionObserverEntry[] {
+        return [];
+      }
+    }
+
+    globalThis.IntersectionObserver = MockIntersectionObserver;
+    try {
+      const Comp = defineComponent({
+        setup() {
+          return () =>
+            h(UnusedImagesDialog, {
+              open: true,
+              loading: false,
+              trashing: false,
+              error: null,
+              generation: 3,
+              trashLabel: "移到废纸篓",
+              report: {
+                unused: [
+                  {
+                    path: "assets/top.png",
+                    name: "top.png",
+                    size: 1000,
+                    modifiedAt: "2026-12-01T00:00:00Z",
+                  },
+                  {
+                    path: "assets/far.png",
+                    name: "far.png",
+                    size: 1000,
+                    modifiedAt: "2026-12-01T00:00:00Z",
+                  },
+                ],
+                totalAssets: 2,
+                scannedMarkdown: 1,
+              },
+            });
+        },
+      });
+      app = createApp(Comp);
+      app.mount(host);
+      await settle();
+
+      const list = document.body.querySelector<HTMLUListElement>(
+        "[data-unused-images-list] ul",
+      )!;
+      const rows = list.querySelectorAll<HTMLLIElement>("li");
+      expect(ioOptions?.root).toBe(list);
+      expect(observed.size).toBe(2);
+      // Neither row has entered viewport yet -> zero <img> nodes mounted.
+      expect(rows[0]!.querySelector("[data-unused-image-thumb]")).toBeNull();
+      expect(rows[1]!.querySelector("[data-unused-image-thumb]")).toBeNull();
+
+      // Row 0 intersects -> only row 0 mounts <img>.
+      ioCallback!(
+        [
+          { target: rows[0]!, isIntersecting: true } as unknown as IntersectionObserverEntry,
+          { target: rows[1]!, isIntersecting: false } as unknown as IntersectionObserverEntry,
+        ],
+        {} as IntersectionObserver,
+      );
+      await settle();
+      const topImg = rows[0]!.querySelector<HTMLImageElement>(
+        "[data-unused-image-thumb]",
+      )!;
+      expect(topImg).not.toBeNull();
+      expect(rows[1]!.querySelector("[data-unused-image-thumb]")).toBeNull();
+
+      // Load dimensions on row 0, then scroll row 0 offscreen -> <img> unmounts, dimensions stay cached.
+      Object.defineProperty(topImg, "naturalWidth", { value: 1024 });
+      Object.defineProperty(topImg, "naturalHeight", { value: 768 });
+      topImg.dispatchEvent(new Event("load"));
+      await settle();
+      expect(
+        rows[0]!.querySelector("[data-unused-image-dimensions]")?.textContent?.trim(),
+      ).toBe("1024×768");
+
+      ioCallback!(
+        [
+          { target: rows[0]!, isIntersecting: false } as unknown as IntersectionObserverEntry,
+          { target: rows[1]!, isIntersecting: true } as unknown as IntersectionObserverEntry,
+        ],
+        {} as IntersectionObserver,
+      );
+      await settle();
+      expect(rows[0]!.querySelector("[data-unused-image-thumb]")).toBeNull();
+      expect(
+        rows[0]!.querySelector("[data-unused-image-dimensions]")?.textContent?.trim(),
+      ).toBe("1024×768");
+      expect(rows[1]!.querySelector("[data-unused-image-thumb]")).not.toBeNull();
+    } finally {
+      globalThis.IntersectionObserver = originalIO;
+    }
+  });
 });
