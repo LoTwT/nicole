@@ -86,6 +86,7 @@ import {
 import {
   saveStatusPresentation,
   selectBanner,
+  type Banner,
 } from "./app/status";
 import {
   distinguishingSuffixes,
@@ -149,6 +150,7 @@ import {
   type DocumentHeading,
   type HeadingExtraction,
 } from "./editor/headings";
+import { assessDocumentSize } from "./editor/large-document";
 import {
   createSlashMenu,
   type SlashMenuController,
@@ -366,7 +368,20 @@ let lastActiveDocumentId: number | null = null;
 let folderOperation: Promise<boolean> | null = null;
 
 let editor: EditorHandle | null = null;
+let mountedEditorTabId: number | null = null;
+let mountedEditorForceSource = false;
+let largeDocumentTimer: ReturnType<typeof setTimeout> | null = null;
+let largeDocumentDirtyTabId: number | null = null;
+let pendingPostCompositionModeSync = false;
+const postCompositionModeSyncKey = {};
 let slashMenu: SlashMenuController | null = null;
+
+function clearLargeDocumentTimer() {
+  if (largeDocumentTimer !== null) {
+    clearTimeout(largeDocumentTimer);
+    largeDocumentTimer = null;
+  }
+}
 
 const settings = useSettingsStore({
   onStartupSettings(loaded) {
@@ -378,8 +393,12 @@ const settings = useSettingsStore({
     expandedByRoot.value = { ...loaded.expandedFolders };
     workspaceClosed.value = loaded.workspaceClosed === true;
   },
-  onModeApplied(next) {
-    editor?.setMode(next);
+  onModeApplied() {
+    if (isEditorActivelyComposing()) {
+      pendingPostCompositionModeSync = true;
+      return;
+    }
+    applyActiveEditorMode(effectiveEditorMode.value);
   },
   onSlashDisabledForActiveMode() {
     slashMenu?.close();
@@ -420,6 +439,17 @@ const {
 } = settings;
 
 function setMode(next: EditorMode) {
+  if (isForceSource.value) {
+    if (next !== "source") {
+      showNotice(
+        "文档过大或包含超长单行，已强制使用源码模式",
+        "muted",
+        NOTICE_DURATION_MS,
+      );
+    }
+    editor?.focus();
+    return;
+  }
   settings.setMode(next);
   editor?.focus();
 }
@@ -768,6 +798,114 @@ const currentSettings = computed<SettingsTabModel | null>(() => {
   return tab?.kind === "settings" ? tab : null;
 });
 const isMarkdownOpen = computed(() => currentMarkdown.value !== null);
+const isForceSource = computed(
+  () => currentMarkdown.value?.largeDocument?.tier === "force-source",
+);
+const effectiveEditorMode = computed<EditorMode>(() =>
+  isForceSource.value ? "source" : mode.value,
+);
+
+const LARGE_DOCUMENT_EDIT_DEBOUNCE_MS = 120;
+
+function isEditorActivelyComposing(): boolean {
+  return (
+    editorComposing.value ||
+    Boolean(editor?.view.compositionStarted || editor?.view.composing)
+  );
+}
+
+function applyActiveEditorMode(applied: EditorMode) {
+  if (editor === null) return;
+  editor.setMode(applied);
+  mountedEditorForceSource = isForceSource.value;
+  if (!slashEnabled.value[applied]) {
+    slashMenu?.close();
+  }
+}
+
+function updateTabLargeDocumentAssessment(tab: DocumentTabModel) {
+  const next = assessDocumentSize(tab.text);
+  tab.largeDocument = next;
+  if (next.tier === "normal") {
+    tab.largeWarningDismissed = false;
+  }
+  return next;
+}
+
+function syncTabLargeDocument(tab: DocumentTabModel) {
+  const next = updateTabLargeDocumentAssessment(tab);
+  const wantsForceSource = next.tier === "force-source";
+  if (
+    tab.id !== mountedEditorTabId ||
+    editor === null ||
+    mountedEditorForceSource === wantsForceSource
+  ) {
+    return;
+  }
+  if (isEditorActivelyComposing()) {
+    // Never swap editor extensions mid-IME composition; re-check after CodeMirror
+    // reconciles the committed DOM tail.
+    pendingPostCompositionModeSync = true;
+    return;
+  }
+  applyActiveEditorMode(effectiveEditorMode.value);
+}
+
+function schedulePostCompositionModeSync(tabId: number) {
+  const targetEditor = editor;
+  if (targetEditor === null || mountedEditorTabId !== tabId) {
+    return;
+  }
+  const view = targetEditor.view;
+  // Wait for CodeMirror's measure pass to ingest pending DOM composition tail
+  // before dispatching any compartment reconfiguration.
+  view.requestMeasure({
+    key: postCompositionModeSyncKey,
+    read: () => {
+      queueMicrotask(() => {
+        if (
+          editor !== targetEditor ||
+          mountedEditorTabId !== tabId ||
+          isEditorActivelyComposing()
+        ) {
+          return;
+        }
+        const tab = findTab(tabId);
+        if (tab === null || !isEditableTab(tab)) {
+          return;
+        }
+        clearLargeDocumentTimer();
+        if (largeDocumentDirtyTabId === tab.id) {
+          largeDocumentDirtyTabId = null;
+        }
+        const needsModeReconcile = pendingPostCompositionModeSync;
+        pendingPostCompositionModeSync = false;
+        const next = updateTabLargeDocumentAssessment(tab);
+        const wantsForceSource = next.tier === "force-source";
+        if (
+          needsModeReconcile ||
+          mountedEditorForceSource !== wantsForceSource
+        ) {
+          applyActiveEditorMode(effectiveEditorMode.value);
+        }
+      });
+    },
+  });
+}
+
+function scheduleLargeDocumentAssessment(tabId: number) {
+  largeDocumentDirtyTabId = tabId;
+  clearLargeDocumentTimer();
+  largeDocumentTimer = setTimeout(() => {
+    largeDocumentTimer = null;
+    if (largeDocumentDirtyTabId !== tabId) return;
+    largeDocumentDirtyTabId = null;
+    const tab = findTab(tabId);
+    if (tab !== null && isEditableTab(tab)) {
+      syncTabLargeDocument(tab);
+    }
+  }, LARGE_DOCUMENT_EDIT_DEBOUNCE_MS);
+}
 
 const navigation = useWorkspaceNavigation({
   workspace,
@@ -821,7 +959,16 @@ const tabSaving = useTabSaving({
   writeRecoveryCopy: (tabId) => writeRecoveryCopy(tabId),
   startRecoveryTimer: (tabId) => startRecoveryTimer(tabId),
   forgetRecoveryForTab: (tab) => forgetRecoveryForTab(tab),
-  onActiveCompositionEnd: () => refreshFormatToolbarState(),
+  onActiveCompositionEnd: () => {
+    refreshFormatToolbarState();
+    const tab = currentMarkdown.value;
+    if (
+      tab !== null &&
+      (pendingPostCompositionModeSync || largeDocumentDirtyTabId === tab.id)
+    ) {
+      schedulePostCompositionModeSync(tab.id);
+    }
+  },
   onFlushAuxiliary: () => {
     void settings.flushWriting();
   },
@@ -873,7 +1020,14 @@ const recovery = useCrashRecovery({
     applyingExternal = true;
     try {
       closeLinkImageEditor({ restoreFocus: false });
+      const nextForced = isForceSource.value;
+      if (nextForced && !mountedEditorForceSource) {
+        applyActiveEditorMode("source");
+      }
       editor.replaceDocument(text);
+      if (!nextForced && mountedEditorForceSource) {
+        applyActiveEditorMode(effectiveEditorMode.value);
+      }
     } finally {
       applyingExternal = false;
     }
@@ -917,6 +1071,7 @@ const comparisonDocuments = computed<ComparisonDocument[]>(() => tabs.value
     name: tab.kind === "single" ? displayPath(tab.path, homeDir.value) : tab.path,
     text: tab.text,
     sourceKey: `${tab.id}:${tab.kind}:${tab.path}:${tab.generation}`,
+    largeDocumentTier: tab.largeDocument?.tier,
   })));
 const comparisonDocument = computed(() =>
   comparisonDocuments.value.find((doc) => doc.id === comparisonTabId.value) ??
@@ -1573,6 +1728,27 @@ const banner = computed(() => {
   if (tab === null) {
     return null;
   }
+  const large = tab.largeDocument;
+  const largeDocumentForced =
+    large && large.tier === "force-source" && large.reason !== null
+      ? {
+          reason: large.reason,
+          utf8Bytes: large.utf8Bytes,
+          maxLineLength: large.maxLineLength,
+        }
+      : null;
+  const largeDocumentWarn =
+    large &&
+    large.tier === "warn" &&
+    large.reason !== null &&
+    !tab.largeWarningDismissed &&
+    effectiveEditorMode.value !== "source"
+      ? {
+          reason: large.reason,
+          utf8Bytes: large.utf8Bytes,
+          maxLineLength: large.maxLineLength,
+        }
+      : null;
   return selectBanner({
     deleted: tab.externalState === "deleted",
     externallyModified: tab.externalState === "modified",
@@ -1581,6 +1757,8 @@ const banner = computed(() => {
     mixedLineEndings: tab.mixedLineEndings,
     singleFile: tab.kind === "single",
     restored: tab.restored,
+    largeDocumentForced,
+    largeDocumentWarn,
   });
 });
 
@@ -1917,6 +2095,7 @@ function handleEditorChange(tabId: number, text: string) {
   if (applyingExternal) {
     return;
   }
+  scheduleLargeDocumentAssessment(tab.id);
   applyAutosaveState(tab);
 }
 
@@ -1952,6 +2131,8 @@ function makeMarkdownTab(
       kind === "workspace"
         ? options.generation ?? workspace.value?.generation ?? 0
         : 0,
+    largeDocument: assessDocumentSize(normalized),
+    largeWarningDismissed: false,
     snapshot: options.snapshot ?? null,
   };
 }
@@ -2003,6 +2184,11 @@ function snapshotActiveEditor() {
   if (tab === null || !isEditableTab(tab) || editor === null) {
     return;
   }
+  if (largeDocumentDirtyTabId === tab.id) {
+    clearLargeDocumentTimer();
+    largeDocumentDirtyTabId = null;
+    updateTabLargeDocumentAssessment(tab);
+  }
   const state = editor.getRestoreState();
   tab.snapshot = markRaw({
     selection: state.selection ?? null,
@@ -2033,6 +2219,11 @@ function clearEditor() {
   findController.value = null;
   editor?.destroy();
   editor = null;
+  clearLargeDocumentTimer();
+  mountedEditorTabId = null;
+  mountedEditorForceSource = false;
+  largeDocumentDirtyTabId = null;
+  pendingPostCompositionModeSync = false;
   editorRevision.value += 1;
   editorComposing.value = false;
   formatToolbarState.value = EMPTY_FORMAT_TOOLBAR_STATE;
@@ -2093,7 +2284,7 @@ async function mountActive(
   editor = createEditor({
     parent: host,
     doc: tab.text,
-    mode: mode.value,
+    mode: effectiveEditorMode.value,
     writingPreferences: writingPreference.value,
     platform: platform.value,
     restore: restore ?? undefined,
@@ -2120,6 +2311,8 @@ async function mountActive(
       void openLinkAddress(source);
     },
   });
+  mountedEditorTabId = tab.id;
+  mountedEditorForceSource = isForceSource.value;
   if (referenceRenamePhase.value !== null) editor.setReadOnly(true);
   editorComposing.value = false;
   refreshFormatToolbarState();
@@ -2133,7 +2326,7 @@ async function mountActive(
     view: editor.view,
     platform: platform.value,
     commands: () => slashCommandList(workspaceSnippetCommands.value),
-    enabled: () => slashEnabled.value[mode.value],
+    enabled: () => slashEnabled.value[effectiveEditorMode.value],
     onOpen: () => {
       void refreshSnippetCommands();
     },
@@ -3273,6 +3466,12 @@ function applyExternalText(tab: TabModel, text: string) {
   tab.mixedLineEndings = detected.mixed;
   tab.originalText = normalized;
   tab.text = normalized;
+  if (largeDocumentDirtyTabId === tab.id) {
+    clearLargeDocumentTimer();
+    largeDocumentDirtyTabId = null;
+  }
+  const nextAssessment = updateTabLargeDocumentAssessment(tab);
+  const nextForced = nextAssessment.tier === "force-source";
   tab.saveError = null;
   tab.saveErrorDetail = null;
   tab.externalState = "none";
@@ -3281,7 +3480,13 @@ function applyExternalText(tab: TabModel, text: string) {
   forgetRecoveryForTab(tab);
   if (active && editor !== null) {
     closeLinkImageEditor({ restoreFocus: false });
+    if (nextForced && !mountedEditorForceSource) {
+      applyActiveEditorMode("source");
+    }
     editor.replaceDocument(normalized);
+    if (!nextForced && mountedEditorForceSource) {
+      applyActiveEditorMode(effectiveEditorMode.value);
+    }
   }
   applyingExternal = false;
   if (active) {
@@ -3373,16 +3578,7 @@ async function resaveDeleted() {
   await sidebar.value?.refreshFolder(relativeParent(tab.path));
 }
 
-async function handleBannerAction(
-  action:
-    | "retry"
-    | "load-disk"
-    | "keep-mine"
-    | "resave"
-    | "close-tab"
-    | "keep-restored"
-    | "use-disk",
-) {
+async function handleBannerAction(action: Banner["actions"][number]) {
   switch (action) {
     case "retry":
       if (currentMarkdown.value !== null) {
@@ -3407,6 +3603,14 @@ async function handleBannerAction(
     case "close-tab":
       if (activeTabId.value !== null) {
         await closeTab(activeTabId.value);
+      }
+      break;
+    case "switch-source":
+      setMode("source");
+      break;
+    case "dismiss-large-warning":
+      if (currentMarkdown.value !== null) {
+        currentMarkdown.value.largeWarningDismissed = true;
       }
       break;
   }
@@ -4836,12 +5040,25 @@ async function renameWithDocumentReferences(oldPath: string, name: string, isDir
         const baseline = plans.find((plan) => plan.path === path);
         if (baseline) tab.originalText = normalizeLineEndings(baseline.updatedContent);
         if (overlay?.edits.length) {
-          if (tab.id === activeTabId.value && editor) editor.view.dispatch({ changes: overlay.edits.map((edit) => ({ from: edit.from, to: edit.to, insert: edit.after })), annotations: isolateHistory.of("full"), userEvent: "input.references" });
-          else {
+          tab.text = overlay.updatedContent;
+          if (largeDocumentDirtyTabId === tab.id) {
+            clearLargeDocumentTimer();
+            largeDocumentDirtyTabId = null;
+          }
+          const nextAssessment = updateTabLargeDocumentAssessment(tab);
+          const nextForced = nextAssessment.tier === "force-source";
+          if (tab.id === activeTabId.value && editor) {
+            if (nextForced && !mountedEditorForceSource) {
+              applyActiveEditorMode("source");
+            }
+            editor.view.dispatch({ changes: overlay.edits.map((edit) => ({ from: edit.from, to: edit.to, insert: edit.after })), annotations: isolateHistory.of("full"), userEvent: "input.references" });
+            if (!nextForced && mountedEditorForceSource) {
+              applyActiveEditorMode(effectiveEditorMode.value);
+            }
+          } else {
             const next = referenceUpdatedSnapshot(tab.snapshot, overlay);
             tab.snapshot = next ? markRaw(next) : null;
           }
-          tab.text = overlay.updatedContent;
         }
         tab.savePhase = isDirty(tab) ? "editing" : "saved";
         if (!isDirty(tab)) forgetRecoveryForTab(tab);
@@ -5240,6 +5457,7 @@ onBeforeUnmount(() => {
   finishActiveOpeningGuard();
   abortDocumentExport();
   if (statisticsTimer !== null) clearTimeout(statisticsTimer);
+  clearLargeDocumentTimer();
   settings.dispose();
   setCommandKeybindings({});
   shortcuts.dispose();
@@ -5334,7 +5552,8 @@ defineExpose({
         ref="topBar"
         :tabs="topBarTabs"
         :active-tab-id="activeTabId"
-        :mode="mode"
+        :mode="effectiveEditorMode"
+        :force-source="isForceSource"
         :platform="platform"
         :compact="isCompactTopBar"
         :sidebar-shown="sidebarShown"

@@ -22,7 +22,6 @@ import importlib.util
 import json
 import os
 import shutil
-import statistics
 import struct
 import subprocess
 import sys
@@ -203,7 +202,7 @@ def run_live_session(app_exe: Path, ws: str, tabs: list[str], active: str, extra
         proc = subprocess.Popen([str(app_exe)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(8)
         osa(f'tell application "System Events" to set frontmost of first process whose unix id is {proc.pid} to true', 2.0)
-        driver(proc.pid)
+        driver(proc.pid, ud)
     finally:
         if proc is not None:
             proc.terminate()
@@ -241,12 +240,13 @@ def main() -> int:
     # 1. Idle (3 independent runs)
     idle_runs = [run_measure_py(app_path, wait=10) for _ in range(3)]
     idle_totals = [int(r["total_mb"]) for r in idle_runs]
-    idle_median = int(statistics.median(idle_totals))
+    median_run = sorted(idle_runs, key=lambda r: int(r["total_mb"]))[len(idle_runs) // 2]
+    idle_median = int(median_run["total_mb"])
     print(
         f"[1. idle] runs={idle_totals} median={idle_median} MB "
-        f"(main={idle_runs[1]['main_mb']} gpu={idle_runs[1]['gpu_mb']} "
-        f"web={idle_runs[1]['webcontent_mb']} net={idle_runs[1]['networking_mb']} "
-        f"attr={idle_runs[1]['attribution']})"
+        f"(main={median_run['main_mb']} gpu={median_run['gpu_mb']} "
+        f"web={median_run['webcontent_mb']} net={median_run['networking_mb']} "
+        f"attr={median_run['attribution']})"
     )
 
     ws_root = os.path.realpath(tempfile.mkdtemp(prefix="nicole-proto-ws-"))
@@ -279,7 +279,7 @@ def main() -> int:
         with open(os.path.join(ws_img, "gallery.md"), "w", encoding="utf-8") as f:
             f.write("".join(lines))
 
-        def drive_images(pid: int) -> None:
+        def drive_images(pid: int, _ud: str) -> None:
             s0 = sample_live(pid)
             print(f"[3. multi-image-30x t0-top] {s0}")
             osa('tell application "System Events" to key code 125 using {command down}', 2.0)  # Cmd+Down to EOF
@@ -315,22 +315,99 @@ def main() -> int:
             with open(os.path.join(ws10, name), "w", encoding="utf-8") as f:
                 f.write(make_doc(i, 102400))
 
-        def drive_stress(pid: int) -> None:
+        def read_editor_mode(ud: str) -> str | None:
+            try:
+                with open(os.path.join(ud, "settings.json"), "r", encoding="utf-8") as f:
+                    return json.load(f).get("editorMode")
+            except Exception:
+                return None
+
+        def wait_editor_mode(ud: str, expected: str, timeout: float = 2.0) -> str | None:
+            deadline = time.monotonic() + timeout
+            last = read_editor_mode(ud)
+            while last != expected and time.monotonic() < deadline:
+                time.sleep(0.05)
+                last = read_editor_mode(ud)
+            return last
+
+        def read_open_tab_count(ud: str) -> int | None:
+            try:
+                with open(os.path.join(ud, "tabs.json"), "r", encoding="utf-8") as f:
+                    roots = json.load(f).get("roots", {})
+                entry = roots.get(ws10)
+                if not isinstance(entry, dict):
+                    return None
+                tabs_list = entry.get("tabs")
+                return len(tabs_list) if isinstance(tabs_list, list) else None
+            except Exception:
+                return None
+
+        def wait_open_tab_count(ud: str, expected: int, timeout: float = 3.0) -> int | None:
+            deadline = time.monotonic() + timeout
+            last = read_open_tab_count(ud)
+            while last != expected and time.monotonic() < deadline:
+                time.sleep(0.1)
+                last = read_open_tab_count(ud)
+            return last
+
+        def drive_stress(pid: int, ud: str) -> None:
             s0 = sample_live(pid)
             print(f"[5. stress-10x100KB t0-static] {s0}")
+            mode_cycle = [
+                ("2", "immersive"),
+                ("3", "source"),
+                ("1", "live"),
+            ]
+            mode_idx = 0
+            observed_modes: list[str] = []
+            initial_mode = read_editor_mode(ud)
+            if initial_mode:
+                observed_modes.append(initial_mode)
+            peak_sample = s0
             for rnd in range(1, 3):
                 for step in range(10):
                     osa('tell application "System Events" to key code 48 using {control down}', 0.35)
                     if step % 3 == 0:
-                        osa('tell application "System Events" to keystroke "/" using {command down}', 0.35)
+                        key, expected_mode = mode_cycle[mode_idx % len(mode_cycle)]
+                        mode_idx += 1
+                        osa(
+                            f'tell application "System Events" to keystroke "{key}" using {{control down, command down}}',
+                            0.35,
+                        )
+                        actual_mode = wait_editor_mode(ud, expected_mode)
+                        if actual_mode and (not observed_modes or observed_modes[-1] != actual_mode):
+                            observed_modes.append(actual_mode)
+                        if actual_mode != expected_mode:
+                            raise RuntimeError(
+                                f"mode switch verification failed at rnd={rnd} step={step}: "
+                                f"expected={expected_mode} actual={actual_mode}"
+                            )
+                    if step in (3, 6):
+                        sm = sample_live(pid)
+                        if int(sm["total"]) > int(peak_sample["total"]):
+                            peak_sample = sm
                 sr = sample_live(pid)
+                if int(sr["total"]) > int(peak_sample["total"]):
+                    peak_sample = sr
                 print(f"[5. stress-10x100KB after-round-{rnd}] {sr}")
+            # Return to live mode before settle so settle compares against live static baseline.
+            if read_editor_mode(ud) != "live":
+                osa('tell application "System Events" to keystroke "1" using {control down, command down}', 0.35)
+                actual_mode = wait_editor_mode(ud, "live")
+                if actual_mode and (not observed_modes or observed_modes[-1] != actual_mode):
+                    observed_modes.append(actual_mode)
+                if actual_mode != "live":
+                    raise RuntimeError(f"failed to restore live mode before settle; actual={actual_mode}")
+            print(f"[5. stress-10x100KB sampled-max] {peak_sample} observed_modes={observed_modes}")
             time.sleep(args.settle_seconds)
             s_settle = sample_live(pid)
             print(f"[5. stress-10x100KB after-{args.settle_seconds}s-settle] {s_settle}")
-            # Close all 10 tabs with Cmd+W
+            # Close all 10 tabs with Cmd+W and verify tabs.json reports 0 open tabs.
             for _ in range(10):
                 osa('tell application "System Events" to keystroke "w" using {command down}', 0.25)
+            remaining_tabs = wait_open_tab_count(ud, 0)
+            if remaining_tabs != 0:
+                raise RuntimeError(f"close-all-tabs verification failed; remaining_tabs={remaining_tabs}")
             time.sleep(args.settle_seconds)
             s_closed = sample_live(pid)
             print(f"[5. stress-10x100KB close-all-after-{args.settle_seconds}s] {s_closed}")

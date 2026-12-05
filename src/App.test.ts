@@ -14068,4 +14068,283 @@ describe("about version and manual update check", () => {
     const items = paletteOptions().map((item) => item.textContent?.trim() ?? "");
     expect(items.some((text) => text.includes("只读对照"))).toBe(true);
   });
+
+  it("shows a dismissible large-document warning banner and supports switching to source mode", async () => {
+    await mountApp();
+    const warnContent = `# 标题\n\n${"x".repeat(10_500)}\n`;
+    await setupWorkspace({
+      "warn-a.md": warnContent,
+      "warn-b.md": warnContent,
+    });
+    await openPath("/notes/warn-a.md");
+
+    const banner = host.querySelector<HTMLElement>('[role="status"]');
+    expect(banner?.textContent).toContain("超长单行");
+    const dismissButton = [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === "忽略提示")!;
+    expect(dismissButton).toBeDefined();
+    dismissButton.click();
+    await settle();
+    expect(host.textContent).not.toContain("切换到源码模式");
+
+    await openPath("/notes/warn-b.md");
+    const switchButton = [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === "切换到源码模式")!;
+    expect(switchButton).toBeDefined();
+    switchButton.click();
+    await settle();
+    expect(mocks.setEditorMode).toHaveBeenCalledWith("source");
+    expect(host.textContent).not.toContain("切换到源码模式");
+  });
+
+  it("forces source mode for oversized documents without mutating saved global mode", async () => {
+    await mountApp();
+    await setupWorkspace({
+      "normal.md": "# 正常文档\n\n正文。\n",
+      "huge.md": `${"a".repeat(50_500)}\n`,
+    });
+    await openPath("/notes/normal.md");
+    mocks.setEditorMode.mockClear();
+
+    const modeButtons = () =>
+      [
+        ...host.querySelectorAll<HTMLButtonElement>(
+          '[role="group"][aria-label="编辑模式"] button',
+        ),
+      ];
+    expect(modeButtons()[0]!.getAttribute("aria-pressed")).toBe("true");
+
+    await openPath("/notes/huge.md");
+    expect(mocks.setEditorMode).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("已自动使用源码模式编辑");
+    expect(modeButtons()[0]!.disabled).toBe(true);
+    expect(modeButtons()[1]!.disabled).toBe(true);
+    expect(modeButtons()[2]!.getAttribute("aria-pressed")).toBe("true");
+
+    // Attempting to switch back to live mode or re-selecting source does not persist global mode.
+    pressAppShortcut("1");
+    await settle();
+    expect(mocks.setEditorMode).not.toHaveBeenCalled();
+    modeButtons()[2]!.click();
+    await settle();
+    expect(mocks.setEditorMode).not.toHaveBeenCalled();
+    expect(modeButtons()[2]!.getAttribute("aria-pressed")).toBe("true");
+
+    // Switching back to the normal tab restores the user's saved live mode.
+    const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
+    tabs[0]!.click();
+    await settle();
+    expect(modeButtons()[0]!.disabled).toBe(false);
+    expect(modeButtons()[0]!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("orders mode switches safely around external replacements across the force-source boundary", async () => {
+    await mountApp();
+    const huge = `${"a".repeat(50_500)}\n`;
+    const small = "# 小文档\n";
+    await setupWorkspace({ "doc.md": huge });
+    await openPath("/notes/doc.md");
+
+    const view = editorView();
+    const dispatchLog: { docLenBefore: number; hasChanges: boolean; hasEffects: boolean }[] = [];
+    const origDispatch = view.dispatch.bind(view);
+    vi.spyOn(view, "dispatch").mockImplementation((...args: Parameters<typeof view.dispatch>) => {
+      const first = args[0] as { changes?: unknown; effects?: unknown } | undefined;
+      dispatchLog.push({
+        docLenBefore: view.state.doc.length,
+        hasChanges: Boolean(first && "changes" in first && first.changes),
+        hasEffects: Boolean(first && "effects" in first && first.effects),
+      });
+      return origDispatch(...args);
+    });
+
+    // External reload shrinks huge -> small: replaceDocument MUST happen before re-enabling live mode.
+    mocks.readFile.mockResolvedValueOnce(small);
+    watchEvents?.([{ op: "write", path: "doc.md", isDir: false }]);
+    await settle();
+    const replaceIdx = dispatchLog.findIndex((entry) => entry.hasChanges);
+    const modeReconfigAfterShrink = dispatchLog.findIndex(
+      (entry) => entry.hasEffects && !entry.hasChanges,
+    );
+    expect(replaceIdx).toBeGreaterThanOrEqual(0);
+    expect(modeReconfigAfterShrink).toBeGreaterThan(replaceIdx);
+    expect(dispatchLog[modeReconfigAfterShrink]!.docLenBefore).toBe(small.length);
+
+    // External reload grows small -> huge: switch to source MUST happen before writing huge text.
+    dispatchLog.length = 0;
+    mocks.readFile.mockResolvedValueOnce(huge);
+    watchEvents?.([{ op: "write", path: "doc.md", isDir: false }]);
+    await settle();
+    const modeReconfigBeforeGrow = dispatchLog.findIndex(
+      (entry) => entry.hasEffects && !entry.hasChanges,
+    );
+    const growReplaceIdx = dispatchLog.findIndex((entry) => entry.hasChanges);
+    expect(modeReconfigBeforeGrow).toBeGreaterThanOrEqual(0);
+    expect(growReplaceIdx).toBeGreaterThan(modeReconfigBeforeGrow);
+    expect(dispatchLog[modeReconfigBeforeGrow]!.docLenBefore).toBe(small.length);
+  });
+
+  it("defers large-document mode reconfiguration during IME composition until compositionend", async () => {
+    vi.useFakeTimers();
+    try {
+      await mountApp();
+      const nearLimit = "a".repeat(50_000);
+      await setupWorkspace({ "ime.md": nearLimit });
+      await openPath("/notes/ime.md");
+
+      const view = editorView();
+      const modeButtons = () =>
+        [
+          ...host.querySelectorAll<HTMLButtonElement>(
+            '[role="group"][aria-label="编辑模式"] button',
+          ),
+        ];
+      expect(modeButtons()[0]!.disabled).toBe(false);
+
+      const dispatchSpy = vi.spyOn(view, "dispatch");
+      view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      view.dispatch({ changes: { from: nearLimit.length, insert: "x" } });
+      dispatchSpy.mockClear();
+
+      await vi.advanceTimersByTimeAsync(200);
+      await settle();
+      // Mode reconfiguration must NOT dispatch while IME composition is active.
+      expect(
+        dispatchSpy.mock.calls.some(([spec]) => {
+          const item = spec as { effects?: unknown; changes?: unknown } | undefined;
+          return Boolean(item?.effects && !item?.changes);
+        }),
+      ).toBe(false);
+
+      // Canceling back under threshold before compositionend keeps live mode.
+      view.dispatch({ changes: { from: nearLimit.length, to: nearLimit.length + 1, insert: "" } });
+      dispatchSpy.mockClear();
+      view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(50);
+      await settle();
+      expect(modeButtons()[0]!.disabled).toBe(false);
+      expect(modeButtons()[0]!.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-shows large-document warning after shrinking back to normal and growing again", async () => {
+    vi.useFakeTimers();
+    try {
+      await mountApp();
+      const warnDoc = `# 标题\n\n${"x".repeat(10_500)}\n`;
+      await setupWorkspace({ "grow.md": warnDoc });
+      await openPath("/notes/grow.md");
+
+      const dismiss = [...host.querySelectorAll<HTMLButtonElement>("button")]
+        .find((button) => button.textContent?.trim() === "忽略提示")!;
+      expect(dismiss).toBeDefined();
+      dismiss.click();
+      await settle();
+      expect(host.textContent).not.toContain("切换到源码模式");
+
+      replaceEditorText("# 标题\n\n短正文\n");
+      await vi.advanceTimersByTimeAsync(150);
+      await settle();
+
+      replaceEditorText(warnDoc);
+      await vi.advanceTimersByTimeAsync(150);
+      await settle();
+      expect(host.textContent).toContain("切换到源码模式");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves uncommitted IME trailing characters when crossing force-source on compositionend", async () => {
+    await mountApp();
+    const nearLimit = "a".repeat(50_000);
+    await setupWorkspace({ "ime-tail.md": nearLimit });
+    await openPath("/notes/ime-tail.md");
+
+    const view = editorView();
+    const modeButtons = () =>
+      [
+        ...host.querySelectorAll<HTMLButtonElement>(
+          '[role="group"][aria-label="编辑模式"] button',
+        ),
+      ];
+    expect(modeButtons()[0]!.disabled).toBe(false);
+
+    view.focus();
+    view.dispatch({ selection: { anchor: nearLimit.length } });
+    const content = view.contentDOM;
+    content.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    // Cross the force-source threshold mid-composition so pendingPostCompositionModeSync is armed.
+    view.dispatch({ changes: { from: nearLimit.length, insert: "x" } });
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    await settle();
+    expect(modeButtons()[0]!.getAttribute("aria-pressed")).toBe("false");
+
+    // Mutate only the DOM with the final IME commit character before compositionend (not yet in EditorState).
+    const line = content.querySelector(".cm-line")!;
+    line.textContent = `${nearLimit}x尾`;
+    const selection = window.getSelection()!;
+    selection.collapse(line.firstChild!, line.textContent.length);
+    content.dispatchEvent(
+      new InputEvent("input", {
+        data: "尾",
+        inputType: "insertCompositionText",
+        isComposing: true,
+        bubbles: true,
+      }),
+    );
+    content.dispatchEvent(
+      new CompositionEvent("compositionend", { data: "尾", bubbles: true }),
+    );
+
+    // Wait for CodeMirror's measure pass + post-composition mode sync microtask.
+    for (let i = 0; i < 30; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 16));
+      await settle();
+      if (view.state.doc.toString().endsWith("x尾")) break;
+    }
+
+    expect(view.state.doc.toString()).toBe(`${nearLimit}x尾`);
+    expect(modeButtons()[0]!.disabled).toBe(true);
+    expect(modeButtons()[2]!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("defers late settings mode hydration during active IME composition and applies it afterward", async () => {
+    const lateSettings = deferred<Record<string, unknown>>();
+    mocks.getSettings.mockImplementation(() => lateSettings.promise);
+    await mountAppWithApi();
+    mocks.readSingleFile.mockResolvedValue("# 标题\n\nhello");
+    await exposedApp!.value.openSingleFile("/tmp/hydrate.md", "hydrate.md");
+    await settle();
+
+    const view = editorView();
+    const modeButtons = () =>
+      [
+        ...host.querySelectorAll<HTMLButtonElement>(
+          '[role="group"][aria-label="编辑模式"] button',
+        ),
+      ];
+    view.focus();
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(view.contentDOM.textContent).toContain("# 标题");
+    const content = view.contentDOM;
+    content.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+
+    lateSettings.resolve(defaultSettings({ editorMode: "immersive" }));
+    await settle();
+
+    // Must not apply immersive mode mid-composition (raw heading mark stays visible).
+    expect(view.contentDOM.textContent).toContain("# 标题");
+
+    content.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    for (let i = 0; i < 20; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 16));
+      await settle();
+      if (!view.contentDOM.textContent?.includes("# 标题")) break;
+    }
+    expect(view.contentDOM.textContent).not.toContain("# 标题");
+    expect(modeButtons()[1]!.getAttribute("aria-pressed")).toBe("true");
+  });
 });

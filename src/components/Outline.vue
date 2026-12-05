@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 import {
   activeOutlineHeadingIndex,
@@ -14,12 +14,15 @@ import { extractHeadingsWithStatus } from "../editor/headings";
 import type { DocumentHeading } from "../editor/headings";
 import { visibleTopHeight } from "../editor/scroll";
 
-// The first pass gets the same bounded budget as the command palette. Later
-// passes use a smaller slice so a large document still fills in without
-// monopolizing the main thread.
-const INITIAL_PARSE_BUDGET_MS = 250;
-const FOLLOW_UP_PARSE_BUDGET_MS = 80;
+// Keep mount-time parsing bounded so switching tabs with the outline open does
+// not stall the main thread or force full-document parsing on transient tabs.
+// Documents larger than DEFERRED_FULL_PARSE_LENGTH render already-parsed headings
+// on mount and finish parsing after FOLLOW_UP_DELAY_MS if the user stays on the tab.
+const INITIAL_PARSE_BUDGET_MS = 25;
+const FOLLOW_UP_PARSE_BUDGET_MS = 40;
 const FOLLOW_UP_DELAY_MS = 300;
+const DEFERRED_MOUNT_FOLLOW_UP_DELAY_MS = 800;
+const DEFERRED_FULL_PARSE_LENGTH = 32_768;
 // CodeMirror 6.43.15 ends Safari's dead-key composition from a 20ms timer
 // without dispatching compositionend. A single post-change check lets those
 // public flags settle without polling; a real composition stays paused until
@@ -35,7 +38,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ navigate: [] }>();
 
-const headings = ref<DocumentHeading[]>([]);
+const headings = shallowRef<readonly DocumentHeading[]>([]);
 const complete = ref(true);
 const hasLoaded = ref(false);
 const activeIndex = ref<number | null>(null);
@@ -114,7 +117,7 @@ function syncActiveHeading() {
   activeIndex.value = activeOutlineHeadingIndex(headings.value, line);
 }
 
-function scheduleFollowUp() {
+function scheduleFollowUp(delay = FOLLOW_UP_DELAY_MS) {
   clearFollowUpTimer();
   if (destroyed || composing()) {
     return;
@@ -122,23 +125,26 @@ function scheduleFollowUp() {
   followUpTimer = setTimeout(() => {
     followUpTimer = null;
     refresh(FOLLOW_UP_PARSE_BUDGET_MS);
-  }, FOLLOW_UP_DELAY_MS);
+  }, delay);
 }
 
-function refresh(parseBudget = INITIAL_PARSE_BUDGET_MS) {
+function refresh(
+  parseBudget = INITIAL_PARSE_BUDGET_MS,
+  followUpDelay = FOLLOW_UP_DELAY_MS,
+) {
   if (destroyed) {
     return;
   }
   clearFollowUpTimer();
   const state = props.view.state;
   const extraction = extractHeadingsWithStatus(state, parseBudget);
-  headings.value = outlineHeadings(state.doc.toString(), extraction.headings);
+  headings.value = outlineHeadings(state.doc, extraction.headings);
   headingsDoc = state.doc;
   complete.value = extraction.complete;
   hasLoaded.value = true;
   syncActiveHeading();
   if (!extraction.complete) {
-    scheduleFollowUp();
+    scheduleFollowUp(followUpDelay);
   }
 }
 
@@ -262,6 +268,11 @@ onMounted(() => {
     // this outline mounted. Start the same single check here: without it, a
     // mount after the last document change would stay paused forever.
     scheduleCompositionEndCheck();
+  } else if (props.view.state.doc.length > DEFERRED_FULL_PARSE_LENGTH) {
+    // Large documents defer forced full-document parsing until the user settles
+    // on the tab, preventing transient tab switches from allocating full-doc
+    // syntax trees and table models.
+    refresh(0, DEFERRED_MOUNT_FOLLOW_UP_DELAY_MS);
   } else {
     refresh();
   }
@@ -274,6 +285,8 @@ onBeforeUnmount(() => {
   clearCompositionCheck();
   viewportObserver?.disconnect();
   viewportObserver = null;
+  headingsDoc = null;
+  headings.value = [];
   props.view.scrollDOM.removeEventListener("scroll", handleScroll);
   props.view.contentDOM.removeEventListener(
     "compositionstart",

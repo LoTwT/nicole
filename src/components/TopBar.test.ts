@@ -317,4 +317,48 @@ describe("TopBar tabs", () => {
       host.querySelector('button[aria-label^="显示或隐藏大纲"]'),
     ).not.toBeNull();
   });
+
+  it("disables live and immersive mode buttons when forceSource is active", async () => {
+    const setModes: string[] = [];
+    const Component = defineComponent({
+      setup() {
+        return () =>
+          h(TopBar, {
+            tabs: tabs(1),
+            activeTabId: 1,
+            mode: "source",
+            forceSource: true,
+            platform: "macos",
+            compact: false,
+            sidebarShown: true,
+            showSidebarToggle: false,
+            showOpenFolder: false,
+            showMode: true,
+            showOutline: true,
+            outlineEnabled: true,
+            outlineOn: false,
+            onSetMode: (next: string) => setModes.push(next),
+          });
+      },
+    });
+    app = createApp(Component);
+    app.mount(host);
+    await settle();
+
+    const modeButtons = [
+      ...host.querySelectorAll<HTMLButtonElement>(
+        '[role="group"][aria-label="编辑模式"] button',
+      ),
+    ];
+    expect(modeButtons).toHaveLength(3);
+    expect(modeButtons[0]!.disabled).toBe(true);
+    expect(modeButtons[1]!.disabled).toBe(true);
+    expect(modeButtons[2]!.disabled).toBe(false);
+    expect(modeButtons[0]!.title).toContain("已自动使用源码模式");
+    modeButtons[0]!.click();
+    modeButtons[1]!.click();
+    expect(setModes).toEqual([]);
+    modeButtons[2]!.click();
+    expect(setModes).toEqual(["source"]);
+  });
 });

@@ -140,3 +140,51 @@ describe("restored banner", () => {
     ).toBe("save-failed");
   });
 });
+
+describe("large document banners", () => {
+  it("places forced-source and soft-warn banners between mixed-line-endings and single-file", () => {
+    const forced = {
+      reason: "bytes" as const,
+      utf8Bytes: 6 * 1024 * 1024,
+      maxLineLength: 120,
+    };
+    const warn = {
+      reason: "long-line" as const,
+      utf8Bytes: 20_000,
+      maxLineLength: 15_000,
+    };
+
+    expect(
+      selectBanner({
+        ...base,
+        mixedLineEndings: true,
+        largeDocumentForced: forced,
+        singleFile: true,
+      })?.kind,
+    ).toBe("mixed-line-endings");
+
+    const forcedBanner = selectBanner({
+      ...base,
+      largeDocumentForced: forced,
+      largeDocumentWarn: warn,
+      singleFile: true,
+    });
+    expect(forcedBanner?.kind).toBe("large-document-forced");
+    expect(forcedBanner?.tone).toBe("warning");
+    expect(forcedBanner?.actions).toEqual([]);
+    expect(forcedBanner?.message).toContain("6.0 MB");
+
+    const warnBanner = selectBanner({
+      ...base,
+      largeDocumentWarn: warn,
+      singleFile: true,
+    });
+    expect(warnBanner?.kind).toBe("large-document-warn");
+    expect(warnBanner?.tone).toBe("warning");
+    expect(warnBanner?.actions).toEqual([
+      "switch-source",
+      "dismiss-large-warning",
+    ]);
+    expect(warnBanner?.message).toContain("15,000");
+  });
+});

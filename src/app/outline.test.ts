@@ -87,6 +87,45 @@ describe("outlineHeadings", () => {
       { level: 2, text: "", position: doc.indexOf("## #"), line: 3 },
     ]);
   });
+
+  it("accepts a CodeMirror Text document directly without flattening to a string", () => {
+    const doc = [
+      "---",
+      "title: 笔记",
+      "---",
+      "",
+      "# 文章标题",
+      "",
+      "## 第一节",
+      "",
+      "### 子节",
+      "",
+    ].join("\n");
+    const state = EditorState.create({ doc, extensions: [markdown()] });
+    const extracted = extractHeadingsWithStatus(state).headings;
+
+    expect(outlineHeadings(state.doc, extracted)).toEqual(
+      outlineHeadings(doc, extracted),
+    );
+    expect(outlineHeadings(state.doc, extracted).map((h) => h.text)).toEqual([
+      "第一节",
+      "子节",
+    ]);
+  });
+
+  it("returns immediately without scanning lines when headings is empty", () => {
+    let lineCalls = 0;
+    const doc = {
+      lines: 1000,
+      length: 0,
+      line() {
+        lineCalls += 1;
+        return { from: 0, to: 0, text: "" };
+      },
+    };
+    expect(outlineHeadings(doc, [])).toEqual([]);
+    expect(lineCalls).toBe(0);
+  });
 });
 
 describe("activeOutlineHeadingIndex", () => {

@@ -1,6 +1,7 @@
 import { nextTick, onBeforeUnmount, onMounted, type Ref } from "vue";
 
-const MENU_ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"]';
+const MENU_ITEM_SELECTOR =
+  '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
 
 /** True when no live element inside the document currently owns focus. */
 export function focusIsLostToPage(): boolean {

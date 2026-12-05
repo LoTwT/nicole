@@ -1,10 +1,20 @@
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEditor } from "./index";
 import { frontmatterEnd } from "./markdown-context";
+import { createRichRenderingExtensions } from "./rendering";
+import { mathMarkdown } from "./rendering/syntax";
+import { tableEditing, tableRanges } from "./tables";
 import type { EditorHandle } from "./types";
+import {
+  getViewportWindow,
+  setViewportWindow,
+  VIEWPORT_CLIP_THRESHOLD,
+  viewportWindowField,
+} from "./viewport-window";
 
 const mounted: { editor: EditorHandle; parent: HTMLElement }[] = [];
 
@@ -154,5 +164,139 @@ describe("editor performance hot-path contracts", () => {
     // Editing invalidates the cached match scan.
     editor.view.dispatch({ changes: { from: 0, insert: "needle " } });
     expect(latest.total).toBe(401);
+  });
+
+  it("clips table and rich block decorations to the buffered viewport window on large documents", () => {
+    const smallDoc = "| A | B |\n| --- | --- |\n| 1 | 2 |\n\nInline $x$.\n";
+    const smallState = EditorState.create({
+      doc: smallDoc,
+      extensions: [
+        markdown({ base: markdownLanguage, extensions: [mathMarkdown] }),
+        viewportWindowField,
+      ],
+    });
+    expect(getViewportWindow(smallState)).toBeNull();
+
+    const chunk =
+      "## 章节\n\n一段包含行内公式 $a + b$ 的正文内容。\n\n| 列一 | 列二 |\n| --- | --- |\n| 甲 | 乙 |\n\n";
+    const largeDoc = chunk.repeat(260);
+    expect(largeDoc.length).toBeGreaterThan(VIEWPORT_CLIP_THRESHOLD);
+
+    const largeState = EditorState.create({
+      doc: largeDoc,
+      extensions: [
+        markdown({ base: markdownLanguage, extensions: [mathMarkdown] }),
+        viewportWindowField,
+        tableEditing("live"),
+        createRichRenderingExtensions({ mode: "live" }),
+      ],
+    });
+    ensureSyntaxTree(largeState, largeDoc.length, 2_000);
+    // Force a syntax-tree-aware rebuild at position 0.
+    const parsedState = largeState.update({ selection: { anchor: 0 } }).state;
+    const window = getViewportWindow(parsedState);
+    expect(window).not.toBeNull();
+    expect(window!.from).toBe(0);
+    expect(window!.to).toBeLessThan(largeDoc.length / 2);
+
+    const allTables = tableRanges(parsedState);
+    const windowedTables = tableRanges(parsedState, window);
+    expect(allTables.length).toBe(260);
+    expect(windowedTables.length).toBeGreaterThan(0);
+    expect(windowedTables.length).toBeLessThan(allTables.length / 2);
+
+    // State-provided decoration sets only cover the buffered viewport window.
+    const stateDecorations = parsedState
+      .facet(EditorView.decorations)
+      .filter((entry) => typeof entry !== "function");
+    let maxDecoratedTo = 0;
+    for (const set of stateDecorations) {
+      const cursor = set.iter();
+      while (cursor.value) {
+        if (cursor.to > maxDecoratedTo) maxDecoratedTo = cursor.to;
+        cursor.next();
+      }
+    }
+    expect(maxDecoratedTo).toBeGreaterThan(0);
+    expect(maxDecoratedTo).toBeLessThanOrEqual(window!.to + chunk.length);
+  });
+
+  it("keeps viewport window bounded after huge insertions and clips long expanded callouts while preserving folded callout height", () => {
+    const baseDoc = "line text\n".repeat(2_000);
+    const baseState = EditorState.create({
+      doc: baseDoc,
+      extensions: [viewportWindowField],
+    });
+    const inserted = baseState.update({
+      changes: { from: 0, insert: "x".repeat(300_000) },
+      selection: { anchor: 0 },
+    }).state;
+    const afterPasteWindow = getViewportWindow(inserted);
+    expect(afterPasteWindow).not.toBeNull();
+    expect(afterPasteWindow!.to - afterPasteWindow!.from).toBeLessThanOrEqual(16_000);
+
+    // 9,000-line expanded callout: only lines overlapping the [0, 6000] window get line decorations.
+    const expandedCallout = `> [!NOTE]+\n${"> body\n".repeat(9_000)}`;
+    const expandedState = EditorState.create({
+      doc: expandedCallout,
+      extensions: [
+        markdown({ base: markdownLanguage, extensions: [mathMarkdown] }),
+        viewportWindowField,
+        createRichRenderingExtensions({ mode: "live" }),
+      ],
+    });
+    ensureSyntaxTree(expandedState, expandedCallout.length, 2_000);
+    const builtExpanded = expandedState.update({ selection: { anchor: 0 } }).state;
+    const expandedWindow = getViewportWindow(builtExpanded)!;
+    let expandedCount = 0;
+    let expandedMaxTo = 0;
+    for (const set of builtExpanded
+      .facet(EditorView.decorations)
+      .filter((entry) => typeof entry !== "function")) {
+      const cursor = set.iter();
+      while (cursor.value) {
+        expandedCount += 1;
+        if (cursor.to > expandedMaxTo) expandedMaxTo = cursor.to;
+        cursor.next();
+      }
+    }
+    expect(expandedCount).toBeLessThan(1_200);
+    expect(expandedMaxTo).toBeLessThanOrEqual(expandedWindow.to + 32);
+
+    // 5,000-line folded callout: scrolling viewport strictly past it preserves the collapsed block replace range.
+    const foldedCallout = `> [!NOTE]-\n${"> hidden\n".repeat(5_000)}\n${"trailing paragraph line\n".repeat(1_000)}`;
+    const foldedState = EditorState.create({
+      doc: foldedCallout,
+      extensions: [
+        markdown({ base: markdownLanguage, extensions: [mathMarkdown] }),
+        viewportWindowField,
+        createRichRenderingExtensions({ mode: "live" }),
+      ],
+    });
+    ensureSyntaxTree(foldedState, foldedCallout.length, 2_000);
+    const atTop = foldedState.update({ selection: { anchor: 0 } }).state;
+    const foldedHeaderEnd = atTop.doc.line(1).to;
+    const hasFoldReplacement = (state: EditorState) => {
+      for (const set of state
+        .facet(EditorView.decorations)
+        .filter((entry) => typeof entry !== "function")) {
+        const cursor = set.iter();
+        while (cursor.value) {
+          if (cursor.from === foldedHeaderEnd && cursor.to > foldedHeaderEnd + 10_000) {
+            return true;
+          }
+          cursor.next();
+        }
+      }
+      return false;
+    };
+    expect(hasFoldReplacement(atTop)).toBe(true);
+
+    // Shift viewport window strictly past the folded callout; collapsed block height decoration must persist.
+    const moved = atTop.update({
+      effects: setViewportWindow.of({ from: 48_000, to: 60_000 }),
+    }).state;
+    expect(getViewportWindow(moved)!.from).toBe(48_000);
+    expect(hasFoldReplacement(moved)).toBe(true);
   });
 });

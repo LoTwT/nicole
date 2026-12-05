@@ -1,3 +1,5 @@
+import type { LargeDocumentReason } from "../editor/large-document";
+
 export type SavePhase = "idle" | "editing" | "saving" | "saved" | "failed" | "mixed" | "paused";
 
 export type BannerKind =
@@ -5,8 +7,16 @@ export type BannerKind =
   | "external-modified"
   | "save-failed"
   | "mixed-line-endings"
+  | "large-document-forced"
+  | "large-document-warn"
   | "single-file"
   | "restored";
+
+export interface LargeDocumentBannerInfo {
+  readonly reason: LargeDocumentReason;
+  readonly utf8Bytes: number;
+  readonly maxLineLength: number;
+}
 
 export interface BannerInput {
   deleted: boolean;
@@ -16,6 +26,8 @@ export interface BannerInput {
   mixedLineEndings: boolean;
   singleFile: boolean;
   restored?: boolean;
+  largeDocumentForced?: LargeDocumentBannerInfo | null;
+  largeDocumentWarn?: LargeDocumentBannerInfo | null;
 }
 
 export interface Banner {
@@ -30,6 +42,8 @@ export interface Banner {
     | "close-tab"
     | "keep-restored"
     | "use-disk"
+    | "switch-source"
+    | "dismiss-large-warning"
   )[];
   /** Raw backend detail; shown as a tooltip, not as the banner text. */
   detail?: string;
@@ -86,10 +100,24 @@ export function saveFailureMessage(error: string): string {
   return "保存失败，请稍后重试";
 }
 
+function formatMegabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function largeDocumentReasonLabel(info: LargeDocumentBannerInfo): string {
+  if (info.reason === "both") {
+    return `文档较大（约 ${formatMegabytes(info.utf8Bytes)}）且包含超长单行（${info.maxLineLength.toLocaleString("en-US")} 字符）`;
+  }
+  if (info.reason === "long-line") {
+    return `文档包含超长单行（${info.maxLineLength.toLocaleString("en-US")} 字符）`;
+  }
+  return `文档较大（约 ${formatMegabytes(info.utf8Bytes)}）`;
+}
+
 /**
  * At most one banner is shown per document. The order follows ui.md: external
  * deletion, external modification, save failure, recovery, mixed line
- * endings, then a file outside the workspace.
+ * endings, large-document guardrail, then a file outside the workspace.
  */
 export function selectBanner(input: BannerInput): Banner | null {
   if (input.deleted) {
@@ -132,6 +160,22 @@ export function selectBanner(input: BannerInput): Banner | null {
       tone: "warning",
       message: "换行风格混合，未自动保存；切换或关闭时可以放弃更改",
       actions: [],
+    };
+  }
+  if (input.largeDocumentForced) {
+    return {
+      kind: "large-document-forced",
+      tone: "warning",
+      message: `${largeDocumentReasonLabel(input.largeDocumentForced)}，已自动使用源码模式编辑（对照预览已禁用）`,
+      actions: [],
+    };
+  }
+  if (input.largeDocumentWarn) {
+    return {
+      kind: "large-document-warn",
+      tone: "warning",
+      message: `${largeDocumentReasonLabel(input.largeDocumentWarn)}，建议切换为源码模式以保持流畅`,
+      actions: ["switch-source", "dismiss-large-warning"],
     };
   }
   if (input.singleFile) {

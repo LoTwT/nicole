@@ -137,4 +137,58 @@ describe("read-only document comparison", () => {
     await nextTick();
     expect(preview.getAttribute("data-nicole-cjk-typography")).toBe("true");
   });
+
+  it("blocks preview rendering for force-source large documents", async () => {
+    const { available } = mount();
+    available.value = [
+      {
+        id: 1,
+        name: "huge.md",
+        text: "a".repeat(60_000),
+        sourceKey: "huge:1",
+        largeDocumentTier: "force-source",
+      },
+    ];
+    await settle();
+    expect(render).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("文档过大或包含超长单行，暂不支持只读对照预览。");
+    const syncButton = [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.includes("同步滚动"));
+    expect(syncButton?.disabled).toBe(true);
+  });
+
+  it("aborts in-flight normal preview when switching to a force-source document and recovers on switch back", async () => {
+    let resolveStale!: (html: string) => void;
+    render.mockImplementationOnce(
+      () => new Promise<string>((resolve) => { resolveStale = resolve; }),
+    );
+    render.mockResolvedValueOnce("<h1>Recovered</h1>");
+    const { available, selectedId } = mount();
+    available.value = [
+      { id: 1, name: "one.md", text: "# One", sourceKey: "one:1" },
+      {
+        id: 2,
+        name: "huge.md",
+        text: "a".repeat(60_000),
+        sourceKey: "huge:1",
+        largeDocumentTier: "force-source",
+      },
+    ];
+    await settle();
+    const signal = render.mock.calls[0]![1].signal as AbortSignal;
+    expect(signal.aborted).toBe(false);
+
+    selectedId.value = 2;
+    await nextTick();
+    expect(signal.aborted).toBe(true);
+    expect(host.textContent).toContain("暂不支持只读对照预览");
+
+    resolveStale("<h1>Stale</h1>");
+    await settle();
+    expect(host.querySelector("h1")).toBeNull();
+
+    selectedId.value = 1;
+    await settle();
+    expect(host.querySelector("h1")?.textContent).toBe("Recovered");
+  });
 });

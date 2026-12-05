@@ -498,4 +498,41 @@ describe("Outline", () => {
     view.scrollDOM.dispatchEvent(new Event("scroll"));
     expect(lineBlock).not.toHaveBeenCalled();
   });
+
+  it("defers full-document parsing on mount for large documents above 32 KiB", async () => {
+    vi.useFakeTimers();
+    const doc = `# 文章标题\n\n## 第一节\n\n${"正文内容段落。\n".repeat(4500)}\n## 结尾\n`;
+    expect(doc.length).toBeGreaterThan(32_768);
+    headingMocks.extract.mockReturnValueOnce({
+      headings: [
+        { level: 1, text: "文章标题", position: 0, line: 1 },
+        { level: 2, text: "第一节", position: doc.indexOf("## 第一节"), line: 3 },
+      ],
+      complete: false,
+    } satisfies HeadingExtraction);
+    headingMocks.extract.mockReturnValueOnce({
+      headings: [
+        { level: 1, text: "文章标题", position: 0, line: 1 },
+        { level: 2, text: "第一节", position: doc.indexOf("## 第一节"), line: 3 },
+        { level: 2, text: "结尾", position: doc.indexOf("## 结尾"), line: 4506 },
+      ],
+      complete: true,
+    } satisfies HeadingExtraction);
+
+    mount(doc);
+    await settle();
+    expect(headingMocks.extract).toHaveBeenCalledTimes(1);
+    expect(headingMocks.extract.mock.calls[0]?.[1]).toBe(0);
+    expect(headingTexts()).toEqual(["第一节"]);
+
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    expect(headingMocks.extract).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(300);
+    await settle();
+    expect(headingMocks.extract).toHaveBeenCalledTimes(2);
+    expect(headingMocks.extract.mock.calls[1]?.[1]).toBe(40);
+    expect(headingTexts()).toEqual(["第一节", "结尾"]);
+  });
 });
