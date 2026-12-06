@@ -13,16 +13,25 @@ vi.hoisted(() => {
   });
 });
 
-const headingMocks = vi.hoisted(() => ({ extract: vi.fn() }));
+const headingMocks = vi.hoisted(() => ({
+  extract: vi.fn(),
+  pending: vi.fn<() => Promise<void> | null>(() => null),
+  actualExtract: null as null | typeof import("../editor/headings").extractHeadingsWithStatus,
+  actualPending: null as null | typeof import("../editor/headings").pendingHeadingScanner,
+}));
 
 vi.mock("../editor/headings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../editor/headings")>();
+  headingMocks.actualExtract = actual.extractHeadingsWithStatus;
+  headingMocks.actualPending = actual.pendingHeadingScanner;
   headingMocks.extract.mockImplementation(actual.extractHeadingsWithStatus);
+  headingMocks.pending.mockImplementation(actual.pendingHeadingScanner);
   return {
     ...actual,
     extractHeadingsWithStatus: (
       ...args: Parameters<typeof actual.extractHeadingsWithStatus>
     ) => headingMocks.extract(...args),
+    pendingHeadingScanner: () => headingMocks.pending(),
   };
 });
 
@@ -114,6 +123,12 @@ beforeEach(async () => {
   text = null;
   app = null;
   vi.clearAllMocks();
+  if (headingMocks.actualExtract) {
+    headingMocks.extract.mockImplementation(headingMocks.actualExtract);
+  }
+  if (headingMocks.actualPending) {
+    headingMocks.pending.mockImplementation(headingMocks.actualPending);
+  }
 });
 
 afterEach(() => {
@@ -534,5 +549,68 @@ describe("Outline", () => {
     expect(headingMocks.extract).toHaveBeenCalledTimes(2);
     expect(headingMocks.extract.mock.calls[1]?.[1]).toBe(40);
     expect(headingTexts()).toEqual(["第一节", "结尾"]);
+  });
+
+  it("deduplicates slow scanner load callbacks and skips subscribing on zero-budget mount", async () => {
+    vi.useFakeTimers();
+    let resolveLoad!: () => void;
+    const slowLoad = new Promise<void>((resolve) => {
+      resolveLoad = resolve;
+    });
+    const doc = `# 标题\n\n## 第一节\n\n${"正文内容段落。\n".repeat(4500)}\n## 结尾\n`;
+    headingMocks.pending.mockReturnValue(slowLoad);
+    headingMocks.extract.mockReturnValue({
+      headings: [
+        { level: 1, text: "标题", position: 0, line: 1 },
+        { level: 2, text: "第一节", position: doc.indexOf("## 第一节"), line: 3 },
+      ],
+      complete: false,
+    } satisfies HeadingExtraction);
+
+    // Mount with parseBudget = 0 while another caller's scanner load is in flight.
+    mount(doc);
+    await settle();
+    expect(headingMocks.extract).toHaveBeenCalledTimes(1);
+    expect(headingMocks.extract.mock.calls[0]?.[1]).toBe(0);
+    expect(headingMocks.pending).not.toHaveBeenCalled();
+
+    // Advance past 800ms deferred mount + two 300ms follow-ups while slowLoad is still pending.
+    await vi.advanceTimersByTimeAsync(1450);
+    await settle();
+    const callsBeforeResolve = headingMocks.extract.mock.calls.length;
+    expect(callsBeforeResolve).toBe(4);
+
+    // Resolving slowLoad must trigger only ONE follow-up refresh (not 3 duplicate callbacks).
+    headingMocks.pending.mockReturnValue(null);
+    resolveLoad();
+    await settle();
+    expect(headingMocks.extract).toHaveBeenCalledTimes(callsBeforeResolve + 1);
+  });
+
+  it("does not run scanner-loaded refresh while IME composition is active", async () => {
+    vi.useFakeTimers();
+    let resolveLoad!: () => void;
+    const slowLoad = new Promise<void>((resolve) => {
+      resolveLoad = resolve;
+    });
+    const doc = "## 第一节\n\n## 第二节\n";
+    headingMocks.pending.mockReturnValue(slowLoad);
+    headingMocks.extract.mockReturnValue({
+      headings: [{ level: 2, text: "第一节", position: 0, line: 1 }],
+      complete: false,
+    } satisfies HeadingExtraction);
+
+    mount(doc);
+    await settle();
+    expect(headingMocks.extract).toHaveBeenCalledTimes(1);
+
+    const view = (editor as EditorHandle).view;
+    view.contentDOM.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+    headingMocks.pending.mockReturnValue(null);
+    resolveLoad();
+    await settle();
+    expect(headingMocks.extract).toHaveBeenCalledTimes(1);
   });
 });

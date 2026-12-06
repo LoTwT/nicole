@@ -147,6 +147,7 @@ import { isTaskCheckboxFocused } from "./editor/checkbox-focus";
 import { TABLE_DIALOG_EVENT, tableEditorDialogOpen } from "./editor/tables";
 import {
   extractHeadingsWithStatus,
+  pendingHeadingScanner,
   type DocumentHeading,
   type HeadingExtraction,
 } from "./editor/headings";
@@ -242,6 +243,7 @@ interface ClosedTab {
 }
 
 interface PaletteSession {
+  id: number;
   mode: CommandPaletteMode;
   tabId: number | null;
   doc: Text | null;
@@ -4441,10 +4443,18 @@ async function jumpToHeading(
   }
   let extraction = extractHeadingsWithStatus(view.state);
   if (!extraction.complete) {
+    const loading = pendingHeadingScanner();
+    if (loading !== null) {
+      await loading.catch(() => {});
+      if (!current() || isEditorActivelyComposing()) return "stale";
+      extraction = extractHeadingsWithStatus(view.state);
+    }
+  }
+  if (!extraction.complete) {
     // One bounded handoff lets an already-running parse finish without
     // turning navigation into a polling loop.
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    if (!current()) return "stale";
+    if (!current() || isEditorActivelyComposing()) return "stale";
     extraction = extractHeadingsWithStatus(view.state);
   }
   if (!extraction.complete) {
@@ -4456,7 +4466,7 @@ async function jumpToHeading(
     if (current()) showNotice("找不到标题", "danger");
     return "missing";
   }
-  if (!current()) return "stale";
+  if (!current() || isEditorActivelyComposing()) return "stale";
   view.dispatch({
     selection: { anchor: heading.position },
     effects: EditorView.scrollIntoView(heading.position, { y: "start" }),
@@ -4592,6 +4602,61 @@ function extractPaletteHeadings(): HeadingExtraction {
   return extractHeadingsWithStatus(activeEditor.view.state);
 }
 
+let nextPaletteSessionId = 0;
+
+function hydratePendingPaletteHeadings(session: PaletteSession) {
+  if (!session.headingsTruncated) return;
+  const loading = pendingHeadingScanner();
+  if (loading === null) return;
+  void loading.then(
+    () => {
+      const live = paletteSession.value;
+      const tab = currentMarkdown.value;
+      if (
+        live === null ||
+        live.id !== session.id ||
+        live.tabId !== session.tabId ||
+        live.doc !== session.doc ||
+        !live.headingsTruncated ||
+        tab === null ||
+        tab.id !== live.tabId ||
+        editor === null ||
+        editor.view.state.doc !== live.doc
+      ) {
+        return;
+      }
+      const result = extractPaletteHeadings();
+      paletteSession.value = {
+        ...live,
+        headings: result.headings,
+        headingsLoaded: true,
+        headingsTruncated: !result.complete,
+      };
+    },
+    () => {
+      const live = paletteSession.value;
+      const tab = currentMarkdown.value;
+      if (
+        live === null ||
+        live.id !== session.id ||
+        !live.headingsTruncated ||
+        tab === null ||
+        tab.id !== live.tabId ||
+        editor === null ||
+        editor.view.state.doc !== live.doc
+      ) {
+        return;
+      }
+      // Reset headingsLoaded so switching out and back to heading mode retries
+      // loading the scanner chunk after a transient import failure.
+      paletteSession.value = {
+        ...live,
+        headingsLoaded: false,
+      };
+    },
+  );
+}
+
 function openCommandPalette(mode: CommandPaletteMode) {
   if (
     isAnyModalBlocking({
@@ -4608,7 +4673,8 @@ function openCommandPalette(mode: CommandPaletteMode) {
   const activeEditor = tab !== null ? editor : null;
   const headingResult =
     mode === "heading" ? extractPaletteHeadings() : null;
-  paletteSession.value = {
+  const nextSession: PaletteSession = {
+    id: ++nextPaletteSessionId,
     mode,
     tabId: tab?.id ?? null,
     doc: activeEditor?.view.state.doc ?? null,
@@ -4623,6 +4689,8 @@ function openCommandPalette(mode: CommandPaletteMode) {
     recentFiles: [...recentFilesForRoot(workspace.value?.root ?? "")],
     recentCommandIds: readRecentCommandIds(),
   };
+  paletteSession.value = nextSession;
+  hydratePendingPaletteHeadings(nextSession);
   void refreshSnippetCommands();
 }
 
@@ -4643,12 +4711,14 @@ function handlePaletteModeChange(mode: CommandPaletteMode) {
     return;
   }
   const result = extractPaletteHeadings();
-  paletteSession.value = {
+  const nextSession: PaletteSession = {
     ...switched,
     headings: result.headings,
     headingsLoaded: true,
     headingsTruncated: !result.complete,
   };
+  paletteSession.value = nextSession;
+  hydratePendingPaletteHeadings(nextSession);
 }
 
 function closeCommandPalette() {

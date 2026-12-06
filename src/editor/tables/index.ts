@@ -13,7 +13,10 @@ import {
 import { cloneMarkdownTable, extractTableFromNode, serializeMarkdownTable, type MarkdownTable, type TableAlignment } from "./model";
 
 export interface TableEditingOptions {
-  renderInline?: (source: string, options?: { resolveImage?: ImageResolver; signal?: AbortSignal }) => Promise<string>;
+  renderInline?: (
+    source: string,
+    options?: { resolveImage?: ImageResolver; signal?: AbortSignal },
+  ) => Promise<string | null> | string | null;
   resolveImage?: ImageResolver;
   onOpenLink?: (source: string) => void;
 }
@@ -139,13 +142,18 @@ class TableWidget extends WidgetType {
       target.addEventListener("dblclick", () => controllers.get(view)?.openAtDOM(wrapper, rowIndex, column));
       if (this.options.renderInline) {
         const signal = controller.signal;
-        void this.options.renderInline(inlineSource, { resolveImage: this.options.resolveImage, signal }).then((html) => {
-          // Only the shared, sanitized renderer is allowed to return HTML.
-          if (!signal.aborted && target.isConnected) {
-            target.innerHTML = html;
-            view.requestMeasure();
-          }
-        }).catch(() => { /* Source text remains readable on a renderer failure. */ });
+        const rendered = this.options.renderInline(inlineSource, { resolveImage: this.options.resolveImage, signal });
+        if (typeof rendered === "string") {
+          target.innerHTML = rendered;
+        } else if (rendered !== null) {
+          void rendered.then((html) => {
+            // Only the shared, sanitized renderer is allowed to return HTML.
+            if (html !== null && !signal.aborted && target.isConnected) {
+              target.innerHTML = html;
+              view.requestMeasure();
+            }
+          }).catch(() => { /* Source text remains readable on a renderer failure. */ });
+        }
       }
     };
     this.table.headers.forEach((value, column) => cell(head, value, column, true, 0));
