@@ -58,16 +58,57 @@ import {
   richCalloutMarkerReplaces,
 } from "./rendering";
 let inlinePreviewModule: Promise<typeof import("./rendering/preview")> | null = null;
-function renderInlineMarkdownPreviewLazy(
-  source: string,
-  options?: Parameters<
-    typeof import("./rendering/preview").renderInlineMarkdownPreview
-  >[1],
-): Promise<string> {
-  inlinePreviewModule ??= import("./rendering/preview");
-  return inlinePreviewModule.then(({ renderInlineMarkdownPreview }) =>
-    renderInlineMarkdownPreview(source, options),
-  );
+const MAX_TABLE_INLINE_CACHE = 256;
+// Any character that can start Markdown inline syntax, math, HTML/entities,
+// NUL normalization (\0 -> U+FFFD), or linkify-it URLs/emails/IDN domains.
+// Cells without these render identically as plain textContent without loading
+// markdown-it or DOMPurify.
+const PLAIN_TABLE_CELL_SPECIAL = /[*_`~\\[\]<>!&$\0\n\r:@]|\.(?=\p{L})/u;
+
+function isPlainTableCell(source: string): boolean {
+  return !PLAIN_TABLE_CELL_SPECIAL.test(source);
+}
+
+function createTableInlineRenderer(cache: Map<string, string>) {
+  return (
+    source: string,
+    options?: Parameters<
+      typeof import("./rendering/preview").renderInlineMarkdownPreview
+    >[1],
+  ): Promise<string | null> | string | null => {
+    if (isPlainTableCell(source)) {
+      return null;
+    }
+    const cached = cache.get(source);
+    if (cached !== undefined) {
+      return cached;
+    }
+    inlinePreviewModule ??= import("./rendering/preview");
+    let usedImageResolver = false;
+    const renderOptions = options?.resolveImage
+      ? {
+          ...options,
+          resolveImage: (src: string) => {
+            usedImageResolver = true;
+            return options.resolveImage!(src);
+          },
+        }
+      : options;
+    return inlinePreviewModule.then(async ({ renderInlineMarkdownPreview }) => {
+      const html = await renderInlineMarkdownPreview(source, renderOptions);
+      // Do not cache cells whose output depended on `resolveImage`, because
+      // directory renames update `tab.path` in place without rebuilding the
+      // editor instance.
+      if (!options?.signal?.aborted && !usedImageResolver) {
+        if (!cache.has(source) && cache.size >= MAX_TABLE_INLINE_CACHE) {
+          const oldest = cache.keys().next().value;
+          if (oldest !== undefined) cache.delete(oldest);
+        }
+        cache.set(source, html);
+      }
+      return html;
+    });
+  };
 }
 import { calloutHeading } from "./rendering/syntax";
 import type { SyntaxNode } from "@lezer/common";
@@ -700,12 +741,19 @@ function preview(reveal: boolean, resolveImage: ImageResolver): Extension {
   ];
 }
 
+const markdownExtension = markdown({
+  base: markdownLanguage,
+  codeLanguages: languages,
+  extensions: [mathMarkdown],
+});
+
 function modeExtension(
   mode: EditorMode,
   resolveImage: ImageResolver,
+  renderInline: ReturnType<typeof createTableInlineRenderer>,
   onOpenLink?: (source: string) => void,
 ): Extension {
-  const tables = tableEditing(mode, { resolveImage, onOpenLink, renderInline: renderInlineMarkdownPreviewLazy });
+  const tables = tableEditing(mode, { resolveImage, onOpenLink, renderInline });
   switch (mode) {
     case "source":
       return tables;
@@ -842,6 +890,8 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
   const writingCompartment = new Compartment();
   const keymapCompartment = new Compartment();
   const readOnlyCompartment = new Compartment();
+  const tableInlineCache = new Map<string, string>();
+  const renderTableInline = createTableInlineRenderer(tableInlineCache);
   let mode = initialMode;
   let linkSession: LinkImageEditorSession | null = null;
   let wrapContinuation: WrapContinuation | null = null;
@@ -1294,7 +1344,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     options.linkCompletion ? workspaceLinkCompletion(options.linkCompletion) : [],
     readOnlyCompartment.of([]),
     EditorView.lineWrapping,
-    markdown({ base: markdownLanguage, codeLanguages: languages, extensions: [mathMarkdown] }),
+    markdownExtension,
     syntaxHighlighting(highlightStyle),
     codeLanguageHighlighting,
     findSearchExtension,
@@ -1382,7 +1432,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
         scheduleInsertion();
       }
     }),
-    modeCompartment.of(modeExtension(mode, resolveImage, onOpenLink)),
+    modeCompartment.of(modeExtension(mode, resolveImage, renderTableInline, onOpenLink)),
   ];
 
   let initialState: EditorState | null = null;
@@ -1458,7 +1508,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       mode = next;
       view.dispatch({
         effects: modeCompartment.reconfigure(
-          modeExtension(next, resolveImage, onOpenLink),
+          modeExtension(next, resolveImage, renderTableInline, onOpenLink),
         ),
       });
       if (next === "immersive") {
@@ -1537,6 +1587,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       stopScrollRestore = null;
       pendingInsertions.length = 0;
       tickets.clear();
+      tableInlineCache.clear();
       view.contentDOM.removeEventListener(
         "compositionstart",
         handleCompositionStart,

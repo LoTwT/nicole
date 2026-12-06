@@ -268,4 +268,20 @@ describe("safe Markdown preview", () => {
     expect(domC.querySelector(".katex")).not.toBeNull();
     expect(domC.querySelector("[data-source-line]")).toBeNull();
   });
+
+  it("rejects zero-job previews aborted synchronously before awaiting", async () => {
+    const inlineController = new AbortController();
+    const inlinePending = renderInlineMarkdownPreview("abc", {
+      signal: inlineController.signal,
+    });
+    inlineController.abort();
+    await expect(inlinePending).rejects.toMatchObject({ name: "AbortError" });
+
+    const blockController = new AbortController();
+    const blockPending = renderMarkdownPreview("plain text", {
+      signal: blockController.signal,
+    });
+    blockController.abort();
+    await expect(blockPending).rejects.toMatchObject({ name: "AbortError" });
+  });
 });

@@ -1,10 +1,50 @@
 # 内存基线
 
-概要：记录最新一次严格固定协议测量（2026-12-05，按行可续扫轻量标题扫描器最新构建 `1,142,168 B`：空载中位数 104MB、典型写作 153MB、30 图长文 153→155→151MB、富媒体 209MB、10×100KB 真实三模式最大值 283MB PASS；完整 60s 协议压力静置 260MB / 关全标签 237MB 仍 FAIL；同分支前序 V2 复测亦观察到运行间双峰抖动）、前序视口裁剪与首屏拆包测量、2026-11-10 历史空载基线（`f5925a0`，100MB）、2026-11-12 十标签 30 分钟前台序列（协议完成但验收 FAILED）、2026-11-11 十标签静态测量、2026-11-01 历史基线、2026-10-31 MyGo 模板演示数据，以及早期合并后空载记录，供[性能预算](../specs/performance.md#预算与门禁)对照。各记录只代表写明的构建与环境。
+概要：记录最新一次严格 60 秒固定协议测量（2026-12-06，表格纯文本快路径 + 有界缓存与大文档标题扫描器懒加载，当前首屏静态 JS `1,111,536 B`，60s 协议测于同分支 `1,111,078 B` 构建：空载中位数 103MB、典型写作 149MB、30 图长文 149→155→151MB、富媒体 223MB、10×100KB 三模式最大值 265MB PASS；60s 静置 226MB 较前 -34MB、关全标签 60s 211MB 较前 -26MB，两项仍 FAIL；主要下界高度指向 macOS `WKWebView` `libpas` 平台滞留，属待验证假设）、2026-12-05 前序测量、2026-11-10 历史空载基线（`f5925a0`，100MB）、2026-11-12 十标签 30 分钟前台序列（协议完成但验收 FAILED）、2026-11-11 十标签静态测量、2026-11-01 历史基线、2026-10-31 MyGo 模板演示数据，以及早期合并后空载记录，供[性能预算](../specs/performance.md#预算与门禁)对照。各记录只代表写明的构建与环境。
 
 - 指标：`phys_footprint`，即活动监视器“内存”列使用的指标。
 - 测量：[`scripts/measure-memory.py`](../../scripts/measure-memory.py)（单次空载）与 [`scripts/measure-memory-protocol.py`](../../scripts/measure-memory-protocol.py)（发版前固定协议）；调用方式和输出格式见[性能预算与测量](../specs/performance.md#测量方法)。
 - 合计：主进程与所有 WebKit 子进程的 `phys_footprint` 之和，每个进程取 `footprint` 显示的 MB 值后相加。
+
+## 2026-12-06：表格纯文本快路径与大文档标题扫描器懒加载后的严格 60 秒测量
+
+### 1. 受控隔离定位（基于 `main@860b9d7`）
+
+围绕 2026-12-05 遗留的三模式高水位与关闭全标签滞留，执行了单标签、多标签与语法要素受控消融（全部为 `Nicole.app` 实机 `attribution=coalition` + `footprint -p <web_pid>`，辅以 Bun `jsdom` 环境下的 `createEditor` 堆观察）：
+
+- **定位并修复应用层放大项（`TableWidget` 行内渲染风暴）**：单标签 100 KB 文档 `live ↔ source × 20`（`D2-full`）在修复前达 `peak 231 / settle15 207 (+27) / closed15 183 MB`（`WebKit Malloc Dirty 95 MB`），而去掉表格（`D3`）或仅 `live ↔ immersive`（`D1`）均保持 `WebKit Malloc Dirty 67 MB`。根因在于 `TableWidget.toDOM` 每次从 `source` 切回 `live` 时，对每个单元格（包括纯文本格与重复富文本格）都走异步 `renderInlineMarkdownPreview` → `markdown-it` → `sanitizePreview`（含 `<template>` DOM 解析与序列化；含 `<` 的富文本格还会经 `DOMPurify` 调用 `DOMParser.parseFromString`）→ 异步 `innerHTML` 与 `requestMeasure`。增加纯文本同步快路径、每编辑器有界缓存（上限 `256` 条、排除依赖 `resolveImage` 的图片格、销毁时清空）与 `preview.ts` 零异步任务跳过第二轮 `<template>` 解析后，`D2-full` 回落至 **`peak 203 / settle15 179 (+2) / closed15 154 MB`（`WebKit Malloc Dirty 67 MB`，净降 -28 MB）**，全富文本单元格表格（`D2-rich-cells`）亦稳定在 `68 MB`。
+- **编辑器独立压测与 `EditorView` 复用消融**：
+  - 在 Bun (`jsdom`) 下对真实 `createEditor` 连续执行 80 次 100 KB 文档切换并强制 GC，前后 RSS `130.3 → 123.5 MB`、堆对象 `294,639 → 295,526`（仅覆盖 `createEditor`，不含 Vue 壳层与真实 `WKWebView` WebCore DOM，不足以单独排除浏览器侧泄漏）。
+  - 实机验证了跨标签复用 `EditorView`（`view.setState`）与离屏跳过代码块解析，但 `G1 (10×1 KB)`、`G2 (10×100 KB)` 与三模式关闭后滞留均未改善（三模式关闭后反而高出 `7–13 MB`），已回退这两项无效改动。
+- **剩余 `WebKit Malloc Dirty` 下界观察（待验证假设）**：
+  - 仅打开并关闭**单篇** 20 B 文件（`# Hello`）：`closed20 = 110 MB`（WebContent `53 MB`）；2×20 B 切 20 次：`closed15 = 117 MB`（WebContent `60 MB`）。
+  - 仅打开并关闭**单篇** 100 KB 纯文本（`source` 模式、零切换、无大纲/工具栏）：`closed15 = 120 MB`（WebContent `63 MB`）；同等条件下单篇 100 KB Markdown（`make_doc`）：`closed15 = 136 MB`（WebContent `78 MB`）——**单开单关一篇 100 KB Markdown 已超过 `空载 + 25 MB (128 MB)`**。
+  - `10×100 KB` 纯 `source` 模式、无大纲/工具栏切换 20 次：`closed15 = 195–198 MB`（WebContent `136–138 MB`，`WebKit Malloc Dirty 104 MB` + `Reclaimable 59 MB`，15s 至 60s 零衰减）；6 轮（60 次切换）实测序列为 `247 → 238 → 245 → 254 → 260 → 270 MB`（尚不能仅凭 6 轮断言完全进入平台期，仍需 30 分钟长时序列验证）。
+  - 归因边界：上述单篇 `136 MB` 与纯 `source` 无大纲 `195–198 MB` 下界高度指向 macOS `WKWebView` `libpas` 分配器高水位滞留（属待验证假设，尚未采集真实 `WKWebView` 堆快照）；纯 `source` 无大纲（`195–198 MB`，WebContent `136–138 MB`）与完整三模式（`211 MB`，WebContent `152 MB`）之间仍有 `13–16 MB` 差额尚未归因。
+
+### 2. 优化后严格 60 秒固定协议实测
+
+改动：① `src/editor/index.ts`、`src/editor/tables/index.ts`、`src/editor/rendering/preview.ts` 落地表格单元纯文本同步快路径、每编辑器有界行内缓存（max 256，跳过图片解析格）与零任务跳过第二轮 `<template>` 优化，并提升模块级 `markdownExtension`；② 将 `src/editor/headings.ts` 中的大文档可续扫块级标题扫描器拆为按需动态导入的 `src/editor/headings-scanner.ts`（`32.13 kB` chunk），在 `Outline.vue` 与 `App.vue`（`#fragment`、`⇧⌘O`）接入加载完成后回填，并在 `scripts/check-entry-bundle.mjs` 加入防回流断言。
+
+- 日期：2026-12-06
+- 分支：`perf/three-mode-retention-and-lazy-headings`（基于 `main@860b9d7`；当前首屏静态 JS 闭包 **`1,111,536 B`**，较 `860b9d7` 的 `1,142,168 B` 减少 `30.6 KB`；下方 60s 协议数据测于评审修补前的同分支 `1,111,078 B` 构建，当前 `1,111,536 B` 构建含图片格跳过缓存、`\0` 回退、并发/IME 竞态防护与零任务微任务取消语义，尚未复测 60s 协议）
+- 机器与系统：`MacBookPro18,3`（Apple M1 Pro，arm64），`macOS 27.2.1 (26B131)`，内置 Liquid Retina XDR Display `3024×1964`（2× 缩放）
+- 构建命令：`NICOLE_DISABLE_UPDATES=1 GOTOOLCHAIN=auto bun run build -- -skip-dmg`（MyGo 0.10.0，`darwin/arm64`）
+- 窗口与隔离：默认 `1100×780`，独立临时 `NICOLE_USER_DATA_DIR`，`attribution=coalition`
+- 协议校验：每次模式切换均通过 `settings.json` 轮询核验（`observed_modes = ['live', 'immersive', 'source', 'live', 'immersive', 'source', 'live', 'immersive', 'source', 'live']`），关闭全部标签后确认 `tabs.json` 剩余标签数为 `0`，再静置 60 秒采样。
+
+测量结果（单位：MB）：
+
+| 场景 | 主进程 | GPU | WebContent | Networking | 合计 | 优化前 `860b9d7` | 门禁判定 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 空载（3 次：103 / 103 / 102，中位数对应分项） | 37 | 13 | 47 | 6 | **103** | 104 | PASS（≤ 120） |
+| 典型写作（单篇 15 KB，表格 + 代码块） | 37 | 19 | 87 | 6 | **149** | 153 | PASS（≤ 180，较前 -4 MB） |
+| 30 图长文（`1024×768` PNG × 30，顶部 / 跳到底部 / 15s） | 38→42 | 18→14 | 87→93→89 | 6 | **149→155→151** | 153→155→151 | PASS（增量 +6 ≤ 30） |
+| 富媒体（15 KB + KaTeX + Mermaid） | 39 | 19 | 159 | 6 | **223** | 209 | PASS（≤ 240） |
+| 10×100 KB 静态（开大纲 + 格式工具栏） | 38 | 18 | 118 | 6 | **180** | 190 | 参照值（较前 -10 MB） |
+| 10×100 KB 快切 20 次 + 三模式切换轮中/轮末最大值 | 39 | 22 | 198 | 6 | **265**（r1 `255` → r2 `257`） | 283 | PASS（≤ 320，较前 -18 MB） |
+| 10×100 KB 压力后静置 60s | 39 | 17 | 164 | 6 | **226** | 260 | **FAIL**（较前 -34 MB；仍 > 180+30=210，超出 +16 MB） |
+| 10×100 KB 关闭全部标签后静置 60s | 39 | 14 | 152 | 6 | **211** | 237 | **FAIL**（较前 -26 MB；仍 > 103+25=128，超出 +83 MB） |
 
 ## 2026-12-05：轻量可续扫块级标题扫描后的严格固定协议测量
 

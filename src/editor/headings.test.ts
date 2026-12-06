@@ -2,9 +2,12 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { DocInput, syntaxTree, syntaxTreeAvailable } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import type { MarkdownParser } from "@lezer/markdown";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
-import { extractHeadingsWithStatus } from "./headings";
+import {
+  extractHeadingsWithStatus,
+  loadHeadingScanner,
+} from "./headings";
 import { mathMarkdown } from "./rendering/syntax";
 
 function state(doc: string): EditorState {
@@ -18,7 +21,75 @@ function extractHeadings(docState: EditorState) {
   return extractHeadingsWithStatus(docState).headings;
 }
 
+describe("extractHeadings lazy scanner loading", () => {
+  it("loads the large-document scanner chunk on demand when syntaxTree is incomplete", async () => {
+    vi.resetModules();
+    const fresh = await import("./headings");
+    const doc = `${"普通段落内容\n".repeat(4000)}# 末尾标题\n`;
+    const docState = state(doc);
+    expect(syntaxTreeAvailable(docState, docState.doc.length)).toBe(false);
+    expect(fresh.pendingHeadingScanner()).toBeNull();
+
+    const first = fresh.extractHeadingsWithStatus(docState);
+    expect(first.complete).toBe(false);
+    const loading = fresh.pendingHeadingScanner();
+    expect(loading).not.toBeNull();
+    // Concurrent calls while in flight share the exact same load promise.
+    const concurrent = fresh.extractHeadingsWithStatus(docState);
+    expect(concurrent.complete).toBe(false);
+    expect(fresh.pendingHeadingScanner()).toBe(loading);
+    await loading;
+    expect(fresh.pendingHeadingScanner()).toBeNull();
+
+    const second = fresh.extractHeadingsWithStatus(docState);
+    expect(second.complete).toBe(true);
+    expect(second.headings).toEqual([
+      {
+        level: 1,
+        text: "末尾标题",
+        position: doc.indexOf("# 末尾标题"),
+        line: 4001,
+      },
+    ]);
+  });
+
+  it("resets pendingHeadingScanner on load failure so a later retry succeeds", async () => {
+    vi.resetModules();
+    vi.doMock("./headings-scanner", () => {
+      throw new Error("chunk load failed");
+    });
+    try {
+      const fresh = await import("./headings");
+      const doc = `${"普通段落内容\n".repeat(4000)}# 恢复标题\n`;
+      const docState = state(doc);
+      expect(syntaxTreeAvailable(docState, docState.doc.length)).toBe(false);
+
+      await expect(fresh.loadHeadingScanner()).rejects.toThrow();
+      expect(fresh.pendingHeadingScanner()).toBeNull();
+
+      vi.doUnmock("./headings-scanner");
+      await fresh.loadHeadingScanner();
+      expect(fresh.pendingHeadingScanner()).toBeNull();
+      const result = fresh.extractHeadingsWithStatus(docState);
+      expect(result.complete).toBe(true);
+      expect(result.headings).toEqual([
+        {
+          level: 1,
+          text: "恢复标题",
+          position: doc.indexOf("# 恢复标题"),
+          line: 4001,
+        },
+      ]);
+    } finally {
+      vi.doUnmock("./headings-scanner");
+    }
+  });
+});
+
 describe("extractHeadings", () => {
+  beforeAll(async () => {
+    await loadHeadingScanner();
+  });
   it("does not treat Frontmatter fields or comments as document headings", () => {
     const source = "---\ntitle: 标题\n# 元数据注释\ncustom: [a, b]\n---\n\n# 正文\n";
     expect(extractHeadings(state(source))).toEqual([

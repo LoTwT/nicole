@@ -13,12 +13,12 @@
   - **CI 门禁**（每次 PR / push 自动执行）：失败阻塞合并。
   - **发版前 macOS 固定协议**（每次正式发版打标签前运行一次，约 10–15 分钟）：任一红线未达标时阻塞发布，须定位修复或由用户明确批准豁免并记录未决事项。
   - **30 分钟长时序列**：仅在改动编辑器内核、标签生命周期或验证长时泄漏修复时执行。
-- 截至 2026-12-05，在 `main@5d12721` 基础上新增按行可续扫的轻量 CommonMark / GFM / BlockMath 标题扫描器（`src/editor/headings.ts`，按不可变 `Text` 在 `WeakMap` 中续扫与缓存结果，避免强制构建整篇临时语法树及离屏嵌套代码块子语法树），并在当前最新构建（首屏静态 JS `1,142,168 B`）上用严格版固定协议（`⌃⌘1/2/3` 逐步校验 + 关闭全部标签后确认 `tabs.json` 为零再静置 60 秒采样 + 中位数对应分项）测得：
-  - **通过门禁**：空载（`104 MB` ≤ 120）、典型写作（`153 MB` ≤ 180）、30 图长文（`153→155→151 MB`，增量 `+2` ≤ 30）、富媒体（`209 MB` ≤ 240）、10×100 KB 真实三模式轮中/轮末最大值（`283 MB` ≤ 320，r1 `270` → r2 `280`）。
-  - **未通过门禁（仍为 FAIL，且前序同分支复测存在运行间双峰抖动）**：
-    - 当前最新构建（`1,142,168 B`）完整 **60 秒**协议：压力静置 60s **`260 MB`**（WebContent `195 MB`，FAIL，> 190+30=220，超出 +40 MB）；关闭全部标签静置 60s **`237 MB`**（WebContent `178 MB`，FAIL，> 104+25=129，超出 +108 MB）。
-    - 前序同分支对照实测：V2 构建（`1,116,588 B`）完整 60s 协议为 `234 / 211 MB`（均 FAIL）；同 V2 二进制连续两次 30s 静置压力复测分别为低位 `188 / 157 MB`（WebContent `97 MB`）与高位 `244 / 216 MB`（WebContent `157 MB`）；V1 构建单次完整 60s 协议为 `230 / 191 / 156 MB`。
-    - 结论与待办：轻量标题扫描器已彻底消除大纲/锚点/`⇧⌘O` 强制扩展活体语法树的开销，但真实三模式切换（`live` ↔ `immersive` ↔ `source`）下的 WebContent 高水位留存尚未根治，仍需进一步排查模式切换与 WebKit/JSC 堆保留原因（并补充 30 分钟长时序列；详见[内存基线](../references/memory-baseline.md#2026-12-05轻量可续扫块级标题扫描后的严格固定协议测量)）。
+- 截至 2026-12-06，在 `main@860b9d7`（轻量可续扫标题扫描器）基础上完成两项优化：① 为表格单元行内渲染增加纯文本同步快路径与每编辑器有界缓存（`src/editor/index.ts`、`src/editor/tables/index.ts`、`src/editor/rendering/preview.ts`），消除 `live ↔ source` 切换时表格单元格反复调用 `markdown-it`、`sanitizePreview`（含 `<template>` 往返；富文本单元格还会经 `DOMPurify` 调用 `DOMParser`）以及异步 `innerHTML` + `requestMeasure` 造成的 WebContent 驻留放大；② 将大文档标题扫描器拆分为按需动态导入 chunk（`src/editor/headings-scanner.ts`，仅在 `syntaxTreeAvailable` 为假时懒加载），将首屏静态 JS 闭包从 `1,142,168 B` 降至 **`1,111,536 B`**（减少 `30.6 KB`，距 `1,150,000 B` 红线余量 `38.5 KB`）。在评审修补前的同分支构建（`1,111,078 B`；当前 `1,111,536 B` 构建的 60 秒协议尚未复测）上用严格 60 秒协议测得：
+  - **通过门禁**：空载（`103 MB` ≤ 120）、典型写作（`149 MB` ≤ 180）、30 图长文（`149→155→151 MB`，增量 `+6` ≤ 30）、富媒体（`223 MB` ≤ 240）、10×100 KB 真实三模式轮中/轮末最大值（`265 MB` ≤ 320，r1 `255` → r2 `257`，较前 `-18 MB`）。
+  - **未通过门禁（仍为 FAIL）**：
+    - 压力静置 60s：**`226 MB`**（WebContent `164 MB`，较前 `260 MB` 下降 **-34 MB**；仍 > `180 + 30 = 210 MB`，超出 `+16 MB`）。
+    - 关闭全部标签静置 60s：**`211 MB`**（WebContent `152 MB`，较前 `237 MB` 下降 **-26 MB**；仍 > `103 + 25 = 128 MB`，超出 `+83 MB`）。
+    - 观察与待办：表格优化已将单标签 `live ↔ source × 20` 的 `WebKit Malloc Dirty` 从 `95 MB` 降至 `67 MB`（与无表格基线持平）；同时实测表明，即使在纯 `source` 模式、无大纲/工具栏下仅单次打开并关闭**一篇** 100 KB Markdown 文档，关闭 15s 后也会留存 `136 MB`（`WebContent 78 MB`，已超 `103 + 25 = 128 MB`），10×100 KB 纯 `source` 无大纲切换 20 次关闭后留存 `195–198 MB`（`WebContent 136–138 MB`）。上述下界高度指向 macOS `WKWebView` `libpas` 分配器高水位滞留（属待验证假设，尚未在真实 `WKWebView` 抓堆快照；且与完整三模式关全标签 `211 MB` 之间尚有 `13–16 MB` 差额待进一步归因）。两项门禁红线维持不放宽，后续待决定平台口径或探索原生层回收，并补跑 30 分钟长时序列（详见[内存基线](../references/memory-baseline.md#2026-12-06表格纯文本快路径与大文档标题扫描器懒加载后的严格-60-秒测量)）。
 
 ## 预算与门禁
 
@@ -26,7 +26,7 @@
 
 | 检查项 | 命令 | 红线 | 说明 |
 | --- | --- | --- | --- |
-| 首屏静态 JS 依赖闭包 | `bun run build:web && bun run check:bundle` | 原始十进制字节 **≤ 1,150,000 B**（目标逐步压至 `≤ 1,000,000 B`） | 递归统计 `dist/index.html` 的入口模块、`modulepreload` 与全部静态 `import`/`export` 边，防止拆分同步 chunk 绕过；同时断言 `yaml`、`markdown-it`、`DOMPurify`、`katex`、`mermaid` 不得泄漏进首屏静态闭包 |
+| 首屏静态 JS 依赖闭包 | `bun run build:web && bun run check:bundle` | 原始十进制字节 **≤ 1,150,000 B**（目标逐步压至 `≤ 1,000,000 B`） | 递归统计 `dist/index.html` 的入口模块、`modulepreload` 与全部静态 `import`/`export` 边，防止拆分同步 chunk 绕过；同时断言 `yaml`、`markdown-it`、`DOMPurify`、`katex`、`mermaid`、`headings-scanner` 不得泄漏进首屏静态闭包 |
 | 编辑器热路径回归 | `bun run test`（[performance.test.ts](../../src/editor/performance.test.ts)） | 全部通过 | 锁定 `getLayoutSnapshot()` 不序列化全文与历史、`frontmatterEnd` 按 `Text` 共享缓存、`rendering/index.ts` 选区未跨敏感块时零重建、`tables/index.ts` 与 `rendering/index.ts` 对大文档按视口缓冲窗口裁剪、长引用与全选裁剪视口、文内查找缓存匹配位置 |
 
 ### 2. 发版前 macOS 固定协议门禁
@@ -55,11 +55,12 @@
 ## 控制内存与热路径的手段
 
 - 只渲染可见内容：行内预览、引用行装饰、活跃行集合和代码块背景均裁剪到 `visibleRanges`；表格与公式/图表/Callout 的 `StateField` 块级装饰对 `> 16,384` UTF-16 码元文档通过 `src/editor/viewport-window.ts` 裁剪到视口上下各 `6,000` 字符的缓冲窗口（滚动带 `1,500` 字符滞回，组合输入期间推迟更新，且位于 `modeCompartment` 之外以在切模式时保留窗口）。
-- 大纲按需延迟解析与轻量扫描：`> 32,768` 个 UTF-16 码元的文档挂载大纲时先展示已解析语法树中的标题（不阻塞切换标签），停留 `800 ms` 后再以有界时间预算补齐；当 `syntaxTree(state)` 尚未覆盖全篇时，标题提取改走可续扫的轻量按行块级扫描器（`src/editor/headings.ts`，结果按不可变 `Text` 缓存于 `WeakMap`），避免强制构建离屏嵌套语法树与整篇临时 Lezer 树；标题与 Frontmatter 直接读取 CodeMirror `Text`、复用 `WeakMap` 缓存的 Frontmatter 边界并用 `shallowRef` 存储。
+- 大纲按需延迟解析与轻量扫描：`> 32,768` 个 UTF-16 码元的文档挂载大纲时先展示已解析语法树中的标题（不阻塞切换标签），停留 `800 ms` 后再以有界时间预算补齐；当 `syntaxTree(state)` 尚未覆盖全篇时，标题提取通过 `src/editor/headings.ts` 按需动态加载轻量按行块级扫描器 `src/editor/headings-scanner.ts`（结果与续扫进度按不可变 `Text` 缓存于 `WeakMap`），避免强制构建离屏嵌套语法树与整篇临时 Lezer 树；标题与 Frontmatter 直接读取 CodeMirror `Text`、复用 `WeakMap` 缓存的 Frontmatter 边界并用 `shallowRef` 存储。
+- 表格单元纯文本快路径与有界缓存：纯文本表格单元格同步直接渲染为 `textContent`，完全跳过 `markdown-it`、`DOMPurify` 与异步 `innerHTML` / `requestMeasure`；含行内语法且不依赖动态 `resolveImage` 的单元格按编辑器实例缓存最多 `256` 条消毒后 HTML（切模式复用，销毁时清空）；零异步占位符的预览直接返回消毒结果（保留同微任务取消语义），避免多余 `<template>` 解析。
 - 大文档降级保护：超过 `1 MiB` / 单行 `10,000` 字符时提示切换源码模式，超过 `5 MiB` / 单行 `50,000` 字符时强制源码模式并禁用只读对照预览（见[编辑模式](editor-modes.md#大文档降级)）。
 - Widget 实现 `eq`，避免不必要的重建；富内容与表格 `StateField` 缓存选区敏感区间，普通光标移动跳过全树遍历；`frontmatterEnd` 按不可变 `Text` 在 `WeakMap` 中共享缓存；文内查找缓存文档匹配位置。
 - 布局持久化调用轻量 `getLayoutSnapshot()`（仅选区与滚动锚点），不导出全文和撤销历史；后台标签切换才通过 `getRestoreState()` 序列化撤销历史并销毁 `EditorView`（见[界面与交互](ui.md#后台标签页与恢复)）。
-- 按需懒加载：公式（KaTeX）、图表（Mermaid）、拼音（`pinyin-pro`）、Frontmatter YAML 解析（`yaml`）、只读预览与表格单元渲染（`markdown-it` + `DOMPurify`）、导出模块、代码语言解析器均动态导入，不进入首屏静态闭包。
+- 按需懒加载：公式（KaTeX）、图表（Mermaid）、拼音（`pinyin-pro`）、Frontmatter YAML 解析（`yaml`）、大文档标题扫描器（`headings-scanner`）、只读预览与富表格单元渲染（`markdown-it` + `DOMPurify`）、导出模块、代码语言解析器均动态导入，不进入首屏静态闭包。
 - 清理已关闭标签的前端序号/写入/恢复表，以及 Go 端释放单文件授权时的磁盘哈希记录；未引用图片清理弹窗使用 `IntersectionObserver` 懒挂载缩略图。
 - 单窗口加标签页，避免多余的 WebKit 页面进程（见[工作区模式](workspace.md#工作区模式)）。
 - Go 端不缓存文件内容；崩溃恢复只按绝对路径记录 SHA-256，扫描与恢复均设明确文件数/字节上限。

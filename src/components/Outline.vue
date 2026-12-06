@@ -10,7 +10,10 @@ import {
   OUTLINE_PANEL_WIDTH,
   OUTLINE_UPDATE_DELAY_MS,
 } from "../app/outline";
-import { extractHeadingsWithStatus } from "../editor/headings";
+import {
+  extractHeadingsWithStatus,
+  pendingHeadingScanner,
+} from "../editor/headings";
 import type { DocumentHeading } from "../editor/headings";
 import { visibleTopHeight } from "../editor/scroll";
 
@@ -47,6 +50,7 @@ const panel = ref<HTMLElement | null>(null);
 let updateTimer: ReturnType<typeof setTimeout> | null = null;
 let followUpTimer: ReturnType<typeof setTimeout> | null = null;
 let compositionCheckTimer: ReturnType<typeof setTimeout> | null = null;
+let subscribedScannerLoad: Promise<void> | null = null;
 // The immutable Text object the current heading list was extracted from. A
 // changed document invalidates every position until the debounced refresh.
 let headingsDoc: Text | null = null;
@@ -145,6 +149,32 @@ function refresh(
   syncActiveHeading();
   if (!extraction.complete) {
     scheduleFollowUp(followUpDelay);
+    if (parseBudget > 0) {
+      const loading = pendingHeadingScanner();
+      if (loading !== null && subscribedScannerLoad !== loading) {
+        subscribedScannerLoad = loading;
+        void loading.then(
+          () => {
+            if (subscribedScannerLoad === loading) {
+              subscribedScannerLoad = null;
+            }
+            if (
+              !destroyed &&
+              !composing() &&
+              !complete.value &&
+              props.view.state.doc === headingsDoc
+            ) {
+              refresh(parseBudget, followUpDelay);
+            }
+          },
+          () => {
+            if (subscribedScannerLoad === loading) {
+              subscribedScannerLoad = null;
+            }
+          },
+        );
+      }
+    }
   }
 }
 
@@ -280,6 +310,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   destroyed = true;
+  subscribedScannerLoad = null;
   clearUpdateTimer();
   clearFollowUpTimer();
   clearCompositionCheck();

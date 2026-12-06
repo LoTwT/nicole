@@ -253,10 +253,18 @@ async function render(
   const env: RenderEnvironment = { options, jobs: [] };
   const md = previewParser();
   const html = inline ? md.renderInline(source, env) : md.render(source, env);
-  const template = document.createElement("template");
   // User Markdown is sanitized before trusted, individually sanitized math/
   // SVG/code fragments replace these host-generated placeholder elements.
-  template.innerHTML = sanitizePreview(html);
+  const sanitized = sanitizePreview(html);
+  if (env.jobs.length === 0) {
+    // Preserve the microtask abort check of the async job path while avoiding
+    // a redundant second <template> parse/serialization pass.
+    await Promise.resolve();
+    throwIfAborted(options.signal);
+    return sanitized;
+  }
+  const template = document.createElement("template");
+  template.innerHTML = sanitized;
   const fragments = await Promise.all(env.jobs.map(async (job) => ({
     id: job.id,
     html: await job.html,

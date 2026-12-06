@@ -349,4 +349,107 @@ describe("table display and editing", () => {
       expect(dialog()).toBeNull();
     }
   });
+
+  it("applies synchronous null and cached string inline renders without async work", () => {
+    const doc = "前文\n\n| 指标 | 值 |\n| --- | --- |\n| 纯文本 | **加粗** |\n";
+    const renderInline = vi.fn((source: string) =>
+      source.includes("*") ? "<strong>加粗</strong>" : null,
+    );
+    const view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc,
+        extensions: [
+          markdown({ base: markdownLanguage }),
+          tableEditing("live", { renderInline }),
+        ],
+      }),
+    });
+    try {
+      const cells = [...host.querySelectorAll(".cm-nicole-table th, .cm-nicole-table td")];
+      expect(cells.map((node) => node.textContent)).toEqual(["指标", "值", "纯文本", "加粗"]);
+      expect(cells[3]?.querySelector("strong")?.textContent).toBe("加粗");
+      expect(renderInline).toHaveBeenCalledTimes(4);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it("caches rich table cell HTML across source/live mode toggles inside createEditor", async () => {
+    const doc = "前文\n\n| 列 |\n| --- |\n| **加粗** |\n| 纯文本 110.5 MB |\n";
+    editor = createEditor({ parent: host, doc, mode: "live" });
+    await vi.waitFor(() => {
+      expect(host.querySelector(".cm-nicole-table td strong")?.textContent).toBe("加粗");
+    });
+    editor.setMode("source");
+    expect(host.querySelector(".cm-nicole-table")).toBeNull();
+    // On returning to live mode, the cached rich cell renders synchronously.
+    editor.setMode("live");
+    expect(host.querySelector(".cm-nicole-table td strong")?.textContent).toBe("加粗");
+    const cells = [...host.querySelectorAll(".cm-nicole-table td")];
+    expect(cells[1]?.textContent).toBe("纯文本 110.5 MB");
+  });
+
+  it("matches real inline preview DOM for NUL, entities, links, escaped pipes, and plain text", async () => {
+    const { renderInlineMarkdownPreview } = await import("../rendering/preview");
+    const cases = [
+      "a\u0000b",
+      "&copy;",
+      "//127.0.0.1/a",
+      "a\\|b",
+      "**加粗**",
+      "纯文本 110.5 MB",
+    ];
+    const doc = [
+      "前文",
+      "",
+      "| 样本 |",
+      "| --- |",
+      ...cases.map((cell) => `| ${cell} |`),
+      "",
+    ].join("\n");
+    editor = createEditor({ parent: host, doc, mode: "live" });
+    const expectedTexts = await Promise.all(
+      cases.map(async (raw) => {
+        const unescaped = raw.replace(/\\\|/g, "|");
+        const html = await renderInlineMarkdownPreview(unescaped);
+        const box = document.createElement("div");
+        box.innerHTML = html;
+        return { text: box.textContent, hasStrong: box.querySelector("strong") !== null };
+      }),
+    );
+    await vi.waitFor(() => {
+      const cells = [...host.querySelectorAll(".cm-nicole-table td")];
+      expect(cells).toHaveLength(cases.length);
+      for (let i = 0; i < cases.length; i += 1) {
+        expect(cells[i]!.textContent).toBe(expectedTexts[i]!.text);
+        expect(cells[i]!.querySelector("strong") !== null).toBe(expectedTexts[i]!.hasStrong);
+      }
+    });
+  });
+
+  it("does not serve stale cached table image URLs after parent directory rename", async () => {
+    let dir = "dir-a";
+    const doc = "前文\n\n| 图 |\n| --- |\n| ![pic](img.png) |\n";
+    editor = createEditor({
+      parent: host,
+      doc,
+      mode: "live",
+      resolveImage: (src) => `nicole-image://localhost/1/${dir}/${src}`,
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector(".cm-nicole-table td img")?.getAttribute("src")).toBe(
+        "nicole-image://localhost/1/dir-a/img.png",
+      );
+    });
+    // Simulate in-place directory rename (tab.path changes without rebuilding editor).
+    dir = "dir-b";
+    editor.setMode("source");
+    editor.setMode("live");
+    await vi.waitFor(() => {
+      expect(host.querySelector(".cm-nicole-table td img")?.getAttribute("src")).toBe(
+        "nicole-image://localhost/1/dir-b/img.png",
+      );
+    });
+  });
 });

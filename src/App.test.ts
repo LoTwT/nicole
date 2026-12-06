@@ -186,16 +186,23 @@ vi.mock("./services/search", () => ({
 const slashMocks = vi.hoisted(() => ({ destroy: vi.fn() }));
 const headingMocks = vi.hoisted(() => ({
   extract: vi.fn(),
+  pending: vi.fn<() => Promise<void> | null>(() => null),
+  actualExtract: null as null | typeof import("./editor/headings").extractHeadingsWithStatus,
+  actualPending: null as null | typeof import("./editor/headings").pendingHeadingScanner,
 }));
 
 vi.mock("./editor/headings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./editor/headings")>();
+  headingMocks.actualExtract = actual.extractHeadingsWithStatus;
+  headingMocks.actualPending = actual.pendingHeadingScanner;
   headingMocks.extract.mockImplementation(actual.extractHeadingsWithStatus);
+  headingMocks.pending.mockImplementation(actual.pendingHeadingScanner);
   return {
     ...actual,
     extractHeadingsWithStatus: (
       ...args: Parameters<typeof actual.extractHeadingsWithStatus>
     ) => headingMocks.extract(...args),
+    pendingHeadingScanner: () => headingMocks.pending(),
   };
 });
 
@@ -7097,6 +7104,115 @@ describe("command palette", () => {
     );
   });
 
+  it("closes the palette on external change racing with pending heading scanner hydration", async () => {
+    await openFile("a.md", "# Old\n\n## Tail\n");
+    const pendingLoad = deferred<void>();
+    headingMocks.pending.mockReturnValue(pendingLoad.promise);
+    headingMocks.extract.mockReturnValueOnce({
+      headings: [{ level: 1, text: "Old", position: 0, line: 1 }],
+      complete: false,
+    });
+    try {
+      pressPaletteShortcut("O");
+      await settle();
+      expect(
+        document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
+      ).not.toBeNull();
+
+      // Resolve the scanner before dispatching the document edit in the same
+      // turn so the scanner .then() microtask runs ahead of handleEditorChange's
+      // close microtask.
+      const view = editorView();
+      headingMocks.pending.mockReturnValue(null);
+      pendingLoad.resolve();
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: "# New\n\n## Fresh\n" },
+      });
+      await settle();
+
+      // The palette must still close rather than hydrating stale doc metadata.
+      expect(
+        document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
+      ).toBeNull();
+    } finally {
+      if (headingMocks.actualExtract) {
+        headingMocks.extract.mockImplementation(headingMocks.actualExtract);
+      }
+      if (headingMocks.actualPending) {
+        headingMocks.pending.mockImplementation(headingMocks.actualPending);
+      }
+    }
+  });
+
+  it("retries heading extraction on mode switch after a failed scanner load", async () => {
+    await openFile("a.md", "# Alpha\n\n## Beta\n");
+    const failedLoad = deferred<void>();
+    headingMocks.pending.mockReturnValue(failedLoad.promise);
+    headingMocks.extract.mockReturnValueOnce({
+      headings: [{ level: 1, text: "Alpha", position: 0, line: 1 }],
+      complete: false,
+    });
+    try {
+      pressPaletteShortcut("O");
+      await settle();
+      expect(document.body.textContent).toContain("文档较大，部分标题尚未解析");
+
+      headingMocks.pending.mockReturnValue(null);
+      failedLoad.reject(new Error("chunk failed"));
+      await settle();
+
+      // Switch out to command mode and back to heading mode -> must retry.
+      pressAppShortcut("P", true);
+      await settle();
+      pressAppShortcut("O", true);
+      await settle();
+      expect(paletteOptions().map((item) => item.textContent)).toEqual([
+        expect.stringContaining("Alpha"),
+        expect.stringContaining("Beta"),
+      ]);
+      expect(document.body.textContent).not.toContain("文档较大，部分标题尚未解析");
+    } finally {
+      if (headingMocks.actualExtract) {
+        headingMocks.extract.mockImplementation(headingMocks.actualExtract);
+      }
+      if (headingMocks.actualPending) {
+        headingMocks.pending.mockImplementation(headingMocks.actualPending);
+      }
+    }
+  });
+
+  it("cancels a pending fragment jump if IME composition starts before the scanner loads", async () => {
+    const doc = "# 目标\n\n[跳](#目标)\n";
+    await openFile("a.md", doc);
+    const view = editorView();
+    const caret = doc.indexOf("跳");
+    view.dispatch({ selection: { anchor: caret } });
+    view.focus();
+    const pendingLoad = deferred<void>();
+    headingMocks.pending.mockReturnValue(pendingLoad.promise);
+    headingMocks.extract.mockReturnValueOnce({ headings: [], complete: false });
+    try {
+      clickEditorSequenceAt(caret, { metaKey: true });
+      await settle();
+      // Start IME composition before any document mutation occurs.
+      view.contentDOM.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      );
+      headingMocks.pending.mockReturnValue(null);
+      pendingLoad.resolve();
+      await settle();
+
+      expect(view.state.selection.main.head).toBe(caret);
+    } finally {
+      if (headingMocks.actualExtract) {
+        headingMocks.extract.mockImplementation(headingMocks.actualExtract);
+      }
+      if (headingMocks.actualPending) {
+        headingMocks.pending.mockImplementation(headingMocks.actualPending);
+      }
+    }
+  });
+
   it("switches modes with shortcuts while keeping the query", async () => {
     await openFile("a.md", "# Heading\n");
     pressAppShortcut("p");
@@ -11983,6 +12099,7 @@ describe("settings tab", () => {
   });
 
   it("toggles CJK visual typography for read-only comparison preview without mutating source or editor, and rolls back on failure", async () => {
+    await import("./editor/rendering/preview");
     await mountApp();
     vi.useFakeTimers();
     const originalSource = "中文English「标点」\n";

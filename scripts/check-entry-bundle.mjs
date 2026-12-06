@@ -16,6 +16,7 @@ const LAZY_ONLY_SIGNATURES = [
   { name: "DOMPurify", pattern: /DOMPurify/ },
   { name: "katex", pattern: /katex-mathml/ },
   { name: "mermaid", pattern: /mermaidAPI/ },
+  { name: "headings-scanner", pattern: /long-line-scan/ },
 ];
 const distDir = path.resolve("dist");
 const indexHtmlPath = path.join(distDir, "index.html");
