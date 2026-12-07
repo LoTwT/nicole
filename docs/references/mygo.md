@@ -104,7 +104,7 @@ bunx mygo-cli@0.10.0 init <name>
 - `package.json`：`dev`（`mygo dev`）、`dev:ios`、`dev:android`、`build`（`mygo build`）、`generate`、`dev:web`、`build:web`；依赖 `mygo-runtime`、`mygo-cli`、Vite 8 和 TypeScript。
 - `index.html`、`src/main.ts`、`src/style.css`、生成的客户端、`vite.config.ts`、`tsconfig.json`。
 - `resources/icon.png`。
-- `.agents/skills/mygo-maintenance/`：随 CLI 版本提供的维护说明；本项目不提交该目录，需要时用 `bunx mygo-cli install-skills` 重新生成。
+- `.agents/skills/mygo-maintenance/`：随 CLI 版本提供的维护说明；本项目不提交该目录，需要时用 `bunx mygo-cli@0.10.0 install-skills`（固定版本号，避免 npm `latest` 拉到不匹配的更高版本）重新生成。
 - `.gitignore`：包含 `node_modules/`、`/dist/`、`/build/`、`/.mygo/` 和 `mygo_windows_*.syso`。
 
 初始化时用 bun 安装依赖。0.10.0 模板安装的是 Vite 8、TypeScript 7，`mygo-cli` / `mygo-runtime` 为 `^0.10.0`；模板的 `build:web` 用 `tsc --noEmit`。Nicole 因为使用 `vue-tsc` 仍保留 TypeScript 6，见[开发](../development.md#安装依赖)。

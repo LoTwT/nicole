@@ -17,7 +17,7 @@
 | [specs/slash-commands.md](specs/slash-commands.md) | 添加命令、用户模板，或调整 slash 菜单、快捷键、命令面板和格式工具栏的命令来源时。 |
 | [specs/workspace.md](specs/workspace.md) | 处理工作区、标签页、保存、崩溃恢复、图片和搜索时。 |
 | [specs/theming.md](specs/theming.md) | 接入主题、字体或自定义 CSS，或处理亮暗切换和导出预览时。 |
-| [specs/performance.md](specs/performance.md) | 查阅性能预算、测量方法和当前暂停状态时。 |
+| [specs/performance.md](specs/performance.md) | 查阅性能预算、CI 与发版前门禁、热路径控制手段和测量方法时。 |
 | [references/mygo.md](references/mygo.md) | 使用 MyGo 的绑定、IPC、插件、分发或自动更新，或核对版本状态时。 |
 | [references/memory-baseline.md](references/memory-baseline.md) | 查看历史内存测量、构建环境、合并后空载记录、打包体积和口径说明时。 |
 | [references/ayingott-theme.md](references/ayingott-theme.md) | 确认 `@ayingott/theme` 0.4.0 的能力、限制、与 0.3.0 的差异或字体文件问题时。 |
