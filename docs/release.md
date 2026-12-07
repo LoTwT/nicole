@@ -1,6 +1,6 @@
 # 发布与自动更新
 
-更新日期：2026-12-05。本文维护 Nicole 的版本规则、两条发布渠道、打标签与发布步骤、更新密钥管理、Release 资产一览和发布后验证清单；本地构建与打包 workflow 的用法见[开发指南](development.md#打包与自动更新)，MyGo 0.10.0 的事实与来源见 [MyGo 参考](references/mygo.md#分发)、[自动更新](references/mygo.md#自动更新)和 [GitHub Actions](references/mygo.md#github-actions)。发布由 `LoTwT/nicole` 的 GitHub Releases 承担，也是 MyGo 内置更新的下载源。
+更新日期：2026-12-07。本文维护 Nicole 的版本规则、两条发布渠道、打标签与发布步骤、更新密钥管理、Release 资产一览和发布后验证清单；本地构建与打包 workflow 的用法见[开发指南](development.md#打包与自动更新)，MyGo 0.10.0 的事实与来源见 [MyGo 参考](references/mygo.md#分发)、[自动更新](references/mygo.md#自动更新)和 [GitHub Actions](references/mygo.md#github-actions)。发布由 `LoTwT/nicole` 的 GitHub Releases 承担，也是 MyGo 内置更新的下载源。
 
 ## 版本号与两条渠道
 
@@ -39,18 +39,19 @@ updates: {
 
 ## 发布步骤
 
-1. 确认目标版本号已在 [CHANGELOG.md](../CHANGELOG.md) 有小节、相对同一渠道的上一发布版递增，且要发布的提交已合并 `main`；首个正式版的版本号不与测试渠道比较，因此已有 `test-v0.0.2` 时仍可发布 `v0.0.1`。
-2. 在合并提交上打标签并推送（由主会话在用户批准后执行）：
+1. 在合并到 `main` 的候选提交上完成发版前 macOS 固定内存协议验收（见[性能预算与测量](specs/performance.md#2-发版前-macos-固定协议门禁)；若本版本改动编辑器内核或标签生命周期，同时执行 30 分钟长时序列），并将结果记入[内存基线](references/memory-baseline.md)。任一红线未达标时阻塞发布，须修复或经用户明确批准调整/豁免。
+2. 确认目标版本号已在 [CHANGELOG.md](../CHANGELOG.md) 有小节、相对同一渠道的上一发布版递增，且要发布的提交已合并 `main`；首个正式版的版本号不与测试渠道比较，因此已有 `test-v0.0.2` 时仍可发布 `v0.0.1`。
+3. 在合并提交上打标签并推送（由主会话在用户批准后执行）：
    - 正式版：`git tag v0.0.2 && git push origin v0.0.2`
    - 测试版：`git tag test-v0.0.2 && git push origin test-v0.0.2`
-3. `Release` workflow（[release.yml](../.github/workflows/release.yml)）由标签触发：
+4. `Release` workflow（[release.yml](../.github/workflows/release.yml)）由标签触发：
    1. **草稿 job**：校验标签（`test-v`/`v` + `major.minor.patch`）、CHANGELOG 小节，并用与构建相同的环境变量求值 `mygo.config.ts`，确认版本、`updates.github`（必须是本仓库）与 `tagPrefix` 正确；然后创建该标签的草稿 Release，三个平台 job 上传到同一草稿。
    2. **macOS job**（`macos-latest`）：`mygo build -platform darwin/universal -upload`，私钥经 `MYGO_UPDATER_PRIVATE_KEY`，`GH_TOKEN` 供上传；校验 `.app`、DMG、通用架构、Info.plist 版本、ad-hoc 签名、两个第三方声明、归档与清单（清单版本等于标签，归档 URL 指向本标签）。
    3. **Windows job**（`ubuntu-latest`，先安装 NSIS 与 7-Zip）：`mygo build -platform windows/amd64 -upload`；校验 EXE、NSIS 安装包（含两个第三方声明）、`install.ps1`、归档与清单。
    4. **Linux job**（`ubuntu-latest`）：`mygo build -platform linux/amd64 -upload`；校验可执行文件、`.deb`（版本字段等于标签，两个声明安装到 `/opt/nicole/`）、`install.sh`、归档与清单。
    5. **发布 job**（三个平台都成功后）：校验 Release 资产齐全，下载三份清单核对版本与标签，按实际资产重新生成并复核 `SHA256SUMS`；校验通过后先发布草稿（测试渠道以 `--draft=false --prerelease=false --latest=false` 发布，标题“Nicole <版本>（测试版，勿用）”；正式渠道以 `--draft=false --prerelease=false --latest=true` 发布，标题“Nicole <版本>”），再从已发布 Release 读取最终资产 URL 生成说明顶部的[下载入口](#release-下载入口)并保存，保留原有更新说明（测试渠道在下载表前加警示）。
-4. 失败处理：单平台失败可用 “Re-run failed jobs” 重跑，重跑以 `--clobber` 覆盖同一草稿里的同名资产；草稿 job 幂等（Release 已存在则不重建）。发布 job 会在发布前按实际资产重新生成并复核 `SHA256SUMS`：Release 上没有该文件时直接重建；复核发现缺行时补回，发现平台文件哈希与 MyGo 记录不一致时失败并指出应重跑的平台 job。GitHub Actions 的 “Re-run failed jobs” 会重跑失败的 job 及其下游依赖，单个 job 的 “Re-run job” 也会重跑该 job 及其 dependent jobs（见 [REST API 说明](https://docs.github.com/rest/actions/workflow-runs#re-run-a-job-from-a-workflow-run)），所以按提示重跑平台 job 即可，发布 job 会自动重跑，不需要再手动重跑；不要手动发布草稿。标签或 CHANGELOG 问题需要删远端标签重打（由主会话执行）或补小节后重新推送标签触发；已推送的标签不要在原标签上强推覆盖。
-5. **首次发布重点看**：`MYGO_UPDATER_PRIVATE_KEY` 是否就位（否则三个平台在构建/校验阶段失败）；Windows job 的 NSIS 是否安装成功；Linux job 的 `.deb` 是否生成；发布 job 的资产清单是否与下表一致；发布后 latest 是否指向正式版。
+5. 失败处理：单平台失败可用 “Re-run failed jobs” 重跑，重跑以 `--clobber` 覆盖同一草稿里的同名资产；草稿 job 幂等（Release 已存在则不重建）。发布 job 会在发布前按实际资产重新生成并复核 `SHA256SUMS`：Release 上没有该文件时直接重建；复核发现缺行时补回，发现平台文件哈希与 MyGo 记录不一致时失败并指出应重跑的平台 job。GitHub Actions 的 “Re-run failed jobs” 会重跑失败的 job 及其下游依赖，单个 job 的 “Re-run job” 也会重跑该 job 及其 dependent jobs（见 [REST API 说明](https://docs.github.com/rest/actions/workflow-runs#re-run-a-job-from-a-workflow-run)），所以按提示重跑平台 job 即可，发布 job 会自动重跑，不需要再手动重跑；不要手动发布草稿。标签或 CHANGELOG 问题需要删远端标签重打（由主会话执行）或补小节后重新推送标签触发；已推送的标签不要在原标签上强推覆盖。
+6. **首次发布重点看**：`MYGO_UPDATER_PRIVATE_KEY` 是否就位（否则三个平台在构建/校验阶段失败）；Windows job 的 NSIS 是否安装成功；Linux job 的 `.deb` 是否生成；发布 job 的资产清单是否与下表一致；发布后 latest 是否指向正式版。
 
 Release 资产一览（`<版本>` 为标签版本，表列为 GitHub 上的存储名）：
 
