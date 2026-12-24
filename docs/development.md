@@ -12,8 +12,8 @@
 |---|---|---|
 | Go | 1.27.3 以上 | `go.mod` 要求 1.27.3；本机版本较低时用 `GOTOOLCHAIN=auto` 自动下载。 |
 | Bun | 1.4.4 | 管理前端依赖并运行 Vite、Vitest。 |
-| MyGo | 0.10.0 | 由 `go.mod` 的 `github.com/egoist/mygo` 和 `package.json` 的 `mygo-cli` / `mygo-runtime` 精确锁定为 `0.10.0`。 |
-| WebView | 系统自带 | macOS 12+ 使用 WKWebView；Windows 10/11 需要 WebView2 Runtime；Linux 需要 GTK 3 和 WebKitGTK 4.1。 |
+| MyGo | 1.0.0-beta.15 | 由 `go.mod` 的 `github.com/egoist/mygo` 和 `package.json` 的 `mygo-cli` / `mygo-runtime` 精确锁定为 `1.0.0-beta.15`。 |
+| WebView | 系统自带 | macOS 13+ 使用 WKWebView；Windows 10/11 需要 WebView2 Runtime；Linux 需要 GTK 4.14+ 和 WebKitGTK 6.0。 |
 
 `bunx mygo doctor` 可以检查开发机是否满足要求。
 
@@ -143,7 +143,7 @@ favicon 使用已解析的亮暗主题，跟随系统或手动选择均会同步
 
    ```sh
    drill=$(mktemp -d)
-   bunx mygo-cli keygen -o "$drill"
+   bunx mygo keygen -o "$drill"
    cp mygo.config.ts "$drill/mygo.config.ts.orig"
    pub=$(cat "$drill/mygo-update.pub")
    python3 - "$pub" <<'PY'
@@ -158,11 +158,11 @@ favicon 使用已解析的亮暗主题，跟随系统或手动选择均会同步
 
    ```sh
    MYGO_UPDATER_PRIVATE_KEY=$(cat "$drill/mygo-update.key") \
-     NICOLE_RELEASE_VERSION=0.0.1 NICOLE_RELEASE_TAG_PREFIX=test-v \
+     NICOLE_RELEASE_VERSION=0.0.5 NICOLE_RELEASE_TAG_PREFIX=test-v \
      bun run build -- -platform darwin/universal -skip-dmg -o "$drill/with-key"
    ```
 
-   检查输出目录 `$drill/with-key/darwin-universal/` 里的 `nicole-0.0.1-darwin-universal.tar.gz`、`update-darwin-universal.json`：清单的 `version` 为 `0.0.1`，`notes` 来自 `CHANGELOG.md` 的 `## 0.0.1` 小节，`url` 指向 `test-v0.0.1` 标签。
+   检查输出目录 `$drill/with-key/darwin-universal/` 里的 `nicole-0.0.5-darwin-universal.tar.gz`、`update-darwin-universal.json`：清单的 `version` 为 `0.0.5`，`notes` 来自 `CHANGELOG.md` 的 `## 0.0.5` 小节，`url` 指向 `test-v0.0.5` 标签，同时包含 `signature`、`signature2` 和历史 `changelog` 数组。
 
 3. 恢复正式公钥，再验证无私钥时的行为：
 
@@ -178,7 +178,7 @@ favicon 使用已解析的亮暗主题，跟随系统或手动选择均会同步
 
 ## 数据隔离
 
-应用的用户数据目录由 `userDataDir()` 决定：默认是 MyGo 的 `PathUserData`，即 macOS 的 `~/Library/Application Support/Nicole/`；设置 `NICOLE_USER_DATA_DIR`（必须是绝对路径）后完全使用该目录，不再读取或创建默认目录。窗口状态、`settings.json`、`tabs.json` 和 `recovery/` 都走这里，`configureUserDataPath()` 同时把 MyGo 的 `PathUserData` 指向同一目录，更新器状态等插件数据也一起隔离。
+应用的用户数据目录由 `userDataDir()` 决定：默认是 MyGo 的 `PathUserData`，即 macOS 的 `~/Library/Application Support/Nicole/`；设置 `NICOLE_USER_DATA_DIR`（必须是绝对路径）后完全使用该目录，不再读取或创建默认目录。窗口状态、`settings.json`、`tabs.json` 和 `recovery/` 都走这里，`configureUserDataPath()` 同时把 MyGo 的 `PathUserData`、`PathLogs`（`<dir>/logs`）和 `PathCache`（`<dir>/cache`）指向该隔离目录，使更新器状态、`App.Run()` 自动写入的 `crash.log` 和缓存文件一并隔离，不触碰系统默认目录。
 
 本地开发和测试按下面的方式使用临时目录，不要读写用户正在使用的 `~/Library/Application Support/Nicole/`：
 
@@ -256,7 +256,7 @@ python3 scripts/measure-memory-protocol.py --settle-seconds 60
 
 界面图标内联自 Lucide 1.66.0，运行时没有新增图标依赖。Lucide 的 ISC 许可、Feather 来源图标的 MIT 许可以及本项目使用的图标清单见根目录的 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)。修改图标或升级 Lucide 时同步更新该声明和 `src/components/AppIcon.vue` 的版本注释。
 
-手写的 Lucide/Feather 声明和生成的运行时许可文本都登记在 `mygo.config.ts` 的 `resources` 中，由 MyGo 0.10.0 复制进每个平台的产物：
+手写的 Lucide/Feather 声明和生成的运行时许可文本都登记在 `mygo.config.ts` 的 `resources` 中，由 MyGo 1.0.0-beta.15 复制进每个平台的产物：
 
 | 平台 | 产物中的位置 |
 |---|---|
@@ -266,6 +266,6 @@ python3 scripts/measure-memory-protocol.py --settle-seconds 60
 
 运行时依赖的许可文本由 `bun run licenses` 生成到根目录的 `THIRD-PARTY-LICENSES.md`，不要手改。脚本先运行 `vite build`，用 Vite 的 `build.license` 读取实际进入 bundle 的模块及其许可；再遍历 `darwin/arm64`、`darwin/amd64`、`windows/amd64`、`linux/amd64` 的 `go list -deps` 结果，从模块缓存拼接每个模块根目录的 `LICENSE`、`NOTICE` 或 `PATENTS`，并加入 `$(go env GOROOT)` 下的 Go 标准库许可。`@ayingott/theme` 与 `tailwindcss` 只贡献 CSS，Vite 注入的 modulepreload helper 也不在模块扫描结果里，脚本会额外读取 `@ayingott/theme`、`tailwindcss` 和 `vite` 的许可文件。
 
-新增、删除或升级前端生产依赖、Go 模块或 Go 工具链后，运行 `GOTOOLCHAIN=auto bun run licenses` 并提交生成的 `THIRD-PARTY-LICENSES.md`。CI 在 `ubuntu-latest` 上重新生成后执行 `git diff --exit-code`，生成结果过期会使检查失败；生成脚本覆盖三个发布平台的 Go 模块并集，结果不依赖运行平台。当前生成文件覆盖前端 bundle 中的 Vue、CodeMirror/Lezer、KaTeX、Mermaid、markdown-it、DOMPurify 及其运行时依赖、`mygo-runtime`、`pinyin-pro`、`style-mod`、`w3c-keyname`、`crelt`、`@marijn/find-cluster-break`、`@ayingott/theme`、Tailwind CSS 与 Vite（含其自带依赖声明），以及 Go 二进制中的 MyGo、`purego`、`golang.org/x/text`、Windows 上的 `golang.org/x/net` 和 Go 标准库；具体版本以生成文件为准。
+新增、删除或升级前端生产依赖、Go 模块或 Go 工具链后，运行 `GOTOOLCHAIN=auto bun run licenses` 并提交生成的 `THIRD-PARTY-LICENSES.md`。CI 在 `ubuntu-latest` 上重新生成后执行 `git diff --exit-code`，生成结果过期会使检查失败；生成脚本覆盖三个发布平台的 Go 模块并集，结果不依赖运行平台。当前生成文件覆盖前端 bundle 中的 Vue、CodeMirror/Lezer、KaTeX、Mermaid、markdown-it、DOMPurify 及其运行时依赖、`mygo-runtime`、`pinyin-pro`、`style-mod`、`w3c-keyname`、`crelt`、`@marijn/find-cluster-break`、`@ayingott/theme`、Tailwind CSS 与 Vite（含其自带依赖声明），以及 Go 二进制中的 MyGo、`purego`、`go-text/typesetting`、`golang.org/x/text`、Linux 上的 `golang.org/x/image` 和 Go 标准库；具体版本以生成文件为准。
 
 `package.yml` 和 `release.yml` 在各自平台校验两个声明文件存在且与仓库内容一致；`release.yml` 还核对三个平台的更新归档，Linux 的 `.deb` 和 Windows 的 NSIS 安装包也会检查文件是否装入。不要把声明移出仓库根目录，或只在打包时临时生成而不提交；CI 校验的是仓库内的文件，缺失或过期都会失败。当前额外打包的是 KaTeX 数学字体，其许可随 KaTeX 收录；没有引入 `@ayingott/theme/fonts.css`。若以后引入该主题字体，需要把对应 OFL-1.1 文本加入声明或扩展生成脚本。

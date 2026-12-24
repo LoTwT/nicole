@@ -25,7 +25,11 @@ func TestMain(m *testing.M) {
 		os.RemoveAll(dir)
 		os.Exit(1)
 	}
-	mygo.App.SetPath(mygo.PathUserData, dir)
+	if err := configureUserDataPath(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.RemoveAll(dir)
+		os.Exit(1)
+	}
 	// Menus take the app's language when they are built, as at startup; resolving
 	// it here keeps the label tests independent of the test machine's language.
 	// The user data path is set first: reading the locale may create it.
