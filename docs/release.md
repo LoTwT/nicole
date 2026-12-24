@@ -1,6 +1,6 @@
 # 发布与自动更新
 
-更新日期：2026-12-07。本文维护 Nicole 的版本规则、两条发布渠道、打标签与发布步骤、更新密钥管理、Release 资产一览和发布后验证清单；本地构建与打包 workflow 的用法见[开发指南](development.md#打包与自动更新)，MyGo 0.10.0 的事实与来源见 [MyGo 参考](references/mygo.md#分发)、[自动更新](references/mygo.md#自动更新)和 [GitHub Actions](references/mygo.md#github-actions)。发布由 `LoTwT/nicole` 的 GitHub Releases 承担，也是 MyGo 内置更新的下载源。
+更新日期：2026-12-25。本文维护 Nicole 的版本规则、两条发布渠道、打标签与发布步骤、更新密钥管理、Release 资产一览和发布后验证清单；本地构建与打包 workflow 的用法见[开发指南](development.md#打包与自动更新)，MyGo 1.0.0-beta.15 的事实与来源见 [MyGo 参考](references/mygo.md#分发)、[自动更新](references/mygo.md#自动更新)和 [GitHub Actions](references/mygo.md#github-actions)。发布由 `LoTwT/nicole` 的 GitHub Releases 承担，也是 MyGo 内置更新的下载源。
 
 ## 版本号与两条渠道
 
@@ -28,7 +28,7 @@ updates: {
 - 公钥与私钥为 Ed25519 对（`mygo keygen` 生成；私钥文件是 `mygo-update.key` 的内容）。**私钥只存于用户的密码管理器和仓库 secret `MYGO_UPDATER_PRIVATE_KEY`，绝不进仓库，也不交给 agent**。丢失私钥会使已安装应用无法再收到更新（搁浅，只能让用户手动重装新公钥的版本）；泄露则任何持有者都能向用户推送任意代码。
 - 发布构建必须带 `MYGO_UPDATER_PRIVATE_KEY`；私钥与 `updates.publicKey` 不匹配时构建失败，发布 workflow 缺私钥也会失败。
 - 平台签名不新增任何 secret：macOS 使用 ad-hoc 签名，不配置 Developer ID 与公证；Windows 不签名。见[不依赖付费证书的分发路线](#不依赖付费证书的分发路线)。
-- 应用侧使用 MyGo 的 `updater.Plugin`（`internal/app/app.go`），提供 Sparkle 风格更新窗口和“检查更新…”菜单项；哪些构建能检查更新由 MyGo 决定，见 [MyGo 参考](references/mygo.md#自动更新)。
+- 应用侧使用 MyGo 的 `updater.Plugin`（`internal/app/app.go`），提供由 `mygo/ui` 原生绘制的更新窗口和“检查更新…”菜单项；哪些构建能检查更新由 MyGo 决定，见 [MyGo 参考](references/mygo.md#自动更新)。
 - 各平台的更新归档、差量和清单由 `mygo build` 生成，发布资产见下表；生成规则见 [MyGo 参考](references/mygo.md#自动更新)。
 
 ## 文件关联
@@ -38,6 +38,8 @@ updates: {
 发布前手测一次：把测试 `.md` 文件拖到构建出的 `.app` 或从“打开方式”选择 Nicole，确认收到 `app:open-file`；不要用 `/Applications` 里的正式安装来测试开发构建。Windows 和 Linux 的安装后关联仍待实测，见[发布后验证](#发布后验证)。
 
 ## 发布步骤
+
+> **MyGo 1.0 首次发版前置门禁（Linux `0.x → 1.0` 升级边界）**：已发布的 `v0.0.1`–`v0.0.5` 由 MyGo 0.10.0（Linux GTK 3 / WebKitGTK 4.1）构建，其更新器不检查系统 GTK 版本且替换二进制前不会创建 `.mygo-previous` 回滚备份；而 MyGo 1.0.0-beta.15 构建的清单会继续输出兼容 0.x 的 `signature`。因此在推送下一个 `v*` 正式标签前，必须明确二选一并经用户确认：① 按 MyGo `docs/updates.md` 的 `SetSource` 过渡方案先拆新 `tagPrefix` 并发一版 0.x 过渡版（检测 `libgtk-4.so.1 >= 4.14` 后再切源）；或 ② 确认接受对 Ubuntu 22.04 / Debian 12 等旧 Linux `install.sh` 实例的破坏性边界，并在 Release 说明中醒目标注最低系统要求升至 **macOS 13+** 与 **Linux GTK 4.14+ / WebKitGTK 6.0**（Ubuntu 24.04+ / Debian 13+）。
 
 1. 在合并到 `main` 的候选提交上完成发版前 macOS 固定内存协议验收（见[性能预算与测量](specs/performance.md#2-发版前-macos-固定协议门禁)；若本版本改动编辑器内核或标签生命周期，同时执行 30 分钟长时序列），并将结果记入[内存基线](references/memory-baseline.md)。任一红线未达标时阻塞发布，须修复或经用户明确批准调整/豁免。
 2. 确认目标版本号已在 [CHANGELOG.md](../CHANGELOG.md) 有小节、相对同一渠道的上一发布版递增，且要发布的提交已合并 `main`；首个正式版的版本号不与测试渠道比较，因此已有 `test-v0.0.2` 时仍可发布 `v0.0.1`。
@@ -70,7 +72,7 @@ Release 资产一览（`<版本>` 为标签版本，表列为 GitHub 上的存�
 
 两个第三方声明（`THIRD-PARTY-NOTICES.md` 与生成的 `THIRD-PARTY-LICENSES.md`）不单独上传为 Release 资产：它们已内置于三个平台的安装包、`.deb` 和更新归档，安装或解压后即可获得；单独资产不会随安装或更新落到用户机器上，只会增加资产校验与 `SHA256SUMS` 的维护面。`release.yml` 的资产清单因此没有新增项，各平台 job 仍会核对产物内的两个声明。
 
-MyGo 0.10.0 的文件名都不含空格（与 0.9.0 / 0.7.3 相同；youkai 的 0.6.2 是 `Youkai 0.0.1 arm64.dmg`、`Youkai Setup 0.0.1 amd64.exe`）。GitHub 上传时仍会把文件名中的空格存成 `.`，发布 job 的资产校验因此按“空格转 `.`”后的存储名比对；当前这些名字转换后不变。
+MyGo 1.0.0-beta.15 的文件名都不含空格（与 0.10.0 / 0.9.0 / 0.7.3 相同；youkai 的 0.6.2 是 `Youkai 0.0.1 arm64.dmg`、`Youkai Setup 0.0.1 amd64.exe`）。GitHub 上传时仍会把文件名中的空格存成 `.`，发布 job 的资产校验因此按“空格转 `.`”后的存储名比对；当前这些名字转换后不变。
 
 ## Release 下载入口
 
@@ -92,7 +94,7 @@ Release 说明按“下载安装 → 更新内容”排列。顶部三平台下�
 | Windows | 不签名 | 新制品可能出现 SmartScreen 提示；Smart App Control 或设备策略可能直接阻止运行。 | 待实测 |
 | Linux | 不签名 | 没有系统级签名检查；`.deb` 只提供手工安装，未配置 apt 软件源。 | — |
 
-- 相关限制来自 MyGo 0.10.0 的分发文档和 Apple/Microsoft 的说明：[MyGo 分发](https://mygo.egoist.dev/docs/distribution)、[Apple 打开应用](https://support.apple.com/en-us/102445)、[SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)、[Smart App Control](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)。
+- 相关限制来自 MyGo 1.0.0-beta.15 的分发文档和 Apple/Microsoft 的说明：[MyGo 分发](https://mygo.egoist.dev/docs/distribution)、[Apple 打开应用](https://support.apple.com/en-us/102445)、[SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)、[Smart App Control](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)。
 - 不能把实测结果推断到其他 macOS 版本、受管设备或其他系统；不能把“关闭整机保护”写成安装步骤，也不能承诺无提示启动或所有拦截都有“仍要运行”按钮。
 - 需要改善分发信任体验时再评估 Developer ID、公证和 Authenticode；它们不在当前 PR 与首版范围内。这些签名只影响首次打开的信任提示，不改变 MyGo 更新链：更新始终由内置公钥验签。
 
@@ -140,7 +142,7 @@ Nicole 同时发布 `.deb` 与 `.tar.gz`；发布说明必须写清两种安装�
 - **安装与重启** — 部分实测（2026-11-01，macOS）：
   1. 从 0.0.1 安装 0.0.2 后应用自动重启，界面显示 v0.0.2，与标签一致（后续发布可在设置页“关于”分组核对正在运行的版本号）；`Info.plist` 版本核对待实测。Windows 的文件属性或“应用和功能”、Linux 的可执行文件与菜单显示待实测。
   2. 更新后用户数据、窗口状态和历史记录保留：待实测。
-  3. Windows 的 NSIS 安装目录（`%LOCALAPPDATA%\Programs\Nicole`）可写，以及“应用和功能”里的版本显示（MyGo 0.10.0 的已知限制见[参考](references/mygo.md#自动更新)）：待实测。若需要随更新刷新，列为后续工作。
+  3. Windows 的 NSIS 安装目录（`%LOCALAPPDATA%\Programs\Nicole`）可写，以及原地更新后“应用和功能”里的 `DisplayVersion` 刷新（MyGo `v0.11.0+` / `1.0.0-beta.15` 已内置在 `InstallLocation` 匹配时自动刷新并在回滚时恢复，见[参考](references/mygo.md#自动更新)）：待实测。
 - **文件关联** — 部分实测（2026-11-01，macOS 构建出的 `.app`）：用 `open -a <构建出的 .app> <临时 .md>` 打开，页面状态栏显示收到的绝对路径；Windows 注册表关联、Linux MIME 关联和未安装时的“打开方式”列表：待实测。
 - **签名拒绝**：待实测。篡改清单或换密钥的归档应安装失败并显示错误，应用继续运行原版本。可用[开发指南](development.md#自动更新的本地演练)的一次性测试密钥对演练，勿用正式密钥。
 - **macOS Gatekeeper** — 实测（2026-11-01，macOS Apple Silicon）：从浏览器下载的 `test-v0.0.1` DMG 安装后，首次打开被 Gatekeeper 拦截；在“系统设置 → 隐私与安全性”选择“仍要打开”后可以正常运行。更新到 `test-v0.0.2` 后打开没有再被拦截。其他 macOS 版本与受管设备待实测。

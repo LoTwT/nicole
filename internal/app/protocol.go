@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 )
 
 // imageScheme serves images of the open workspace to the editor. URLs carry
@@ -35,7 +36,7 @@ func imageContentType(name string) (string, bool) {
 // serve files of the current workspace. It is called once, before the window
 // exists; switching folders only replaces the state the handler reads.
 func registerImageProtocol(workspace *Workspace) error {
-	return mygo.Protocol.Handle(imageScheme, newImageHandler(workspace.state))
+	return protocol.Handle(imageScheme, newImageHandler(workspace.state))
 }
 
 func newImageHandler(state *workspaceState) http.Handler {

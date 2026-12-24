@@ -6,7 +6,45 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo"
 )
+
+func TestConfigureUserDataPathIsolatesLogsAndCache(t *testing.T) {
+	originalDir := os.Getenv(userDataDirEnv)
+	t.Cleanup(func() {
+		if originalDir != "" {
+			mygo.App.SetPath(mygo.PathUserData, originalDir)
+			mygo.App.SetPath(mygo.PathLogs, filepath.Join(originalDir, "logs"))
+			mygo.App.SetPath(mygo.PathCache, filepath.Join(originalDir, "cache"))
+		}
+	})
+
+	dir := filepath.Join(t.TempDir(), "isolated-data")
+	t.Setenv(userDataDirEnv, dir)
+	if err := configureUserDataPath(); err != nil {
+		t.Fatal(err)
+	}
+
+	checks := []struct {
+		name string
+		kind mygo.PathName
+		want string
+	}{
+		{"PathUserData", mygo.PathUserData, dir},
+		{"PathLogs", mygo.PathLogs, filepath.Join(dir, "logs")},
+		{"PathCache", mygo.PathCache, filepath.Join(dir, "cache")},
+	}
+	for _, check := range checks {
+		got, err := mygo.App.Path(check.kind)
+		if err != nil {
+			t.Fatalf("App.Path(%s) error = %v", check.name, err)
+		}
+		if got != check.want {
+			t.Errorf("App.Path(%s) = %q, want %q", check.name, got, check.want)
+		}
+	}
+}
 
 func TestUserDataDirUsesOverride(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "user-data")

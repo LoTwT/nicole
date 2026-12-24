@@ -47,14 +47,18 @@ func userDataOverrideDir() (string, error) {
 	return dir, nil
 }
 
-// configureUserDataPath points MyGo's PathUserData at the override too, so
-// plugin state such as updater.json follows the same isolated directory.
+// configureUserDataPath points MyGo's PathUserData, PathLogs and PathCache at
+// the override too, so plugin state such as updater.json, crash.log written by
+// App.Run() and any cache files stay inside the isolated directory instead of
+// touching the installed app's default directories.
 func configureUserDataPath() error {
 	dir, err := userDataOverrideDir()
 	if err != nil || dir == "" {
 		return err
 	}
 	mygo.App.SetPath(mygo.PathUserData, dir)
+	mygo.App.SetPath(mygo.PathLogs, filepath.Join(dir, "logs"))
+	mygo.App.SetPath(mygo.PathCache, filepath.Join(dir, "cache"))
 	return nil
 }
 
