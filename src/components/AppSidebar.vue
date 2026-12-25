@@ -214,7 +214,7 @@ defineExpose({
 
 <template>
   <aside
-    class="sidebar flex min-h-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-panel)]"
+    class="sidebar flex min-h-0 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--nicole-sidebar-bg)]"
     :class="{ 'sidebar--overlay': mode === 'overlay' }"
     :style="asideStyle"
     aria-label="侧栏"

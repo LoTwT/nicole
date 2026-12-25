@@ -57,8 +57,8 @@ CodeMirror 6 的主题直接使用 `var(--text-primary)` 这类 CSS 变量。切
 
 当前实现：
 
-- 主题保存在用户数据目录的 `settings.json` 中，取值为 `system`、`light` 或 `dark`，默认 `system`。旧版存在 `localStorage` 的 `nicole-theme` 在启动时迁移到设置，成功后删除旧值，见[设置存储](workspace.md#设置存储)。
-- `src/App.vue` 切换 `<html>` 上的 `.dark`。`system` 时监听 `prefers-color-scheme` 的变化并实时切换；明确的 `light`/`dark` 不随系统变化。切换时同时调用 `Settings.SetTheme`，由 Go 调用 `mygo.Theme.SetSource`，让原生菜单、右键菜单和对话框跟随；`system` 用 `ThemeSystem`。
+- 主题保存在用户数据目录的 `settings.json` 中，取值为 `system`、`light`、`dark` 或 `background`（跟随背景图），默认 `system`。旧版存在 `localStorage` 的 `nicole-theme` 在启动时迁移到设置，成功后删除旧值，见[设置存储](workspace.md#设置存储)。
+- `src/App.vue` 切换 `<html>` 上的 `.dark`。`system` 时监听 `prefers-color-scheme` 的变化并实时切换；明确的 `light`/`dark` 不随系统变化；`background` 时若已设置背景图且存在自动检测极性（`light`/`dark`），按背景图亮度自动选择 Paper（亮色，深字）或 Ink（暗色，浅字），未设置背景图时回退跟随系统。点击底栏 `ThemeToggle` 或在设置页改选 `light`/`dark`/`system` 会显式覆盖 `background`。切换主题、或处于 `background` 主题时更换/清除背景图，都会由 Go 调用 `mygo.Theme.SetSource` 同步原生菜单、右键菜单和对话框外观（`background` 解析为 `ThemeLight`/`ThemeDark`，无图时用 `ThemeSystem`）。
 - favicon 使用已解析的亮暗主题，不单独监听系统外观；开始写作页共用一份透明品牌标志，让画布随主题自然透出。图标素材与原生默认图标的接入见[开发：应用图标](../development.md#应用图标)。
 - `src/style.css` 在 `@theme` 中覆盖字体变量，并定义 `--nicole-syntax-mark`、`--nicole-caret`、`--nicole-selection`、`--nicole-quote-border`、`--nicole-selected-row`、`--nicole-file-tree-hover` 和 `--nicole-primary-*`，缺失的阅读层变量回退到主题包现有变量。后两组是界面级覆盖，取值和原因见[界面与交互](ui.md#视觉与动效)，这里只保留变量名。`--nicole-selection` 在 Paper 回退到 `--color-lavender-200`（`#ded4ff`），在 `.dark` 下回退到 `--color-lavender-900`（`#3d345d`）；两者都保留 `--reading-selection` 覆盖钩子。Ink 的 `--accent-soft`（`#2c2644`）对代码块背景只有 1.01:1，因此不再作为选区回退。0.4.0 把 `--accent-primary` 定义为只承载 `--accent-contrast` 的填充面，因此编辑器光标和任务框这类独立指示色回退到 `--text-accent`，不随填充色变浅。亮色选区上的 `--text-muted` 为 4.28:1、`--reading-link` 为 4.42:1，低于 4.5:1；用户已确认接受，因为它们分别用于符号和带下划线的链接，且选区是临时状态。
 - 字体偏好在 `App.vue` 中应用到 `document.documentElement` 的 `--app-font-sans`、`--app-font-reading` 和 `--app-font-mono` 内联变量；`src/app/settings-display.ts` 生成带既有回退栈的字体族。`--font-mono` 和命令面板等界面的等宽标识不随代码字体变化，`--reading-font-mono` 单独读取 `--app-font-mono`。字体输入在停顿约 350ms 后通过设置写队列合并保存。初始 `Get` 尚未返回时，页面只保留字段级修改意图并即时预览；此时不能把未读取的三个字段按空字符串组成 `SetFonts`。读取成功后，未修改字段使用真实已存值，与用户修改项一起写入；读取失败时不提交含未知字段的整组写入。初始化读取暂时失败后，重新打开设置或再次修改字体会触发一次有界重取，同一时刻最多一个 `Get`；重取期间的新输入最终胜出，重取不重跑工作区/标签页恢复。仍失败时显示明确提示，继续不写未知字段。迟到读取不会覆盖用户当前预览，也不会倒退较新的成功写入基线。
@@ -67,6 +67,15 @@ CodeMirror 6 的主题直接使用 `var(--text-primary)` 这类 CSS 变量。切
 - 选区背景由 CodeMirror 的选择层绘制。基础主题的聚焦规则写成 `&light.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground`，编译后是生成的亮色作用域类加 `.cm-focused` 和三层后代，共五类；`editorTheme` 写出的 `&.cm-editor > .cm-scroller > .cm-selectionLayer .cm-selectionBackground` 本身是四类，编译时再前置生成的作用域类，同为五类。应用主题晚于基础主题挂载，同优先级时后者胜，因此覆盖聚焦和失焦两种状态都不需要 `!important`。`selection.test.ts` 解析实际样式表的层叠，验证亮暗模式下胜出的规则、`--reading-selection` 钩子、`!important` 的缺席，以及 `:root`/`.dark` 的源码顺序和 `@media print` 不会改变结果。
 - `internal/app/window_state.go` 的 `BackgroundColor` 直接写 Paper 和 Ink 的 `--surface-canvas` 值，避免窗口创建到页面绘制之间闪出旧底色；主题包调整画布颜色时需要同步。
 - 没有引入 `@ayingott/theme/fonts.css`；构建产物只额外包含公式所需的 KaTeX 数学字体。代码高亮与只读预览共用 `rendering.css` 的 token 类，读取主题语义变量；Mermaid 的文字、节点和连接线通过宿主变量跟随亮暗切换，无需重新解析图表。
+
+## 自定义背景图片
+
+应用支持整窗通铺的自定义背景图片，亮色与暗色主题共用同一张图；HTML/PDF 导出不携带应用背景图。
+
+- **导入与资源边界**：用户在设置页“外观 → 背景图片”经 Go 原生文件选择器（`Settings.PickBackgroundImage`）选取单张本地位图（PNG、JPEG、WebP、GIF；不支持 SVG）。Go 端以单次打开加 `io.LimitReader` 读取，拒绝符号链接、非普通文件、超过 32 MiB、非白名单解码格式或解码尺寸超过 `16384×16384` / `50 MP` 的图片。长边超过 `2560px` 时按比例双线性缩放至 `2560px` 以控制空闲内存与纹理开销（JPEG 缩放时按 EXIF `Orientation` 1–8 旋正；全像素检查透明通道，透明图编码为 PNG，不透明图编码为 JPEG 88 质量），未超限图片保留原字节。目标落盘、`settings.json` 更新、旧背景文件清理与原生主题同步均在 `settingsStore` 互斥锁内串行完成；若磁盘背景文件缺失，读取设置时在内存归一化为空而不改写磁盘文件。前端不接触本地路径。
+- **读取协议**：通过既有 `nicole-image://localhost/app/background/<file>` 路径由 `internal/app/protocol.go` 提供，严格校验文件名格式与当前 `settings.json` 中的活动文件名，经 `os.OpenRoot` 打开且拒绝符号链接，并沿用 `nosniff`、沙箱 CSP 与禁止顶层导航守卫。
+- **自动明暗极性（Auto Polarity）**：导入图片时在 Go 端以至多 `64×64` 均匀网格采样计算 WCAG 2.1 相对亮度（$Y = 0.2126 R_{\text{lin}} + 0.7152 G_{\text{lin}} + 0.0722 B_{\text{lin}}$，半透明像素按中灰 `0.5` 预合成）。平均亮度 $Y \ge 0.179$ 判定为 `light`（Paper 浅底深字），否则判定为 `dark`（Ink 深底浅字），结果写入 `settings.json` 的 `background.detectedTheme`，供主题选为 `background`（跟随背景图）时自动切换。
+- **显示调节与界面层次**：`background` 配置支持不透明度（`0.05–1.0`，默认 `0.18`）、显示方式（`cover` 铺满、`contain` 完整显示、`repeat` 平铺，默认 `cover`）和九宫格对齐位置（默认 `center`）。启用背景图时根容器挂载 `data-has-background="true"`，在根背景色 `--surface-canvas` 之上渲染独立背景层，并通过 CSS 变量把编辑区/对照区/固定大纲底色（`--nicole-editor-bg`）与格式工具栏底色（`--nicole-toolbar-bg`）切为 `transparent`、固定侧栏底色（`--nicole-sidebar-bg`）切为 `color-mix(in srgb, var(--surface-panel) 58%, transparent)`，全程不使用 `backdrop-filter`，也不重建 `EditorView`；窄窗口浮出侧栏（`.sidebar--overlay`）、浮层、对话框、代码块和选中行仍保留不透明语义表面以保证可读性。
 
 ## 限制
 

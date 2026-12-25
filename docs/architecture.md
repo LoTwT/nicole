@@ -59,6 +59,7 @@ src/
   image-url.ts            解析/序列化 Markdown destination 与图片协议地址
   image-insertion.ts      粘贴、拖入图片与编辑器插入凭据的接线
   app/                    界面状态与纯逻辑辅助
+    background.ts         背景图配置归一化、协议地址与图层样式映射
     backlinks.ts          反向链接提取、按文件缓存、未保存标签覆盖与 wiki/Markdown 路径解析
     command-palette.ts    命令面板模式、文件/标题筛选与最近文件列表
     context-menu.ts       文件树、根目录和标签页右键菜单，快捷键取自注册表
@@ -162,11 +163,11 @@ Go（internal/app/，由根目录 main.go 启动）
   SingleFileService       工作区外单个 .md 的按文件授权、读写与显示（当前）
   OpenedFiles             系统“打开方式”的路径+offer ID 队列与 app:open-file 信号（当前）
   NativeMenu              页面请求的原生右键菜单，以及页面提供的 macOS 设置菜单快捷键文本（当前）
-  Settings                settings.json、最近文件夹、展开状态、侧栏宽度、主题、编辑模式、大纲/工具栏、字体、文件树显示和 slash 模式开关（当前）
+  Settings                settings.json、背景图片导入与亮度极性检测、最近文件夹、展开状态、侧栏宽度、主题、编辑模式、大纲/工具栏、字体、文件树显示和 slash 模式开关（当前）
   WorkspaceTabs           tabs.json、当前根目录的标签页布局与活动标签（当前）
   Recovery                recovery/ 未保存内容副本、磁盘哈希与单文件恢复授权（当前）
   Assets                  图片存到 assets/，读剪贴板和原生拖入路径（当前）
-  Image protocol          只映射当前工作区的图片，并阻止顶层导航（当前；启动时注册）
+  Image protocol          映射当前工作区图片与用户数据目录的活动背景图，并阻止顶层导航（当前；启动时注册）
   Window state            启动时在光标屏幕居中，沿用上次尺寸（当前）
   Workspace.Search        当前工作区 Markdown 的磁盘全文搜索，经 Channel 流式返回（当前）
   DocumentExports         一次性保存授权、原生 PDF 和富文本剪贴板（当前）
@@ -266,7 +267,7 @@ Go（internal/app/，由根目录 main.go 启动）
 - `Workspace.Watch(generation)` 用 `*mygo.Channel[FileWatchPart]` 流式返回 `ready` 和事件批次；底层是 `mygo.WatchFiles`，在 Go 端过滤 Nicole 自己的写入（见[工作区与文件](specs/workspace.md#忽略-nicole-自己的写入)）。工作区状态本身是可替换的单例，图片协议 handler 在启动时注册、运行时读取同一个状态。
 - `SingleFileService` 提供 `AcceptSingleFile(path, offerID)`、`DismissOfferedFile(path, offerID)`、`ReadSingleFile`、`WriteSingleFile`、`RevealSingleFile` 和 `ReleaseSingleFile`；授权按解析后的绝对路径保存，只有 `App.OnOpenFile` 提供的同一 offer（或崩溃恢复复核）才能被接受。每次提供生成独立 offer ID，canonical/alias 共用当前 ID。打开系统文件的父目录是一次性授权：`OpenFolder` 成功后 Go 消耗对应提供项，取消时页面按 ID 调用 `DismissOfferedFile`。`ReleaseSingleFile` 只释放 grant，不消耗待确认的系统 offer。`OpenedFiles` 暂存系统传入的路径和 offer ID；`app:open-file` 只通知“有新文件”，页面收到信号后调用 `TakePendingOpenedFilesWithOffers` 一次取走队列，既覆盖启动时到达的文件，也不会重复交付同一个文件。`app:open-file` 与第二实例激活回调（MyGo 在主线程调用后再经 `OnOpenFile` 交付命令行文件）均定向到主窗口 `mygo.Windows()[0]` 而非当前聚焦窗口，以免失焦时丢失文件管理器传入的文件；该约束要求主窗口先于任何可选更新窗口创建。
 - `Recovery` 提供 `Save(copy, generation)`、`List(generation)`、`Delete(id, generation)`、`Discard(ids, generation)` 和 `RestoreSingleFile(id)`。工作区副本只接受当前根和 generation；单文件副本写入时核对 `SingleFileService` 的授权。副本请求可带 `baselineUnconfirmed`，此时 Go 不记录也不沿用磁盘哈希。`List` 由 Go 读磁盘并返回 `diskState`、`text` 和 `diskText`，页面不自行读盘；`changed`/`missing` 的结果是列表时的快照，用户在对话框里做出选择前页面会重新 `List`。格式、上限和恢复规则见[工作区与文件](specs/workspace.md#崩溃恢复)。
-- `Settings` 提供 `Get`、`MigrateLegacyTheme`、`SetTheme`、`SetEditorMode`、`SetOutlineVisible`、`SetFormatToolbarVisible`、`SetFonts`、`SetWritingPreferences`、`SetShowAllFiles`、`SetHideMarkdownExtension`、`SetSlashEnabled`、`SetSidebarWidth`、`SetExpandedFolders` 和 `RemoveRecentFolder`；最近列表由 `Workspace.open` 和 `Workspace.CloseWorkspace` 写入，页面只能通过 `RemoveRecentFolder` 移除记录；`SetTheme` 同时调用 `mygo.Theme.SetSource` 同步原生外观；`SetEditorMode` 和 `SetSlashEnabled` 只接受既定模式名，非法值在写盘前拒绝；`SetOutlineVisible` 保存宽布局的大纲开关，窄布局的临时浮层不写盘。`workspaceClosed` 由 Go 维护，页面只通过 `Get` 读取；语义见[设置存储](specs/workspace.md#设置存储)。
+- `Settings` 提供 `Get`、`MigrateLegacyTheme`、`SetTheme`、`PickBackgroundImage`、`ClearBackgroundImage`、`SetBackground`、`SetEditorMode`、`SetOutlineVisible`、`SetFormatToolbarVisible`、`SetFonts`、`SetWritingPreferences`、`SetShowAllFiles`、`SetHideMarkdownExtension`、`SetSlashEnabled`、`SetSidebarWidth`、`SetExpandedFolders` 和 `RemoveRecentFolder`；最近列表由 `Workspace.open` 和 `Workspace.CloseWorkspace` 写入，页面只能通过 `RemoveRecentFolder` 移除记录；`SetTheme` 以及在 `background` 主题下的背景图导入/清除都会调用 `mygo.Theme.SetSource` 同步原生外观；`SetEditorMode` 和 `SetSlashEnabled` 只接受既定模式名，非法值在写盘前拒绝；`SetOutlineVisible` 保存宽布局的大纲开关，窄布局的临时浮层不写盘。`workspaceClosed` 由 Go 维护，页面只通过 `Get` 读取；语义见[设置存储](specs/workspace.md#设置存储)。
 - `WorkspaceTabs` 提供 `Get(root)` 和 `Save(root, tabs, active, recentFiles)`，只接受当前打开的根目录；标签和最近文件路径都是相对路径，只用于显示和恢复，不构成文件授权。格式和限制见[工作区与文件](specs/workspace.md#标签页存储)。
 - `NativeMenu.PopupNativeMenu` 在调用窗口的页面坐标显示原生菜单，返回选中项 ID 或空字符串；页面最多传 64 项，ID 唯一。`NativeMenu.SetSettingsAccelerator` 只把页面从命令注册表格式化的快捷键文本写到 macOS 应用菜单的“设置”项；该菜单项仍通过页面事件执行 `app.settings`，Go 不保存键位表。`SetEditAccelerators(undo, redo)` 与 `SetPastePlainAccelerator(accelerator)` 同步原生撤销、重做和“粘贴并匹配样式”菜单项的生效键位，空值只停用该加速键（录制快捷键期间暂停以免原生菜单抢键）。正文的 WebView 右键菜单由 `Page.OnContextMenu` 裁剪，见[安全](#安全)。
 - 搜索通过 `Workspace.Search(request)` 和 `*mygo.Channel[SearchPart]` 流式返回匹配行与最终汇总；请求只带 generation、查询和两个选项，不带路径。扫描范围、上限、取消和 UTF-16 位置协议见[工作区与文件](specs/workspace.md#搜索)。

@@ -13,7 +13,7 @@ import (
 func imageRequest(state *workspaceState, method, target string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(method, target, nil)
 	recorder := httptest.NewRecorder()
-	newImageHandler(state).ServeHTTP(recorder, request)
+	newImageHandler(state, nil).ServeHTTP(recorder, request)
 	return recorder
 }
 

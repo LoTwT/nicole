@@ -27,6 +27,9 @@
   --nicole-checkbox-checked-bg: var(--reading-checkbox-checked-bg, var(--text-accent));
   --nicole-checkbox-mark: var(--reading-checkbox-mark, var(--surface-canvas));
   --nicole-checkbox-focus: var(--reading-checkbox-focus, var(--reading-focus));
+  --nicole-editor-bg: var(--reading-bg);
+  --nicole-sidebar-bg: var(--surface-panel);
+  --nicole-toolbar-bg: var(--surface-canvas);
 }
 
 .dark {
@@ -80,6 +83,13 @@ body {
   inset: 0 auto 0 0;
   z-index: var(--z-header);
   box-shadow: var(--shadow-lg);
+  --nicole-sidebar-bg: var(--surface-panel);
+}
+
+[data-has-background="true"] {
+  --nicole-editor-bg: transparent;
+  --nicole-sidebar-bg: color-mix(in srgb, var(--surface-panel) 58%, transparent);
+  --nicole-toolbar-bg: transparent;
 }
 
 .app-modal-scrim::before,

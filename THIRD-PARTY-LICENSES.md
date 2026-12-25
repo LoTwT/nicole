@@ -6466,7 +6466,7 @@ For more information, please refer to <https://unlicense.org/>
 
 ### golang.org/x/image@v0.46.0
 
-Targets: linux/amd64.
+Targets: darwin/amd64, darwin/arm64, linux/amd64, windows/amd64.
 
 #### LICENSE
 

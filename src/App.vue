@@ -411,6 +411,10 @@ const settings = useSettingsStore({
 
 const {
   theme,
+  background,
+  backgroundImageUrl,
+  backgroundStyle,
+  backgroundBusy,
   isDark,
   mode,
   outlineVisible,
@@ -427,6 +431,9 @@ const {
   retrySettingsBaseline,
   chooseTheme,
   toggleTheme,
+  pickBackgroundImage,
+  clearBackgroundImage,
+  updateBackgroundDisplay,
   setOutlineVisiblePreference,
   setFormatToolbarVisible,
   setShowAllFilesPreference,
@@ -961,6 +968,7 @@ const tabSaving = useTabSaving({
   },
   onBeforeExitSave: () => {
     settings.flushScheduledFonts();
+    void settings.flushScheduledBackground();
     writeAllRecoveryCopies();
   },
   onAfterExitSave: () => {
@@ -5300,6 +5308,7 @@ onMounted(async () => {
     await nextTick();
     const saved = await saveAllTabs();
     await settings.flushWriting();
+    await settings.flushPendingWrites();
     await persistTabsNow();
     const remaining = Math.max(
       0,
@@ -5385,12 +5394,20 @@ defineExpose({
 <template>
   <div
     class="relative flex h-full min-h-0 overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]"
+    :data-has-background="backgroundImageUrl ? 'true' : undefined"
     :style="{ '--sidebar-width': `${sidebarWidth}px` }"
     @dragenter="handleDragEnter"
     @dragover="handleDragOver"
     @dragleave="handleDragLeave"
     @drop="handleDomDrop"
   >
+    <div
+      v-if="backgroundStyle"
+      class="pointer-events-none absolute inset-0"
+      aria-hidden="true"
+      data-app-background
+      :style="backgroundStyle"
+    ></div>
     <AppSidebar
       v-if="sidebarShown && workspace"
       ref="sidebar"
@@ -5428,7 +5445,7 @@ defineExpose({
     />
 
     <div
-      class="flex min-w-0 flex-1 flex-col"
+      class="relative flex min-w-0 flex-1 flex-col"
       @pointerdown.capture="handleContentPointerDown"
     >
       <TopBar
@@ -5511,6 +5528,8 @@ defineExpose({
               :platform="platform"
               :version="appInfo?.version ?? null"
               :theme="theme"
+              :background="background"
+              :background-busy="backgroundBusy"
               :ui-font="uiFont"
               :reading-font="readingFont"
               :code-font="codeFont"
@@ -5521,6 +5540,9 @@ defineExpose({
               :writing-preferences="writingPreference"
               @update:writing-preferences="updateWritingPreference"
               @update:theme="chooseTheme"
+              @pick-background="pickBackgroundImage"
+              @clear-background="clearBackgroundImage"
+              @update:background="updateBackgroundDisplay"
               @update:font="setFontPreference"
               @update:show-all-files="setShowAllFilesPreference"
               @update:hide-markdown-extension="
@@ -5573,7 +5595,7 @@ defineExpose({
           class="focus-ring flex min-h-0 flex-col overflow-hidden"
           :class="
             outlineWide
-              ? 'h-full shrink-0 bg-[var(--reading-bg)]'
+              ? 'h-full shrink-0 bg-[var(--nicole-editor-bg)]'
               : [
                   'absolute right-2 z-[var(--z-popover)] rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[13px] shadow-[var(--shadow-lg)]',
                   formatToolbarVisible

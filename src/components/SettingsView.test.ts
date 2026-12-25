@@ -34,6 +34,10 @@ function mount(overrides: Record<string, unknown> = {}) {
           ...props,
           onUpdateTheme: (value: unknown) => calls.push(["theme", value]),
           "onUpdate:theme": (value: unknown) => calls.push(["theme", value]),
+          onPickBackground: () => calls.push(["pick-background"]),
+          onClearBackground: () => calls.push(["clear-background"]),
+          "onUpdate:background": (patch: unknown) =>
+            calls.push(["background", patch]),
           onUpdateFont: (field: unknown, value: unknown) =>
             calls.push(["font", field, value]),
           "onUpdate:font": (field: unknown, value: unknown) =>
@@ -485,5 +489,108 @@ describe("SettingsView", () => {
     writingPreferences.keybindings = {};
     await settle();
     expect(redoBtn().textContent?.trim()).toBe("Ctrl+Y / Ctrl+Shift+Z");
+  });
+
+  it("supports background theme option and progressive background image controls", async () => {
+    const { calls, props } = mount({
+      theme: "background",
+    });
+    await settle();
+
+    const themeSelect = host.querySelector<HTMLSelectElement>("#settings-theme")!;
+    expect(
+      [...themeSelect.options].map((option) => option.value),
+    ).toEqual(["system", "light", "dark", "background"]);
+    expect(
+      host.querySelector("[data-background-theme-hint]")?.textContent?.trim(),
+    ).toBe("未设置背景图时跟随系统外观");
+    expect(host.querySelector("[data-background-clear]")).toBeNull();
+    expect(host.querySelector("#settings-background-opacity")).toBeNull();
+
+    host.querySelector<HTMLButtonElement>("[data-background-pick]")!.click();
+    await settle();
+    expect(calls).toContainEqual(["pick-background"]);
+
+    (props as Record<string, unknown>).background = {
+      imageFile: "background-0123456789abcdef.png",
+      detectedTheme: "dark",
+      opacity: 0.25,
+      fit: "cover",
+      position: "center",
+    };
+    await settle();
+
+    expect(
+      host.querySelector("[data-background-theme-hint]")?.textContent?.trim(),
+    ).toBe("已按背景图亮度自动切换为暗色主题");
+    expect(
+      host.querySelector("[data-background-detected-theme]")?.textContent?.trim(),
+    ).toBe("检测到深色背景图");
+    expect(
+      host.querySelector("[data-background-opacity-value]")?.textContent?.trim(),
+    ).toBe("25%");
+
+    const opacityInput = host.querySelector<HTMLInputElement>(
+      "#settings-background-opacity",
+    )!;
+    const opacityReset = host.querySelector<HTMLButtonElement>(
+      "[data-background-opacity-reset]",
+    )!;
+    expect(opacityReset.disabled).toBe(false);
+    opacityReset.click();
+    await settle();
+    expect(calls).toContainEqual(["background", { opacity: 0.18 }]);
+    expect(document.activeElement).toBe(opacityInput);
+
+    (props as Record<string, unknown>).background = {
+      imageFile: "background-0123456789abcdef.png",
+      detectedTheme: "dark",
+      opacity: 0.18,
+      fit: "cover",
+      position: "center",
+    };
+    await settle();
+    expect(opacityReset.disabled).toBe(true);
+
+    opacityInput.value = "40";
+    opacityInput.dispatchEvent(new Event("input"));
+
+    const fitSelect = host.querySelector<HTMLSelectElement>(
+      "#settings-background-fit",
+    )!;
+    fitSelect.value = "repeat";
+    fitSelect.dispatchEvent(new Event("change"));
+
+    const posSelect = host.querySelector<HTMLSelectElement>(
+      "#settings-background-position",
+    )!;
+    posSelect.value = "top-right";
+    posSelect.dispatchEvent(new Event("change"));
+
+    host.querySelector<HTMLButtonElement>("[data-background-clear]")!.click();
+    await settle();
+
+    expect(calls).toContainEqual(["background", { opacity: 0.4 }]);
+    expect(calls).toContainEqual(["background", { fit: "repeat" }]);
+    expect(calls).toContainEqual(["background", { position: "top-right" }]);
+    expect(calls).toContainEqual(["clear-background"]);
+
+    (props as Record<string, unknown>).background = {
+      imageFile: "",
+      detectedTheme: "",
+      opacity: 0.4,
+      fit: "repeat",
+      position: "top-right",
+    };
+    await settle();
+    expect(document.activeElement).toBe(
+      host.querySelector("[data-background-pick]"),
+    );
+
+    (props as Record<string, unknown>).backgroundBusy = true;
+    await settle();
+    expect(
+      host.querySelector<HTMLButtonElement>("[data-background-pick]")!.disabled,
+    ).toBe(true);
   });
 });

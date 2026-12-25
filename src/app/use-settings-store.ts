@@ -4,8 +4,11 @@ import darkIcon from "../assets/icon-dark.png";
 import lightIcon from "../assets/icon-light.png";
 import type { EditorMode } from "../editor";
 import {
+  clearBackgroundImage,
   getSettings,
   migrateLegacyTheme,
+  pickBackgroundImage,
+  setBackground,
   setEditorMode,
   setFonts,
   setFormatToolbarVisible as persistFormatToolbarVisible,
@@ -16,8 +19,20 @@ import {
   setTheme,
   setWritingPreferences,
   type AppSettings,
+  type BackgroundPickResult,
+  type BackgroundSettings,
   type ThemeSetting,
 } from "../services/backend";
+import {
+  backgroundImageUrl as resolveBackgroundImageUrl,
+  backgroundLayerStyle,
+  clampBackgroundOpacity,
+  defaultBackgroundSettings,
+  normalizeBackgroundSettings,
+  type BackgroundFit,
+  type BackgroundPosition,
+  type NormalizedBackgroundSettings,
+} from "./background";
 import {
   CODE_FONT_FALLBACK,
   customFontStack,
@@ -33,6 +48,7 @@ import {
 } from "./writing-preferences";
 
 const FONT_WRITE_DEBOUNCE_MS = 350;
+const BACKGROUND_WRITE_DEBOUNCE_MS = 180;
 const LEGACY_THEME_STORAGE_KEY = "nicole-theme";
 const READING_STYLE_VARIABLES = [
   "--reading-font-size",
@@ -44,6 +60,13 @@ export interface SettingsBackend {
   getSettings: () => Promise<AppSettings>;
   migrateLegacyTheme: (legacy: string) => Promise<AppSettings>;
   setTheme: (theme: ThemeSetting) => Promise<void>;
+  pickBackgroundImage: () => Promise<BackgroundPickResult>;
+  clearBackgroundImage: () => Promise<BackgroundSettings>;
+  setBackground: (
+    opacity: number,
+    fit: string,
+    position: string,
+  ) => Promise<void>;
   setEditorMode: (mode: EditorMode) => Promise<void>;
   setOutlineVisible: (visible: boolean) => Promise<void>;
   setFormatToolbarVisible: (visible: boolean) => Promise<void>;
@@ -72,6 +95,10 @@ export interface SettingsStoreOptions {
 
 export interface SettingsStore {
   theme: Ref<ThemeSetting>;
+  background: Ref<NormalizedBackgroundSettings>;
+  backgroundImageUrl: ComputedRef<string | null>;
+  backgroundStyle: ComputedRef<Record<string, string> | null>;
+  backgroundBusy: Ref<boolean>;
   systemPrefersDark: Ref<boolean>;
   isDark: ComputedRef<boolean>;
   mode: Ref<EditorMode>;
@@ -93,6 +120,18 @@ export interface SettingsStore {
   retrySettingsBaseline: () => Promise<boolean> | null;
   chooseTheme: (next: ThemeSetting, reportFailure?: boolean) => void;
   toggleTheme: () => void;
+  pickBackgroundImage: () => Promise<void>;
+  clearBackgroundImage: () => Promise<void>;
+  updateBackgroundDisplay: (
+    patch: Partial<{
+      opacity: number;
+      fit: BackgroundFit;
+      position: BackgroundPosition;
+    }>,
+  ) => void;
+  flushBackgroundPreferences: () => Promise<void>;
+  flushScheduledBackground: () => Promise<void>;
+  flushPendingWrites: () => Promise<void>;
   setMode: (next: EditorMode) => void;
   setOutlineVisiblePreference: (visible: boolean) => void;
   setFormatToolbarVisible: (visible: boolean) => void;
@@ -126,7 +165,9 @@ function isEditorMode(value: unknown): value is EditorMode {
 }
 
 function normalizeTheme(value: unknown): ThemeSetting {
-  return value === "light" || value === "dark" ? value : "system";
+  return value === "light" || value === "dark" || value === "background"
+    ? value
+    : "system";
 }
 
 export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
@@ -134,6 +175,9 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     getSettings,
     migrateLegacyTheme,
     setTheme,
+    pickBackgroundImage,
+    clearBackgroundImage,
+    setBackground,
     setEditorMode,
     setOutlineVisible,
     setFormatToolbarVisible: persistFormatToolbarVisible,
@@ -151,10 +195,32 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
   );
 
   const theme = ref<ThemeSetting>("system");
-  const systemPrefersDark = ref(systemTheme.matches);
-  const isDark = computed(() =>
-    theme.value === "system" ? systemPrefersDark.value : theme.value === "dark",
+  const background = ref<NormalizedBackgroundSettings>(
+    defaultBackgroundSettings(),
   );
+  const backgroundImageUrl = computed(() =>
+    resolveBackgroundImageUrl(background.value.imageFile),
+  );
+  const backgroundStyle = computed(() =>
+    backgroundLayerStyle(background.value),
+  );
+  const backgroundBusy = ref(false);
+  const systemPrefersDark = ref(systemTheme.matches);
+  const isDark = computed(() => {
+    if (theme.value === "dark") return true;
+    if (theme.value === "light") return false;
+    if (theme.value === "background") {
+      if (
+        background.value.imageFile &&
+        (background.value.detectedTheme === "light" ||
+          background.value.detectedTheme === "dark")
+      ) {
+        return background.value.detectedTheme === "dark";
+      }
+      return systemPrefersDark.value;
+    }
+    return systemPrefersDark.value;
+  });
   const mode = ref<EditorMode>("live");
   const outlineVisible = ref(false);
   const formatToolbarVisible = ref(false);
@@ -183,10 +249,26 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
   };
   let fontsBaselineReady = false;
   let fontWritePending = false;
-  let fontBaselineFailureReported = false;
+  let baselineFailureReported = false;
   let fontWriteTimer: ReturnType<typeof setTimeout> | null = null;
   let lastSavedFonts = { ui: "", reading: "", code: "" };
   let fontRevision = 0;
+
+  let backgroundImageChosen = false;
+  const backgroundDisplayChosen = {
+    opacity: false,
+    fit: false,
+    position: false,
+  };
+  let backgroundBaselineReady = false;
+  let backgroundWritePending = false;
+  let backgroundWriteTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastSavedBackgroundDisplay = {
+    opacity: defaultBackgroundSettings().opacity,
+    fit: defaultBackgroundSettings().fit,
+    position: defaultBackgroundSettings().position,
+  };
+  let backgroundRevision = 0;
 
   let readingStyle: HTMLStyleElement | null = null;
   let mounted = false;
@@ -447,9 +529,10 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     deep: true,
   });
 
-  function reportUnavailableFontBaseline() {
-    if (!fontWritePending || fontBaselineFailureReported) return;
-    fontBaselineFailureReported = true;
+  function reportUnavailableBaseline() {
+    if ((!fontWritePending && !backgroundWritePending) || baselineFailureReported)
+      return;
+    baselineFailureReported = true;
     options.onError("保存设置失败", "设置尚未加载");
   }
 
@@ -459,6 +542,32 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
   ) {
     writing.hydrate(loaded.writingPreferences);
     themeField.hydrate(normalizeTheme(loaded.theme));
+    const loadedBackground = normalizeBackgroundSettings(loaded.background);
+    background.value = {
+      imageFile: backgroundImageChosen
+        ? background.value.imageFile
+        : loadedBackground.imageFile,
+      detectedTheme: backgroundImageChosen
+        ? background.value.detectedTheme
+        : loadedBackground.detectedTheme,
+      opacity: backgroundDisplayChosen.opacity
+        ? background.value.opacity
+        : loadedBackground.opacity,
+      fit: backgroundDisplayChosen.fit
+        ? background.value.fit
+        : loadedBackground.fit,
+      position: backgroundDisplayChosen.position
+        ? background.value.position
+        : loadedBackground.position,
+    };
+    if (!backgroundBaselineReady) {
+      lastSavedBackgroundDisplay = {
+        opacity: loadedBackground.opacity,
+        fit: loadedBackground.fit,
+        position: loadedBackground.position,
+      };
+      backgroundBaselineReady = true;
+    }
     editorModeField.hydrate(
       isEditorMode(loaded.editorMode) ? loaded.editorMode : "live",
     );
@@ -484,12 +593,13 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
       };
       fontsBaselineReady = true;
     }
-    fontBaselineFailureReported = false;
+    baselineFailureReported = false;
     if (applyOptions.startup !== false) {
       options.onStartupSettings?.(loaded);
     }
     applyFontPreferences();
     if (fontWritePending) flushFontPreferences();
+    if (backgroundWritePending) void flushBackgroundPreferences();
   }
 
   async function loadSettings() {
@@ -508,7 +618,7 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
       try {
         applySettings(await api.getSettings());
       } catch {
-        reportUnavailableFontBaseline();
+        reportUnavailableBaseline();
       }
     } finally {
       initialSettingsLoadFinished = true;
@@ -516,16 +626,21 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
   }
 
   function retrySettingsBaseline(): Promise<boolean> | null {
-    if (fontsBaselineReady || !initialSettingsLoadFinished) return null;
+    if (
+      (fontsBaselineReady && backgroundBaselineReady) ||
+      !initialSettingsLoadFinished
+    )
+      return null;
     if (settingsBaselineRetry !== null) return settingsBaselineRetry;
-    if (fontWritePending) fontBaselineFailureReported = false;
+    if (fontWritePending || backgroundWritePending)
+      baselineFailureReported = false;
     let task: Promise<boolean> | null = null;
     const started = (async () => {
       try {
         applySettings(await api.getSettings(), { startup: false });
         return true;
       } catch {
-        reportUnavailableFontBaseline();
+        reportUnavailableBaseline();
         return false;
       } finally {
         if (settingsBaselineRetry === task) {
@@ -548,6 +663,167 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
 
   function toggleTheme() {
     chooseTheme(isDark.value ? "light" : "dark", false);
+  }
+
+  function flushBackgroundPreferences(): Promise<void> {
+    if (backgroundWriteTimer !== null) {
+      clearTimeout(backgroundWriteTimer);
+      backgroundWriteTimer = null;
+    }
+    backgroundWritePending = true;
+    if (!backgroundBaselineReady) {
+      return settingsWriteQueue.catch(() => {});
+    }
+    backgroundWritePending = false;
+    const revision = backgroundRevision;
+    const snapshot = {
+      opacity: background.value.opacity,
+      fit: background.value.fit,
+      position: background.value.position,
+    };
+    enqueueSettingsWrite(
+      () => api.setBackground(snapshot.opacity, snapshot.fit, snapshot.position),
+      {
+        onSuccess: () => {
+          lastSavedBackgroundDisplay = snapshot;
+        },
+        onError: (error) => {
+          if (revision !== backgroundRevision) {
+            return;
+          }
+          background.value = {
+            ...background.value,
+            opacity: lastSavedBackgroundDisplay.opacity,
+            fit: lastSavedBackgroundDisplay.fit,
+            position: lastSavedBackgroundDisplay.position,
+          };
+          reportSettingsFailure(error);
+        },
+      },
+    );
+    return settingsWriteQueue.catch(() => {});
+  }
+
+  function flushScheduledBackground(): Promise<void> {
+    if (backgroundWriteTimer !== null) {
+      return flushBackgroundPreferences();
+    }
+    return settingsWriteQueue.catch(() => {});
+  }
+
+  function flushPendingWrites(): Promise<void> {
+    flushScheduledFonts();
+    if (backgroundWriteTimer !== null) {
+      return flushBackgroundPreferences();
+    }
+    return settingsWriteQueue.catch(() => {});
+  }
+
+  function updateBackgroundDisplay(
+    patch: Partial<{
+      opacity: number;
+      fit: BackgroundFit;
+      position: BackgroundPosition;
+    }>,
+  ) {
+    if (patch.opacity !== undefined) backgroundDisplayChosen.opacity = true;
+    if (patch.fit !== undefined) backgroundDisplayChosen.fit = true;
+    if (patch.position !== undefined) backgroundDisplayChosen.position = true;
+    const next: NormalizedBackgroundSettings = {
+      ...background.value,
+      opacity:
+        patch.opacity !== undefined
+          ? clampBackgroundOpacity(patch.opacity)
+          : background.value.opacity,
+      fit: patch.fit ?? background.value.fit,
+      position: patch.position ?? background.value.position,
+    };
+    background.value = next;
+    backgroundRevision += 1;
+    backgroundWritePending = true;
+    void retrySettingsBaseline();
+    if (backgroundWriteTimer !== null) {
+      clearTimeout(backgroundWriteTimer);
+    }
+    backgroundWriteTimer = setTimeout(() => {
+      backgroundWriteTimer = null;
+      void flushBackgroundPreferences();
+    }, BACKGROUND_WRITE_DEBOUNCE_MS);
+  }
+
+  async function pickBackgroundImageAction() {
+    if (backgroundBusy.value) {
+      return;
+    }
+    backgroundBusy.value = true;
+    try {
+      await flushScheduledBackground();
+      const revisionBeforeCall = backgroundRevision;
+      const result = await api.pickBackgroundImage();
+      if (result.canceled) {
+        return;
+      }
+      backgroundImageChosen = true;
+      const normalized = normalizeBackgroundSettings(result.background);
+      const displayChangedDuringPick = backgroundRevision !== revisionBeforeCall;
+      background.value = {
+        imageFile: normalized.imageFile,
+        detectedTheme: normalized.detectedTheme,
+        opacity:
+          displayChangedDuringPick || backgroundDisplayChosen.opacity
+            ? background.value.opacity
+            : normalized.opacity,
+        fit:
+          displayChangedDuringPick || backgroundDisplayChosen.fit
+            ? background.value.fit
+            : normalized.fit,
+        position:
+          displayChangedDuringPick || backgroundDisplayChosen.position
+            ? background.value.position
+            : normalized.position,
+      };
+      if (!displayChangedDuringPick && !backgroundWritePending) {
+        lastSavedBackgroundDisplay = {
+          opacity: normalized.opacity,
+          fit: normalized.fit,
+          position: normalized.position,
+        };
+      }
+      backgroundBaselineReady = true;
+      if (backgroundWritePending) {
+        void flushBackgroundPreferences();
+      }
+    } catch (error) {
+      options.onError("设置背景图片失败", errorText(error));
+    } finally {
+      backgroundBusy.value = false;
+    }
+  }
+
+  async function clearBackgroundImageAction() {
+    if (backgroundBusy.value) {
+      return;
+    }
+    backgroundBusy.value = true;
+    try {
+      await flushScheduledBackground();
+      const result = await api.clearBackgroundImage();
+      backgroundImageChosen = true;
+      const normalized = normalizeBackgroundSettings(result);
+      background.value = {
+        ...background.value,
+        imageFile: normalized.imageFile,
+        detectedTheme: normalized.detectedTheme,
+      };
+      backgroundBaselineReady = true;
+      if (backgroundWritePending) {
+        void flushBackgroundPreferences();
+      }
+    } catch (error) {
+      options.onError("清除背景图片失败", errorText(error));
+    } finally {
+      backgroundBusy.value = false;
+    }
   }
 
   function setMode(next: EditorMode) {
@@ -653,6 +929,7 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
   function dispose() {
     void writing.flush();
     flushScheduledFonts();
+    void flushScheduledBackground();
     stopThemeWatch();
     stopReadingWatch();
     readingStyle?.remove();
@@ -668,6 +945,10 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
 
   return {
     theme,
+    background,
+    backgroundImageUrl,
+    backgroundStyle,
+    backgroundBusy,
     systemPrefersDark,
     isDark,
     mode,
@@ -689,6 +970,12 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     retrySettingsBaseline,
     chooseTheme,
     toggleTheme,
+    pickBackgroundImage: pickBackgroundImageAction,
+    clearBackgroundImage: clearBackgroundImageAction,
+    updateBackgroundDisplay,
+    flushBackgroundPreferences,
+    flushScheduledBackground,
+    flushPendingWrites,
     setMode,
     setOutlineVisiblePreference,
     setFormatToolbarVisible,

@@ -196,7 +196,10 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/bac
 |---|---|
 | `Get()` | 返回全部设置；文件不存在时返回默认值，不创建文件。 |
 | `MigrateLegacyTheme(legacy)` | 旧版存在 `localStorage` 的 `nicole-theme` 迁移到设置；文件已经有 `theme` 字段时不覆盖。调用方成功后删除旧值。 |
-| `SetTheme(theme)` | 保存 `system`、`light` 或 `dark`，并调用 `mygo.Theme.SetSource`，让原生菜单和对话框跟随。 |
+| `SetTheme(theme)` | 保存 `system`、`light`、`dark` 或 `background`，并调用 `mygo.Theme.SetSource` 让原生菜单和对话框跟随（`background` 按当前背景图检测极性解析，无图时回退 `ThemeSystem`）。 |
+| `PickBackgroundImage()` | 打开原生图片选择器，校验并按需缩放后写入 `PathUserData/background-<hex>.<ext>`，计算明暗极性并更新 `settings.json`；主题为 `background` 时同步原生外观。 |
+| `ClearBackgroundImage()` | 清空 `settings.json` 中的背景图与检测极性，清理 `PathUserData/background-*` 文件；主题为 `background` 时同步原生外观回退系统。 |
+| `SetBackground(opacity, fit, position)` | 校验并保存背景图不透明度（`0.05–1.0`）、显示方式（`cover`/`contain`/`repeat`）和对齐位置，不改动背景图文件与检测极性。 |
 | `SetEditorMode(mode)` | 保存全局编辑模式 `live`、`immersive` 或 `source`；非法值返回错误且不改写文件。 |
 | `SetOutlineVisible(visible)` | 保存宽布局下的大纲开关；窄窗口的临时浮层只存在页面内，不调用这个接口。 |
 | `SetFormatToolbarVisible(visible)` | 保存全局固定格式工具栏开关；没有 Markdown 标签页时工具栏隐藏，但页面保留并继续写入这个选择。 |
@@ -209,7 +212,7 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/bac
 | `SetExpandedFolders(root, folders)` | 按根目录保存文件树展开状态；`folders` 是相对路径，只存显示状态，不用于访问文件。 |
 | `RemoveRecentFolder(folder)` | 只移除最近文件夹记录；最近列表由 `Workspace.open` 和 `Workspace.CloseWorkspace` 写入，页面只更新本地显示。 |
 
-`settings.json` 的字段为 `theme`、`editorMode`、`outlineVisible`、`formatToolbarVisible`、`showAllFiles`、`hideMarkdownExtension`、`uiFont`、`readingFont`、`codeFont`、`slashEnabled`、`sidebarWidth`、`recentFolders`、`expandedFolders`（根目录绝对路径 → 展开的相对路径数组）、`writingPreferences` 和 `workspaceClosed`。`slashEnabled` 是包含 `live`、`immersive`、`source` 三个布尔值的对象。默认主题是 `system`，默认编辑模式是 `live`（实时预览），大纲和格式工具栏默认隐藏，`showAllFiles` 默认 `true`，`hideMarkdownExtension` 默认 `false`，三个字体字段默认为空字符串，`slashEnabled` 的三个子字段默认都为 `true`，默认宽度 252px，最近文件夹和展开状态为空，`workspaceClosed` 缺省为 `false`。`editorMode` 缺失或非法时按 `live` 读取，`outlineVisible`、`formatToolbarVisible`、`showAllFiles` 或 `hideMarkdownExtension` 缺失或类型不对时按各自默认值读取；字体字段不是字符串时按空字符串读取。`slashEnabled` 缺失或不是对象时三个模式都按开启读取；对象内每个子字段独立解析，缺失或类型不对的子字段按开启读取，合法的 `false` 不会被相邻坏值重置。这些项的容错只影响自己的值，不会把其他合法字段重置为默认值；显式保存的 `false` 照常写入并读回。读取时为缺失字段补默认值不会主动写盘。`workspaceClosed` 由 `Workspace.CloseWorkspace()` 写成 `true`，由任何一次成功打开文件夹（`OpenFolder`、`OpenDroppedFolder`）清除；页面只在启动时读取它来决定是否恢复上次的文件夹，没有单独写入它的接口。写入在目标目录创建临时文件后改名替换，一次只写一个完整文件；损坏的设置文件不会被部分覆盖。
+`settings.json` 的字段为 `theme`、`background`、`editorMode`、`outlineVisible`、`formatToolbarVisible`、`showAllFiles`、`hideMarkdownExtension`、`uiFont`、`readingFont`、`codeFont`、`slashEnabled`、`sidebarWidth`、`recentFolders`、`expandedFolders`（根目录绝对路径 → 展开的相对路径数组）、`writingPreferences` 和 `workspaceClosed`。`background` 包含 `imageFile`（受限的 `background-<16hex>.<ext>` 文件名）、`detectedTheme`（`light`/`dark`/空）、`opacity`（默认 `0.18`，范围 `0.05–1.0`）、`fit`（默认 `cover`）和 `position`（默认 `center`），读取时每个子字段独立容错，无效文件名会同时清空 `detectedTheme`。`slashEnabled` 是包含 `live`、`immersive`、`source` 三个布尔值的对象。默认主题是 `system`，默认编辑模式是 `live`（实时预览），大纲和格式工具栏默认隐藏，`showAllFiles` 默认 `true`，`hideMarkdownExtension` 默认 `false`，三个字体字段默认为空字符串，`slashEnabled` 的三个子字段默认都为 `true`，默认宽度 252px，最近文件夹和展开状态为空，`workspaceClosed` 缺省为 `false`。`editorMode` 缺失或非法时按 `live` 读取，`outlineVisible`、`formatToolbarVisible`、`showAllFiles` 或 `hideMarkdownExtension` 缺失或类型不对时按各自默认值读取；字体字段不是字符串时按空字符串读取。`slashEnabled` 缺失或不是对象时三个模式都按开启读取；对象内每个子字段独立解析，缺失或类型不对的子字段按开启读取，合法的 `false` 不会被相邻坏值重置。这些项的容错只影响自己的值，不会把其他合法字段重置为默认值；显式保存的 `false` 照常写入并读回。读取时为缺失字段补默认值不会主动写盘。`workspaceClosed` 由 `Workspace.CloseWorkspace()` 写成 `true`，由任何一次成功打开文件夹（`OpenFolder`、`OpenDroppedFolder`）清除；页面只在启动时读取它来决定是否恢复上次的文件夹，没有单独写入它的接口。写入在目标目录创建临时文件后改名替换，一次只写一个完整文件；损坏的设置文件不会被部分覆盖。
 
 文件已存在但不是合法 JSON 时，读取会先把原文件重命名为 `settings.json.corrupt-<UTC 时间>`，再以默认值继续，后续设置可以正常保存；原文件保留下来供排查。备份重命名失败时返回错误，不覆盖损坏文件。启动时的主题读取也遵循这个行为，失败时保持系统外观。
 

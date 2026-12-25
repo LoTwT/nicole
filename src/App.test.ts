@@ -56,6 +56,9 @@ const mocks = vi.hoisted(() => ({
   getSettings: vi.fn(),
   migrateLegacyTheme: vi.fn(),
   setTheme: vi.fn(),
+  pickBackgroundImage: vi.fn(),
+  clearBackgroundImage: vi.fn(),
+  setBackground: vi.fn(),
   setEditorMode: vi.fn(),
   setOutlineVisible: vi.fn(),
   setFormatToolbarVisible: vi.fn(),
@@ -135,6 +138,9 @@ vi.mock("./services/backend", () => ({
   getSettings: mocks.getSettings,
   migrateLegacyTheme: mocks.migrateLegacyTheme,
   setTheme: mocks.setTheme,
+  pickBackgroundImage: mocks.pickBackgroundImage,
+  clearBackgroundImage: mocks.clearBackgroundImage,
+  setBackground: mocks.setBackground,
   setEditorMode: mocks.setEditorMode,
   setOutlineVisible: mocks.setOutlineVisible,
   setFormatToolbarVisible: mocks.setFormatToolbarVisible,
@@ -1062,6 +1068,24 @@ beforeEach(() => {
   mocks.getSettings.mockResolvedValue(defaultSettings());
   mocks.migrateLegacyTheme.mockResolvedValue(defaultSettings());
   mocks.setTheme.mockResolvedValue(undefined);
+  mocks.pickBackgroundImage.mockResolvedValue({
+    canceled: true,
+    background: {
+      imageFile: "",
+      detectedTheme: "",
+      opacity: 0.18,
+      fit: "cover",
+      position: "center",
+    },
+  });
+  mocks.clearBackgroundImage.mockResolvedValue({
+    imageFile: "",
+    detectedTheme: "",
+    opacity: 0.18,
+    fit: "cover",
+    position: "center",
+  });
+  mocks.setBackground.mockResolvedValue(undefined);
   mocks.setEditorMode.mockResolvedValue(undefined);
   mocks.setOutlineVisible.mockResolvedValue(undefined);
   mocks.setFormatToolbarVisible.mockResolvedValue(undefined);
@@ -14352,5 +14376,106 @@ describe("about version and manual update check", () => {
     }
     expect(view.contentDOM.textContent).not.toContain("# 标题");
     expect(modeButtons()[1]!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("renders full-window background image with auto polarity without rebuilding EditorView", async () => {
+    mocks.getSettings.mockResolvedValue(
+      defaultSettings({
+        theme: "background",
+        background: {
+          imageFile: "background-0123456789abcdef.png",
+          detectedTheme: "dark",
+          opacity: 0.25,
+          fit: "cover",
+          position: "center",
+        },
+      }),
+    );
+    await mountAppWithApi();
+    mocks.readSingleFile.mockResolvedValue("hello world");
+    await exposedApp!.value.openSingleFile("/tmp/bg-doc.md", "bg-doc.md");
+    await settle();
+
+    const root = host.querySelector<HTMLElement>("[data-has-background]")!;
+    expect(root).not.toBeNull();
+    expect(root.dataset.hasBackground).toBe("true");
+    const layer = host.querySelector<HTMLElement>("[data-app-background]")!;
+    expect(layer).not.toBeNull();
+    expect(layer.style.opacity).toBe("0.25");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+
+    const viewBefore = editorView();
+    viewBefore.dispatch({
+      changes: { from: 11, insert: "!" },
+      selection: { anchor: 12 },
+    });
+    await settle();
+
+    host.querySelector<HTMLButtonElement>('[data-theme-toggle="status"]')!.click();
+    await settle();
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(editorView()).toBe(viewBefore);
+    expect(viewBefore.state.selection.main.head).toBe(12);
+    expect(host.querySelector("[data-has-background]")).not.toBeNull();
+
+    mocks.pickBackgroundImage.mockResolvedValue({
+      canceled: false,
+      background: {
+        imageFile: "background-fedcba9876543210.png",
+        detectedTheme: "light",
+        opacity: 0.25,
+        fit: "cover",
+        position: "center",
+      },
+    });
+    const settingsBtn = host.querySelector<HTMLButtonElement>(
+      '[data-open-settings]',
+    );
+    if (settingsBtn) {
+      settingsBtn.click();
+    } else {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: ",",
+          code: "Comma",
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }
+    await settle();
+
+    const themeSelect = host.querySelector<HTMLSelectElement>("#settings-theme")!;
+    themeSelect.value = "background";
+    themeSelect.dispatchEvent(new Event("change"));
+    await settle();
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+
+    host.querySelector<HTMLButtonElement>("[data-background-pick]")!.click();
+    await settle();
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(
+      host.querySelector<HTMLElement>("[data-app-background]")!.style
+        .backgroundImage,
+    ).toContain("background-fedcba9876543210.png");
+
+    host.querySelector<HTMLButtonElement>("[data-background-clear]")!.click();
+    await settle();
+    expect(host.querySelector("[data-has-background]")).toBeNull();
+    expect(host.querySelector("[data-app-background]")).toBeNull();
+
+    const tabButtons = [
+      ...host.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    ];
+    const docTab = tabButtons.find((btn) =>
+      btn.textContent?.includes("bg-doc.md"),
+    )!;
+    docTab.click();
+    await settle();
+
+    const viewAfter = editorView();
+    expect(viewAfter.state.doc.toString()).toBe("hello world!");
+    expect(viewAfter.state.selection.main.head).toBe(12);
   });
 });
