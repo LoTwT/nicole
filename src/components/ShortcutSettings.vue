@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { AppPlatform } from "../app/platform";
 import type { WritingPreferences } from "../app/writing-preferences";
 import {
@@ -15,12 +15,19 @@ import {
   formatKeyBinding,
 } from "../commands/registry";
 import {
+  loadPinyinMatcher,
+  normalizeSearchText,
+  textMatchRank,
+  type PinyinMatcher,
+} from "../commands/search";
+import {
   ESCAPE_HELP,
   SHORTCUT_SECTION_LABELS,
   shortcutSections,
   type ShortcutEntry,
 } from "../commands/shortcuts";
 import type { CommandDefinition } from "../commands/types";
+import AppIcon from "./AppIcon.vue";
 import KeyHint from "./KeyHint.vue";
 
 interface PendingConflict {
@@ -29,10 +36,14 @@ interface PendingConflict {
   readonly owners: readonly CommandDefinition[];
 }
 
-const props = defineProps<{
-  keybindings: Record<string, string>;
-  platform: AppPlatform;
-}>();
+const props = withDefaults(
+  defineProps<{
+    keybindings: Record<string, string>;
+    platform: AppPlatform;
+    active?: boolean;
+  }>(),
+  { active: true },
+);
 
 const emit = defineEmits<{
   update: [patch: Partial<WritingPreferences>];
@@ -42,6 +53,10 @@ const emit = defineEmits<{
 const recordingId = ref<string | null>(null);
 const keyError = ref<{ commandId: string; message: string } | null>(null);
 const pendingConflict = ref<PendingConflict | null>(null);
+const searchQuery = ref("");
+const searchInput = ref<HTMLInputElement | null>(null);
+const pinyinMatcher = shallowRef<PinyinMatcher | null>(null);
+let pinyinRequested = false;
 
 const commandById = new Map(
   commandRegistry.map((command) => [command.id, command]),
@@ -354,6 +369,122 @@ function resetKey(id: string) {
   emit("update", { keybindings: values });
 }
 
+const SHORTCUT_MODIFIER_ORDER = ["⌃", "⌥", "⇧", "⌘"] as const;
+
+function canonicalizeShortcutText(raw: string): string {
+  const normalized = normalizeSearchText(
+    raw
+      .replaceAll(/\b(?:command|cmd)\b/gi, "⌘")
+      .replaceAll(/\b(?:control|ctrl)\b/gi, "⌃")
+      .replaceAll(/\b(?:option|opt|alt)\b/gi, "⌥")
+      .replaceAll(/\bshift\b/gi, "⇧")
+      .replaceAll("+", " "),
+  );
+  let modifiers = "";
+  let rest = normalized;
+  for (const symbol of SHORTCUT_MODIFIER_ORDER) {
+    if (rest.includes(symbol)) {
+      modifiers += symbol;
+      rest = rest.replaceAll(symbol, "");
+    }
+  }
+  return `${modifiers}${rest}`;
+}
+
+const filteredSections = computed(() => {
+  const rawNormalized = normalizeSearchText(searchQuery.value);
+  if (!rawNormalized) {
+    return sections.value;
+  }
+  const shortcutQuery = canonicalizeShortcutText(searchQuery.value);
+  const matcher = pinyinMatcher.value;
+  return sections.value
+    .map((section) => {
+      const sectionMatches =
+        textMatchRank(section.label, rawNormalized, matcher) !== null;
+      const entries = sectionMatches
+        ? section.entries
+        : section.entries.filter((entry) => {
+            if (textMatchRank(entry.label, rawNormalized, matcher) !== null) {
+              return true;
+            }
+            const effectiveKeyList = isCustomizableEntry(entry.id)
+              ? [displayShortcutFor(entry)]
+              : entry.keys;
+            return effectiveKeyList.some(
+              (key) =>
+                (shortcutQuery !== "" &&
+                  textMatchRank(
+                    canonicalizeShortcutText(key),
+                    shortcutQuery,
+                    null,
+                  ) !== null) ||
+                textMatchRank(key, rawNormalized, null) !== null,
+            );
+          });
+      return { ...section, entries };
+    })
+    .filter((section) => section.entries.length > 0);
+});
+
+const filteredMatchCount = computed(() =>
+  filteredSections.value.reduce(
+    (sum, section) => sum + section.entries.length,
+    0,
+  ),
+);
+
+watch(searchQuery, (value) => {
+  if (!pinyinRequested && /[a-z]/i.test(value)) {
+    pinyinRequested = true;
+    void loadPinyinMatcher()
+      .then((matcher) => {
+        pinyinMatcher.value = matcher;
+      })
+      .catch(() => {
+        pinyinRequested = false;
+      });
+  }
+});
+
+watch(
+  () => props.active,
+  (active) => {
+    if (!active && recordingId.value !== null) {
+      stopRecording();
+    }
+  },
+);
+
+watch(filteredSections, (next) => {
+  if (recordingId.value === null) return;
+  const stillVisible = next.some((section) =>
+    section.entries.some((entry) => entry.id === recordingId.value),
+  );
+  if (!stillVisible) {
+    stopRecording();
+  }
+});
+
+function handleSearchKeydown(event: KeyboardEvent) {
+  if (
+    event.key === "Escape" &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    searchQuery.value !== "" &&
+    recordingId.value === null
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    searchQuery.value = "";
+  }
+}
+
+function clearSearch() {
+  searchQuery.value = "";
+  searchInput.value?.focus();
+}
+
 function resetAllKeys() {
   stopRecording();
   emit("update", { keybindings: {} });
@@ -361,21 +492,40 @@ function resetAllKeys() {
 </script>
 
 <template>
-  <section
-    class="mt-7"
-    aria-labelledby="settings-shortcuts"
-    data-settings-group="shortcuts"
-  >
-    <div class="flex items-center justify-between gap-4">
-      <h2
-        id="settings-shortcuts"
-        class="m-0 text-[13px] font-semibold text-[var(--text-primary)]"
-      >
-        快捷键
-      </h2>
+  <div data-shortcut-settings>
+    <div class="mb-4 flex flex-wrap items-center gap-3">
+      <div class="relative min-w-[180px] flex-1">
+        <AppIcon
+          name="search"
+          :size="14"
+          class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+        />
+        <input
+          ref="searchInput"
+          v-model="searchQuery"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          data-shortcut-search
+          aria-label="搜索快捷键"
+          placeholder="搜索命令或快捷键"
+          class="focus-ring w-full rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] py-1.5 pl-8 pr-7 text-[13px] text-[var(--text-primary)]"
+          @keydown="handleSearchKeydown"
+        />
+        <button
+          v-if="searchQuery"
+          type="button"
+          data-shortcut-search-clear
+          aria-label="清空快捷键搜索"
+          class="focus-ring absolute right-1.5 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+          @click="clearSearch"
+        >
+          <AppIcon name="close" :size="12" />
+        </button>
+      </div>
       <button
         type="button"
-        class="button-secondary focus-ring rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px] disabled:cursor-default disabled:opacity-50"
+        class="button-secondary focus-ring shrink-0 whitespace-nowrap rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px] disabled:cursor-default disabled:opacity-50"
         data-shortcut-reset-all
         :disabled="!hasCustomKeybindings"
         @click="resetAllKeys"
@@ -383,16 +533,26 @@ function resetAllKeys() {
         恢复全部默认快捷键
       </button>
     </div>
+
     <p
-      class="mb-4 mt-2 text-[12px] leading-relaxed text-[var(--text-secondary)]"
+      v-if="searchQuery.trim()"
+      role="status"
+      aria-live="polite"
+      data-shortcut-search-status
+      class="mb-3 mt-0 text-[12px] tabular-nums text-[var(--text-muted)]"
     >
-      点击快捷键即可直接按下组合键录制；按 Backspace 清空，按 Esc 取消。设置入口与标签页导航保留默认键位。
+      {{
+        filteredMatchCount === 0
+          ? "未找到匹配的快捷键命令"
+          : `找到 ${filteredMatchCount} 项快捷键`
+      }}
     </p>
+
     <div class="space-y-5">
-      <div v-for="section in sections" :key="section.id">
-        <h3 class="m-0 text-[12px] font-semibold text-[var(--text-muted)]">
+      <div v-for="section in filteredSections" :key="section.id">
+        <h2 class="m-0 text-[13px] font-semibold text-[var(--text-muted)]">
           {{ section.label }}
-        </h3>
+        </h2>
         <div class="mt-2 space-y-1.5">
           <div
             v-for="entry in section.entries"
@@ -418,7 +578,7 @@ function resetAllKeys() {
                   :data-shortcut-recording="
                     recordingId === entry.id ? 'true' : undefined
                   "
-                  class="focus-ring min-w-[120px] rounded-[var(--radius-control)] border px-2.5 py-1 text-center text-[12px] tabular-nums"
+                  class="focus-ring min-w-[120px] shrink-0 whitespace-nowrap rounded-[var(--radius-control)] border px-2.5 py-1 text-center text-[12px] tabular-nums"
                   :class="
                     recordingId === entry.id
                       ? 'border-[var(--text-accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
@@ -437,7 +597,7 @@ function resetAllKeys() {
                 <button
                   v-if="isCustomized(entry.id)"
                   type="button"
-                  class="focus-ring w-10 rounded-[var(--radius-control)] px-1.5 py-1 text-center text-[12px] text-[var(--text-accent)] hover:bg-[var(--surface-subtle)]"
+                  class="focus-ring w-10 shrink-0 whitespace-nowrap rounded-[var(--radius-control)] px-1.5 py-1 text-center text-[12px] text-[var(--text-accent)] hover:bg-[var(--surface-subtle)]"
                   :aria-label="`恢复${entry.label}默认快捷键`"
                   :data-shortcut-reset="entry.id"
                   @click="resetKey(entry.id)"
@@ -488,10 +648,10 @@ function resetAllKeys() {
                   恢复默认键位将与{{ ownerNames(pendingConflict.owners) }}冲突
                 </template>
               </span>
-              <span class="flex items-center gap-2">
+              <span class="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  class="button-secondary focus-ring rounded-[var(--radius-control)] border px-2 py-0.5 text-[12px]"
+                  class="button-secondary focus-ring shrink-0 whitespace-nowrap rounded-[var(--radius-control)] border px-2 py-0.5 text-[12px]"
                   data-shortcut-conflict-cancel
                   @mousedown.prevent
                   @click="stopRecording"
@@ -500,7 +660,7 @@ function resetAllKeys() {
                 </button>
                 <button
                   type="button"
-                  class="button-primary focus-ring rounded-[var(--radius-control)] border px-2 py-0.5 text-[12px]"
+                  class="button-primary focus-ring shrink-0 whitespace-nowrap rounded-[var(--radius-control)] border px-2 py-0.5 text-[12px]"
                   data-shortcut-conflict-replace
                   @mousedown.prevent
                   @click="confirmReplaceConflict"
@@ -513,5 +673,5 @@ function resetAllKeys() {
         </div>
       </div>
     </div>
-  </section>
+  </div>
 </template>

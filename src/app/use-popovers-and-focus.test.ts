@@ -235,9 +235,11 @@ describe("usePopoversAndFocus", () => {
     expect(document.activeElement).toBe(toggleBtn);
   });
 
-  it("restores overlay sidebar focus on Esc dismissal and swaps theme toggles when sidebar hides", async () => {
+  it("restores overlay sidebar focus on Esc dismissal and swaps theme and settings controls when sidebar hides", async () => {
     const sidebarTheme = createButton({ "data-theme-toggle": "sidebar" });
     const statusTheme = createButton({ "data-theme-toggle": "status" });
+    const sidebarSettings = createButton({ "data-settings-button": "sidebar" });
+    const statusSettings = createButton({ "data-settings-button": "status" });
     const editorBtn = createButton();
     const h = createHarness({ isWide: false });
     controllers.push(h.controller);
@@ -254,6 +256,14 @@ describe("usePopoversAndFocus", () => {
     sidebarTheme.focus();
     expect(focusAfterRemovedSidebarControl(sidebarTheme)).toBe(true);
     expect(document.activeElement).toBe(statusTheme);
+
+    sidebarSettings.focus();
+    expect(focusAfterRemovedSidebarControl(sidebarSettings)).toBe(true);
+    expect(document.activeElement).toBe(statusSettings);
+
+    statusSettings.focus();
+    expect(focusAfterRemovedSidebarControl(statusSettings)).toBe(true);
+    expect(document.activeElement).toBe(sidebarSettings);
   });
 
   it("gates workspace search opening on modal state and restores opener on close", async () => {

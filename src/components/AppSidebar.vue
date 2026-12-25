@@ -26,6 +26,7 @@ const props = defineProps<{
   selectedPath: string | null;
   initialExpanded: readonly string[];
   isDark: boolean;
+  settingsActive?: boolean;
   searchActive?: boolean;
   showAllFiles: boolean;
   hideMarkdownExtension: boolean;
@@ -358,8 +359,15 @@ defineExpose({
         />
         <button
           type="button"
-          class="focus-ring grid size-6 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          data-settings-button="sidebar"
+          class="focus-ring grid size-6 place-items-center rounded-[var(--radius-sm)]"
+          :class="
+            settingsActive
+              ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
+              : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]'
+          "
           :aria-label="`设置 ${commandShortcut('app.settings', platform)}`"
+          :aria-current="settingsActive ? 'page' : undefined"
           :title="`设置 ${commandShortcut('app.settings', platform)}`"
           @click="emit('run-command', 'app.settings')"
         >

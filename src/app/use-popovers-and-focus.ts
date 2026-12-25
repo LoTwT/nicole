@@ -149,6 +149,10 @@ export function focusAfterRemovedSidebarControl(
     target = doc.querySelector<HTMLElement>('[data-theme-toggle="sidebar"]');
   } else if (removed.matches('[data-theme-toggle="sidebar"]')) {
     target = doc.querySelector<HTMLElement>('[data-theme-toggle="status"]');
+  } else if (removed.matches('[data-settings-button="status"]')) {
+    target = doc.querySelector<HTMLElement>('[data-settings-button="sidebar"]');
+  } else if (removed.matches('[data-settings-button="sidebar"]')) {
+    target = doc.querySelector<HTMLElement>('[data-settings-button="status"]');
   } else if (
     removed.matches("[data-sidebar-toggle], [data-sidebar-hide]") ||
     removed.closest("aside") !== null
