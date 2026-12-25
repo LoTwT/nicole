@@ -22,9 +22,10 @@ interface MountOptions {
 
 function mount(
   showThemeToggle: boolean,
-  options: MountOptions = {},
+  options: MountOptions & { settingsActive?: boolean } = {},
 ) {
   const onToggle = vi.fn();
+  const onOpenSettings = vi.fn();
   document.body.innerHTML = '<div id="app"></div>';
   app = createApp(
     defineComponent({
@@ -36,12 +37,19 @@ function mount(
           noticeDetail: options.noticeDetail,
           showThemeToggle,
           isDark: options.isDark ?? false,
+          platform: "macos",
+          settingsActive: options.settingsActive ?? false,
           onToggleTheme: onToggle,
+          onOpenSettings,
         }),
     }),
   );
   app.mount("#app");
-  return { host: document.querySelector<HTMLElement>("#app")!, onToggle };
+  return {
+    host: document.querySelector<HTMLElement>("#app")!,
+    onToggle,
+    onOpenSettings,
+  };
 }
 
 describe("StatusBar", () => {
@@ -123,5 +131,21 @@ describe("StatusBar", () => {
     expect(statusRow.className).toContain("min-w-0");
     expect(statusRow.className).toContain("flex-1");
     expect(statusRow.className).toContain("justify-end");
+  });
+
+  it("pairs the settings button with the fallback theme toggle and reflects active state", () => {
+    const { host, onOpenSettings } = mount(true, { settingsActive: true });
+    const settingsBtn = host.querySelector<HTMLButtonElement>(
+      '[data-settings-button="status"]',
+    )!;
+    expect(settingsBtn).not.toBeNull();
+    expect(settingsBtn.getAttribute("aria-label")).toBe("设置 ⌘,");
+    expect(settingsBtn.getAttribute("aria-current")).toBe("page");
+    settingsBtn.click();
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+
+    app?.unmount();
+    const { host: hiddenHost } = mount(false);
+    expect(hiddenHost.querySelector('[data-settings-button="status"]')).toBeNull();
   });
 });

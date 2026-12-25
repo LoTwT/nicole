@@ -61,6 +61,8 @@ function mount(overrides: Record<string, unknown> = {}) {
           "onUpdate:writing-preferences": (patch: unknown) =>
             calls.push(["writing-preferences", patch]),
           onCheckForUpdates: () => calls.push(["check-for-updates"]),
+          "onShortcut-recording-change": (active: unknown) =>
+            calls.push(["shortcut-recording-change", active]),
         });
     },
   });
@@ -81,18 +83,25 @@ afterEach(() => {
 });
 
 describe("SettingsView", () => {
-  it("renders the five groups at the reading width and focuses the first control", async () => {
+  it("renders the five category tabs with centered reading column and focuses the active tab", async () => {
     mount();
     await settle();
     const view = host.querySelector<HTMLElement>("[data-settings-view]")!;
     expect(view).not.toBeNull();
-    expect(view.querySelector(".max-w-\\[720px\\]")).not.toBeNull();
-    const headings = [...host.querySelectorAll("h2")].map((item) =>
-      item.textContent?.trim(),
-    );
-    expect(headings).toEqual(["外观", "文件树", "编辑", "快捷键", "关于"]);
+    expect(view.querySelector(".max-w-\\[660px\\]")).not.toBeNull();
+    const tabs = [
+      ...host.querySelectorAll<HTMLButtonElement>('[role="tab"][data-settings-tab]'),
+    ];
+    expect(tabs.map((item) => item.textContent?.trim())).toEqual([
+      "外观",
+      "文件树",
+      "编辑与写作",
+      "快捷键",
+      "关于",
+    ]);
+    expect(tabs.map((item) => item.tabIndex)).toEqual([0, -1, -1, -1, -1]);
     expect(document.activeElement).toBe(
-      host.querySelector("#settings-theme"),
+      host.querySelector("#settings-tab-appearance"),
     );
   });
 
@@ -111,9 +120,11 @@ describe("SettingsView", () => {
   it("emits immediate theme, font, tree and editing changes", async () => {
     const { calls } = mount({ showAllFiles: false });
     await settle();
-    const theme = host.querySelector<HTMLSelectElement>("#settings-theme")!;
-    theme.value = "dark";
-    theme.dispatchEvent(new Event("change"));
+    const darkRadio = host.querySelector<HTMLInputElement>(
+      '[data-theme-option="dark"] input[type="radio"]',
+    )!;
+    darkRadio.checked = true;
+    darkRadio.dispatchEvent(new Event("change"));
     const font = host.querySelector<HTMLInputElement>("#settings-reading-font")!;
     font.value = "Songti SC";
     font.dispatchEvent(new Event("input"));
@@ -181,7 +192,7 @@ describe("SettingsView", () => {
     expect(
       shortcutsGroup.querySelector('[data-shortcut-id="general.escape"]'),
     ).not.toBeNull();
-    const headings = [...shortcutsGroup.querySelectorAll("h3")].map((item) =>
+    const headings = [...shortcutsGroup.querySelectorAll("h2")].map((item) =>
       item.textContent?.trim(),
     );
     for (const label of ["编辑", "文件", "导航", "标签页", "查找", "格式", "段落", "插入"]) {
@@ -497,10 +508,17 @@ describe("SettingsView", () => {
     });
     await settle();
 
-    const themeSelect = host.querySelector<HTMLSelectElement>("#settings-theme")!;
-    expect(
-      [...themeSelect.options].map((option) => option.value),
-    ).toEqual(["system", "light", "dark", "background"]);
+    const themeRadios = [
+      ...host.querySelectorAll<HTMLInputElement>(
+        '[data-settings-theme] input[type="radio"]',
+      ),
+    ];
+    expect(themeRadios.map((radio) => radio.value)).toEqual([
+      "system",
+      "light",
+      "dark",
+      "background",
+    ]);
     expect(
       host.querySelector("[data-background-theme-hint]")?.textContent?.trim(),
     ).toBe("未设置背景图时跟随系统外观");
@@ -525,7 +543,7 @@ describe("SettingsView", () => {
     ).toBe("已按背景图亮度自动切换为暗色主题");
     expect(
       host.querySelector("[data-background-detected-theme]")?.textContent?.trim(),
-    ).toBe("检测到深色背景图");
+    ).toBe("检测到深色背景图 · 亮暗主题共用");
     expect(
       host.querySelector("[data-background-opacity-value]")?.textContent?.trim(),
     ).toBe("25%");
@@ -592,5 +610,297 @@ describe("SettingsView", () => {
     expect(
       host.querySelector<HTMLButtonElement>("[data-background-pick]")!.disabled,
     ).toBe(true);
+  });
+
+  it("navigates categories via keyboard, preserves unsaved CSS drafts, and filters shortcuts with recording cleanup", async () => {
+    mount();
+    await settle();
+
+    const nav = host.querySelector<HTMLElement>("[data-settings-nav]")!;
+    const appearanceTab = host.querySelector<HTMLButtonElement>(
+      "#settings-tab-appearance",
+    )!;
+    expect(document.activeElement).toBe(appearanceTab);
+
+    nav.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(document.activeElement).toBe(
+      host.querySelector("#settings-tab-file-tree"),
+    );
+
+    host.querySelector<HTMLButtonElement>("#settings-tab-editing")!.click();
+    await settle();
+    const textarea = host.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="自定义阅读 CSS"]',
+    )!;
+    textarea.value = ".cm-content { color: #544b48; }";
+    textarea.dispatchEvent(new Event("input"));
+    await settle();
+
+    host.querySelector<HTMLButtonElement>("#settings-tab-shortcuts")!.click();
+    await settle();
+
+    const boldRecorder = host.querySelector<HTMLButtonElement>(
+      '[data-shortcut-command="format.bold"]',
+    )!;
+    boldRecorder.click();
+    await settle();
+    expect(boldRecorder.dataset.shortcutRecording).toBe("true");
+
+    const search = host.querySelector<HTMLInputElement>(
+      "[data-shortcut-search]",
+    )!;
+    search.value = "加粗";
+    search.dispatchEvent(new Event("input"));
+    await settle();
+    expect(
+      host.querySelectorAll('[data-settings-group="shortcuts"] [data-shortcut-row]'),
+    ).toHaveLength(1);
+    expect(boldRecorder.dataset.shortcutRecording).toBe("true");
+
+    search.value = "导出 PDF";
+    search.dispatchEvent(new Event("input"));
+    await settle();
+    expect(
+      host.querySelector('[data-shortcut-recording="true"]'),
+    ).toBeNull();
+
+    search.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+    expect(search.value).toBe("");
+
+    host.querySelector<HTMLButtonElement>("#settings-tab-editing")!.click();
+    await settle();
+    expect(
+      host.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="自定义阅读 CSS"]',
+      )!.value,
+    ).toBe(".cm-content { color: #544b48; }");
+  });
+
+  it("collapses to compact horizontal tabs below 720px while preserving DOM node and focus", async () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    let observerCallback: ResizeObserverCallback | null = null;
+    let observedTarget: Element | null = null;
+    let currentWidth = 840;
+
+    class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observerCallback = callback;
+      }
+      observe(target: Element) {
+        observedTarget = target;
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+
+    globalThis.ResizeObserver =
+      MockResizeObserver as unknown as typeof ResizeObserver;
+
+    try {
+      mount();
+      await settle();
+
+      const view = host.querySelector<HTMLElement>("[data-settings-view]")!;
+      Object.defineProperty(view, "clientWidth", {
+        configurable: true,
+        get: () => currentWidth,
+      });
+
+      const triggerResize = (width: number) => {
+        currentWidth = width;
+        observerCallback?.(
+          [
+            {
+              target: observedTarget ?? view,
+              contentRect: { width } as DOMRectReadOnly,
+            } as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      };
+
+      triggerResize(840);
+      await settle();
+      expect(view.dataset.settingsLayout).toBe("split");
+      const nav = host.querySelector<HTMLElement>("[data-settings-nav]")!;
+      expect(nav.getAttribute("aria-orientation")).toBe("vertical");
+
+      const appearanceTab = host.querySelector<HTMLButtonElement>(
+        "#settings-tab-appearance",
+      )!;
+      appearanceTab.focus();
+      expect(document.activeElement).toBe(appearanceTab);
+
+      triggerResize(640);
+      await settle();
+      expect(view.dataset.settingsLayout).toBe("compact");
+      expect(nav.getAttribute("aria-orientation")).toBe("horizontal");
+      expect(
+        host.querySelector<HTMLButtonElement>("#settings-tab-appearance"),
+      ).toBe(appearanceTab);
+      expect(document.activeElement).toBe(appearanceTab);
+
+      nav.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowRight",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await settle();
+      const fileTreeTab = host.querySelector<HTMLButtonElement>(
+        "#settings-tab-file-tree",
+      )!;
+      expect(document.activeElement).toBe(fileTreeTab);
+
+      nav.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "End",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await settle();
+      expect(document.activeElement).toBe(
+        host.querySelector("#settings-tab-about"),
+      );
+
+      nav.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Home",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await settle();
+      expect(document.activeElement).toBe(appearanceTab);
+
+      nav.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowLeft",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await settle();
+      const aboutTab = host.querySelector<HTMLButtonElement>(
+        "#settings-tab-about",
+      )!;
+      expect(document.activeElement).toBe(aboutTab);
+
+      triggerResize(900);
+      await settle();
+      expect(view.dataset.settingsLayout).toBe("split");
+      expect(nav.getAttribute("aria-orientation")).toBe("vertical");
+      expect(document.activeElement).toBe(aboutTab);
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
+  });
+
+  it("stops active shortcut recording immediately when switching categories and emits paired recording-change events", async () => {
+    const { calls } = mount();
+    await settle();
+
+    host.querySelector<HTMLButtonElement>("#settings-tab-shortcuts")!.click();
+    await settle();
+
+    const boldRecorder = host.querySelector<HTMLButtonElement>(
+      '[data-shortcut-command="format.bold"]',
+    )!;
+    boldRecorder.click();
+    await settle();
+    expect(boldRecorder.dataset.shortcutRecording).toBe("true");
+    expect(
+      calls.filter((call) => call[0] === "shortcut-recording-change"),
+    ).toEqual([["shortcut-recording-change", true]]);
+
+    host.querySelector<HTMLButtonElement>("#settings-tab-appearance")!.click();
+    await settle();
+    expect(boldRecorder.dataset.shortcutRecording).toBeUndefined();
+    expect(
+      calls.filter((call) => call[0] === "shortcut-recording-change"),
+    ).toEqual([
+      ["shortcut-recording-change", true],
+      ["shortcut-recording-change", false],
+    ]);
+  });
+
+  it("matches modifier aliases, plus separators, unordered modifiers, and lazy-loaded pinyin in shortcut search", async () => {
+    mount({ platform: "macos" });
+    await settle();
+
+    host.querySelector<HTMLButtonElement>("#settings-tab-shortcuts")!.click();
+    await settle();
+
+    const search = host.querySelector<HTMLInputElement>(
+      "[data-shortcut-search]",
+    )!;
+    expect(search.type).toBe("text");
+
+    for (const query of ["cmd+b", "⌘+B"]) {
+      search.value = query;
+      search.dispatchEvent(new Event("input"));
+      await settle();
+      expect(
+        host.querySelector('[data-shortcut-command="format.bold"]'),
+      ).not.toBeNull();
+    }
+
+    for (const query of ["cmd+shift+p", "⌘⇧P"]) {
+      search.value = query;
+      search.dispatchEvent(new Event("input"));
+      await settle();
+      expect(
+        host.querySelector('[data-shortcut-command="nav.command-palette"]'),
+      ).not.toBeNull();
+    }
+
+    search.value = "jc";
+    search.dispatchEvent(new Event("input"));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await settle();
+    expect(
+      host.querySelector('[data-shortcut-command="format.bold"]'),
+    ).not.toBeNull();
+
+    search.value = "jiacu";
+    search.dispatchEvent(new Event("input"));
+    await settle();
+    expect(
+      host.querySelector('[data-shortcut-command="format.bold"]'),
+    ).not.toBeNull();
+
+    app?.unmount();
+    app = null;
+    mount({ platform: "windows" });
+    await settle();
+
+    host.querySelector<HTMLButtonElement>("#settings-tab-shortcuts")!.click();
+    await settle();
+
+    const winSearch = host.querySelector<HTMLInputElement>(
+      "[data-shortcut-search]",
+    )!;
+    winSearch.value = "shift+ctrl+p";
+    winSearch.dispatchEvent(new Event("input"));
+    await settle();
+    expect(
+      host.querySelector('[data-shortcut-command="nav.command-palette"]'),
+    ).not.toBeNull();
   });
 });

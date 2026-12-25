@@ -99,7 +99,7 @@ src/
     FileTreeNode.vue      递归树节点与键盘可见结构
     WorkspaceSearch.vue   侧栏全文搜索的输入、开关、流式结果与匹配高亮
     TopBar.vue            多标签标签栏与排序、模式切换、侧栏与大纲入口
-    StatusBar.vue         字数与阅读时间、保存状态与临时提示、侧栏不可见时的主题按钮
+    StatusBar.vue         字数与阅读时间、保存状态与临时提示、侧栏不可见时的主题与设置按钮
     ComparisonPane.vue    安全的只读文档对照、目标选择与链接转交
     AppBanner.vue         外部修改、删除、保存失败和恢复内容横幅
     AppDialog.vue         模态对话框、焦点陷阱与焦点恢复
@@ -113,7 +113,7 @@ src/
     EmptyState.vue        开始写作页与最近文件夹
     NoFilePlaceholder.vue 工作区已打开但无活动文件时的占位页
     NonMarkdownPlaceholder.vue  非 Markdown 文件的占位页
-    SettingsView.vue      全局设置页、字体与快捷键列表
+    SettingsView.vue      全局设置页（分类导航、响应式折叠、外观、文件树、编辑与写作、快捷键、关于）
     WritingSettings.vue   长文写作、阅读尺寸、快捷键覆盖与受限 CSS
     FrontmatterDialog.vue  元数据字段表单、显式应用与取消
     Outline.vue           大纲列表、定点跳转与当前章节

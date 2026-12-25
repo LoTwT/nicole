@@ -30,6 +30,7 @@
   --nicole-editor-bg: var(--reading-bg);
   --nicole-sidebar-bg: var(--surface-panel);
   --nicole-toolbar-bg: var(--surface-canvas);
+  --nicole-settings-nav-bg: transparent;
 }
 
 .dark {
@@ -90,6 +91,7 @@ body {
   --nicole-editor-bg: transparent;
   --nicole-sidebar-bg: color-mix(in srgb, var(--surface-panel) 58%, transparent);
   --nicole-toolbar-bg: transparent;
+  --nicole-settings-nav-bg: color-mix(in srgb, var(--surface-panel) 42%, transparent);
 }
 
 .app-modal-scrim::before,
@@ -157,4 +159,25 @@ body {
 
 .button-secondary:hover:not(:disabled) {
   background-color: var(--surface-muted);
+}
+
+.segmented-option:has(input:focus-visible) {
+  z-index: 1;
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
+  box-shadow: var(--focus-ring-shadow);
+}
+
+@media (prefers-contrast: more) {
+  .segmented-option:has(input:focus-visible) {
+    outline-width: 3px;
+    box-shadow: var(--focus-ring-contrast-shadow, none);
+  }
+}
+
+@media (forced-colors: active) {
+  .segmented-option:has(input:focus-visible) {
+    outline-color: Highlight;
+    box-shadow: none;
+  }
 }

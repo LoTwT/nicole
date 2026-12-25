@@ -127,7 +127,9 @@ import LinkImageEditor from "./components/LinkImageEditor.vue";
 import NoFilePlaceholder from "./components/NoFilePlaceholder.vue";
 import NonMarkdownPlaceholder from "./components/NonMarkdownPlaceholder.vue";
 import Outline from "./components/Outline.vue";
-import SettingsView from "./components/SettingsView.vue";
+import SettingsView, {
+  type SettingsCategoryId,
+} from "./components/SettingsView.vue";
 import SlashMenu from "./components/SlashMenu.vue";
 import StatusBar from "./components/StatusBar.vue";
 import TopBar, { type TopBarTab } from "./components/TopBar.vue";
@@ -263,6 +265,8 @@ interface LinkImageEditorState {
 const editorHost = ref<HTMLElement | null>(null);
 const sidebar = ref<InstanceType<typeof AppSidebar> | null>(null);
 const emptyState = ref<InstanceType<typeof EmptyState> | null>(null);
+const settingsView = ref<InstanceType<typeof SettingsView> | null>(null);
+const settingsCategory = ref<SettingsCategoryId>("appearance");
 const topBar = ref<InstanceType<typeof TopBar> | null>(null);
 const palette = ref<InstanceType<typeof CommandPalette> | null>(null);
 const appInfo = ref<AppInfo | null>(null);
@@ -4184,7 +4188,7 @@ function openSettings() {
     if (activeTabId.value === existing.id) {
       invalidateOlderOrdinaryOpens();
       void nextTick(() => {
-        document.getElementById("settings-theme")?.focus();
+        settingsView.value?.focusEntry();
       });
     } else {
       void activateTab(existing.id);
@@ -5421,6 +5425,7 @@ defineExpose({
       :selected-path="selectedTreePath"
       :initial-expanded="expandedForRoot"
       :is-dark="isDark"
+      :settings-active="currentSettings !== null"
       :search-active="searchOpen"
       :show-all-files="showAllFiles"
       :hide-markdown-extension="effectiveHideMarkdownExtension"
@@ -5525,11 +5530,13 @@ defineExpose({
             />
             <SettingsView
               v-else-if="currentSettings"
+              ref="settingsView"
               :platform="platform"
               :version="appInfo?.version ?? null"
               :theme="theme"
               :background="background"
               :background-busy="backgroundBusy"
+              :active-category="settingsCategory"
               :ui-font="uiFont"
               :reading-font="readingFont"
               :code-font="codeFont"
@@ -5540,6 +5547,7 @@ defineExpose({
               :writing-preferences="writingPreference"
               @update:writing-preferences="updateWritingPreference"
               @update:theme="chooseTheme"
+              @update:active-category="settingsCategory = $event"
               @pick-background="pickBackgroundImage"
               @clear-background="clearBackgroundImage"
               @update:background="updateBackgroundDisplay"
@@ -5706,7 +5714,10 @@ defineExpose({
         :notice-detail="notice?.detail"
         :show-theme-toggle="!sidebarShown"
         :is-dark="isDark"
+        :platform="platform"
+        :settings-active="currentSettings !== null"
         @toggle-theme="toggleTheme"
+        @open-settings="openSettings"
       />
     </div>
 

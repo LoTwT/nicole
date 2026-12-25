@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+import type { AppPlatform } from "../app/platform";
 import type { SaveStatusPresentation } from "../app/status";
+import { commandShortcut } from "../commands/registry";
+import AppIcon from "./AppIcon.vue";
 import ThemeToggle from "./ThemeToggle.vue";
 
 const props = defineProps<{
@@ -12,9 +15,15 @@ const props = defineProps<{
   noticeDetail?: string;
   showThemeToggle?: boolean;
   isDark?: boolean;
+  platform?: AppPlatform;
+  settingsActive?: boolean;
 }>();
 
-const emit = defineEmits<{ "toggle-theme": [] }>();
+const emit = defineEmits<{ "toggle-theme": []; "open-settings": [] }>();
+
+const settingsLabel = computed(
+  () => `设置 ${commandShortcut("app.settings", props.platform ?? "macos")}`,
+);
 
 const dotClass = computed(() => {
   if (props.notice) {
@@ -45,12 +54,28 @@ const dotClass = computed(() => {
   <footer
     class="flex h-[26px] shrink-0 items-center gap-3 border-t border-[var(--border-subtle)] px-3.5 text-[12px] text-[var(--text-muted)]"
   >
-    <div v-if="showThemeToggle" class="-ml-1.5 flex shrink-0 items-center">
+    <div v-if="showThemeToggle" class="-ml-1.5 flex shrink-0 items-center gap-1">
       <ThemeToggle
         data-theme-toggle="status"
         :is-dark="isDark === true"
         @toggle="emit('toggle-theme')"
       />
+      <button
+        type="button"
+        data-settings-button="status"
+        class="focus-ring grid size-6 shrink-0 place-items-center rounded-[var(--radius-sm)]"
+        :class="
+          settingsActive
+            ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
+            : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]'
+        "
+        :aria-label="settingsLabel"
+        :aria-current="settingsActive ? 'page' : undefined"
+        :title="settingsLabel"
+        @click="emit('open-settings')"
+      >
+        <AppIcon name="gear" :size="14" />
+      </button>
     </div>
     <span v-if="statistics" class="min-w-0 truncate tabular-nums text-[var(--text-secondary)]" data-writing-statistics :title="'按中日韩文字250字/分钟、其他文字200词/分钟估算'">
       <template v-if="statistics.hasSelection">选中 {{statistics.selectedWords.toLocaleString()}} 字 · </template>{{statistics.words.toLocaleString()}} 字 · 约 {{statistics.minutes}} 分钟

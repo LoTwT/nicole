@@ -12309,9 +12309,12 @@ describe("settings tab", () => {
     await mountAppWithApi();
     await openSettingsFromShortcut();
 
-    const theme = host.querySelector<HTMLSelectElement>("#settings-theme")!;
-    theme.value = "dark";
-    theme.dispatchEvent(new Event("change"));
+    const darkThemeRadio = () =>
+      host.querySelector<HTMLInputElement>(
+        '[data-theme-option="dark"] input[type="radio"]',
+      )!;
+    darkThemeRadio().checked = true;
+    darkThemeRadio().dispatchEvent(new Event("change"));
     const showAll = settingsCheckbox("file-tree", 0);
     showAll.checked = false;
     showAll.dispatchEvent(new Event("change"));
@@ -12326,7 +12329,7 @@ describe("settings tab", () => {
       slashEnabled: { live: false, immersive: true, source: true },
     }));
     await settle();
-    expect(theme.value).toBe("dark");
+    expect(darkThemeRadio().checked).toBe(true);
     expect(showAll.checked).toBe(false);
     expect(settingsFontInput("reading").value).toBe("Second");
     expect(settingsCheckbox("file-tree", 1).checked).toBe(true);
@@ -12424,9 +12427,11 @@ describe("settings tab", () => {
       effects.push("toolbar");
     });
     vi.useFakeTimers();
-    const theme = host.querySelector<HTMLSelectElement>("#settings-theme")!;
-    theme.value = "dark";
-    theme.dispatchEvent(new Event("change"));
+    const darkRadio = host.querySelector<HTMLInputElement>(
+      '[data-theme-option="dark"] input[type="radio"]',
+    )!;
+    darkRadio.checked = true;
+    darkRadio.dispatchEvent(new Event("change"));
     settingsCheckbox("file-tree", 0).click();
     typeSettingsFont("reading", "New Reading");
     await vi.advanceTimersByTimeAsync(350);
@@ -12545,13 +12550,18 @@ describe("settings tab", () => {
     mocks.setTheme.mockImplementation(() => write.promise);
     await mountAppWithApi();
     await openSettingsFromShortcut();
-    const select = host.querySelector<HTMLSelectElement>("#settings-theme")!;
+    const lightRadio = host.querySelector<HTMLInputElement>(
+      '[data-theme-option="light"] input[type="radio"]',
+    )!;
+    const darkRadio = host.querySelector<HTMLInputElement>(
+      '[data-theme-option="dark"] input[type="radio"]',
+    )!;
 
-    select.value = "light";
-    select.dispatchEvent(new Event("change"));
+    lightRadio.checked = true;
+    lightRadio.dispatchEvent(new Event("change"));
     loaded.resolve(defaultSettings({ theme: "dark" }));
     await settle();
-    expect(select.value).toBe("light");
+    expect(lightRadio.checked).toBe(true);
     await vi.waitFor(() =>
       expect(mocks.setTheme).toHaveBeenCalledWith("light"),
     );
@@ -12560,7 +12570,7 @@ describe("settings tab", () => {
     await vi.waitFor(() =>
       expect(host.textContent).toContain("保存设置失败"),
     );
-    expect(select.value).toBe("dark");
+    expect(darkRadio.checked).toBe(true);
   });
 
   it("E4 R1 fix: keeps a successful early baseline ahead of a late read", async () => {
@@ -12571,22 +12581,27 @@ describe("settings tab", () => {
       .mockRejectedValueOnce(new Error("readonly"));
     await mountAppWithApi();
     await openSettingsFromShortcut();
-    const select = host.querySelector<HTMLSelectElement>("#settings-theme")!;
+    const lightRadio = host.querySelector<HTMLInputElement>(
+      '[data-theme-option="light"] input[type="radio"]',
+    )!;
+    const systemRadio = host.querySelector<HTMLInputElement>(
+      '[data-theme-option="system"] input[type="radio"]',
+    )!;
 
-    select.value = "light";
-    select.dispatchEvent(new Event("change"));
+    lightRadio.checked = true;
+    lightRadio.dispatchEvent(new Event("change"));
     await vi.waitFor(() =>
       expect(mocks.setTheme).toHaveBeenCalledWith("light"),
     );
     loaded.resolve(defaultSettings({ theme: "dark" }));
     await settle();
-    select.value = "system";
-    select.dispatchEvent(new Event("change"));
+    systemRadio.checked = true;
+    systemRadio.dispatchEvent(new Event("change"));
     await settle();
     await vi.waitFor(() =>
       expect(host.textContent).toContain("保存设置失败"),
     );
-    expect(select.value).toBe("light");
+    expect(lightRadio.checked).toBe(true);
   });
 
   it("E4 R1 fix: restores a saved boolean baseline after an early write fails", async () => {
@@ -12706,13 +12721,15 @@ describe("settings tab", () => {
     ).toBe(false);
   });
 
-  it("E4 R1 fix: cycles tabs from a focused settings select", async () => {
+  it("E4 R1 fix: cycles tabs from a focused settings control", async () => {
     await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
     await openSettingsFromShortcut();
-    const select = host.querySelector<HTMLSelectElement>("#settings-theme")!;
-    expect(document.activeElement).toBe(select);
+    const activeSettingsTab = host.querySelector<HTMLButtonElement>(
+      "#settings-tab-appearance",
+    )!;
+    expect(document.activeElement).toBe(activeSettingsTab);
 
     const event = new KeyboardEvent("keydown", {
       key: "Tab",
@@ -12720,7 +12737,7 @@ describe("settings tab", () => {
       bubbles: true,
       cancelable: true,
     });
-    select.dispatchEvent(event);
+    activeSettingsTab.dispatchEvent(event);
     await settle();
     expect(event.defaultPrevented).toBe(true);
     expect(tabNamed("a.md").getAttribute("aria-selected")).toBe("true");
@@ -12866,12 +12883,16 @@ describe("settings tab", () => {
 
     await openSettingsFromShortcut();
     expect(settingsView()).not.toBeNull();
-    expect(document.activeElement).toBe(host.querySelector("#settings-theme"));
+    expect(document.activeElement).toBe(
+      host.querySelector("#settings-tab-appearance"),
+    );
     read.resolve("# B\n");
     await settle();
 
     expect(settingsView()).not.toBeNull();
-    expect(document.activeElement).toBe(host.querySelector("#settings-theme"));
+    expect(document.activeElement).toBe(
+      host.querySelector("#settings-tab-appearance"),
+    );
     expect(
       tabElements().some((tab) => tab.textContent?.includes("b.md")),
     ).toBe(false);
@@ -12897,7 +12918,9 @@ describe("settings tab", () => {
     await settle();
 
     expect(settingsView()).not.toBeNull();
-    expect(document.activeElement).toBe(host.querySelector("#settings-theme"));
+    expect(document.activeElement).toBe(
+      host.querySelector("#settings-tab-appearance"),
+    );
     expect(mocks.readSingleFile).not.toHaveBeenCalled();
     expect(mocks.releaseSingleFile).toHaveBeenCalledWith("/elsewhere/b.md");
     expect(
@@ -13270,7 +13293,7 @@ describe("settings tab", () => {
         );
         if (entry === "shortcut") {
           expect(document.activeElement).toBe(
-            host.querySelector("#settings-theme"),
+            host.querySelector("#settings-tab-appearance"),
           );
         }
       }
@@ -14446,9 +14469,11 @@ describe("about version and manual update check", () => {
     }
     await settle();
 
-    const themeSelect = host.querySelector<HTMLSelectElement>("#settings-theme")!;
-    themeSelect.value = "background";
-    themeSelect.dispatchEvent(new Event("change"));
+    const bgThemeRadio = host.querySelector<HTMLInputElement>(
+      '[data-theme-option="background"] input[type="radio"]',
+    )!;
+    bgThemeRadio.checked = true;
+    bgThemeRadio.dispatchEvent(new Event("change"));
     await settle();
     expect(document.documentElement.classList.contains("dark")).toBe(true);
 
@@ -14477,5 +14502,42 @@ describe("about version and manual update check", () => {
     const viewAfter = editorView();
     expect(viewAfter.state.doc.toString()).toBe("hello world!");
     expect(viewAfter.state.selection.main.head).toBe(12);
+  });
+
+  it("opens settings from the start-page status bar and remembers the active settings category in session", async () => {
+    await mountAppWithApi();
+    const statusSettingsBtn = host.querySelector<HTMLButtonElement>(
+      '[data-settings-button="status"]',
+    )!;
+    expect(statusSettingsBtn).not.toBeNull();
+    statusSettingsBtn.click();
+    await settle();
+
+    expect(settingsView()).not.toBeNull();
+    expect(statusSettingsBtn.getAttribute("aria-current")).toBe("page");
+
+    host.querySelector<HTMLButtonElement>("#settings-tab-shortcuts")!.click();
+    await settle();
+    expect(
+      host
+        .querySelector<HTMLButtonElement>("#settings-tab-shortcuts")!
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+
+    mocks.readSingleFile.mockResolvedValue("# Doc");
+    await exposedApp!.value.openSingleFile("/tmp/session-cat.md", "session-cat.md");
+    await settle();
+    expect(settingsView()).toBeNull();
+
+    await openSettingsFromShortcut();
+    expect(settingsView()).not.toBeNull();
+    expect(
+      host
+        .querySelector<HTMLButtonElement>("#settings-tab-shortcuts")!
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(document.activeElement).toBe(
+      host.querySelector("#settings-tab-shortcuts"),
+    );
   });
 });
