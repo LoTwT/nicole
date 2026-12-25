@@ -22,9 +22,6 @@ const (
 
 	recoveryVersion = 1
 
-	// One copy and the whole recovery folder are bounded so a forgotten
-	// session cannot fill the disk. Replacing a path does not count its own
-	// old copy against the folder limit.
 	maxRecoveryFileBytes  = 8 << 20
 	maxRecoveryTotalBytes = 64 << 20
 	maxCorruptBackups     = 20
@@ -53,9 +50,6 @@ var (
 	errInvalidRecoveryEntry = errors.New("recovery: invalid copy")
 )
 
-// diskHashes remembers the SHA-256 of what Nicole last read from or wrote to a
-// file, keyed by absolute path. It stores hashes only, never file contents, so
-// writing a recovery copy does not read the disk again.
 type diskHashes struct {
 	mu     sync.Mutex
 	hashes map[string]string
@@ -94,9 +88,6 @@ func (h *diskHashes) forget(absolute string) {
 	delete(h.hashes, filepath.Clean(absolute))
 }
 
-// clearUnder forgets every recorded path below root except the paths still
-// open as single-file tabs. Switching workspaces drops the old root's hashes
-// so a new folder cannot reuse them.
 func (h *diskHashes) clearUnder(root string, keep []string) {
 	if h == nil || root == "" {
 		return
@@ -114,26 +105,16 @@ func (h *diskHashes) clearUnder(root string, keep []string) {
 	}
 }
 
-// RecoveryCopy is what the page asks Go to write for one dirty document. The
-// page owns the text; Go fills savedAt and diskHash so the record reflects what
-// Nicole last knew about the file.
 type RecoveryCopy struct {
 	Kind       string `json:"kind"`
 	Root       string `json:"root"`
 	Path       string `json:"path"`
 	LineEnding string `json:"lineEnding"`
 	Text       string `json:"text"`
-	// BaselineUnconfirmed means the page has not accepted the disk version as
-	// the tab's baseline (for example, an external modification is pending).
-	// Such a copy must not record or inherit a disk hash, so a later restart
-	// cannot mistake an unconfirmed disk version for the copy's baseline.
+
 	BaselineUnconfirmed bool `json:"baselineUnconfirmed,omitempty"`
 }
 
-// RecoveryItem is one copy listed for the page. DiskState is decided by Go
-// from the diskHash recorded when the copy was written; the page never
-// compares files itself. DiskText is the current disk content, empty when the
-// file is missing or cannot be read.
 type RecoveryItem struct {
 	ID         string `json:"id"`
 	Kind       string `json:"kind"`
@@ -149,9 +130,6 @@ type RecoveryItem struct {
 	Reason     string `json:"reason,omitempty"`
 }
 
-// RecoveryListing is the current workspace's copies plus the number of other
-// workspace roots that also have copies. Their contents are not returned so a
-// folder the user has not opened yet stays untouched.
 type RecoveryListing struct {
 	Items        []RecoveryItem `json:"items"`
 	OtherFolders int            `json:"otherFolders"`
@@ -168,10 +146,6 @@ type storedRecovery struct {
 	Text       string `json:"text"`
 }
 
-// Recovery writes, lists and removes unsaved-content copies. Workspace copies
-// are only accepted for the open root and generation; single-file copies only
-// for a path the user has authorized. Restoring a single-file copy grants that
-// exact path again, which is the only exception to grants living in memory.
 type Recovery struct {
 	store       *recoveryStore
 	singleFiles *SingleFileService
@@ -183,7 +157,6 @@ type Recovery struct {
 	consumed   map[string]bool
 }
 
-// NewRecovery returns the recovery service.
 func NewRecovery(store *recoveryStore, singleFiles *SingleFileService, hashes *diskHashes) *Recovery {
 	return &Recovery{
 		store:       store,
@@ -223,9 +196,6 @@ func (r *Recovery) requireGeneration(generation int) error {
 	return nil
 }
 
-// Save writes or replaces the copy of one dirty document and returns its id.
-// The page cannot name a workspace outside the open root or a single file the
-// user did not authorize.
 func (r *Recovery) Save(copy RecoveryCopy, generation int) (string, error) {
 	entry, err := r.authorizeCopy(copy, generation)
 	if err != nil {
@@ -235,9 +205,7 @@ func (r *Recovery) Save(copy RecoveryCopy, generation int) (string, error) {
 	if copy.BaselineUnconfirmed {
 		entry.DiskHash = ""
 	} else if entry.DiskHash == "" {
-		// A previous copy already records the last disk version Nicole knew.
-		// Keep that baseline instead of degrading a repeated copy to
-		// "changed" just because nothing was read in this process.
+
 		if previous, err := r.store.get(id); err == nil && previous.DiskHash != "" {
 			entry.DiskHash = previous.DiskHash
 		}
@@ -252,9 +220,6 @@ func (r *Recovery) Save(copy RecoveryCopy, generation int) (string, error) {
 	return id, nil
 }
 
-// encodeRecoveryEntry writes the copy as indented JSON with HTML escaping
-// disabled. Escaping <, > and & would make ordinary Markdown substantially
-// larger and could push a valid document past the byte limit.
 func encodeRecoveryEntry(entry storedRecovery) ([]byte, error) {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
@@ -321,9 +286,6 @@ func (r *Recovery) authorizeCopy(copy RecoveryCopy, generation int) (storedRecov
 	return entry, nil
 }
 
-// Delete removes one copy by id. Workspace copies may only be deleted while
-// their root is open and generation matches, so a late page cannot remove
-// another folder's copy; single-file copies are not tied to a workspace.
 func (r *Recovery) Delete(id string, generation int) error {
 	if !validRecoveryID(id) {
 		return fmt.Errorf("%w: %q", errRecoveryInvalidID, id)
@@ -341,9 +303,6 @@ func (r *Recovery) Delete(id string, generation int) error {
 	return r.store.remove(id)
 }
 
-// Discard removes exactly the listed copies after the user chooses to throw
-// the recovered content away. Entries that vanish between listing and this call
-// are ignored.
 func (r *Recovery) Discard(ids []string, generation int) error {
 	seen := map[string]bool{}
 	allowed := make([]string, 0, len(ids))
@@ -387,14 +346,9 @@ func (r *Recovery) allowDelete(entry storedRecovery, generation int) error {
 	return nil
 }
 
-// List returns the copies of the open workspace and of single files, with
-// each document's current disk state. Copies belonging to other workspace
-// roots are only counted, never read into the page.
 func (r *Recovery) List(generation int) (RecoveryListing, error) {
 	root := r.currentWorkspaceRoot()
-	// Without a root there is no workspace generation to bind the request to.
-	// Single-file copies are listed and workspace copies only counted, which
-	// is the start page's and first launch's view.
+
 	if root != "" {
 		if err := r.requireGeneration(generation); err != nil {
 			return RecoveryListing{}, err
@@ -415,7 +369,7 @@ func (r *Recovery) List(generation int) (RecoveryListing, error) {
 				continue
 			}
 		case recoveryKindSingle:
-			// Single-file copies are independent of any workspace root.
+
 		}
 		item := r.itemFor(entry, root)
 		listing.Items = append(listing.Items, item)
@@ -509,9 +463,6 @@ func (r *Recovery) singleDiskState(entry storedRecovery) (string, string, bool, 
 	return string(data), recoveryDiskState(entry, string(data)), true, ""
 }
 
-// checkRestorableSinglePath applies the path checks both List and
-// RestoreSingleFile need. It reports whether the file exists; a missing file
-// may still be recreated at its authorized path, as WriteSingleFile allows.
 func checkRestorableSinglePath(value string) (bool, error) {
 	clean := filepath.Clean(value)
 	if !filepath.IsAbs(clean) || !isMarkdownName(clean) {
@@ -541,10 +492,6 @@ func checkRestorableSinglePath(value string) (bool, error) {
 	return true, nil
 }
 
-// RestoreSingleFile checks a single-file copy again and grants its canonical
-// path to the page. This is the only way a grant survives a restart. A copy can
-// only be restored once per process; rejecting an unknown id means the page
-// cannot authorize a path of its own choosing.
 func (r *Recovery) RestoreSingleFile(id string) (SingleFile, error) {
 	if !validRecoveryID(id) {
 		return SingleFile{}, fmt.Errorf("%w: %q", errRecoveryInvalidID, id)
@@ -588,15 +535,11 @@ func validRecoveryID(id string) bool {
 	return err == nil
 }
 
-// recoveryID keys a copy by kind, root and path. NULs separate the parts so
-// two different triples cannot collapse into the same string.
 func recoveryID(kind, root, path string) string {
 	sum := sha256.Sum256([]byte(kind + "\x00" + root + "\x00" + path))
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// recoveryStore owns the recovery folder. Each copy is one JSON file replaced
-// atomically; a file that cannot be parsed is renamed aside and skipped.
 type recoveryStore struct {
 	mu       sync.Mutex
 	dir      string
@@ -651,8 +594,7 @@ func (s *recoveryStore) save(id string, data []byte) error {
 		if filepath.Clean(full) == filepath.Clean(target) {
 			continue
 		}
-		// Corrupt backups are forensic evidence, not active copies; they
-		// must not consume the folder's quota forever.
+
 		if strings.Contains(entry.Name(), corruptBackupMarker) {
 			continue
 		}
@@ -790,8 +732,6 @@ func corruptBackupTime(entry fs.DirEntry) time.Time {
 	return info.ModTime()
 }
 
-// pruneCorruptLocked keeps only the newest backups. Names start with the copy
-// id, so the timestamp suffix or mtime decides age, not the whole file name.
 func (s *recoveryStore) pruneCorruptLocked() {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {

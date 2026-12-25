@@ -8,21 +8,12 @@ import {
 
 export type { WorkspaceFileEvent };
 
-/** A running workspace watch. */
 export interface WorkspaceWatcher {
-  /** Resolves once Go watches the whole tree. */
   ready: Promise<void>;
-  /** Resolves when the watch ends; rejects with what stopped it. */
   closed: Promise<void>;
-  /** Stops the watch. Events already taken are not delivered again. */
   close(): void;
 }
 
-/**
- * Streams changes in the open workspace that Nicole did not make itself.
- * Hidden folders and node_modules are not watched, while non-Markdown files
- * are reported.
- */
 export function watchWorkspace(
   generation: number,
   onEvents: (events: WorkspaceFileEvent[]) => void,

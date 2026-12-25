@@ -121,18 +121,14 @@ describe("read-only document comparison", () => {
     const { cjkTypography, includeCjkProp } = mount();
     await settle();
     const preview = host.querySelector<HTMLElement>(".nicole-reading-preview")!;
-    // Prop key genuinely omitted from vnode props.
     expect(preview.getAttribute("data-nicole-cjk-typography")).toBe("true");
-    // Explicit undefined also falls back to default true.
     includeCjkProp.value = true;
     cjkTypography.value = undefined;
     await nextTick();
     expect(preview.getAttribute("data-nicole-cjk-typography")).toBe("true");
-    // Explicit false disables CJK typography.
     cjkTypography.value = false;
     await nextTick();
     expect(preview.hasAttribute("data-nicole-cjk-typography")).toBe(false);
-    // Explicit true enables CJK typography.
     cjkTypography.value = true;
     await nextTick();
     expect(preview.getAttribute("data-nicole-cjk-typography")).toBe("true");

@@ -15,7 +15,6 @@ export const SAVING_DISPLAY_DELAY_MS = 300;
 
 export type SaveTrigger = "autosave" | "explicit";
 
-/** Keys that only change modifier state; a live composition can still send them. */
 const LONE_MODIFIER_KEYS = new Set([
   "Shift",
   "Control",
@@ -53,15 +52,10 @@ export interface TabSavingOptions {
   writeRecoveryCopy: (tabId: number) => void;
   startRecoveryTimer: (tabId: number) => void;
   forgetRecoveryForTab: (tab: TabModel) => void;
-  /** Called when DOM composition ends on the active tab. */
   onActiveCompositionEnd?: () => void;
-  /** Runs on every visibilitychange and at the start of exit flush (e.g. writing preferences). */
   onFlushAuxiliary?: () => void;
-  /** Runs before saving all tabs on exit or visibility hidden (e.g. fonts & recovery copies). */
   onBeforeExitSave?: () => void;
-  /** Runs after queuing saveAllTabs on exit or visibility hidden (e.g. persist tab layout). */
   onAfterExitSave?: () => void;
-  /** Called after a workspace document finishes writing to disk. */
   onWorkspaceTabSaved?: (path: string, generation: number) => void;
   windowTarget?: Pick<Window, "addEventListener" | "removeEventListener">;
   documentTarget?: Pick<
@@ -102,11 +96,6 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * Coordinates serialized tab saves, autosave and saving-indicator timers,
- * IME composition save deferral/recovery, conflict/error state transitions,
- * and beforeunload/pagehide/visibilitychange exit flushes.
- */
 export function useTabSaving(options: TabSavingOptions): TabSavingController {
   const api: TabSavingBackend = {
     writeFile,
@@ -118,8 +107,6 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
 
   let saveQueue: Promise<boolean> = Promise.resolve(true);
   const saveTimers = new Map<number, ReturnType<typeof setTimeout>>();
-  // Tabs whose composition flag CodeMirror never cleared; a real key press
-  // proves the IME is gone, until the next composition start or end.
   const invalidatedCompositions = new Set<number>();
   const savingTimers = new Map<number, ReturnType<typeof setTimeout>>();
   const writesInFlight = new Map<number, number>();
@@ -180,14 +167,6 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
     }
   }
 
-  /**
-   * Only the active tab has a mounted editor, and an IME only composes in a
-   * focused editable. Checking the live view here keeps a missed
-   * `compositionend` from freezing autosave: once that view is destroyed
-   * (tab switch, close, remount) or the editor loses focus, the tab saves
-   * normally again. `invalidatedCompositions` covers the remaining case where
-   * CodeMirror's flag never clears while the view stays focused.
-   */
   function autosaveBlockedByComposition(tabId: number): boolean {
     const view = options.getEditorView();
     if (tabId !== options.activeTabId.value || view === null) {
@@ -199,15 +178,6 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
     return (view.compositionStarted || view.composing) && view.hasFocus;
   }
 
-  /**
-   * A fallback for a composition whose CodeMirror flag never clears while the
-   * editor keeps focus; the 2026-11-08 Rime/WKWebView probe did not observe a
-   * lost `compositionend`, so this is not a confirmed platform behavior. A key
-   * that is neither part of a composition nor a lone modifier proves the IME
-   * no longer owns the editor: ignore the stale flag for autosave until the
-   * next composition start or end. This changes only the save decision;
-   * CodeMirror's state and rendering stay untouched.
-   */
   function noteCompositionEndKey(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229) {
       return;
@@ -215,8 +185,6 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
     if (LONE_MODIFIER_KEYS.has(event.key)) {
       return;
     }
-    // A real key proves the IME handed the editor back even if WKWebView missed
-    // compositionend. Re-enable the toolbar before the autosave-only check.
     options.editorComposing.value = false;
     const tab = options.findTab(options.activeTabId.value);
     const view = options.getEditorView();
@@ -243,9 +211,6 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
       setTimeout(() => {
         saveTimers.delete(tabId);
         if (autosaveBlockedByComposition(tabId)) {
-          // Recheck periodically instead of dropping the save: a real
-          // composition end reschedules through handleEditorCompositionEnd,
-          // and this covers the ones that never report one.
           scheduleAutosave(tabId);
           return;
         }
@@ -254,17 +219,12 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
     );
   }
 
-  /**
-   * Applies the autosave policy to the tab's current text. Shared by document
-   * changes and the end of a composition, which can happen without a change.
-   */
   function applyAutosaveState(tab: TabModel) {
     if (!isEditableTab(tab)) return;
     const tabId = tab.id;
     if (tab.text === tab.originalText) {
       clearTabSaveTimer(tabId);
       if (tab.externalState === "deleted") {
-        // The disk baseline is gone; the tab is the only remaining copy.
         options.writeRecoveryCopy(tabId);
       } else {
         options.forgetRecoveryForTab(tab);
@@ -291,12 +251,6 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
     scheduleAutosave(tabId);
   }
 
-  /**
-   * A commit usually arrives with one more document change, which schedules by
-   * itself. Ending a composition without a change still restarts a save that
-   * was waiting or clears text that returned to the baseline, but it must not
-   * retry a failed save; only new input does that (see ui.md).
-   */
   function handleEditorCompositionEnd(tabId: number) {
     const tab = options.findTab(tabId);
     if (tab === null || !isEditableTab(tab)) {
@@ -323,8 +277,6 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
     if (tab === null || !isDocumentTab(tab)) {
       return Promise.resolve(true);
     }
-    // Only the files listed in the recovery dialog are frozen until the user
-    // chooses. Other tabs, such as a dirty single file, keep autosaving.
     if (options.isTabFrozenByRecovery(tab)) {
       return Promise.resolve(false);
     }
@@ -431,9 +383,6 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
         tab.savePhase = tab.saveError === null ? "editing" : "failed";
         return false;
       }
-      // The composition can start while this save waits in the queue, or
-      // between loop iterations after an earlier write landed, so recheck
-      // before every actual write instead of only when the timer fires.
       if (trigger === "autosave" && autosaveBlockedByComposition(tabId)) {
         tab.savePhase = tab.saveError === null ? "editing" : "failed";
         scheduleAutosave(tabId);
@@ -489,9 +438,6 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
         return stopForcedSave(tabId);
       }
       if (current.path !== edit.path || current.kind !== edit.kind) {
-        // A rename landed while the write was in flight. Do not treat the old
-        // path's content as the new path's baseline; save the current text to
-        // the new path instead.
         current.savePhase = "editing";
         continue;
       }

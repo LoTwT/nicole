@@ -53,9 +53,10 @@
 
 ## 控制内存与热路径的手段
 
-- 只渲染可见内容：行内预览、引用行装饰、活跃行集合和代码块背景均裁剪到 `visibleRanges`；表格与公式/图表/Callout 的 `StateField` 块级装饰对 `> 16,384` UTF-16 码元文档通过 `src/editor/viewport-window.ts` 裁剪到视口上下各 `6,000` 字符的缓冲窗口（滚动带 `1,500` 字符滞回，组合输入期间推迟更新，且位于 `modeCompartment` 之外以在切模式时保留窗口）。
-- 大纲按需延迟解析与轻量扫描：`> 32,768` 个 UTF-16 码元的文档挂载大纲时先展示已解析语法树中的标题（不阻塞切换标签），停留 `800 ms` 后再以有界时间预算补齐；当 `syntaxTree(state)` 尚未覆盖全篇时，标题提取通过 `src/editor/headings.ts` 按需动态加载轻量按行块级扫描器 `src/editor/headings-scanner.ts`（结果与续扫进度按不可变 `Text` 缓存于 `WeakMap`），避免强制构建离屏嵌套语法树与整篇临时 Lezer 树；标题与 Frontmatter 直接读取 CodeMirror `Text`、复用 `WeakMap` 缓存的 Frontmatter 边界并用 `shallowRef` 存储。
-- 表格单元纯文本快路径与有界缓存：纯文本表格单元格同步直接渲染为 `textContent`，完全跳过 `markdown-it`、`DOMPurify` 与异步 `innerHTML` / `requestMeasure`；含行内语法且不依赖动态 `resolveImage` 的单元格按编辑器实例缓存最多 `256` 条消毒后 HTML（切模式复用，销毁时清空）；零异步占位符的预览直接返回消毒结果（保留同微任务取消语义），避免多余 `<template>` 解析。
+- 只渲染可见内容：行内预览、引用行装饰、活跃行集合和代码块背景均裁剪到 `visibleRanges`；表格与公式/图表/Callout 的 `StateField` 块级装饰对 `> 16,384` UTF-16 码元文档通过 `src/editor/viewport-window.ts` 裁剪到视口上下各 `6,000` 字符的缓冲窗口（滚动带 `1,500` 字符滞回，组合输入期间推迟更新，且位于 `modeCompartment` 之外以在切模式时保留窗口）；当视口严格滚动越过已折叠 Callout 时，`rendering/index.ts` 从 `previousFoldedRanges` 延续其折叠区间，防止离屏折叠块突然展开导致滚动跳变。
+- 大纲按需延迟解析与轻量扫描：`> 32,768` 个 UTF-16 码元的文档挂载大纲时先展示已解析语法树中的标题（不阻塞切换标签），停留 `800 ms` 后再以有界时间预算补齐；当 `syntaxTree(state)` 尚未覆盖全篇时，标题提取通过 `src/editor/headings.ts` 按需动态加载轻量按行块级扫描器 `src/editor/headings-scanner.ts`（并发加载共用同一 in-flight Promise、失败重置以便重试，结果与续扫进度按不可变 `Text` 缓存于 `WeakMap`，若 `syntaxTree(state)` 已覆盖全文则以权威结果覆盖扫描缓存），避免强制构建离屏嵌套语法树与整篇临时 Lezer 树；`headings-scanner.ts` 严禁对 `>= 16,384` 字符超长行做无界 `O(L)` 扫描——缩进、ATX 前缀与 HTML Block Types 1–6 为 `O(1)`，超长行/HTML Type 7/BlockMath 前瞻/Setext 拼接/链接引用定义拆为可恢复 `PendingWork` 每 `16,384` 字符让出一次（无回溯正则，保留 `U+2028`/`U+2029`），且保持 `BlockMath` 无 `endLeaf` 不打断未闭合段落、GFM 表头打断前序段落的语法一致性。标题与 Frontmatter 直接读取 CodeMirror `Text`、复用 `WeakMap` 缓存的 Frontmatter 边界并用 `shallowRef` 存储。
+- 表格单元纯文本快路径与有界缓存：纯文本表格单元格同步直接渲染为 `textContent`（正则同时排除需规范化为 `U+FFFD` 的 `\0` 与 `linkify-it` URL/邮箱/IDN 触发符），完全跳过 `markdown-it`、`DOMPurify` 与异步 `innerHTML` / `requestMeasure`；含行内语法且不依赖动态 `resolveImage`（目录重命名会原地更新 `tab.path` 而不重建 `EditorView`）的单元格按编辑器实例缓存最多 `256` 条消毒后 HTML（切模式复用，销毁时清空）；零异步占位符的预览直接返回消毒结果（保留同微任务取消语义），避免多余 `<template>` 解析。
+- `App.vue` 反应性与快照释放：`editor` 句柄有意保持非响应式，仅在创建或销毁视图时递增 `editorRevision` 触发依赖更新，避免每次编辑器事务驱动 Vue 响应链或重建大纲；命令面板渲染列表 `paletteMenuCommands` 使用显式 `shallowRef` 而非 `computed` 缓存，使关闭面板或切换根目录时可同步置空数组，立即释放命令闭包持有的用户模板正文。
 - 大文档降级保护：超过 `1 MiB` / 单行 `10,000` 字符时提示切换源码模式，超过 `5 MiB` / 单行 `50,000` 字符时强制源码模式并禁用只读对照预览（见[编辑模式](editor-modes.md#大文档降级)）。
 - Widget 实现 `eq`，避免不必要的重建；富内容与表格 `StateField` 缓存选区敏感区间，普通光标移动跳过全树遍历；`frontmatterEnd` 按不可变 `Text` 在 `WeakMap` 中共享缓存；文内查找缓存文档匹配位置。
 - 布局持久化调用轻量 `getLayoutSnapshot()`（仅选区与滚动锚点），不导出全文和撤销历史；后台标签切换才通过 `getRestoreState()` 序列化撤销历史并销毁 `EditorView`（见[界面与交互](ui.md#后台标签页与恢复)）。
@@ -78,11 +79,11 @@ scripts/measure-memory.py --budget 120
 
 - `total_mb` 为主进程与已归属 WebKit 子进程的 `phys_footprint` 之和。
 - `attribution=coalition` 表示全部候选 WebKit 助手的 resource coalition 均读取成功；若任一候选 helper 的 coalition 查询失败，脚本输出 `attribution=coalition-incomplete`（`coalition_lookup_failed > 0`）并以退出码 1 结束；若未归属到任何 `WebContent` 进程则直接判定样本无效并失败。只有 `attribution=coalition` 且样本有效的结果才能记为基线。
-- `pid-diff` 仅作无法读取主进程 coalition 时的退路，不作为正式基线。
+- `pid-diff` 仅作无法读取主进程 coalition 时的退路，不作为正式基线。脚本通过唯一环境变量 `NICOLE_MEASURE_TOKEN` 识别本次启动的实例，并在发信号终止前核对 `comm` 与 `lstart` 防止误杀复用 PID 或无关的 `Nicole` / `Nicole Dev` 实例；若主进程退出后仍有 WebKit 助手短暂存活，`coalition` 模式下仍计入总内存，`pid-diff` 回退模式下则排除。
 
 ### 发版前完整协议
 
-[`scripts/measure-memory-protocol.py`](../../scripts/measure-memory-protocol.py) 自动生成固定样本并在隔离的临时目录中依次运行空载（3 次）、典型写作、30 图长文、富媒体与 10×100 KB 压力加 60 秒静置/关闭全部标签回落：
+[`scripts/measure-memory-protocol.py`](../../scripts/measure-memory-protocol.py) 自动生成固定样本并在隔离的临时目录中依次运行空载（3 次）、典型写作、30 图长文、富媒体与 10×100 KB 压力加 60 秒静置/关闭全部标签回落（10×100 KB 压力段完成 20 次切标签与三模式轮换后，显式切回 `live` 模式并轮询 `settings.json` 确认生效再进入 60 秒静置以保证同口径可比；随后用 `Cmd+W` 关闭全部 10 个标签并校验 `tabs.json` 剩余 0 个标签后再做 60 秒回落采样）：
 
 ```sh
 NICOLE_DISABLE_UPDATES=1 GOTOOLCHAIN=auto bun run build -- -skip-dmg

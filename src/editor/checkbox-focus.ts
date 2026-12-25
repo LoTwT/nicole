@@ -23,7 +23,6 @@ function isTaskCheckbox(
   );
 }
 
-/** Returns whether keyboard focus currently rests on a task checkbox in `view`. */
 export function isTaskCheckboxFocused(view: EditorView): boolean {
   const active = view.root.activeElement;
   return isTaskCheckbox(active) && view.dom.contains(active);
@@ -34,13 +33,6 @@ export interface CheckboxFocusGuard {
   destroy(): void;
 }
 
-/**
- * A focused task checkbox owns the keyboard. WebKit can keep its native
- * selection in the contentEditable underneath, so stopping CodeMirror alone
- * is not enough: IME text and native editing commands still target the old
- * caret. Clear that selection when the box takes focus; CodeMirror keeps its
- * own selection in state, so focusing the editor restores the caret.
- */
 export function attachCheckboxFocusGuard(
   view: EditorView,
   options: {
@@ -75,7 +67,6 @@ export function attachCheckboxFocusGuard(
       focusedCheckbox = null;
       return;
     }
-    // A blurred window cannot take focus; the window focus listener retries.
     if (!editorDocument.hasFocus()) return;
     focusedCheckbox = null;
     focusEditor();
@@ -100,8 +91,6 @@ export function attachCheckboxFocusGuard(
   const onCheckboxFocusIn = (event: FocusEvent) => {
     if (event.target === view.contentDOM && leftCheckbox) {
       leftCheckbox = false;
-      // WebKit focuses a cleared contentEditable at the start and scrolls
-      // there before CodeMirror can write its selection back.
       focusEditor();
       return;
     }
@@ -115,20 +104,13 @@ export function attachCheckboxFocusGuard(
 
   const onCheckboxKeydown = (event: KeyboardEvent) => {
     if (!isTaskCheckboxFocused(view)) return;
-    // The IME owns every key while composing; forwarding a candidate key would
-    // navigate or replace instead of committing text.
     if (event.isComposing || event.keyCode === 229) return;
-    // A bare Space toggles the checkbox natively. Any modified Space is an
-    // editing/IME/system shortcut, not a task toggle.
     if (event.key === " ") {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
         event.preventDefault();
       }
       return;
     }
-    // Forward every registry find shortcut (including Alt+Mod-F, Ctrl+H and
-    // F3/Shift-F3) before focus leaves the checkbox. Controller.open() records
-    // the checkbox as the opener so closing the panel can return there.
     const findCommand = matchCommand(
       event,
       platform,
@@ -143,8 +125,6 @@ export function attachCheckboxFocusGuard(
     }
     const primaryModifier = isMac(platform) ? event.metaKey : event.ctrlKey;
     if (primaryModifier) {
-      // Select-all and any additional editor commands without a registry find
-      // binding keep the existing forwarding behavior.
       const key = event.key.toLowerCase();
       if (
         !event.altKey &&
@@ -157,12 +137,7 @@ export function attachCheckboxFocusGuard(
       }
       return;
     }
-    // Tab and Escape stay native. Everything else is blocked; on macOS the
-    // control modifier is not the primary modifier and must not reach CodeMirror.
     if (event.key === "Tab" || event.key === "Escape") return;
-    // Do not stop propagation: the window-level composition guard still needs
-    // to see the key. Application shortcuts do not run for this event because
-    // the target is an INPUT and the event is defaultPrevented.
     event.preventDefault();
   };
 
@@ -171,11 +146,6 @@ export function attachCheckboxFocusGuard(
     event.preventDefault();
   };
 
-  // macOS routes the native Select All menu action to selectstart on the page
-  // background while keyboard focus is still on the checkbox. The cleared
-  // native selection gives that action nothing to select, so run the editor
-  // command explicitly. A selectstart after focus leaves the checkbox is left
-  // to the browser, so clicking blank page space does not select the document.
   const onSelectStart = (event: Event) => {
     if (!isTaskCheckboxFocused(view)) return;
     const target = event.target;

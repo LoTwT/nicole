@@ -48,20 +48,10 @@ export const editorTheme = EditorView.theme({
   },
   "&.cm-focused": { outline: "none" },
   ".cm-line": { padding: "0" },
-  // Code blocks are monospace as a whole, including fences, language labels
-  // and the indentation of indented code.
   ".cm-nicole-code-line": { fontFamily: "var(--reading-font-mono)" },
-  // The background itself is drawn in a layer below the selection layer. This
-  // only clears the inline-code style on ordinary spans; search, selection-match
-  // and bracket-match highlights keep their own background.
   ".cm-nicole-code-line span:not(.cm-searchMatch):not(.cm-searchMatch-selected):not(.cm-selectionMatch):not(.cm-matchingBracket):not(.cm-nonmatchingBracket)":
     { backgroundColor: "transparent" },
-  // Nicole renders find/replace above the editor. The built-in search panel
-  // stays state-only, so an old key binding or a test cannot create a second
-  // visible panel or an extra 1px panel border.
   ".cm-panels": { display: "none" },
-  // `search()` installs a base theme for these classes. The extra `.cm-content`
-  // makes Nicole's variables win without `!important`.
   "&.cm-editor .cm-content .cm-searchMatch": {
     backgroundColor: "var(--status-warning-bg)",
     outlineWidth: "1px",
@@ -88,15 +78,6 @@ export const editorTheme = EditorView.theme({
     borderLeftColor: "var(--nicole-caret)",
     borderLeftWidth: "2px",
   },
-  // CodeMirror's base theme paints the focused selection layer with
-  // `&light.cm-focused > .cm-scroller > .cm-selectionLayer
-  // .cm-selectionBackground`. It compiles to five classes: the generated light
-  // scope class, `.cm-focused`, and three descendants. A plain `.cm-focused
-  // .cm-selectionBackground` rule loses that cascade, which made the dark theme
-  // fall back to the base theme's light lavender. This selector compiles to the
-  // same five classes with the generated app scope class, and the app theme is
-  // installed later, so it wins without !important. The `::selection` part
-  // keeps native selections on the same variable.
   "&.cm-editor > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, ::selection":
     {
       backgroundColor: "var(--nicole-selection)",
@@ -130,9 +111,6 @@ export const editorTheme = EditorView.theme({
     paddingLeft: "1rem",
     color: "var(--reading-fg-muted)",
   },
-  // Closed leading YAML frontmatter stays editable source across all three
-  // modes, styled at muted metadata weight so it does not compete with body
-  // typography or consume the opening viewport.
   ".cm-nicole-frontmatter": {
     fontFamily: "var(--reading-font-mono)",
     fontSize: "12.5px",

@@ -4,93 +4,32 @@ import { bind, event, type Channel } from "mygo-runtime";
 
 // ---- Types ----
 
-/** AppInfo describes the running app and the Go runtime behind it. */
 export interface AppInfo {
   version: string;
   os: string;
   arch: string;
   goVersion: string;
-  /**
-   * HomeDir is the user's home folder, used to shorten paths in the
-   * interface. It is empty when the platform cannot report it.
-   */
   homeDir: string;
 }
 
-/**
- * AppSettings is the user's global settings. It is stored in
- * PathUserData/settings.json and is independent of any workspace.
- */
 export interface AppSettings {
   writingPreferences?: WritingPreferences;
-  /** Theme is "system", "light" or "dark". System follows the desktop. */
   theme: string;
-  /**
-   * EditorMode is the global editor mode: "live", "immersive" or "source".
-   * It is shared by every tab.
-   */
   editorMode: string;
-  /**
-   * OutlineVisible remembers whether the outline is open. The narrow
-   * floating outline is temporary and does not change this value.
-   */
   outlineVisible: boolean;
-  /**
-   * FormatToolbarVisible remembers the global fixed formatting toolbar
-   * switch. The toolbar itself is hidden while no Markdown tab is active;
-   * this value keeps the user's choice for the next Markdown tab.
-   */
   formatToolbarVisible: boolean;
-  /**
-   * ShowAllFiles shows non-Markdown files in the tree. Directories are
-   * always shown; the preference only filters files.
-   */
   showAllFiles: boolean;
-  /**
-   * HideMarkdownExtension removes the .md suffix from tree rows and tab
-   * labels. Paths, rename inputs and file access keep the full name.
-   */
   hideMarkdownExtension: boolean;
-  /**
-   * UIFont, ReadingFont and CodeFont are installed font names. Empty keeps
-   * the interface's default stack. They never name bundled or downloaded
-   * fonts.
-   */
   uiFont: string;
   readingFont: string;
   codeFont: string;
-  /**
-   * SlashEnabled switches the slash menu per editor mode. Every mode
-   * defaults to enabled when its field is missing.
-   */
   slashEnabled: SlashEnabledSettings;
-  /**
-   * SidebarWidth is the sidebar width in CSS pixels, within
-   * [200, 400].
-   */
   sidebarWidth: number;
-  /** RecentFolders lists the folders opened most recently, newest first. */
   recentFolders: string[];
-  /**
-   * ExpandedFolders keeps the expanded folders of a workspace root, by
-   * the root's absolute path and with slash-separated relative paths.
-   */
   expandedFolders: Record<string, string[]>;
-  /**
-   * WorkspaceClosed is set when the user closes the workspace and cleared
-   * by the next successful open. The page reads it at startup to decide
-   * whether to restore the last folder. It is omitted while false so older
-   * files stay unchanged.
-   */
   workspaceClosed?: boolean;
 }
 
-/**
- * AssetDrop tells the page that native files were dropped and names the
- * one-time token that lets it import them. FolderToken is set only when the
- * drop was exactly one real folder; it lets the page open that folder without
- * ever seeing the path. The paths stay in Go.
- */
 export interface AssetDrop {
   token: string;
   folderToken?: string;
@@ -98,10 +37,6 @@ export interface AssetDrop {
   y: number;
 }
 
-/**
- * DirectoryListing is one folder of the workspace tree. Path is "." for the
- * root and is otherwise relative to it.
- */
 export interface DirectoryListing {
   path: string;
   entries: FileEntry[];
@@ -112,10 +47,6 @@ export interface ExportDestination {
   canceled: boolean;
 }
 
-/**
- * FileEntry is one item of a folder in the workspace tree. Path is relative
- * to the workspace root and separated by slashes.
- */
 export interface FileEntry {
   name: string;
   path: string;
@@ -124,28 +55,16 @@ export interface FileEntry {
   size: number;
 }
 
-/**
- * FileWatchPart is what Workspace.Watch streams: "ready" once, then batches of
- * events. The page may ask for a new watch after opening another folder.
- */
 export interface FileWatchPart {
   type: string;
   events?: WorkspaceFileEvent[];
 }
 
-/**
- * FolderPick is the result of choosing a folder without switching to it. The
- * page confirms the switch, then calls OpenFolder.
- */
 export interface FolderPick {
   path: string;
   canceled: boolean;
 }
 
-/**
- * NativeMenuItem describes one entry of a native context menu the page asks
- * for. IDs are returned to the page; separators need none.
- */
 export interface NativeMenuItem {
   id: string;
   label: string;
@@ -154,64 +73,32 @@ export interface NativeMenuItem {
   disabled?: boolean;
 }
 
-/**
- * NativeMenuRequest is a menu at a position relative to the page's top-left
- * corner, in CSS pixels, as a context menu.
- */
 export interface NativeMenuRequest {
   x: number;
   y: number;
   items: NativeMenuItem[];
 }
 
-/**
- * OpeningRecord identifies the active workspace Markdown document being
- * mounted. If the process crashes before the first frame finishes rendering,
- * the next startup sees this record and skips auto-mounting that document to
- * avoid a crash loop.
- */
 export interface OpeningRecord {
   kind: string;
   root?: string;
   path: string;
 }
 
-/**
- * PendingOpenedFile is one system-provided path and the specific offer that
- * delivered it. A later offer for the same path gets a new OfferID, so the
- * page can dismiss the occurrence it handled without consuming the new one.
- */
 export interface PendingOpenedFile {
   path: string;
   offerId: string;
 }
 
-/**
- * RecoveryCopy is what the page asks Go to write for one dirty document. The
- * page owns the text; Go fills savedAt and diskHash so the record reflects what
- * Nicole last knew about the file.
- */
 export interface RecoveryCopy {
   kind: string;
   root: string;
   path: string;
   lineEnding: string;
   text: string;
-  /**
-   * BaselineUnconfirmed means the page has not accepted the disk version as
-   * the tab's baseline (for example, an external modification is pending).
-   * Such a copy must not record or inherit a disk hash, so a later restart
-   * cannot mistake an unconfirmed disk version for the copy's baseline.
-   */
   baselineUnconfirmed?: boolean;
 }
 
-/**
- * RecoveryItem is one copy listed for the page. DiskState is decided by Go
- * from the diskHash recorded when the copy was written; the page never
- * compares files itself. DiskText is the current disk content, empty when the
- * file is missing or cannot be read.
- */
 export interface RecoveryItem {
   id: string;
   kind: string;
@@ -227,38 +114,16 @@ export interface RecoveryItem {
   reason?: string;
 }
 
-/**
- * RecoveryListing is the current workspace's copies plus the number of other
- * workspace roots that also have copies. Their contents are not returned so a
- * folder the user has not opened yet stays untouched.
- */
 export interface RecoveryListing {
   items: RecoveryItem[];
   otherFolders: number;
 }
 
-/**
- * SavedImage is an image added to the workspace. Path is relative to the
- * workspace root; Markdown is the image syntax relative to the document that
- * asked for it.
- */
 export interface SavedImage {
   path: string;
   markdown: string;
 }
 
-/**
- * SearchMatch is one occurrence on a result line. Column is the match start
- * within the line in UTF-16 code units, independent of where earlier lines
- * end. Length is the full match length in UTF-16 code units, including text
- * after the displayed line. Fingerprint identifies the full match text so the
- * page can prove the selected range is unchanged; it is a pair of FNV-64
- * values over the normalized UTF-16 code units. EndLine and its fingerprint
- * cover the line containing the end of a cross-line match, and the four
- * boundary flags preserve RE2's document/line anchor semantics after a move.
- * HighlightStart and HighlightEnd are offsets in the sent line text; -1 means
- * the match lies outside the bounded snippet.
- */
 export interface SearchMatch {
   column: number;
   length: number;
@@ -273,12 +138,6 @@ export interface SearchMatch {
   highlightEnd: number;
 }
 
-/**
- * SearchPart is one streamed value of Workspace.Search: a matching line, then
- * a final summary. Type is "line" or "done". One line part carries every match
- * that starts on that line. LineFingerprint covers the full line text, not the
- * bounded snippet.
- */
 export interface SearchPart {
   type: string;
   path?: string;
@@ -293,10 +152,6 @@ export interface SearchPart {
   truncated?: boolean;
 }
 
-/**
- * SearchRequest describes one workspace search. It names no path: Go always
- * scans the open workspace and checks Generation against it.
- */
 export interface SearchRequest {
   generation: number;
   query: string;
@@ -304,33 +159,17 @@ export interface SearchRequest {
   regex: boolean;
 }
 
-/**
- * SingleFile names a file the user explicitly chose outside the workspace.
- * Path is absolute and has its symlinks resolved; it is the only path the
- * single-file methods accept, and no other file in its folder is accessible.
- */
 export interface SingleFile {
   path: string;
   name: string;
 }
 
-/**
- * SlashEnabledSettings is the per-mode slash menu switch. The page maps the
- * saved editor mode names to these fields.
- */
 export interface SlashEnabledSettings {
   live: boolean;
   immersive: boolean;
   source: boolean;
 }
 
-/**
- * StoredTab is the display and restore state of one tab. Path is relative to
- * the workspace and is only used to reopen the file or placeholder; it never
- * authorizes filesystem access. Selection is an opaque CodeMirror JSON value
- * validated for size and JSON syntax, not interpreted. Undo history is kept
- * only in memory and deliberately not stored across restarts.
- */
 export interface StoredTab {
   kind: string;
   path: string;
@@ -340,29 +179,22 @@ export interface StoredTab {
   scrollTopOffset?: number;
 }
 
-/** StoredTabs is one workspace root's remembered tab layout and recent files. */
 export interface StoredTabs {
   tabs: StoredTab[];
   active?: string;
   recentFiles?: string[];
 }
 
-/** TrashUnusedFailure records a single asset file that failed to move to trash. */
 export interface TrashUnusedFailure {
   path: string;
   error: string;
 }
 
-/**
- * TrashUnusedResult reports per-file outcomes so partial failures never lose
- * track of items that were already moved to the system trash.
- */
 export interface TrashUnusedResult {
   trashed: string[];
   failed: TrashUnusedFailure[];
 }
 
-/** UnusedImageEntry describes one unreferenced image inside workspace `assets/`. */
 export interface UnusedImageEntry {
   path: string;
   name: string;
@@ -370,11 +202,6 @@ export interface UnusedImageEntry {
   modifiedAt: string;
 }
 
-/**
- * UnusedImagesReport summarizes an explicit unused-image scan for the current
- * workspace. When BlockedReason is non-empty, Unused is empty so incomplete
- * scans never misclassify referenced images.
- */
 export interface UnusedImagesReport {
   unused: UnusedImageEntry[];
   totalAssets: number;
@@ -382,19 +209,11 @@ export interface UnusedImagesReport {
   blockedReason?: string;
 }
 
-/**
- * WorkspaceBacklinkCandidate carries raw file bytes for a workspace Markdown
- * document that passed the zero-false-negative link syntax pre-filter.
- */
 export interface WorkspaceBacklinkCandidate {
   path: string;
   content: string;
 }
 
-/**
- * WorkspaceBacklinkSnapshot is a tolerant, bounded workspace snapshot for
- * computing backlinks in the frontend without a second file-listing IPC.
- */
 export interface WorkspaceBacklinkSnapshot {
   candidates: WorkspaceBacklinkCandidate[];
   allMarkdownPaths: string[];
@@ -402,46 +221,25 @@ export interface WorkspaceBacklinkSnapshot {
   truncated: boolean;
 }
 
-/**
- * WorkspaceFileEvent is a change in the workspace that the page did not make
- * itself. It names paths relative to the workspace, separated by slashes.
- */
 export interface WorkspaceFileEvent {
-  /** Op is "create", "write", "remove", "rename" or "hint". */
   op: string;
-  /** Path is what changed, "." for the watched root itself. */
   path: string;
-  /** OldPath is where a rename moved from. */
   oldPath?: string;
   isDir: boolean;
 }
 
-/**
- * WorkspaceFolder is the result of choosing a folder. Canceled is true when
- * the dialog was dismissed; the other fields are then empty.
- */
 export interface WorkspaceFolder {
-  /** Root is the absolute path of the folder, with symlinks resolved. */
   root: string;
   files: string[];
   canceled: boolean;
-  /**
-   * Generation identifies this folder. Writes and file operations must
-   * carry it so work prepared for one folder cannot land in the next one.
-   */
   generation: number;
 }
 
-/** WorkspaceReferenceDocument carries original bytes, including line endings. */
 export interface WorkspaceReferenceDocument {
   path: string;
   content: string;
 }
 
-/**
- * Documents must be the complete original snapshot, not unsaved tab text.
- * Updates contains only changed disk documents, under their original paths.
- */
 export interface WorkspaceReferenceRenameRequest {
   source: string;
   name: string;
@@ -459,29 +257,17 @@ export interface WorkspaceReferenceSnapshot {
   files: WorkspaceReferenceDocument[];
 }
 
-/**
- * WorkspaceSnippet is one user template. Body keeps the variable markers as
- * text; the page expands them when the command runs, so {{date}} uses the
- * execution day rather than the snapshot day.
- */
 export interface WorkspaceSnippet {
   id: string;
   label: string;
   body: string;
 }
 
-/**
- * WorkspaceSnippets is one bounded snapshot of .nicole/snippets. Warnings are
- * ready to show to the user and name every skipped file. A missing directory
- * returns empty slices and no warnings; other failures still return the
- * built-in commands to the page and explain themselves here.
- */
 export interface WorkspaceSnippets {
   snippets: WorkspaceSnippet[];
   warnings: string[];
 }
 
-/** WritingPreferences changes the reading surface, never the Markdown bytes. */
 export interface WritingPreferences {
   focusMode: boolean;
   typewriterMode: boolean;
@@ -495,32 +281,13 @@ export interface WritingPreferences {
 
 // ---- Services ----
 
-/**
- * Application is bound to the frontend: `mygo generate` turns its methods into
- * typed TypeScript functions under src/services/.
- */
 export const Application = {
-  /**
-   * CheckForUpdates opens the updater plugin's window for a manual check. Builds
-   * that cannot self-update (such as `mygo dev` or package-managed installs) keep
-   * the same explanation behavior as the native application menu.
-   */
   checkForUpdates: bind<[], void>("Application.CheckForUpdates", () => []),
-  /** Info returns the app version and the runtime that serves the page. */
   info: bind<[], AppInfo>("Application.Info", () => []),
-  /**
-   * OpenExternalURL opens a complete HTTP(S) URL in the system browser. No
-   * local path or other scheme reaches the operating system from the page.
-   */
   openExternalURL: bind<[string], void>("Application.OpenExternalURL", (target: string) => [target]),
 } as const;
 
-/**
- * DocumentExports writes only to one-time destinations chosen in a native
- * save dialog. Paths supplied by page content never grant filesystem access.
- */
 export const DocumentExports = {
-  /** Cancel revokes an unused destination or cancels its in-progress PDF job. */
   cancel: bind<[string], void>("DocumentExports.Cancel", (token: string) => [token]),
   copyRichText: bind<[string, string], void>("DocumentExports.CopyRichText", (html: string, plainText: string) => [html, plainText]),
   pick: bind<[string, string], ExportDestination>("DocumentExports.Pick", (format: string, title: string) => [format, title]),
@@ -528,434 +295,92 @@ export const DocumentExports = {
   savePDF: bind<[string, string], string>("DocumentExports.SavePDF", (token: string, html: string) => [token, html]),
 } as const;
 
-/**
- * Workspace serves the folder the user opened: its Markdown files, and
- * reading and replacing them. `mygo generate` turns the methods into typed
- * functions in src/services/mygo.ts.
- */
 export const Workspace = {
-  /**
-   * CloseWorkspace returns the app to the start page. The tab layout and
-   * recovery copies stay on disk; only the in-process root and its disk hashes
-   * are cleared. The recent folder is kept first and workspaceClosed makes the
-   * next launch skip restoring it until a folder is opened again.
-   */
   closeWorkspace: bind<[], void>("Workspace.CloseWorkspace", () => []),
-  /**
-   * CreateFile creates an empty Markdown file in dir. A name without an
-   * extension gets ".md", as the file tree promises; other extensions are
-   * refused because this action only creates notes.
-   */
   createFile: bind<[string, string, number], string>("Workspace.CreateFile", (dir: string, name: string, generation: number) => [dir, name, generation]),
-  /** CreateFolder creates a folder in dir. */
   createFolder: bind<[string, string, number], string>("Workspace.CreateFolder", (dir: string, name: string, generation: number) => [dir, name, generation]),
-  /**
-   * FinishClose answers the close request identified by token. A true saved
-   * value closes the window. A false value asks whether to discard the unsaved
-   * edits; only an explicit confirmation closes it. Answers for an expired
-   * attempt are ignored.
-   */
   finishClose: bind<[number, boolean], void>("Workspace.FinishClose", (token: number, saved: boolean) => [token, saved]),
-  /**
-   * ListDirectory reads one level of the workspace tree: every file and folder
-   * there, including empty folders and files that are not Markdown. It does not
-   * recurse, so opening a folder with node_modules stays cheap. `.git`,
-   * `.DS_Store`, `Thumbs.db`, `desktop.ini` and this app's temporary files are
-   * left out; other names starting with a dot and node_modules are listed.
-   */
   listDirectory: bind<[string], DirectoryListing>("Workspace.ListDirectory", (rel: string) => [rel]),
-  /**
-   * ListFiles lists the Markdown files of the open folder as paths relative to
-   * it, separated by slashes. Hidden folders and node_modules are not entered,
-   * and symlinks are neither followed nor listed.
-   */
   listFiles: bind<[], string[]>("Workspace.ListFiles", () => []),
-  /**
-   * ListSnippets reads the user templates of the open workspace. generation
-   * must still name the current root; the request names no path, so the page
-   * cannot read any other directory. The fixed folder is read only and is never
-   * created. Files are read through the same non-blocking, identity-checked
-   * primitive as workspace search, limited to 64 KiB per file and 1 MiB in
-   * total.
-   */
   listSnippets: bind<[number], WorkspaceSnippets>("Workspace.ListSnippets", (generation: number) => [generation]),
-  /**
-   * OpenDroppedFolder opens the folder of a native drop the page claimed with
-   * its one-time token. The token is consumed even when the path no longer
-   * opens, so one drop can authorize at most one attempt. PickFolder and
-   * OpenFolder remain the only other ways to name a root.
-   */
   openDroppedFolder: bind<[string], WorkspaceFolder>("Workspace.OpenDroppedFolder", (token: string) => [token]),
-  /**
-   * OpenFolder switches to a folder the user chose in the picker, a recent
-   * folder, or the folder of a file the system asked to open. Arbitrary paths
-   * are refused so a compromised page cannot browse the disk by opening a root.
-   */
   openFolder: bind<[string], WorkspaceFolder>("Workspace.OpenFolder", (path: string) => [path]),
-  /**
-   * OpenWithDefaultApp opens a file with the application the desktop uses for
-   * it. Folders are refused here; RevealEntry shows them instead. Known launcher
-   * types are refused. Other types, and any Unix file with an executable bit,
-   * require a native confirmation that the page cannot forge.
-   */
   openWithDefaultApp: bind<[string, number], void>("Workspace.OpenWithDefaultApp", (rel: string, generation: number) => [rel, generation]),
-  /**
-   * PickFolder shows the native folder picker and returns the chosen folder
-   * without changing the workspace. Only the returned path may be passed to
-   * OpenFolder, so confirming the switch cannot lose the current workspace.
-   */
   pickFolder: bind<[], FolderPick>("Workspace.PickFolder", () => []),
-  /**
-   * ReadBacklinkCandidates reads candidate Markdown files from the open
-   * workspace under the same root, symlink, hidden-dir, and generation guards as
-   * ListFiles and ReadReferenceSnapshot. Unlike reference-rename snapshots, one
-   * unreadable, non-regular, non-UTF-8, or oversized file is skipped gracefully
-   * instead of aborting the scan.
-   */
   readBacklinkCandidates: bind<[number], WorkspaceBacklinkSnapshot>("Workspace.ReadBacklinkCandidates", (generation: number) => [generation]),
-  /**
-   * ReadFile returns the exact bytes of a Markdown file in the open folder as a
-   * string, without changing its line endings or adding a final newline.
-   */
   readFile: bind<[string], string>("Workspace.ReadFile", (rel: string) => [rel]),
-  /**
-   * ReadReferenceSnapshot does not expand the ListFiles authorization boundary.
-   * Any skipped, invalid or oversized document rejects the complete operation.
-   */
   readReferenceSnapshot: bind<[number], WorkspaceReferenceSnapshot>("Workspace.ReadReferenceSnapshot", (generation: number) => [generation]),
-  /**
-   * RenameEntry renames a file or folder within its folder. name is a bare
-   * name, not a path. An existing target is refused instead of replaced.
-   */
   renameEntry: bind<[string, string, number], string>("Workspace.RenameEntry", (rel: string, name: string, generation: number) => [rel, name, generation]),
-  /**
-   * RenameEntryWithReferences stages every result and a durable recovery copy
-   * before touching source files. This is a recoverable batch, not an OS-wide
-   * multi-file transaction. The frontend serializes its own saves and keeps all
-   * dirty overlays in memory; this method accepts disk snapshot bytes only.
-   */
   renameEntryWithReferences: bind<[WorkspaceReferenceRenameRequest], WorkspaceReferenceRenameResult>("Workspace.RenameEntryWithReferences", (request: WorkspaceReferenceRenameRequest) => [request]),
-  /**
-   * RevealEntry shows a file or folder in the desktop's file manager. The
-   * workspace root itself may be revealed.
-   */
   revealEntry: bind<[string, number], void>("Workspace.RevealEntry", (rel: string, generation: number) => [rel, generation]),
-  /**
-   * RevealImage shows an image of the current workspace in the file manager.
-   * Unlike RevealEntry, the path must still resolve to a regular file with an
-   * allowed image extension, so the link dialog cannot reveal arbitrary files.
-   */
   revealImage: bind<[string, number], void>("Workspace.RevealImage", (rel: string, generation: number) => [rel, generation]),
-  /**
-   * Search scans the Markdown files of the open workspace and streams matching
-   * lines on parts. It reads the disk, not unsaved editor text. Hidden folders,
-   * node_modules, symlinks and files that are not regular Markdown files are
-   * skipped with the same facts ListFiles uses. The page may close the channel
-   * to cancel; Go also stops when the workspace generation changes.
-   *
-   * Results are newline-normalized and use UTF-16 offsets for the page's
-   * CodeMirror document. At most searchMatchLimit matches are sent; the final
-   * part distinguishes an exact limit from a truncated result.
-   */
   search: bind<[SearchRequest, Channel<SearchPart>], void>("Workspace.Search", (request: SearchRequest, parts: Channel<SearchPart>) => [request, parts]),
-  /**
-   * TrashEntry moves a file or folder to the platform's trash. The trash itself
-   * reports when it cannot take the item; it never falls back to deleting it.
-   */
   trashEntry: bind<[string, number], void>("Workspace.TrashEntry", (rel: string, generation: number) => [rel, generation]),
-  /**
-   * Watch streams changes in the open workspace to parts until the page closes
-   * the channel, cancels its call, opens another folder, or the watch stops.
-   * Every file in the watched range is reported, Markdown or not, because the
-   * file tree shows both. Hidden folders and node_modules are not watched; the
-   * file tree reads them again when they are expanded.
-   *
-   * Changes caused by this app's own writes are left out. Unlike MyGo's watch
-   * plugin, which hands the web view's events straight through, this wrapper
-   * compares a write's content with the file the watch reports, so an external
-   * edit of the same path still reaches the page.
-   */
   watch: bind<[number, Channel<FileWatchPart>], void>("Workspace.Watch", (generation: number, parts: Channel<FileWatchPart>) => [generation, parts]),
-  /**
-   * WriteFile replaces a Markdown file in the open folder with content.
-   * generation is the value OpenFolder or OpenDroppedFolder returned for that
-   * folder; a write prepared for an earlier folder is refused. It writes a
-   * temporary file next to the target and renames it into place, so a failure
-   * leaves the original file as it was, and the bytes are written unchanged.
-   */
   writeFile: bind<[string, string, number], void>("Workspace.WriteFile", (rel: string, content: string, generation: number) => [rel, content, generation]),
 } as const;
 
-/**
- * Assets saves images next to the workspace root and reads the system
- * clipboard and native file drops in Go, so image bytes and page-untrusted
- * paths never cross the IPC boundary. `mygo generate` turns its methods into
- * typed functions in src/services/mygo.ts.
- */
 export const Assets = {
-  /**
-   * ImportImages copies the image files of a native drop into the workspace's
-   * assets folder. The page passes the one-time drop token instead of paths, so
-   * it cannot make Go read a file the user did not drop. Files without an image
-   * extension are ignored.
-   */
   importImages: bind<[string, number, string], SavedImage[]>("Assets.ImportImages", (docPath: string, generation: number, dropToken: string) => [docPath, generation, dropToken]),
-  /**
-   * PasteImage saves an image from the system clipboard. If the clipboard
-   * contains local image files, as after copying them in Finder or Explorer,
-   * those files are imported instead of a bitmap representation. generation is
-   * the value OpenFolder or OpenDroppedFolder returned for that folder.
-   */
   pasteImage: bind<[string, number], SavedImage[]>("Assets.PasteImage", (docPath: string, generation: number) => [docPath, generation]),
-  /**
-   * ReadClipboardText returns the current plain-text clipboard content so
-   * "Paste as Plain Text" works reliably without WebView clipboard permission
-   * prompts.
-   */
   readClipboardText: bind<[], string>("Assets.ReadClipboardText", () => []),
-  /**
-   * ScanUnusedImages inspects `<root>/assets/` and all visible workspace
-   * Markdown files (applying unsavedOverrides for open dirty tabs) to find
-   * unreferenced images. It fails closed whenever any Markdown file cannot be
-   * verified so referenced images are never reported as unused.
-   */
   scanUnusedImages: bind<[number, Record<string, string>], UnusedImagesReport>("Assets.ScanUnusedImages", (generation: number, unsavedOverrides: Record<string, string>) => [generation, unsavedOverrides]),
-  /**
-   * TrashUnusedImages moves selected unreferenced image files inside `<root>/assets/`
-   * to the system trash. Every path is validated before any file is moved, and
-   * per-file trash errors are returned in Failed alongside Trashed so partial
-   * progress is preserved.
-   */
   trashUnusedImages: bind<[string[], number], TrashUnusedResult>("Assets.TrashUnusedImages", (paths: string[], generation: number) => [paths, generation]),
 } as const;
 
-/**
- * Settings serves the global settings to the page. `mygo generate` turns its
- * methods into functions in src/services/mygo.ts.
- */
 export const Settings = {
-  /** Get returns the saved settings, or the defaults when nothing was saved. */
   get: bind<[], AppSettings>("Settings.Get", () => []),
-  /**
-   * MigrateLegacyTheme moves a theme saved in the page's localStorage before
-   * the settings file existed into the settings. It does nothing when the
-   * settings already contain a theme; an invalid legacy value is ignored.
-   * Callers remove the legacy value after this returns without an error.
-   */
   migrateLegacyTheme: bind<[string], AppSettings>("Settings.MigrateLegacyTheme", (legacy: string) => [legacy]),
-  /** RemoveRecentFolder drops folder from the recent folders. */
   removeRecentFolder: bind<[string], void>("Settings.RemoveRecentFolder", (folder: string) => [folder]),
-  /**
-   * SetEditorMode saves the global editor mode. It rejects unknown modes before
-   * touching the settings file.
-   */
   setEditorMode: bind<[string], void>("Settings.SetEditorMode", (mode: string) => [mode]),
-  /**
-   * SetExpandedFolders saves the expanded folders of root. The frontend owns
-   * which paths are expanded; the backend only stores them.
-   */
   setExpandedFolders: bind<[string, string[]], void>("Settings.SetExpandedFolders", (root: string, folders: string[]) => [root, folders]),
-  /**
-   * SetFonts saves the interface, reading and code font names. Empty strings
-   * mean the built-in stack; the page decides how a missing font falls back.
-   */
   setFonts: bind<[string, string, string], void>("Settings.SetFonts", (uiFont: string, readingFont: string, codeFont: string) => [uiFont, readingFont, codeFont]),
-  /** SetFormatToolbarVisible remembers the global formatting toolbar switch. */
   setFormatToolbarVisible: bind<[boolean], void>("Settings.SetFormatToolbarVisible", (visible: boolean) => [visible]),
-  /**
-   * SetHideMarkdownExtension remembers the tree and tab label preference. It
-   * does not change stored paths, rename inputs or file operations.
-   */
   setHideMarkdownExtension: bind<[boolean], void>("Settings.SetHideMarkdownExtension", (hidden: boolean) => [hidden]),
-  /**
-   * SetOutlineVisible remembers the global outline switch. Narrow windows keep
-   * their temporary floating outline in the page, not here.
-   */
   setOutlineVisible: bind<[boolean], void>("Settings.SetOutlineVisible", (visible: boolean) => [visible]),
-  /** SetShowAllFiles remembers whether the file tree includes non-Markdown files. */
   setShowAllFiles: bind<[boolean], void>("Settings.SetShowAllFiles", (visible: boolean) => [visible]),
-  /**
-   * SetSidebarWidth saves the sidebar width, clamped to the range the interface
-   * supports.
-   */
   setSidebarWidth: bind<[number], void>("Settings.SetSidebarWidth", (width: number) => [width]),
-  /**
-   * SetSlashEnabled switches the slash menu for one editor mode. The page can
-   * update one mode without replacing the other two values.
-   */
   setSlashEnabled: bind<[string, boolean], void>("Settings.SetSlashEnabled", (mode: string, enabled: boolean) => [mode, enabled]),
-  /** SetTheme saves the theme and makes the native appearance follow it. */
   setTheme: bind<[string], void>("Settings.SetTheme", (theme: string) => [theme]),
-  /**
-   * SetWritingPreferences updates this group atomically without replacing any
-   * existing setting outside it. The page merges field intents with a read baseline.
-   */
   setWritingPreferences: bind<[WritingPreferences], void>("Settings.SetWritingPreferences", (value: WritingPreferences) => [value]),
 } as const;
 
-/**
- * WorkspaceTabs serves the remembered tabs of the open root. It is bound to
- * the page; Get and Save only accept the current workspace root so the service
- * cannot read or write layout records for other folders.
- */
 export const WorkspaceTabs = {
-  /** Get returns the remembered tabs for root, or an empty layout. */
   get: bind<[string], StoredTabs>("WorkspaceTabs.Get", (root: string) => [root]),
-  /**
-   * Save replaces the remembered layout and recent files for root. An empty
-   * record deletes the root so old roots do not accumulate.
-   */
   save: bind<[string, StoredTab[], string, string[]], void>("WorkspaceTabs.Save", (root: string, tabs: StoredTab[], active: string, recentFiles: string[]) => [root, tabs, active, recentFiles]),
 } as const;
 
-/**
- * SingleFileService reads and writes one Markdown file that is not in the
- * workspace. Grants are in memory and per file: a path may be granted by
- * accepting a file the system opened with Nicole or restoring a recovery copy.
- * Reading or writing a path that was not granted, including another file in
- * the same folder, fails.
- */
 export const SingleFileService = {
-  /**
-   * AcceptSingleFile grants a file the system opened with Nicole after the user
-   * confirmed opening it as a single-file tab. Only a path that reached the app
-   * through the file association is accepted; a page cannot grant a path of its
-   * own choosing.
-   */
   acceptSingleFile: bind<[string, string], SingleFile>("SingleFileService.AcceptSingleFile", (path: string, offerID: string) => [path, offerID]),
-  /**
-   * DismissOfferedFile forgets the exact offer the page handled. A newer offer
-   * for the same path keeps its own identity and remains available. It only
-   * removes an offer; it never grants access.
-   */
   dismissOfferedFile: bind<[string, string], void>("SingleFileService.DismissOfferedFile", (path: string, offerID: string) => [path, offerID]),
-  /** ReadSingleFile returns the exact bytes of a granted file. */
   readSingleFile: bind<[string], string>("SingleFileService.ReadSingleFile", (path: string) => [path]),
-  /**
-   * ReleaseSingleFile forgets a grant, such as when its tab closes. A pending
-   * system offer is a separate occurrence and is not consumed here.
-   */
   releaseSingleFile: bind<[string], void>("SingleFileService.ReleaseSingleFile", (path: string) => [path]),
-  /**
-   * RevealSingleFile shows a granted file in the desktop's file manager. It
-   * accepts only an existing grant, like the read and write methods.
-   */
   revealSingleFile: bind<[string], void>("SingleFileService.RevealSingleFile", (path: string) => [path]),
-  /**
-   * WriteSingleFile atomically replaces a granted file. It follows the workspace
-   * writer's rules: the file keeps its mode, a read-only file is refused, and a
-   * failure leaves the old content in place.
-   */
   writeSingleFile: bind<[string, string], void>("SingleFileService.WriteSingleFile", (path: string, content: string) => [path, content]),
 } as const;
 
-/**
- * Recovery writes, lists and removes unsaved-content copies. Workspace copies
- * are only accepted for the open root and generation; single-file copies only
- * for a path the user has authorized. Restoring a single-file copy grants that
- * exact path again, which is the only exception to grants living in memory.
- */
 export const Recovery = {
-  /**
-   * Delete removes one copy by id. Workspace copies may only be deleted while
-   * their root is open and generation matches, so a late page cannot remove
-   * another folder's copy; single-file copies are not tied to a workspace.
-   */
   delete: bind<[string, number], void>("Recovery.Delete", (id: string, generation: number) => [id, generation]),
-  /**
-   * Discard removes exactly the listed copies after the user chooses to throw
-   * the recovered content away. Entries that vanish between listing and this call
-   * are ignored.
-   */
   discard: bind<[string[], number], void>("Recovery.Discard", (ids: string[], generation: number) => [ids, generation]),
-  /**
-   * List returns the copies of the open workspace and of single files, with
-   * each document's current disk state. Copies belonging to other workspace
-   * roots are only counted, never read into the page.
-   */
   list: bind<[number], RecoveryListing>("Recovery.List", (generation: number) => [generation]),
-  /**
-   * RestoreSingleFile checks a single-file copy again and grants its canonical
-   * path to the page. This is the only way a grant survives a restart. A copy can
-   * only be restored once per process; rejecting an unknown id means the page
-   * cannot authorize a path of its own choosing.
-   */
   restoreSingleFile: bind<[string], SingleFile>("Recovery.RestoreSingleFile", (id: string) => [id]),
-  /**
-   * Save writes or replaces the copy of one dirty document and returns its id.
-   * The page cannot name a workspace outside the open root or a single file the
-   * user did not authorize.
-   */
   save: bind<[RecoveryCopy, number], string>("Recovery.Save", (copy: RecoveryCopy, generation: number) => [copy, generation]),
 } as const;
 
-/**
- * OpeningGuard tracks an in-progress document mount in a tiny file inside the
- * user data directory. Monotonic tokens prevent an older Complete call from
- * clearing a newer Begin marker across concurrent IPC goroutines.
- */
 export const OpeningGuard = {
-  /**
-   * Begin records the workspace Markdown document that is about to be mounted
-   * and returns a monotonic token that Complete must present to clear it.
-   */
   begin: bind<[string, string, string], number>("OpeningGuard.Begin", (kind: string, root: string, docPath: string) => [kind, root, docPath]),
-  /**
-   * Complete removes the active opening marker once the document rendered
-   * cleanly (or on clean exit). Passing token == 0 forces cleanup unconditionally
-   * (used on shutdown); a positive token only clears if no newer Begin ran.
-   */
   complete: bind<[number], void>("OpeningGuard.Complete", (token: number) => [token]),
-  /**
-   * TakeInterrupted checks whether the previous run crashed while mounting a
-   * document. It consumes and deletes any leftover marker so the user is never
-   * stuck in a repeated warning.
-   */
   takeInterrupted: bind<[], OpeningRecord | null>("OpeningGuard.TakeInterrupted", () => []),
 } as const;
 
-/**
- * OpenedFiles remembers files passed by the system until the page has taken
- * them. A file opened while the app is starting may arrive before the page
- * subscribes to the event, so the page also asks for what is pending.
- */
 export const OpenedFiles = {
-  /**
-   * TakePendingOpenedFilesWithOffers returns each path with the offer that
-   * delivered it and clears the queue.
-   */
   takePendingOpenedFilesWithOffers: bind<[], PendingOpenedFile[]>("OpenedFiles.TakePendingOpenedFilesWithOffers", () => []),
 } as const;
 
-/**
- * NativeMenu shows the native context menus the file tree and tabs assemble.
- * The page chooses the labels and shortcut text; the menu itself, keyboard
- * navigation and platform look come from the system. It also forwards the
- * registry's shortcut text to the application menu's Settings item.
- */
 export const NativeMenu = {
-  /**
-   * PopupNativeMenu shows the menu and returns the ID of the chosen item, or an
-   * empty string when the menu was dismissed. Disabled items and separators
-   * never produce an ID.
-   */
   popupNativeMenu: bind<[NativeMenuRequest], string>("NativeMenu.PopupNativeMenu", (request: NativeMenuRequest) => [request]),
-  /**
-   * SetEditAccelerators keeps native Undo/Redo in step with the page's bindings.
-   * Empty disables an accelerator while keeping the menu action available.
-   */
   setEditAccelerators: bind<[string, string], void>("NativeMenu.SetEditAccelerators", (undo: string, redo: string) => [undo, redo]),
-  /**
-   * SetPastePlainAccelerator keeps macOS's native "Paste and Match Style"
-   * accelerator in step with the page's `edit.paste-plain` binding (and clears
-   * it while recording shortcuts).
-   */
   setPastePlainAccelerator: bind<[string], void>("NativeMenu.SetPastePlainAccelerator", (accelerator: string) => [accelerator]),
-  /**
-   * SetSettingsAccelerator copies the page's registry-formatted shortcut onto
-   * the native Settings item. The page owns the registry; Go stores no second
-   * key table.
-   */
   setSettingsAccelerator: bind<[string], void>("NativeMenu.SetSettingsAccelerator", (accelerator: string) => [accelerator]),
 } as const;
 
@@ -963,22 +388,7 @@ export const NativeMenu = {
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
-  /**
-   * assetFileDrop is emitted to the page after Window.OnFileDrop receives
-   * paths. The page uses the coordinates to place the insertion.
-   */
   assetsFileDrop: event<AssetDrop>("assets:file-drop"),
-  /**
-   * appOpenFile tells the page that the system asked Nicole to open at least one
-   * file, for example from the file manager. It carries no path: the page calls
-   * TakePendingOpenedFilesWithOffers once per signal, so a file is delivered
-   * exactly once even when the event and the pending queue overlap.
-   */
   appOpenFile: event<boolean>("app:open-file"),
-  /**
-   * workspaceSaveBeforeClose asks the page to save pending edits before its
-   * window closes. The token identifies this close attempt, so a late answer
-   * cannot close a newer attempt. The page answers with Workspace.FinishClose.
-   */
   workspaceSaveBeforeClose: event<number>("workspace:save-before-close"),
 } as const;

@@ -322,8 +322,6 @@ describe("Outline", () => {
     expect(headingTexts()).toEqual(["第一节"]);
     const callsBeforeEnd = headingMocks.extract.mock.calls.length;
 
-    // The document change comes first. CodeMirror's own 20ms Safari fallback
-    // then ends the composition without a DOM compositionend or another edit.
     await vi.advanceTimersByTimeAsync(19);
     expect(view.compositionStarted).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
@@ -381,8 +379,6 @@ describe("Outline", () => {
     expect(headingTexts()).toEqual([]);
     expect(host.textContent).not.toContain("没有标题");
 
-    // The mount check must not release a real composition just because a
-    // timer fired; only its own compositionend may resume extraction.
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
     expect(headingMocks.extract).not.toHaveBeenCalled();
@@ -567,20 +563,17 @@ describe("Outline", () => {
       complete: false,
     } satisfies HeadingExtraction);
 
-    // Mount with parseBudget = 0 while another caller's scanner load is in flight.
     mount(doc);
     await settle();
     expect(headingMocks.extract).toHaveBeenCalledTimes(1);
     expect(headingMocks.extract.mock.calls[0]?.[1]).toBe(0);
     expect(headingMocks.pending).not.toHaveBeenCalled();
 
-    // Advance past 800ms deferred mount + two 300ms follow-ups while slowLoad is still pending.
     await vi.advanceTimersByTimeAsync(1450);
     await settle();
     const callsBeforeResolve = headingMocks.extract.mock.calls.length;
     expect(callsBeforeResolve).toBe(4);
 
-    // Resolving slowLoad must trigger only ONE follow-up refresh (not 3 duplicate callbacks).
     headingMocks.pending.mockReturnValue(null);
     resolveLoad();
     await settle();

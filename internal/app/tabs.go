@@ -27,11 +27,6 @@ var (
 	errInvalidTabsRootPath = errors.New("tabs: workspace root must be absolute")
 )
 
-// StoredTab is the display and restore state of one tab. Path is relative to
-// the workspace and is only used to reopen the file or placeholder; it never
-// authorizes filesystem access. Selection is an opaque CodeMirror JSON value
-// validated for size and JSON syntax, not interpreted. Undo history is kept
-// only in memory and deliberately not stored across restarts.
 type StoredTab struct {
 	Kind            string          `json:"kind"`
 	Path            string          `json:"path"`
@@ -41,22 +36,17 @@ type StoredTab struct {
 	ScrollTopOffset float64         `json:"scrollTopOffset,omitempty"`
 }
 
-// StoredTabs is one workspace root's remembered tab layout and recent files.
 type StoredTabs struct {
 	Tabs        []StoredTab `json:"tabs"`
 	Active      string      `json:"active,omitempty"`
 	RecentFiles []string    `json:"recentFiles,omitempty"`
 }
 
-// WorkspaceTabs serves the remembered tabs of the open root. It is bound to
-// the page; Get and Save only accept the current workspace root so the service
-// cannot read or write layout records for other folders.
 type WorkspaceTabs struct {
 	store       *tabsStore
 	currentRoot func() string
 }
 
-// NewWorkspaceTabs returns the service backed by store.
 func NewWorkspaceTabs(store *tabsStore) *WorkspaceTabs {
 	return &WorkspaceTabs{store: store}
 }
@@ -65,7 +55,6 @@ func (t *WorkspaceTabs) useCurrentRoot(root func() string) {
 	t.currentRoot = root
 }
 
-// Get returns the remembered tabs for root, or an empty layout.
 func (t *WorkspaceTabs) Get(root string) (StoredTabs, error) {
 	root, err := t.validRoot(root)
 	if err != nil {
@@ -74,8 +63,6 @@ func (t *WorkspaceTabs) Get(root string) (StoredTabs, error) {
 	return t.store.get(root)
 }
 
-// Save replaces the remembered layout and recent files for root. An empty
-// record deletes the root so old roots do not accumulate.
 func (t *WorkspaceTabs) Save(root string, tabs []StoredTab, active string, recentFiles []string) error {
 	root, err := t.validRoot(root)
 	if err != nil {
@@ -99,8 +86,6 @@ func (t *WorkspaceTabs) validRoot(root string) (string, error) {
 	return root, nil
 }
 
-// tabsStore owns tabs.json. Reads never create it; writes replace it
-// atomically, like settings.json.
 type tabsStore struct {
 	mu       sync.Mutex
 	filePath string
@@ -175,9 +160,6 @@ func (s *tabsStore) readLocked() (tabsFile, error) {
 	return file, nil
 }
 
-// sanitizeStoredTabs keeps the layout usable while refusing paths that could
-// look like an authorization claim. Invalid entries are dropped rather than
-// failing the whole save, so one malformed selection cannot lose every tab.
 func sanitizeStoredTabs(tabs []StoredTab, active string, recentFiles []string) StoredTabs {
 	kept := make([]StoredTab, 0, min(len(tabs), maxStoredTabs))
 	seen := make(map[string]bool, len(tabs))

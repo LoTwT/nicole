@@ -2,15 +2,12 @@ import type { AppPlatform } from "../app/platform";
 import type { CommandDefinition, CommandKeyBinding } from "./types";
 
 export interface ParsedKeyBinding {
-  /** Original key segment from the binding string (e.g. `"ArrowDown"`, `"-"`, `"b"`). */
   readonly rawKey: string;
-  /** Canonical lowercase key name for keyboard event matching. */
   readonly key: string;
   readonly meta: boolean;
   readonly ctrl: boolean;
   readonly alt: boolean;
   readonly shift: boolean;
-  /** True when the binding used the platform-abstract `Mod` modifier. */
   readonly mod: boolean;
 }
 
@@ -35,10 +32,6 @@ export function canonicalKeyName(name: string): string {
   return value.toLowerCase();
 }
 
-/**
- * Parses a single CodeMirror key string (including dash keys like `Mod--`).
- * `Mod` resolves to `meta` on macOS and `ctrl` on Windows/Linux.
- */
 export function parseKeyString(
   raw: string,
   platform: AppPlatform,
@@ -112,9 +105,6 @@ export function parseKeyString(
   };
 }
 
-/**
- * Resolves a platform-specific binding and parses it into modifiers + key.
- */
 export function parseKeyBinding(
   binding: CommandKeyBinding,
   platform: AppPlatform,
@@ -126,7 +116,6 @@ export function parseKeyBinding(
 let overrides: Readonly<Record<string, string>> = {};
 let observe = () => {};
 
-/** UI consumers can track changes without making the command layer depend on Vue. */
 export function setCommandKeybindings(
   value: Readonly<Record<string, string>>,
   onRead: () => void = () => {},
@@ -214,30 +203,18 @@ export const BARE_MODIFIER_KEYS: ReadonlySet<string> = new Set([
 function eventKeySegment(event: KeyboardEvent): string | null {
   if (BARE_MODIFIER_KEYS.has(event.key)) return null;
   if (event.key === " ") return "Space";
-  // Named non-character keys (Arrows, F1-F24, Home, End, Enter, Tab, etc.)
   if (event.key.length > 1 && CUSTOMIZABLE_KEY.test(event.key)) {
     return event.key;
   }
-  // Printable ASCII character produced by the active keyboard layout (matches
-  // keybinding.ts so Dvorak/AZERTY/QWERTZ users record the exact key that
-  // triggers at runtime). Shifted symbols like "@" or "{" fall through to
-  // event.code below because they are not in CUSTOMIZABLE_KEY.
   if (event.key.length === 1 && CUSTOMIZABLE_KEY.test(event.key)) {
     return event.key.toLowerCase();
   }
-  // Physical-key fallback for non-ASCII output (e.g. macOS Cmd+Alt+B -> "∫",
-  // Cyrillic layouts) or shifted digit/punctuation symbols.
   if (/^Key[A-Z]$/.test(event.code)) return event.code.slice(3).toLowerCase();
   if (/^Digit[0-9]$/.test(event.code)) return event.code.slice(5);
   if (event.code in CODE_TO_KEY) return CODE_TO_KEY[event.code]!;
   return null;
 }
 
-/**
- * Converts a live keyboard event into a canonical CodeMirror shortcut string
- * (`Mod-Alt-b`, `Shift-F3`, etc.) for in-place shortcut recording. Returns null
- * for IME composition, bare modifier keys, or keys without required modifiers.
- */
 export function keyboardEventToKeybinding(
   event: KeyboardEvent,
   platform: AppPlatform,
@@ -301,10 +278,6 @@ function collectConflictingOwners(
   return owners;
 }
 
-/**
- * Inspects a proposed keybinding for one command, aligning modifier rules with
- * runtime matching (`keybinding.ts`) and returning all conflicting owners.
- */
 export function inspectKeybinding(
   id: string,
   value: string,
@@ -379,10 +352,6 @@ export function inspectKeybinding(
   return { kind: "ok" };
 }
 
-/**
- * Checks whether resetting `id` back to its default bindings conflicts with
- * any currently bound commands.
- */
 export function findResetConflicts(
   id: string,
   values: Record<string, string>,

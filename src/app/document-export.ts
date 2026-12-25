@@ -26,7 +26,6 @@ export interface ExportReadingStyle {
   fontFamily?: string;
   codeFontFamily?: string;
   variables?: Readonly<Record<string, string>>;
-  /** The same restricted, uncompiled CSS saved in writing preferences. */
   css?: string;
 }
 
@@ -37,7 +36,6 @@ export interface DocumentExportOptions {
   style?: ExportReadingStyle;
   signal?: AbortSignal;
   isCurrent?: () => boolean;
-  /** Print and rich clipboard output include the body of initially folded callouts. */
   expandCallouts?: boolean;
 }
 
@@ -47,7 +45,6 @@ export interface PreparedDocumentExport {
   warnings: string[];
 }
 
-/** Snapshot resolved theme values so a standalone document needs no app CSS. */
 export function captureExportReadingStyle(element: Element = document.documentElement): ExportReadingStyle {
   const computed = getComputedStyle(element);
   const variables: Record<string, string> = {};
@@ -100,7 +97,6 @@ function dataURL(buffer: ArrayBuffer, mime: string): string {
   return `data:${mime};base64,${btoa(binary)}`;
 }
 
-/** Semantic plain text, with table separators and a single math representation. */
 export function documentExportPlainText(root: DocumentFragment): string {
   const walk = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
@@ -108,9 +104,6 @@ export function documentExportPlainText(root: DocumentFragment): string {
     if (node.matches("style,script")) return "";
     if (node.classList.contains("katex")) {
       const math = node.querySelector("math");
-      // The shared sanitizer may unwrap MathML annotation tags. Its TeX
-      // remains direct math text; never concatenate both accessible and
-      // visual KaTeX branches into the clipboard's plain representation.
       const source = node.querySelector("annotation")?.textContent ??
         [...(math?.childNodes ?? [])].filter((child) => child.nodeType === Node.TEXT_NODE).map((child) => child.textContent).join("").trim();
       return source || node.querySelector(".katex-html")?.textContent || node.textContent || "";
@@ -128,7 +121,6 @@ export function documentExportPlainText(root: DocumentFragment): string {
   return walk(root).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/** Render an immutable snapshot; no file, clipboard or source-document writes. */
 export async function prepareDocumentExport(options: DocumentExportOptions): Promise<PreparedDocumentExport> {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -175,8 +167,6 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
     check();
     const fragment = document.createElement("template");
     fragment.innerHTML = rendered;
-    // Sequential loading bounds live resource buffers and makes cancellation
-    // deterministic; the output still contains independent image data URLs.
     const images = new Map<string, string>();
     for (const image of fragment.content.querySelectorAll("img")) {
       check();

@@ -120,7 +120,6 @@ describe("usePopoversAndFocus", () => {
     const fallback = vi.fn();
     const tracker = createFocusReturnTracker();
 
-    // 1. Connected origin receives focus on nextTick.
     opener.focus();
     tracker.capture();
     opener.blur();
@@ -129,7 +128,6 @@ describe("usePopoversAndFocus", () => {
     expect(document.activeElement).toBe(opener);
     expect(fallback).not.toHaveBeenCalled();
 
-    // 2. If another control takes focus before nextTick, do not steal it.
     opener.focus();
     tracker.capture();
     other.focus();
@@ -138,7 +136,6 @@ describe("usePopoversAndFocus", () => {
     expect(document.activeElement).toBe(other);
     expect(fallback).not.toHaveBeenCalled();
 
-    // 3. Disconnected origin invokes fallback.
     opener.focus();
     tracker.capture();
     opener.remove();
@@ -222,7 +219,6 @@ describe("usePopoversAndFocus", () => {
     await nextTick();
     expect(h.focusOutlineActiveHeading).toHaveBeenCalledTimes(1);
 
-    // Clicking outside settles focus back to opener if body remained focused.
     opener.blur();
     document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(h.controller.outlineOverlayOpen.value).toBe(false);
@@ -230,7 +226,6 @@ describe("usePopoversAndFocus", () => {
     vi.advanceTimersByTime(0);
     expect(document.activeElement).toBe(opener);
 
-    // If opener disconnects while outline is open, closeOutlineOverlay falls back to toggle.
     opener.focus();
     h.controller.toggleOutline();
     await nextTick();
@@ -250,14 +245,12 @@ describe("usePopoversAndFocus", () => {
     editorBtn.focus();
     h.controller.overlaySidebar.value = true;
     await nextTick();
-    // Simulate focus inside overlay sidebar before Esc dismissal.
     editorBtn.blur();
     h.controller.dismissOverlaySidebar();
     await nextTick();
     expect(h.controller.overlaySidebar.value).toBe(false);
     expect(document.activeElement).toBe(editorBtn);
 
-    // Helper routes sidebar theme button removal to status bar theme button.
     sidebarTheme.focus();
     expect(focusAfterRemovedSidebarControl(sidebarTheme)).toBe(true);
     expect(document.activeElement).toBe(statusTheme);

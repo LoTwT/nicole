@@ -51,8 +51,6 @@ function rect(left: number, right: number, top = 0, bottom = 600): DOMRect {
 }
 
 function specificity(selector: string): [number, number, number] {
-  // `:not()` adds no specificity of its own; only its argument counts, so
-  // `.a:not(.b)` scores two classes rather than three.
   const counted = selector.replace(/:not\(([^()]*)\)/g, " $1 ");
   const ids = (counted.match(/#[^.#\s>+~:[\],]+/g) ?? []).length;
   const classes =
@@ -80,8 +78,6 @@ function compare(
   return 0;
 }
 
-// jsdom does not resolve CSS variables, so inspect the winning rule instead of
-// getComputedStyle(). This still checks the cascade that decides the paint.
 function winningProperty(element: Element, property: string): string | null {
   type Winner = {
     value: string;
@@ -192,8 +188,6 @@ describe.each(["live", "immersive", "source"] as EditorMode[])(
         expect(background.classList).toContain("cm-nicole-code-bg-end");
         expect(Number.parseFloat(background.style.height)).toBeGreaterThan(0);
       }
-      // Five fenced lines share one rectangle, so the empty line inside the
-      // block cannot leave a gap between per-line backgrounds.
       expect(Number.parseFloat(backgrounds[0]!.style.height)).toBeGreaterThan(
         Number.parseFloat(backgrounds[1]!.style.height),
       );
@@ -270,7 +264,6 @@ it("insets backgrounds and follows the text start inside a quote", async () => {
     return rect(left, left + 10, 0, 20);
   });
 
-  // Force the layer to measure against the stubbed geometry.
   view.dispatch({ changes: { from: view.state.doc.length, insert: "\n" } });
   await until(
     () => {
@@ -323,8 +316,6 @@ it("clips the zero-sized selection layer with a polygon", async () => {
   };
   const points = polygonPoints(layer.style.clipPath);
   expect(polygonX(layer.style.clipPath)).toEqual([116, 584, 584, 116]);
-  // CodeMirror caps the rendered document height at MaxDOMHeight (7,000,000
-  // px), so this vertical span always reaches past every visible line.
   expect(points[1]).toBeLessThanOrEqual(-7e6);
   expect(points[5]).toBeGreaterThanOrEqual(7e6);
 
@@ -348,8 +339,6 @@ it("decorates only code lines inside the visible ranges", async () => {
   const view = editor.view;
   await settle();
 
-  // Make the second block part of the syntax tree so this test fails if the
-  // collector ever scans the whole document instead of view.visibleRanges.
   expect(forceParsing(view, outsideDoc.length, 1000)).toBe(true);
   expect(syntaxTree(view.state).length).toBe(outsideDoc.length);
   await until(
@@ -474,8 +463,6 @@ it("maps code decorations during composition and rebuilds afterwards", async () 
   });
   await settle();
 
-  // The indented block no longer exists after the edit, but a composition must
-  // not rebuild decorations; the mapped ones stay until composition ends.
   expect(view.contentDOM.querySelectorAll(".cm-nicole-code-line")).toHaveLength(
     2,
   );

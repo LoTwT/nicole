@@ -44,7 +44,6 @@ function exceedsCellLimit(columns: number, bodyRows: number): boolean {
   return columns * (bodyRows + 1) > MAX_TABLE_CELLS;
 }
 
-/** A bounded form is preferable to mounting thousands of offscreen inputs. */
 function sourceOnly(table: MarkdownTable): boolean {
   return table.source.length > MAX_TABLE_SOURCE_LENGTH ||
     exceedsCellLimit(table.headers.length, table.rows.length);
@@ -69,8 +68,6 @@ export function tableRanges(
       const from = state.doc.lineAt(node.from).from;
       const to = state.doc.lineAt(node.to).to;
       const source = state.sliceDoc(from, to);
-      // Reuse the existing Lezer Table node directly without re-parsing,
-      // and skip cell splitting when the source already exceeds the size cap.
       const table = source.length > MAX_TABLE_SOURCE_LENGTH
         ? { source, headers: [], rows: [], alignments: [], headerPrefix: "", delimiterPrefix: "", rowPrefixes: [] }
         : extractTableFromNode(node.node, source, from);
@@ -135,8 +132,6 @@ class TableWidget extends WidgetType {
       const target = row.appendChild(document.createElement(heading ? "th" : "td"));
       const alignment = this.table.alignments[column];
       if (alignment) target.style.textAlign = alignment;
-      // GFM consumes the table-level pipe escape before inline parsing,
-      // including inside code spans. Keep the editable source unchanged.
       const inlineSource = value.replace(/\\\|/g, "|");
       target.textContent = inlineSource;
       target.addEventListener("dblclick", () => controllers.get(view)?.openAtDOM(wrapper, rowIndex, column));
@@ -147,12 +142,11 @@ class TableWidget extends WidgetType {
           target.innerHTML = rendered;
         } else if (rendered !== null) {
           void rendered.then((html) => {
-            // Only the shared, sanitized renderer is allowed to return HTML.
             if (html !== null && !signal.aborted && target.isConnected) {
               target.innerHTML = html;
               view.requestMeasure();
             }
-          }).catch(() => { /* Source text remains readable on a renderer failure. */ });
+          }).catch(() => {});
         }
       }
     };
@@ -167,9 +161,6 @@ class TableWidget extends WidgetType {
       event.preventDefault();
       const href = link.getAttribute("href");
       if (href) {
-        // DOM href values have already decoded entities. The app navigation
-        // boundary accepts Markdown source, so protect literal entity-looking
-        // text and backslashes against an unintended second decode.
         this.options.onOpenLink?.(href.replace(/&/g, "&amp;").replace(/\\/g, "\\\\"));
       }
     });
@@ -427,7 +418,6 @@ class TableController {
   }
 }
 
-/** The registered editor command also makes the form available in source mode. */
 export function editTableAtCursor(view: EditorView): boolean {
   const controller = controllers.get(view);
   if (!controller) return false;

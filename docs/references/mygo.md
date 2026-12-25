@@ -128,7 +128,7 @@ bunx mygo-cli@1.0.0-beta.15 init <name>
 - 1.0.0-beta.15 的产物名与 0.10.0 / 0.9.0 / 0.7.3 相同（`<slug>` 默认是应用名的小写连字符形式）：
   - macOS：`<slug>-<version>-<arch>.dmg`，`darwin/universal` 为 `<slug>-<version>.dmg`，以及签名后的 `.app`（最低系统版本 macOS 13.0+）。
   - Windows：`<slug>-setup-<version>-<arch>.exe`（每用户安装到 `%LOCALAPPDATA%\Programs\<name>`），以及 `<name>.exe`。
-  - Linux：`<slug>`、桌面入口与图标、`<slug>_<version>_<arch>.deb`（安装到 `/opt/<slug>`，依赖 `libgtk-4-1 (>= 4.14)` 与 `libwebkitgtk-6.0-4`）和 `<slug>-<version>-linux-<arch>.tar.gz`；任何 Linux 构建都带 `install.sh`（会在 GTK 低于 4.14 或仅有 GTK 3 的系统上拒绝安装）。默认仍生成 Debian/RPM/PKGBUILD（可选 `appimage`），Nicole 用 `linux.formats: ["deb"]` 保持原有产物集。
+  - Linux：`<slug>`、桌面入口与图标、`<slug>_<version>_<arch>.deb`（安装到 `/opt/<slug>`，依赖 `libgtk-4-1 (>= 4.14)` 与 `libwebkitgtk-6.0-4`；文件名与 `Version` 字段按 `cmd/mygo/deb.go` 的 `debVersion` 规则转换：去前导 `v`，首个预发布 `-` 转 `~`，其后 `-` 转 `.`、`+` 转 `~`，如 `0.0.0-dev` → `0.0.0~dev`，`package.yml` 按同一规则校验）和 `<slug>-<version>-linux-<arch>.tar.gz`；任何 Linux 构建都带 `install.sh`（会在 GTK 低于 4.14 或仅有 GTK 3 的系统上拒绝安装）。默认仍生成 Debian/RPM/PKGBUILD（可选 `appimage`），Nicole 用 `linux.formats: ["deb"]` 保持原有产物集。
 - `resources` 配置列出的文件与目录按基名复制进每个平台的资源目录：macOS 是 `Contents/Resources`，其他平台是可执行文件旁；Linux 的 `.deb` 把可执行文件旁的整套文件装到 `/opt/<slug>/`。项目 `resources/` 目录的 `resources/<goos>` 与 `resources/<goos>-<goarch>` 只进入对应平台。0.8.0 起 `resources/` 里的 Go 源码不会进入产物，资源目录内的点文件会保留，但隐藏目录和 `.DS_Store`、`Thumbs.db`、`desktop.ini` 不进入。
 - macOS 默认 ad-hoc 签名；没有 Developer ID 时，在其他 Mac 上首次打开可能被 Gatekeeper 阻止。配置 `macos.notarize` 时，0.9.2 起会分别公证并装订 `.app` 和 DMG。Windows 不配置 `windows.certificate` 时 EXE 与安装包都不签名，可能出现 SmartScreen 提示。详见[发布](../release.md#不依赖付费证书的分发路线)。
 - 配置了 updates 时，macOS 构建还输出 `install.sh`；Windows 在生成安装包时输出 `install.ps1`。Linux 的 `install.sh` 始终输出。
@@ -139,7 +139,7 @@ bunx mygo-cli@1.0.0-beta.15 init <name>
   - `publicKey`：`mygo keygen` 生成的 `mygo-update.pub` 内容；`github`（`owner/name`）或 `url`（HTTPS 目录，0.9.1 起不允许带查询串或片段）二选一。
   - `tagPrefix`：默认 `v`。为 `v` 时应用读仓库 latest Release 的清单；其他前缀（如 `test-v`）时通过 GitHub API 找该前缀下最新的非草稿、非预发布 Release。
   - `privateKey`：签名私钥路径；`MYGO_UPDATER_PRIVATE_KEY` 环境变量优先。
-  - `changelog`：默认 `CHANGELOG.md`；每个版本必须有对应小节，接受 `## <version>`、`## v<version>`、`## [<version>] - 日期` 等写法；缺失或正文为空时构建失败，小节文字进入清单的 `notes`。
+  - `changelog`：默认 `CHANGELOG.md`；MyGo（`internal/update/update.go` 的 `ReleaseNotes`/`headingVersion`）去 `\r` 后只认 `## ` 标题行，取首空白字段去掉 `[]` 和前导 `v` 匹配**第一个**同名小节，且正文必须非空，否则构建失败（小节文字进入清单的 `notes`）。`release.yml` 的 `draft-release` job 完整移植该规则提前校验，而非正则近似。
   - `deltas`：默认 3，对之前已发布的版本生成 `.delta`；首版没有已发布版本时跳过并提示。下载已发布归档遇到网络错误、HTTP 429 或 5xx 时最多重试 3 次。
 - 带私钥构建时，每个平台额外产出 `<slug>-<version>-<target>.tar.gz`（签名归档）、`update-<target>.json`（版本、`notes`、最多 20 条历史 `changelog`、日期、归档/差量的 URL、大小、`signature` 与 `signature2`）和可选的差量文件。`signature2` 将 `identifier`、产物类型、目标平台与版本号纳入签名，1.0 客户端校验 `signature2`（缺失时视为已是最新）；`signature` 保留纯摘要签名供 0.x 旧版兼容升级。`mygo build` 在配置了 `updates` 时自动附加 `-tags mygo_updates`（若配置 `updates.publicKeys` 后量子密钥还会附加 `mygo_updates_pq`）。无私钥时只告警并跳过这些文件，**Linux 例外**：仍输出未签名的 `.tar.gz`（供 `install.sh` 手工安装）。
 - `mygo build -upload` 需要私钥与 `updates.github`/`updates.s3`，缺私钥会在构建前失败；它上传安装包、归档、脚本和 `SHA256SUMS`，清单最后上传。上传目标是 `tagPrefix + version` 的 Release，不存在时自动创建草稿。
@@ -156,7 +156,7 @@ bunx mygo-cli@1.0.0-beta.15 init <name>
 
 - 官方推荐每个平台一个 runner；macOS 用 macOS runner（签名、公证、DMG），Windows/Linux 可在 Ubuntu 上构建。官方示例用 `-upload` 直接上传到草稿 Release；0.9.0 起示例资产还包含 `build/*/*.rpm`，Nicole 固定只生成 Debian 包，因此 workflow 不需要这一项。
 - 版本号须与标签一致：官方建议版本取自 `package.json`/`mygo.json`，并在草稿 job 里先检查 `GITHUB_REF_NAME`；`mygo build -upload` 按 `tagPrefix + version` 找 Release，不看触发 workflow 的标签。
-- 草稿 Release 应在构建前创建，三个平台上传到同一草稿；再次运行会复用草稿并覆盖同名文件（`--clobber`），失败平台可用 “Re-run failed jobs”。全部平台成功后，`gh release edit <tag> --draft=false` 发布。
+- 草稿 Release 必须在构建前预先创建，三个平台上传到同一草稿（否则并行执行的各平台 `mygo build -upload` 会各自创建重复草稿）；再次运行会复用草稿并覆盖同名文件（`--clobber`），失败平台可用 “Re-run failed jobs”。全部平台成功后，`gh release edit <tag> --draft=false` 发布。
 - 使用 `tagPrefix` 时，测试/并行渠道发布用 `--latest=false`；正式 latest 渠道用 `--latest=true`。`GITHUB_TOKEN` 同时供 `gh` 上传和差量计算读取已发布 Release。
 - 更新签名私钥放在仓库 secret `MYGO_UPDATER_PRIVATE_KEY`；Windows 代码签名与 Apple 公证需要各自的 secret，本项目首版不配置。
 

@@ -3,12 +3,6 @@ import { commandBindings } from "./keybinding-settings";
 import { formatKeyBinding } from "./registry";
 import type { CommandDefinition } from "./types";
 
-/**
- * Escape is not a registered application command: the window handler and the
- * open overlays each compare the browser event key directly. Keeping the
- * handler key and its read-only settings help entry together avoids a second
- * shortcut table.
- */
 export const ESCAPE_HELP = {
   eventKey: "Escape",
   displayKey: "Esc",
@@ -30,7 +24,6 @@ export type ShortcutSectionID =
 export interface ShortcutEntry {
   id: string;
   label: string;
-  /** Every binding that resolves on the current platform, in registry order. */
   keys: readonly string[];
 }
 
@@ -66,10 +59,6 @@ const SECTION_ORDER: readonly ShortcutSectionID[] = [
   "insert",
 ];
 
-/**
- * Presentation grouping only. Labels and keys stay in the registry; a command
- * with no default key never creates a row.
- */
 export function shortcutSectionFor(
   command: CommandDefinition,
 ): ShortcutSectionID {
@@ -91,7 +80,6 @@ export function shortcutSectionFor(
   return "file";
 }
 
-/** Lists every current-platform binding, including second bindings. */
 export function shortcutSections(
   commands: readonly CommandDefinition[],
   platform: AppPlatform,

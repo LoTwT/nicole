@@ -479,7 +479,6 @@ describe("slash search and execution", () => {
     expect(view.state.selection.main.head).toBe(2);
     expect(onClose).toHaveBeenCalledOnce();
 
-    // A later close/destroy must not notify again or disturb the history.
     controller?.close();
     controller?.destroy();
     expect(onClose).toHaveBeenCalledOnce();

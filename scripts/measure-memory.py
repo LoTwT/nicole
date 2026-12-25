@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Measure Nicole's idle memory footprint on macOS.
-
-The procedure, process attribution, and cleanup rules live here.
-The call contract and baseline requirements are documented in
-docs/specs/performance.md.
-"""
 
 from __future__ import annotations
 
@@ -286,7 +280,6 @@ class LaunchedApp:
             self.pid = None
             return True
 
-        # Refuse to signal a reused PID.
         if self.lstart:
             if ps_field(pid, "comm") != self.app_exe or ps_field(pid, "lstart").strip() != self.lstart:
                 warn(f"refusing to stop pid {pid}: it is no longer the instance this script launched")
@@ -323,7 +316,6 @@ class LaunchedApp:
             return
         if not self.attempted:
             return
-        # Launch was attempted but no PID was claimed yet; stop only a token match.
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
             for pid in self.new_main_pids():
@@ -335,7 +327,6 @@ class LaunchedApp:
 
 
 def detect_instance(app: LaunchedApp) -> bool:
-    """Wait for the launched app process and return whether token verification succeeded."""
     deadline = time.monotonic() + DETECT_TIMEOUT_SECONDS
     fallback_pid: int | None = None
     fallback_since: float | None = None
@@ -420,7 +411,6 @@ def main(argv: list[str]) -> int:
         except OSError as exc:
             fail(f"could not create user data directory: {args.user_data_dir} ({exc})")
 
-    # Warn about other Nicole-family apps already running.
     for pid, comm in list_processes():
         if os.path.basename(comm) in ("Nicole", "Nicole Dev"):
             warn(f"another Nicole-family app is running (pid {pid}: {comm})")
@@ -526,7 +516,6 @@ def main(argv: list[str]) -> int:
             fail(f"the launched instance (pid {main_pid}) could not be stopped")
         app.attempted = False
 
-        # Give WebKit a moment to reap helpers, then note any survivors.
         survivors: set[int] = set()
         for _ in range(15):
             survivors = {pid for pid, _, _ in candidates if pid_alive(pid)}

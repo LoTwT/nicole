@@ -101,8 +101,6 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  // Capture at the document level so Tab and Esc still work if WebKit keeps
-  // focus on the editor for a frame after the dialog opens.
   document.addEventListener("keydown", handleKeydown, true);
 });
 

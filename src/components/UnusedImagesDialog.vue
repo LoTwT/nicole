@@ -7,7 +7,6 @@ import AppIcon from "./AppIcon.vue";
 
 type UnusedImageItem = UnusedImagesReport["unused"][number];
 
-/** Skip decoding oversized local images in the 24x24 preview list. */
 const MAX_THUMBNAIL_BYTES = 8 * 1024 * 1024;
 
 function supportsIntersectionObserver(): boolean {
@@ -64,9 +63,6 @@ function setRowRef(path: string, el: unknown) {
 watch(listEl, (el) => {
   disconnectObserver();
   if (!el || !supportsIntersectionObserver()) return;
-  // WKWebView ignores native `loading="lazy"` inside overflow-y scroll containers
-  // and eagerly decodes every image. Only mount `<img>` for rows near the visible
-  // scroll viewport so large assets folders stay bounded in memory.
   observer = new IntersectionObserver(
     (entries) => {
       let changed = false;
@@ -123,8 +119,6 @@ watch(
       failedPaths.value = new Set();
       dimensions.value = {};
     } else {
-      // Partial trash retry refreshes the report in place: keep only paths the
-      // user still had selected instead of re-checking items they excluded.
       selected.value = new Set(
         report.unused
           .map((item) => item.path)

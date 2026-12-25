@@ -10,7 +10,6 @@ const props = defineProps<{
   notice: string | null;
   noticeTone?: "success" | "danger" | "muted";
   noticeDetail?: string;
-  /** The sidebar owns the theme toggle whenever it is visible. */
   showThemeToggle?: boolean;
   isDark?: boolean;
 }>();

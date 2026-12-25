@@ -68,7 +68,6 @@ describe("UnusedImagesDialog", () => {
     expect(boxes).toHaveLength(2);
     expect(boxes[0]!.checked).toBe(true);
 
-    // Uncheck first image and confirm
     boxes[0]!.checked = false;
     boxes[0]!.dispatchEvent(new Event("change"));
     await settle();
@@ -205,7 +204,6 @@ describe("UnusedImagesDialog", () => {
     );
     expect(rows).toHaveLength(4);
 
-    // Row 0: segment-encoded URL, lazy + async + aria-hidden, shows dimensions on non-zero load.
     const firstImg = rows[0]!.querySelector<HTMLImageElement>(
       "[data-unused-image-thumb]",
     )!;
@@ -225,11 +223,9 @@ describe("UnusedImagesDialog", () => {
       rows[0]!.querySelector("[data-unused-image-dimensions]")?.textContent?.trim(),
     ).toBe("960×540");
 
-    // Row 1: oversized (> 8 MiB) skips <img> and renders neutral fallback icon.
     expect(rows[1]!.querySelector("[data-unused-image-thumb]")).toBeNull();
     expect(rows[1]!.querySelector("[data-unused-image-fallback]")).not.toBeNull();
 
-    // Row 2: dimensionless SVG (0x0) must not display "0×0".
     const svgImg = rows[2]!.querySelector<HTMLImageElement>(
       "[data-unused-image-thumb]",
     )!;
@@ -239,7 +235,6 @@ describe("UnusedImagesDialog", () => {
     await settle();
     expect(rows[2]!.querySelector("[data-unused-image-dimensions]")).toBeNull();
 
-    // Row 3: load error switches cleanly to neutral fallback icon.
     const brokenImg = rows[3]!.querySelector<HTMLImageElement>(
       "[data-unused-image-thumb]",
     )!;
@@ -296,7 +291,6 @@ describe("UnusedImagesDialog", () => {
     app.mount(host);
     await settle();
 
-    // Load thumbnail dimensions for B and uncheck C.
     const initialRows = document.body.querySelectorAll<HTMLLIElement>(
       "[data-unused-images-list] li",
     );
@@ -313,7 +307,6 @@ describe("UnusedImagesDialog", () => {
     boxC.dispatchEvent(new Event("change"));
     await settle();
 
-    // Simulate A succeeding and B failing: parent replaces report with [B, C].
     props.error = "以下图片未能移到废纸篓：assets/b.png";
     props.report = {
       unused: [
@@ -339,11 +332,9 @@ describe("UnusedImagesDialog", () => {
       "[data-unused-images-list] li",
     );
     expect(remainingRows).toHaveLength(2);
-    // B keeps its loaded dimensions without a second load event.
     expect(
       remainingRows[0]!.querySelector("[data-unused-image-dimensions]")?.textContent?.trim(),
     ).toBe("640×480");
-    // C remains unchecked so retrying only trashes B.
     expect(
       remainingRows[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
     ).toBe(true);
@@ -435,11 +426,9 @@ describe("UnusedImagesDialog", () => {
       const rows = list.querySelectorAll<HTMLLIElement>("li");
       expect(ioOptions?.root).toBe(list);
       expect(observed.size).toBe(2);
-      // Neither row has entered viewport yet -> zero <img> nodes mounted.
       expect(rows[0]!.querySelector("[data-unused-image-thumb]")).toBeNull();
       expect(rows[1]!.querySelector("[data-unused-image-thumb]")).toBeNull();
 
-      // Row 0 intersects -> only row 0 mounts <img>.
       ioCallback!(
         [
           { target: rows[0]!, isIntersecting: true } as unknown as IntersectionObserverEntry,
@@ -454,7 +443,6 @@ describe("UnusedImagesDialog", () => {
       expect(topImg).not.toBeNull();
       expect(rows[1]!.querySelector("[data-unused-image-thumb]")).toBeNull();
 
-      // Load dimensions on row 0, then scroll row 0 offscreen -> <img> unmounts, dimensions stay cached.
       Object.defineProperty(topImg, "naturalWidth", { value: 1024 });
       Object.defineProperty(topImg, "naturalHeight", { value: 768 });
       topImg.dispatchEvent(new Event("load"));

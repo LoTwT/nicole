@@ -26,10 +26,6 @@ var (
 	errOpenChanged  = errors.New("workspace: file changed while confirming")
 )
 
-// directOpenExtensions are file types Nicole lets the desktop open without a
-// second confirmation. The list is deliberately data and documents only;
-// anything that can be executed or interpreted as a program is either below
-// or absent. SVG is absent because it can contain active content.
 var directOpenExtensions = map[string]bool{
 	".avif": true, ".bmp": true, ".gif": true, ".heic": true, ".heif": true,
 	".ico": true, ".jpeg": true, ".jpg": true, ".png": true, ".tif": true,
@@ -43,10 +39,6 @@ var directOpenExtensions = map[string]bool{
 	".pages": true, ".numbers": true, ".key": true,
 }
 
-// launcherExtensions never reach the desktop, even after a confirmation.
-// They are the Windows PATHEXT types and shortcuts, the common macOS launchers
-// and Linux desktop entries. An unknown executable bit is handled separately:
-// that asks for confirmation because it can also be a harmless text file.
 var launcherExtensions = map[string]bool{
 	".com": true, ".exe": true, ".bat": true, ".cmd": true, ".vbs": true,
 	".vbe": true, ".js": true, ".jse": true, ".wsf": true, ".wsh": true,
@@ -60,7 +52,6 @@ var launcherExtensions = map[string]bool{
 	".desktop": true,
 }
 
-// openAction is what OpenWithDefaultApp does after checking the file type.
 type openAction int
 
 const (
@@ -69,8 +60,6 @@ const (
 	openRejected
 )
 
-// confirmRiskyOpen is a variable so tests can exercise the branch without
-// showing a native dialog. It is never exposed to the page.
 var confirmRiskyOpen = func(win *mygo.Window, name string, executable bool) (bool, error) {
 	reason := fmt.Sprintf("%s 不是 Nicole 可直接打开的类型，打开后可能会运行程序。", name)
 	if executable {
@@ -92,8 +81,6 @@ var confirmRiskyOpen = func(win *mygo.Window, name string, executable bool) (boo
 	return result.Button == 0, nil
 }
 
-// FileEntry is one item of a folder in the workspace tree. Path is relative
-// to the workspace root and separated by slashes.
 type FileEntry struct {
 	Name       string `json:"name"`
 	Path       string `json:"path"`
@@ -102,15 +89,11 @@ type FileEntry struct {
 	Size       int64  `json:"size"`
 }
 
-// DirectoryListing is one folder of the workspace tree. Path is "." for the
-// root and is otherwise relative to it.
 type DirectoryListing struct {
 	Path    string      `json:"path"`
 	Entries []FileEntry `json:"entries"`
 }
 
-// System actions are variables so tests can check the path guard without
-// opening a file manager or the trash.
 var (
 	trashWorkspaceItem  = func(absPath string) error { return mygo.Shell.TrashItem(absPath) }
 	revealWorkspaceItem = func(absPath string) {
@@ -118,16 +101,9 @@ var (
 	}
 	openWorkspaceItem = func(absPath string) error { return mygo.Shell.OpenPath(absPath) }
 
-	// evalTreeSymlinks is a variable so tests can force the resolved-path
-	// branch that follows. os.Root itself also rejects symlinked parents.
 	evalTreeSymlinks = filepath.EvalSymlinks
 )
 
-// ListDirectory reads one level of the workspace tree: every file and folder
-// there, including empty folders and files that are not Markdown. It does not
-// recurse, so opening a folder with node_modules stays cheap. `.git`,
-// `.DS_Store`, `Thumbs.db`, `desktop.ini` and this app's temporary files are
-// left out; other names starting with a dot and node_modules are listed.
 func (w *Workspace) ListDirectory(rel string) (DirectoryListing, error) {
 	root, _ := w.state.snapshot()
 	if root == "" {
@@ -183,9 +159,6 @@ func (w *Workspace) ListDirectory(rel string) (DirectoryListing, error) {
 	return DirectoryListing{Path: dir, Entries: entries}, nil
 }
 
-// CreateFile creates an empty Markdown file in dir. A name without an
-// extension gets ".md", as the file tree promises; other extensions are
-// refused because this action only creates notes.
 func (w *Workspace) CreateFile(dir, name string, generation int) (string, error) {
 	w.referenceMu.Lock()
 	defer w.referenceMu.Unlock()
@@ -213,9 +186,6 @@ func (w *Workspace) CreateFile(dir, name string, generation int) (string, error)
 	}
 	defer rootFS.Close()
 
-	// Record the write before creating the file: the watch can report it as
-	// soon as it exists, and the page may receive that batch before this call
-	// returns.
 	w.writes.record(target, nil)
 	file, err := rootFS.OpenFile(filepath.FromSlash(target), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
@@ -236,7 +206,6 @@ func (w *Workspace) CreateFile(dir, name string, generation int) (string, error)
 	return target, nil
 }
 
-// CreateFolder creates a folder in dir.
 func (w *Workspace) CreateFolder(dir, name string, generation int) (string, error) {
 	w.referenceMu.Lock()
 	defer w.referenceMu.Unlock()
@@ -265,8 +234,6 @@ func (w *Workspace) CreateFolder(dir, name string, generation int) (string, erro
 	return target, nil
 }
 
-// RenameEntry renames a file or folder within its folder. name is a bare
-// name, not a path. An existing target is refused instead of replaced.
 func (w *Workspace) RenameEntry(rel, name string, generation int) (string, error) {
 	w.referenceMu.Lock()
 	defer w.referenceMu.Unlock()
@@ -312,8 +279,6 @@ func (w *Workspace) RenameEntry(rel, name string, generation int) (string, error
 	return target, nil
 }
 
-// TrashEntry moves a file or folder to the platform's trash. The trash itself
-// reports when it cannot take the item; it never falls back to deleting it.
 func (w *Workspace) TrashEntry(rel string, generation int) error {
 	w.referenceMu.Lock()
 	defer w.referenceMu.Unlock()
@@ -328,10 +293,6 @@ func (w *Workspace) TrashEntry(rel string, generation int) error {
 	return trashWorkspaceItem(filepath.Join(root, filepath.FromSlash(target)))
 }
 
-// OpenWithDefaultApp opens a file with the application the desktop uses for
-// it. Folders are refused here; RevealEntry shows them instead. Known launcher
-// types are refused. Other types, and any Unix file with an executable bit,
-// require a native confirmation that the page cannot forge.
 func (w *Workspace) OpenWithDefaultApp(ctx context.Context, rel string, generation int) error {
 	root, err := w.currentRoot(generation)
 	if err != nil {
@@ -357,9 +318,7 @@ func (w *Workspace) OpenWithDefaultApp(ctx context.Context, rel string, generati
 		if !ok {
 			return nil
 		}
-		// The confirmation may stay open while the file is replaced. Do not
-		// open a different path, a symlink, a launcher, or a file whose
-		// executable bit changed after the user agreed.
+
 		confirmedTarget, confirmedInfo, err := resolveTreeEntry(root, rel)
 		if err != nil {
 			return fmt.Errorf("%w: %q: %v", errOpenChanged, rel, err)
@@ -374,8 +333,6 @@ func (w *Workspace) OpenWithDefaultApp(ctx context.Context, rel string, generati
 	return openWorkspaceItem(filepath.Join(root, filepath.FromSlash(target)))
 }
 
-// classifyOpenAction decides whether a regular file may be handed to the
-// desktop directly, needs confirmation, or is a known launcher.
 func classifyOpenAction(name string, info fs.FileInfo) openAction {
 	extension := strings.ToLower(filepath.Ext(name))
 	if isLauncherExtension(extension) {
@@ -387,8 +344,6 @@ func classifyOpenAction(name string, info fs.FileInfo) openAction {
 	return openDirectly
 }
 
-// isLauncherExtension also consults PATHEXT on Windows, where an installation
-// can add types such as .PY to the executable set.
 func isLauncherExtension(extension string) bool {
 	if launcherExtensions[extension] {
 		return true
@@ -404,15 +359,10 @@ func isLauncherExtension(extension string) bool {
 	return false
 }
 
-// isExecutableFile reports Unix permission bits. Windows does not put execute
-// permission in the mode, so its launchers are handled by extension only.
 func isExecutableFile(info fs.FileInfo) bool {
 	return runtime.GOOS != "windows" && info.Mode().Perm()&0o111 != 0
 }
 
-// RevealImage shows an image of the current workspace in the file manager.
-// Unlike RevealEntry, the path must still resolve to a regular file with an
-// allowed image extension, so the link dialog cannot reveal arbitrary files.
 func (w *Workspace) RevealImage(rel string, generation int) error {
 	root, err := w.currentRoot(generation)
 	if err != nil {
@@ -427,8 +377,6 @@ func (w *Workspace) RevealImage(rel string, generation int) error {
 	return nil
 }
 
-// RevealEntry shows a file or folder in the desktop's file manager. The
-// workspace root itself may be revealed.
 func (w *Workspace) RevealEntry(rel string, generation int) error {
 	root, err := w.currentRoot(generation)
 	if err != nil {
@@ -446,7 +394,6 @@ func (w *Workspace) RevealEntry(rel string, generation int) error {
 	return nil
 }
 
-// currentRoot returns the workspace root only when generation still names it.
 func (w *Workspace) currentRoot(generation int) (string, error) {
 	root, current := w.state.snapshot()
 	if root == "" {
@@ -465,10 +412,6 @@ func normalizeTreeDir(rel string) string {
 	return rel
 }
 
-// resolveTreeEntry checks that rel names an existing file or folder that the
-// tree may show or change. It returns the path relative to the root after
-// resolving folders above it, so a replaced parent cannot redirect the
-// operation outside.
 func resolveTreeEntry(root, rel string) (string, fs.FileInfo, error) {
 	if err := validateTreePath(rel); err != nil {
 		return "", nil, err
@@ -510,8 +453,6 @@ func resolveTreeEntry(root, rel string) (string, fs.FileInfo, error) {
 	return target, info, nil
 }
 
-// resolveNewTreeEntry returns where a new item named name goes in dir, after
-// checking that dir exists and that nothing is there yet.
 func resolveNewTreeEntry(root, dir, name string) (string, error) {
 	if err := validateTreeName(name); err != nil {
 		return "", err
@@ -549,9 +490,6 @@ func resolveNewTreeEntry(root, dir, name string) (string, error) {
 	return target, nil
 }
 
-// validateTreePath accepts a path the file tree may show or change. Unlike
-// validateWorkspaceFile, it allows hidden folders (except .git), node_modules
-// and files that are not Markdown; those are visible in the tree.
 func validateTreePath(rel string) error {
 	if err := validateRelativePath(rel); err != nil {
 		return err
@@ -564,7 +502,6 @@ func validateTreePath(rel string) error {
 	return nil
 }
 
-// validateTreeName accepts a new bare file or folder name.
 func validateTreeName(name string) error {
 	if name == "" || name == "." || name == ".." ||
 		strings.ContainsRune(name, '/') || strings.ContainsRune(name, '\\') || strings.ContainsRune(name, ':') {
@@ -576,8 +513,6 @@ func validateTreeName(name string) error {
 	return validateTreePath(name)
 }
 
-// excludedTreeEntry reports names the file tree never shows: the system's own
-// files, .git, and temporary files this app writes.
 func excludedTreeEntry(name string) bool {
 	switch name {
 	case ".git", ".DS_Store", "Thumbs.db", "desktop.ini":

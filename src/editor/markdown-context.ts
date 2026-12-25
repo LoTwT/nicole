@@ -5,13 +5,8 @@ import {
   type FrontmatterLineDocument,
 } from "./frontmatter";
 
-// Slash-menu context intentionally keeps its original point rules: an inline
-// code delimiter is not "inside" code, and only the three block kinds below
-// silence a trigger.
 const POINT_BLOCK_NODES = new Set(["FencedCode", "CodeBlock", "HTMLBlock"]);
 
-// Wrapping a selection must also stay out of HTML and comments anywhere in the
-// range, including their delimiters.
 const RANGE_EXCLUDED_NODES = new Set([
   "FencedCode",
   "CodeBlock",
@@ -31,7 +26,6 @@ const frontmatterBlockCache = new WeakMap<
   CachedFrontmatter
 >();
 
-/** Cached leading `---` frontmatter block for an immutable CodeMirror Text. */
 export function cachedFrontmatterLines(
   doc: FrontmatterLineDocument,
 ): CachedFrontmatter {
@@ -42,7 +36,6 @@ export function cachedFrontmatterLines(
   return block;
 }
 
-/** End of a leading `---` frontmatter block, or null when there is none. */
 export function frontmatterEnd(state: EditorState): number | null {
   const block = cachedFrontmatterLines(state.doc);
   return block?.closed ? block.closingEnd : null;
@@ -70,7 +63,6 @@ function inExcludedNode(
   }
 }
 
-/** Whether a caret belongs to code, HTML or frontmatter instead of prose. */
 export function inExcludedContext(
   state: EditorState,
   position: number,
@@ -79,20 +71,11 @@ export function inExcludedContext(
   if (frontmatter !== null && position < frontmatter) return true;
 
   if (inExcludedNode(state, position, 1)) return true;
-  // At the very end there is no character on the right to resolve against.
-  // Looking left finds an unclosed fenced/indented/HTML block whose node ends
-  // exactly at the document end. A closed fenced block ends before a trailing
-  // newline, so its closing fence is not mistaken for content.
   return position === state.doc.length
     ? inExcludedNode(state, position, -1)
     : false;
 }
 
-/**
- * Whether every character of a non-empty range is ordinary Markdown prose.
- * The syntax tree may still be incomplete for a very large document; an
- * unavailable part is treated as not verified rather than guessed as prose.
- */
 export function rangeInOrdinaryBody(
   state: EditorState,
   from: number,
@@ -103,8 +86,6 @@ export function rangeInOrdinaryBody(
   if (frontmatter !== null && from < frontmatter) return false;
 
   const tree = ensureSyntaxTree(state, to, 20);
-  // Fail closed when the parser budget cannot cover the selection; ordinary
-  // replacement is safer than wrapping code or HTML we could not inspect.
   if (tree === null) return false;
   let ordinary = true;
   tree.iterate({

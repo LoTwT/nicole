@@ -5,17 +5,9 @@ export type DocumentWatchResult = "none" | "modified" | "deleted";
 
 export interface WatchClassification {
   document: DocumentWatchResult;
-  /** Folders whose loaded listing should be refreshed. */
   refreshPaths: string[];
 }
 
-/**
- * Relates a batch of workspace events to the open workspace document.
- *
- * Image insertion writes a new file through the assets service; Go reports it
- * as a `create` event, which must refresh the tree without pretending the open
- * Markdown document was edited outside Nicole.
- */
 export function classifyWatchEvents(
   events: readonly WorkspaceFileEvent[],
   currentPath: string | null,

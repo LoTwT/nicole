@@ -1,9 +1,3 @@
-/**
- * Splits the Unicode whitespace at both edges from the text that markers wrap.
- * `String.trim` and `\\s` share the Unicode whitespace definition here, so
- * qualification and marker placement cannot disagree on U+3000, NBSP and the
- * other non-ASCII spaces.
- */
 export interface EdgeWhitespace {
   leading: string;
   trailing: string;

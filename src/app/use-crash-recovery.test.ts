@@ -228,11 +228,9 @@ describe("useCrashRecovery", () => {
     secondWrite.resolve("rec-1");
     await flushMicrotasks();
 
-    // Same text and baselineUnconfirmed is deduplicated.
     controller.writeRecoveryCopy(1);
     expect(saveRecovery).toHaveBeenCalledTimes(2);
 
-    // Changing externalState flips baselineUnconfirmed and triggers a write.
     tab.externalState = "modified";
     saveRecovery.mockResolvedValueOnce("rec-1");
     controller.writeRecoveryCopy(1);
@@ -310,7 +308,6 @@ describe("useCrashRecovery", () => {
       backend: { listRecovery: vi.fn(() => listGate.promise) },
     });
 
-    // Stale generation result is ignored.
     const staleCheck = controller.maybeShowRecoveryDialog();
     expect(controller.recoveryChecking.value).toBe(true);
     workspace.value = { root: "/ws2", generation: 2 };
@@ -319,7 +316,6 @@ describe("useCrashRecovery", () => {
     expect(controller.recoveryDialog.value).toBeNull();
     expect(controller.recoveryChecking.value).toBe(false);
 
-    // Matching generation opens dialog and resolves waitForDialogClosed on discard.
     const wsItem = makeRecoveryItem({ root: "/ws2" });
     vi.mocked(backend.listRecovery).mockResolvedValueOnce({
       items: [wsItem],
@@ -435,14 +431,12 @@ describe("useCrashRecovery", () => {
       },
     });
 
-    // Disk changed since review started: switches to external modified without saving.
     await controller.keepRestoredContent();
     expect(saveTab).not.toHaveBeenCalled();
     expect(tab.externalState).toBe("modified");
     expect(tab.originalText).toBe("disk-v2-changed");
     expect(tab.restored).toBe(false);
 
-    // Reset to clean review state where disk still matches originalText: force-saves.
     tab.originalText = "disk-v1";
     tab.externalState = "none";
     tab.restored = true;

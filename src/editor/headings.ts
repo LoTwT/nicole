@@ -6,7 +6,6 @@ import { frontmatterEnd } from "./markdown-context";
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
-/** The subset of a Lezer syntax node that heading extraction needs. */
 interface HeadingNode {
   readonly name: string;
   readonly from: number;
@@ -15,23 +14,15 @@ interface HeadingNode {
   readonly nextSibling: HeadingNode | null;
 }
 
-/** One Markdown heading in document order. */
 export interface DocumentHeading {
   level: HeadingLevel;
-  /** Heading text without the ATX/Setext markers or container prefixes. */
   text: string;
-  /** Start of the heading line; jumping to a heading puts the caret here. */
   position: number;
   line: number;
 }
 
 export interface HeadingExtraction {
   headings: DocumentHeading[];
-  /**
-   * False when parsing hit the time budget before reaching the end of the
-   * document (or while the large-document scanner chunk is still loading),
-   * so headings near the end may still be missing.
-   */
   complete: boolean;
 }
 
@@ -53,11 +44,6 @@ type HeadingScannerModule = typeof import("./headings-scanner");
 let scannerModule: HeadingScannerModule | null = null;
 let scannerPromise: Promise<void> | null = null;
 
-/**
- * Loads the resumable large-document heading scanner chunk on demand.
- * Concurrent callers share one dynamic import, and a failed load resets the
- * in-flight promise so a subsequent attempt can retry.
- */
 export function loadHeadingScanner(): Promise<void> {
   if (scannerModule !== null) {
     return Promise.resolve();
@@ -76,10 +62,6 @@ export function loadHeadingScanner(): Promise<void> {
   return scannerPromise;
 }
 
-/**
- * Returns the active scanner load promise while the large-document scanner
- * chunk is in flight, or `null` when it is already loaded or not requested.
- */
 export function pendingHeadingScanner(): Promise<void> | null {
   return scannerModule === null ? scannerPromise : null;
 }
@@ -143,20 +125,6 @@ function readHeadingsFromTree(
   return headings;
 }
 
-/**
- * Reads ATX and Setext headings from the document.
- *
- * - Reuses cached final headings per immutable CodeMirror `Text` (shallow copy
- *   in O(headings)), preferring an already-complete `syntaxTree(state)` when
- *   available so authoritative parse results always supersede scan caches.
- * - Uses `syntaxTree(state)` directly when it already covers the full document
- *   or when `timeoutMs <= 0`.
- * - For large unparsed documents with a positive budget, lazily loads the
- *   incremental, resumable line-based CommonMark/GFM/BlockMath heading scanner
- *   (`headings-scanner.ts`) without building temporary Lezer trees or expanding
- *   EditorState's syntaxTree, preserving scan progress in a WeakMap across
- *   retries.
- */
 export function extractHeadingsWithStatus(
   state: EditorState,
   timeoutMs = SYNTAX_TREE_TIMEOUT_MS,

@@ -5,21 +5,13 @@ import {
 import type { DocumentHeading } from "../editor/headings";
 import { cachedFrontmatterLines } from "../editor/markdown-context";
 
-/** Content width at or above which the outline occupies layout on the right. */
 export const OUTLINE_FIXED_MIN_WIDTH = 840;
 export const OUTLINE_PANEL_WIDTH = 220;
-/** Space between the visible top of the editor and a jumped-to heading. */
 export const OUTLINE_JUMP_MARGIN = 24;
-/** Updates wait this long after the last document change. */
 export const OUTLINE_UPDATE_DELAY_MS = 300;
 
 export type OutlinePlacement = "fixed" | "floating";
 
-/**
- * The threshold uses the editor-side content width, not the window width.
- * The sidebar has its own breakpoint, so the content-area width keeps the
- * outline and the reading column in the same coordinate system.
- */
 export function outlinePlacement(contentWidth: number): OutlinePlacement {
   return contentWidth >= OUTLINE_FIXED_MIN_WIDTH ? "fixed" : "floating";
 }
@@ -73,12 +65,6 @@ function firstNonEmptyBodyLineInDoc(
   return null;
 }
 
-/**
- * Headings shown in the outline: H1–H3, without frontmatter lines and without
- * the document's single leading H1 when that H1 is the article title. The
- * title rule follows the specification: the first non-empty line after
- * frontmatter is an H1 and no other H1 exists in the body.
- */
 export function outlineHeadings(
   doc: string | FrontmatterLineDocument,
   headings: readonly DocumentHeading[],
@@ -120,10 +106,6 @@ export function outlineHeadings(
   return visible.filter((heading) => heading !== soleH1);
 }
 
-/**
- * Index of the heading that contains the line at the top of the viewport.
- * A line before the first heading has no active section.
- */
 export function activeOutlineHeadingIndex(
   headings: readonly DocumentHeading[],
   topLine: number,

@@ -7,9 +7,6 @@ import type { CommandContext, CommandDefinition } from "../commands/types";
 import type { CommandPaletteMode } from "./command-palette";
 import type { AppPlatform } from "./platform";
 
-// The Settings page uses native controls, so their text-editing ownership must
-// stay intact. Only tab navigation and closing are global even from those
-// controls; every other command still yields to the focused input.
 export const SETTINGS_GLOBAL_COMMANDS = new Set([
   "tab.next",
   "tab.previous",
@@ -27,12 +24,6 @@ export function isTextInput(target: EventTarget | null): boolean {
   );
 }
 
-/**
- * The workspace search field has no Escape handler of its own. It therefore
- * participates in the app-level overlay order even while the find panel is
- * open; other fields, such as the file-tree name editor, consume Escape before
- * it reaches the window listener.
- */
 export function isWorkspaceSearchInput(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
@@ -94,14 +85,6 @@ export interface GlobalShortcutsController {
   dispose: () => void;
 }
 
-/**
- * Registers the four window `keydown` listeners in their required phase and
- * priority order:
- * 1. `noteSlashEscape` (capture) — records whether slash menu owned Escape
- * 2. `handleLinkImageCapture` (capture) — Esc/Tab handoff for immersive link/image popup
- * 3. `handleGlobalKeydown` (bubble) — export cancel, IME key probe, palette & Escape cascade
- * 4. `handleAppShortcutCapture` (capture) — registry app commands ahead of CodeMirror
- */
 export function useGlobalShortcuts(
   options: GlobalShortcutsOptions,
 ): GlobalShortcutsController {
@@ -159,22 +142,12 @@ export function useGlobalShortcuts(
     return active === contentDom || contentDom.contains(active);
   }
 
-  /**
-   * Slash-menu Escape is handled inside CodeMirror before the window listener
-   * runs and already changes `slashState`. Remember that it owned the key so the
-   * same Escape does not also close the find panel or the overlay sidebar.
-   */
   function noteSlashEscape(event: KeyboardEvent) {
     if (event.key !== ESCAPE_HELP.eventKey) return;
     slashHandledEscape =
       options.isSlashOpen() && !event.isComposing && event.keyCode !== 229;
   }
 
-  /**
-   * A plain click in immersive mode leaves focus in the document. Escape closes
-   * the dialog from there, and Tab moves into its first field before CodeMirror
-   * or the browser can move focus elsewhere.
-   */
   function handleLinkImageCapture(event: KeyboardEvent) {
     const linkImage = options.getLinkImageEditor();
     if (
@@ -216,10 +189,6 @@ export function useGlobalShortcuts(
     options.focusLinkImageFirstField();
   }
 
-  /**
-   * Runs one application shortcut, swallowing it even when its runtime
-   * requirements are not met so WebView and system defaults do not act on it.
-   */
   function runAppShortcutEvent(event: KeyboardEvent): boolean {
     if (handledAppShortcutEvents.has(event)) {
       return true;
@@ -310,9 +279,6 @@ export function useGlobalShortcuts(
         return;
       }
       if (options.isFindOpen()) {
-        // Another text field, such as a rename box, owns its own Escape. The
-        // find panel stops propagation itself and does not reach this branch;
-        // the workspace search field deliberately yields to this order.
         if (
           isTextInput(event.target) &&
           !isWorkspaceSearchInput(event.target)
@@ -340,12 +306,6 @@ export function useGlobalShortcuts(
     runAppShortcutEvent(event);
   }
 
-  /**
-   * Application shortcuts run in the capture phase so a registered binding such
-   * as Windows Ctrl+Shift+L wins over CodeMirror's editor keymap instead of
-   * selecting the same word first. Escape and panel keys stay in the bubble
-   * handler, where their overlay order is decided.
-   */
   function handleAppShortcutCapture(event: KeyboardEvent) {
     if (isShortcutRecordingTarget(event.target, doc)) {
       return;

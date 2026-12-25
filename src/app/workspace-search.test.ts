@@ -158,8 +158,6 @@ describe("locating a result in the editor", () => {
         to: 7,
       },
     );
-    // Earlier lines may change length without changing the target line or
-    // its column.
     const secondLine = searchLineFromPart(
       linePart("a.md", 2, "中文😀foo", [match(4, "foo", 4, 2, "中文😀foo")]),
     )!;

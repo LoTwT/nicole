@@ -17,19 +17,11 @@ import {
 import type { DocumentHeading } from "../editor/headings";
 import { visibleTopHeight } from "../editor/scroll";
 
-// Keep mount-time parsing bounded so switching tabs with the outline open does
-// not stall the main thread or force full-document parsing on transient tabs.
-// Documents larger than DEFERRED_FULL_PARSE_LENGTH render already-parsed headings
-// on mount and finish parsing after FOLLOW_UP_DELAY_MS if the user stays on the tab.
 const INITIAL_PARSE_BUDGET_MS = 25;
 const FOLLOW_UP_PARSE_BUDGET_MS = 40;
 const FOLLOW_UP_DELAY_MS = 300;
 const DEFERRED_MOUNT_FOLLOW_UP_DELAY_MS = 800;
 const DEFERRED_FULL_PARSE_LENGTH = 32_768;
-// CodeMirror 6.43.15 ends Safari's dead-key composition from a 20ms timer
-// without dispatching compositionend. A single post-change check lets those
-// public flags settle without polling; a real composition stays paused until
-// its own DOM compositionend.
 const COMPOSITION_END_CHECK_MS = 150;
 
 const props = defineProps<{
@@ -51,13 +43,8 @@ let updateTimer: ReturnType<typeof setTimeout> | null = null;
 let followUpTimer: ReturnType<typeof setTimeout> | null = null;
 let compositionCheckTimer: ReturnType<typeof setTimeout> | null = null;
 let subscribedScannerLoad: Promise<void> | null = null;
-// The immutable Text object the current heading list was extracted from. A
-// changed document invalidates every position until the debounced refresh.
 let headingsDoc: Text | null = null;
 let viewportObserver: ResizeObserver | null = null;
-// DOM composition events own the pause. CodeMirror's flags can outlive a lost
-// compositionend, so they are only used to notice that CodeMirror has already
-// ended the composition itself.
 let domComposing = false;
 let destroyed = false;
 
@@ -93,13 +80,9 @@ function scheduleCompositionEndCheck() {
       return;
     }
     if (props.view.compositionStarted || props.view.composing) {
-      // A real composition is still active. Its DOM compositionend remains
-      // the only owner of the resume path.
       return;
     }
     domComposing = false;
-    // The check runs one interval after the last document change; refresh on
-    // the remaining part of the normal 300ms debounce.
     scheduleUpdate(OUTLINE_UPDATE_DELAY_MS - COMPOSITION_END_CHECK_MS);
   }, COMPOSITION_END_CHECK_MS);
 }
@@ -182,10 +165,6 @@ function scheduleUpdate(delay = OUTLINE_UPDATE_DELAY_MS) {
   clearUpdateTimer();
   clearFollowUpTimer();
   clearCompositionCheck();
-  // Safari can forget compositionend after a dead-key composition.
-  // CodeMirror then ends the composition itself, so a document change with
-  // both composition flags already false means the pause is stale. This only
-  // releases our local pause; it never changes CodeMirror's state.
   if (
     domComposing &&
     !props.view.compositionStarted &&
@@ -229,9 +208,6 @@ function jumpToHeading(index: number) {
     return;
   }
   const view = props.view;
-  // Positions from an older document can still be inside the new document,
-  // so bounds alone are not enough. The list is usable again only after the
-  // debounced refresh records the current document identity.
   if (
     headingsDoc !== view.state.doc ||
     heading.position > view.state.doc.length
@@ -275,8 +251,6 @@ watch(
 );
 
 onMounted(() => {
-  // The outline can open while a composition is already in progress, before
-  // its own compositionstart listener existed.
   domComposing = props.view.compositionStarted || props.view.composing;
   props.view.scrollDOM.addEventListener("scroll", handleScroll, {
     passive: true,
@@ -294,14 +268,8 @@ onMounted(() => {
     viewportObserver.observe(props.view.scrollDOM);
   }
   if (domComposing) {
-    // CodeMirror's dead-key fallback can end a composition internally after
-    // this outline mounted. Start the same single check here: without it, a
-    // mount after the last document change would stay paused forever.
     scheduleCompositionEndCheck();
   } else if (props.view.state.doc.length > DEFERRED_FULL_PARSE_LENGTH) {
-    // Large documents defer forced full-document parsing until the user settles
-    // on the tab, preventing transient tab switches from allocating full-doc
-    // syntax trees and table models.
     refresh(0, DEFERRED_MOUNT_FOLLOW_UP_DELAY_MS);
   } else {
     refresh();

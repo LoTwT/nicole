@@ -48,7 +48,7 @@ updates: {
    - 测试版：`git tag test-v0.0.2 && git push origin test-v0.0.2`
 4. `Release` workflow（[release.yml](../.github/workflows/release.yml)）由标签触发：
    1. **草稿 job**：校验标签（`test-v`/`v` + `major.minor.patch`）、CHANGELOG 小节，并用与构建相同的环境变量求值 `mygo.config.ts`，确认版本、`updates.github`（必须是本仓库）与 `tagPrefix` 正确；然后创建该标签的草稿 Release，三个平台 job 上传到同一草稿。
-   2. **macOS job**（`macos-latest`）：`mygo build -platform darwin/universal -upload`，私钥经 `MYGO_UPDATER_PRIVATE_KEY`，`GH_TOKEN` 供上传；校验 `.app`、DMG、通用架构、Info.plist 版本、ad-hoc 签名、两个第三方声明、归档与清单（清单版本等于标签，归档 URL 指向本标签）。
+   2. **macOS job**（`macos-latest`）：`mygo build -platform darwin/universal -upload`，私钥经 `MYGO_UPDATER_PRIVATE_KEY`，`GH_TOKEN` 供上传；校验 `.app`、DMG、通用架构、`Info.plist` 的 `CFBundleShortVersionString`（macOS 上 `mygo.App.Version()` 直接读取该字段）、ad-hoc 签名、两个第三方声明、归档与清单（清单版本等于标签，归档 URL 指向本标签）。
    3. **Windows job**（`ubuntu-latest`，先安装 NSIS 与 7-Zip）：`mygo build -platform windows/amd64 -upload`；校验 EXE、NSIS 安装包（含两个第三方声明）、`install.ps1`、归档与清单。
    4. **Linux job**（`ubuntu-latest`）：`mygo build -platform linux/amd64 -upload`；校验可执行文件、`.deb`（版本字段等于标签，两个声明安装到 `/opt/nicole/`）、`install.sh`、归档与清单。
    5. **发布 job**（三个平台都成功后）：校验 Release 资产齐全，下载三份清单核对版本与标签，按实际资产重新生成并复核 `SHA256SUMS`；校验通过后先发布草稿（测试渠道以 `--draft=false --prerelease=false --latest=false` 发布，标题“Nicole <版本>（测试版，勿用）”；正式渠道以 `--draft=false --prerelease=false --latest=true` 发布，标题“Nicole <版本>”），再从已发布 Release 读取最终资产 URL 生成说明顶部的[下载入口](#release-下载入口)并保存，保留原有更新说明（测试渠道在下载表前加警示）。
@@ -80,7 +80,7 @@ Release 说明按“下载安装 → 更新内容”排列。顶部三平台下�
 
 `v0.0.1` 已于 2026-11-15 同步该下载表，五个资产链接均返回 HTTP 200；回读确认原有更新说明、12 份资产与 Release 属性保留，latest 仍为 `v0.0.1`。`v0.0.2` 已于 2026-12-01 由修复后的发布 job 自动生成该下载入口，五个资产链接均返回 HTTP 200 且不含 `/untagged-` 链接；`v0.0.3`（2026-12-02）、`v0.0.4`（2026-12-05）与 `v0.0.5`（2026-12-07）同样自动生成该下载表，五个资产链接均返回 HTTP 200 且不含 `/untagged-` 链接，详见[发布后验证](#发布后验证)。
 
-[`scripts/generate-release-downloads.mjs`](../scripts/generate-release-downloads.mjs) 读取 GitHub Release API 的 JSON，用资产的 `browser_download_url` 生成下载入口；缺少安装包、Linux 归档或校验文件时失败。发布 job 在资产与校验和核对完成并发布草稿后，从已发布 Release 读取最终资产 URL 调用它，再用 `gh release edit --notes-file` 保存说明。`<!-- nicole-downloads:start -->` / `<!-- nicole-downloads:end -->` 之间的内容由脚本维护，重跑时替换，原有更新说明保留；测试渠道的警示始终位于下载表之前，且不会因重跑而重复。
+[`scripts/generate-release-downloads.mjs`](../scripts/generate-release-downloads.mjs) 读取 GitHub Release API 的 JSON，用资产的 `browser_download_url` 生成下载入口；缺少安装包、Linux 归档或校验文件时失败。发布 job 必须**先发布草稿，再读取 `/releases/tags/<tag>`** 调用该脚本并用 `gh release edit --notes-file` 保存说明——GitHub 的标签接口对草稿返回 404，且草稿阶段资产 URL 使用临时 `/untagged-<hash>/` 路径；发布后执行短重试轮询以吸收 GitHub API 传播延迟，确认 `.draft == false` 且全部资产 URL 已切换为 `/<tag>/`（不含 `/untagged-`）。`<!-- nicole-downloads:start -->` / `<!-- nicole-downloads:end -->` 之间的内容由脚本维护，重跑时替换，原有更新说明保留；测试渠道的警示始终位于下载表之前，且不会因重跑而重复（对早期将警示写在标记块外正文开头的 `test-v*` 说明也会剥离重复项）。
 
 安装包、归档、清单、差量与脚本继续使用原资产名，以保持下载 URL、签名清单、安装脚本和 MyGo 自动更新兼容。优化下载入口不删除或重命名 Assets，也不改写应用内更新清单的 `notes`。调整已发布版本时，只更新目标 Release 的说明，不改标签、latest 或资产。
 

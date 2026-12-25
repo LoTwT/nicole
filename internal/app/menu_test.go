@@ -155,8 +155,7 @@ func wantMenuLabels(t *testing.T, name string, items []*mygo.MenuItem, want ...s
 }
 
 func TestMenusUseSimplifiedChinese(t *testing.T) {
-	// menuBarItems has no updater item, so it does not call App.Locale. An
-	// unresolved language fails here instead of blocking in that call.
+
 	bar := mygo.NewMenu(menuBarItems(&mygo.MenuItem{Label: "Nicole"}, false))
 	if got, want := menuLabels(bar.Items()), []string{"Nicole", "文件", "编辑", "显示", "窗口"}; !slices.Equal(got, want) {
 		t.Fatalf("top menus = %v, want %v", got, want)
@@ -170,8 +169,7 @@ func TestMenusUseSimplifiedChinese(t *testing.T) {
 		wantMenuLabels(t, "app menu", tops[0].Submenu, "关于"+name, "检查更新…", "设置", "退出"+name)
 		wantMenuLabels(t, "app menu", tops[0].Submenu, "隐藏"+name, "隐藏其他", "全部显示")
 	} else {
-		// MyGo hides RoleAbout outside macOS, and labels RoleQuit with menuExit
-		// on Windows and menuQuit elsewhere; both are "退出" in zh-Hans.
+
 		wantMenuLabels(t, "app menu", tops[0].Submenu, "检查更新…", "退出")
 	}
 	wantMenuLabels(t, "File menu", tops[1].Submenu, "关闭工作区")
@@ -302,8 +300,7 @@ func TestCustomizeEditMenuKeepsUndoRedoOutOfNativeSelectors(t *testing.T) {
 			redo = item
 		}
 	}
-	// The labels come from MyGo's locale, so find by the roles before they
-	// were cleared when the labels are unknown.
+
 	for _, item := range edit.Submenu {
 		if item.Click != nil && item.Role == "" && item.Accelerator == "CmdOrCtrl+Z" {
 			undo = item

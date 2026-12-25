@@ -10,7 +10,6 @@ export type CommandPaletteMode = "command" | "file" | "heading";
 
 export const RECENT_FILES_LIMIT = 20;
 
-/** The visible marker at the left of the input; file mode has none. */
 export function paletteModePrefix(
   mode: CommandPaletteMode,
 ): ">" | "@" | null {
@@ -24,10 +23,6 @@ export function paletteModePrefix(
   }
 }
 
-/**
- * Resolves a leading ASCII or Chinese/full-width prefix character typed,
- * pasted, or committed into an empty file-mode query.
- */
 export function paletteModeForLeadingPrefix(
   value: string,
 ): "command" | "heading" | null {
@@ -52,7 +47,6 @@ export function paletteModeLabel(mode: CommandPaletteMode): string {
   }
 }
 
-/** Keeps recent workspace files unique, newest first and within the limit. */
 export function rememberRecentFilePath(
   current: readonly string[],
   path: string,
@@ -62,7 +56,6 @@ export function rememberRecentFilePath(
   return [path, ...current.filter((item) => item !== path)].slice(0, limit);
 }
 
-/** Drops malformed or stale duplicates without changing the recorded order. */
 export function normalizeRecentFiles(
   paths: readonly string[] | null | undefined,
   limit = RECENT_FILES_LIMIT,
@@ -101,11 +94,6 @@ export interface FilterPaletteFilesOptions {
   recentFiles?: readonly string[];
 }
 
-/**
- * Files match by name or path. With a query, match quality wins and recency
- * breaks ties; without one, recent files are first and the rest follow path
- * order.
- */
 export function filterPaletteFiles(
   files: readonly string[],
   query: string,

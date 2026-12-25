@@ -70,31 +70,24 @@ describe("live preview element-level reveal", () => {
     const instance = await mount(line);
     const { view } = instance;
 
-    // Caret on plain text keeps every inline element rendered.
     setCaret(view, 1);
     expect(lineText(view)).toBe("普通 加粗 和 斜体 与 代码 及 链接 还有 删除 末尾");
 
-    // Caret inside **加粗** reveals only **加粗**.
     setCaret(view, line.indexOf("加粗") + 1);
     expect(lineText(view)).toBe("普通 **加粗** 和 斜体 与 代码 及 链接 还有 删除 末尾");
 
-    // Caret inside *斜体* reveals only *斜体*.
     setCaret(view, line.indexOf("斜体") + 1);
     expect(lineText(view)).toBe("普通 加粗 和 *斜体* 与 代码 及 链接 还有 删除 末尾");
 
-    // Caret inside `代码` reveals only `代码`.
     setCaret(view, line.indexOf("代码") + 1);
     expect(lineText(view)).toBe("普通 加粗 和 斜体 与 `代码` 及 链接 还有 删除 末尾");
 
-    // Caret inside [链接](https://a.com) reveals only the link.
     setCaret(view, line.indexOf("链接") + 1);
     expect(lineText(view)).toBe("普通 加粗 和 斜体 与 代码 及 [链接](https://a.com) 还有 删除 末尾");
 
-    // Caret inside ~~删除~~ reveals only ~~删除~~.
     setCaret(view, line.indexOf("删除") + 1);
     expect(lineText(view)).toBe("普通 加粗 和 斜体 与 代码 及 链接 还有 ~~删除~~ 末尾");
 
-    // Non-collapsed selection overlapping plain text and **加粗** reveals **加粗** only.
     setSelection(view, 0, line.indexOf("加粗") + 1);
     expect(lineText(view)).toBe("普通 **加粗** 和 斜体 与 代码 及 链接 还有 删除 末尾");
   });
@@ -107,27 +100,21 @@ describe("live preview element-level reveal", () => {
     const boundary = doc.indexOf("`b`");
     const secondEnd = boundary + "`b`".length;
 
-    // One character before **a**: both stay rendered.
     setCaret(view, firstStart - 1);
     expect(lineText(view)).toBe("前 ab 后");
 
-    // Right at opening edge of **a**: reveals **a** only.
     setCaret(view, firstStart);
     expect(lineText(view)).toBe("前 **a**b 后");
 
-    // Right between adjacent **a** and `b`: touches both closed intervals.
     setCaret(view, boundary);
     expect(lineText(view)).toBe("前 **a**`b` 后");
 
-    // Inside `b` only: reveals `b` while keeping **a** rendered.
     setCaret(view, boundary + 1);
     expect(lineText(view)).toBe("前 a`b` 后");
 
-    // Right at closing edge of `b`: reveals `b` only.
     setCaret(view, secondEnd);
     expect(lineText(view)).toBe("前 a`b` 后");
 
-    // One character after `b`: both stay rendered.
     setCaret(view, secondEnd + 1);
     expect(lineText(view)).toBe("前 ab 后");
   });
@@ -163,7 +150,6 @@ describe("live preview element-level reveal", () => {
     });
     const { view } = instance;
 
-    // Caret on first line: every nested line renders cleanly without overlap errors.
     setCaret(view, 0);
     expect(lineText(view, 1)).toBe("加粗链接");
     expect(lineText(view, 2)).toBe("加粗链接");
@@ -171,37 +157,29 @@ describe("live preview element-level reveal", () => {
     expect(lineText(view, 7)).toBe("普通 加粗");
     expect(images(view)).toHaveLength(3);
 
-    // **[加粗链接](https://a.com)**: caret on outer `**` reveals StrongEmphasis only;
-    // caret inside link reveals both.
     const boldLinkOffset = doc.indexOf("**[加粗链接](https://a.com)**");
     setCaret(view, boldLinkOffset);
     expect(lineText(view, 1)).toBe("**加粗链接**");
     setCaret(view, boldLinkOffset + 4);
     expect(lineText(view, 1)).toBe("**[加粗链接](https://a.com)**");
 
-    // [**加粗链接**](https://a.com): caret on URL reveals Link while keeping ** rendered;
-    // caret on text reveals both.
     const linkBoldOffset = doc.indexOf("[**加粗链接**](https://a.com)");
     setCaret(view, linkBoldOffset + "[**加粗链接**](".length + 2);
     expect(lineText(view, 2)).toBe("[加粗链接](https://a.com)");
     setCaret(view, linkBoldOffset + 4);
     expect(lineText(view, 2)).toBe("[**加粗链接**](https://a.com)");
 
-    // **外层 *内层* 外层**: caret on 外层 reveals ** only; caret on 内层 reveals both.
     const nestedEmphOffset = doc.indexOf("**外层 *内层* 外层**");
     setCaret(view, nestedEmphOffset + 3);
     expect(lineText(view, 3)).toBe("**外层 内层 外层**");
     setCaret(view, nestedEmphOffset + "**外层 *".length + 1);
     expect(lineText(view, 3)).toBe("**外层 *内层* 外层**");
 
-    // ![*alt*](img.png): caret touching image reveals raw syntax including `*alt*`.
     const imgAltOffset = doc.indexOf("![*alt*](img.png)");
     setCaret(view, imgAltOffset + 4);
     expect(lineText(view, 4)).toBe("![*alt*](img.png)");
     expect(images(view)).toHaveLength(2);
 
-    // [![alt](img.png)](https://a.com): caret on URL keeps inner ImageWidget rendered;
-    // caret inside image reveals full linked-image syntax.
     const linkedImgOffset = doc.indexOf("[![alt](img.png)](https://a.com)");
     setCaret(view, linkedImgOffset + "[![alt](img.png)](".length + 2);
     expect(images(view)).toHaveLength(3);
@@ -210,7 +188,6 @@ describe("live preview element-level reveal", () => {
     expect(images(view)).toHaveLength(2);
     expect(lineText(view, 5)).toBe("[![alt](img.png)](https://a.com)");
 
-    // [普通 **加粗**](https://a.com): caret on 普通 reveals Link marks while keeping **加粗** rendered.
     const mixedLinkOffset = doc.indexOf("[普通 **加粗**](https://a.com)");
     setCaret(view, mixedLinkOffset + 2);
     expect(lineText(view, 7)).toBe("[普通 加粗](https://a.com)");
@@ -225,18 +202,15 @@ describe("live preview element-level reveal", () => {
     });
     const { view } = instance;
 
-    // Caret on surrounding text keeps ImageWidget rendered.
     setCaret(view, 1);
     expect(images(view)).toHaveLength(1);
     expect(images(view)[0]?.getAttribute("alt")).toBe("配图");
     expect(lineText(view)).toBe("前文  后文");
 
-    // Caret at image start boundary reveals raw image syntax.
     setCaret(view, doc.indexOf("![配图]"));
     expect(images(view)).toHaveLength(0);
     expect(lineText(view)).toBe("前文 ![配图](pic.png) 后文");
 
-    // Caret back on trailing text renders ImageWidget again.
     setCaret(view, doc.length);
     expect(images(view)).toHaveLength(1);
     expect(lineText(view)).toBe("前文  后文");
@@ -260,7 +234,6 @@ describe("live preview element-level reveal", () => {
     const instance = await mount(doc);
     const { view } = instance;
 
-    // Caret on line 0: all block prefixes and inline marks are rendered; fenced code keeps backticks.
     setCaret(view, 0);
     expect(lineText(view, 1)).toBe("标题 加粗");
     expect(lineText(view, 2)).toBe("引用 加粗");
@@ -271,37 +244,31 @@ describe("live preview element-level reveal", () => {
     expect(lineText(view, 9)).toBe("```ts");
     expect(lineText(view, 11)).toBe("```");
 
-    // Heading: caret on 标题 reveals `# ` while keeping **加粗** rendered.
     setCaret(view, doc.indexOf("标题") + 1);
     expect(lineText(view, 1)).toBe("# 标题 加粗");
     setCaret(view, doc.indexOf("# 标题 **加粗**") + "# 标题 **".length + 1);
     expect(lineText(view, 1)).toBe("# 标题 **加粗**");
 
-    // Blockquote: caret on 引用 reveals `> ` while keeping **加粗** rendered.
     setCaret(view, doc.indexOf("引用") + 1);
     expect(lineText(view, 2)).toBe("> 引用 加粗");
     setCaret(view, doc.indexOf("> 引用 **加粗**") + "> 引用 **".length + 1);
     expect(lineText(view, 2)).toBe("> 引用 **加粗**");
 
-    // Callout header: caret on 提示 reveals `> [!NOTE] ` while keeping **加粗** rendered.
     setCaret(view, doc.indexOf("提示") + 1);
     expect(lineText(view, 4)).toBe("> [!NOTE] 提示 加粗");
     setCaret(view, doc.indexOf("> [!NOTE] 提示 **加粗**") + "> [!NOTE] 提示 **".length + 1);
     expect(lineText(view, 4)).toBe("> [!NOTE] 提示 **加粗**");
 
-    // Bullet list: caret on 普通 reveals `- ` while keeping **加粗** rendered.
     setCaret(view, doc.indexOf("普通") + 1);
     expect(view.contentDOM.querySelector(".cm-nicole-bullet")).toBeNull();
     expect(lineText(view, 6)).toBe("- 普通 加粗");
 
-    // Task item: caret on 任务 reveals `- [ ] ` while keeping **加粗** rendered.
     setCaret(view, doc.indexOf("任务") + 1);
     expect(view.contentDOM.querySelector(".cm-nicole-checkbox")).toBeNull();
     expect(lineText(view, 7)).toBe("- [ ] 任务 加粗");
     setCaret(view, doc.indexOf("- [ ] 任务 **加粗**") + "- [ ] 任务 **".length + 1);
     expect(lineText(view, 7)).toBe("- [ ] 任务 **加粗**");
 
-    // Horizontal rule: caret on rule line reveals `---`.
     setCaret(view, doc.indexOf("---"));
     expect(view.contentDOM.querySelector(".cm-nicole-hr")).toBeNull();
     expect(lineText(view, 8)).toBe("---");
@@ -322,7 +289,6 @@ describe("live preview element-level reveal", () => {
 
     setCaret(view, doc.indexOf("加粗") + 1);
     await settle();
-    // Decorations stay frozen during active IME composition.
     expect(lineText(view)).toBe("前 加粗 后");
 
     view.contentDOM.dispatchEvent(
@@ -386,9 +352,6 @@ describe("live preview element-level reveal", () => {
     });
     const { view } = instance;
 
-    // Caret on line 0: multi-line bold and multi-line label link hide their marks;
-    // multi-line tail links keep both `[` and `](...)` visible (balanced raw syntax);
-    // multi-line image stays raw without emitting a cross-line widget.
     setCaret(view, 0);
     expect(lineText(view, 1)).toBe("line 1");
     expect(lineText(view, 2)).toBe("line 2");
@@ -402,17 +365,14 @@ describe("live preview element-level reveal", () => {
     expect(lineText(view, 14)).toBe("alt 2](img.png)");
     expect(images(view)).toHaveLength(0);
 
-    // Caret inside multi-line **line 1\nline 2** reveals both opening and closing marks.
     setCaret(view, doc.indexOf("**line 1") + 4);
     expect(lineText(view, 1)).toBe("**line 1");
     expect(lineText(view, 2)).toBe("line 2**");
 
-    // Caret inside multi-line label link reveals `[` and `](https://a.com)` together.
     setCaret(view, doc.indexOf("[line 1") + 3);
     expect(lineText(view, 4)).toBe("[line 1");
     expect(lineText(view, 5)).toBe("line 2](https://a.com)");
 
-    // Caret inside multi-line tail links keeps balanced raw syntax intact.
     setCaret(view, doc.indexOf("[text](https://a.com") + 2);
     expect(lineText(view, 7)).toBe("[text](https://a.com");
     expect(lineText(view, 8)).toBe('"title")');
@@ -420,7 +380,6 @@ describe("live preview element-level reveal", () => {
     expect(lineText(view, 10)).toBe("[text](");
     expect(lineText(view, 11)).toBe("https://a.com)");
 
-    // Caret inside multi-line image keeps raw syntax intact with no widget.
     setCaret(view, doc.indexOf("![alt 1") + 3);
     expect(lineText(view, 13)).toBe("![alt 1");
     expect(lineText(view, 14)).toBe("alt 2](img.png)");
@@ -436,7 +395,6 @@ describe("live preview element-level reveal", () => {
     const instance = await mount(doc);
     const { view } = instance;
 
-    // Caret off the callout header: foldable toggle + label replace `[!NOTE]+` and **加粗** stays rendered.
     setCaret(view, 0);
     const inactiveToggle = view.contentDOM.querySelector(".cm-nicole-callout-toggle");
     expect(inactiveToggle).not.toBeNull();
@@ -446,14 +404,12 @@ describe("live preview element-level reveal", () => {
     expect(lineText(view, 1)).toContain("标题 加粗");
     expect(lineText(view, 1)).not.toContain("**");
 
-    // Caret on plain header title: `> ` and `[!NOTE]+` reveal (brackets preserved), while **加粗** stays rendered.
     setCaret(view, doc.indexOf("标题") + 1);
     const activeToggle = view.contentDOM.querySelector(".cm-nicole-callout-toggle");
     expect(activeToggle).not.toBeNull();
     expect(activeToggle?.classList.contains("cm-nicole-callout-label")).toBe(false);
     expect(lineText(view, 1)).toBe("> ▾[!NOTE]+ 标题 加粗");
 
-    // Caret inside **加粗** on the callout header: both callout header syntax and **加粗** are revealed.
     setCaret(view, doc.indexOf("加粗") + 1);
     expect(lineText(view, 1)).toBe("> ▾[!NOTE]+ 标题 **加粗**");
   });

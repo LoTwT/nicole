@@ -51,8 +51,7 @@ func TestOpenSearchFileDoesNotBlockOnFIFO(t *testing.T) {
 			t.Fatal("openSearchFile reported a FIFO as a regular file")
 		}
 	case <-time.After(2 * time.Second):
-		// A blocking read-only open is waiting for a writer. Unblock it so the
-		// failing test does not leave the helper goroutine behind.
+
 		if writer, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
 			_ = writer.Close()
 		}

@@ -1,6 +1,5 @@
 //go:build ignore
 
-// Run from the repository root with go run ./scripts/generate-icons.go.
 package main
 
 import (
@@ -35,9 +34,6 @@ func readPNG(path string) (*image.NRGBA, error) {
 	return result, nil
 }
 
-// The approved dark rendering has a black canvas outside its rounded tile.
-// Only flood-filled border pixels become transparent; the interior artwork
-// stays intact. Both appearances use this mask to keep the same enclosure.
 func canvasMask(source *image.NRGBA) ([]bool, error) {
 	size := source.Bounds().Dx()
 	outside := make([]bool, size*size)
@@ -82,8 +78,6 @@ func clearCanvas(source *image.NRGBA, outside []bool) {
 	}
 }
 
-// Average premultiplied channels so transparent corners do not leave dark
-// fringes when the approved artwork is reduced to application and UI sizes.
 func resize(source *image.NRGBA, size int) *image.NRGBA {
 	width := source.Bounds().Dx()
 	result := image.NewNRGBA(image.Rect(0, 0, size, size))
@@ -122,8 +116,7 @@ func writePNG(path string, source image.Image) error {
 	if err := png.Encode(&encoded, source); err != nil {
 		return err
 	}
-	// MyGo watches native resources; leave unchanged exports alone so a web
-	// mark update does not unnecessarily rebuild and restart the native app.
+
 	if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, encoded.Bytes()) {
 		return nil
 	}

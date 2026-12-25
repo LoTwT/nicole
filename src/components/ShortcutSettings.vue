@@ -25,7 +25,6 @@ import KeyHint from "./KeyHint.vue";
 
 interface PendingConflict {
   readonly commandId: string;
-  /** Null when the conflict came from resetting `commandId` to its default. */
   readonly chord: string | null;
   readonly owners: readonly CommandDefinition[];
 }
@@ -137,7 +136,6 @@ function ownerNames(owners: readonly CommandDefinition[]): string {
 }
 
 function startRecording(id: string, event?: MouseEvent) {
-  // macOS WKWebView does not move DOM focus to <button> on mouse click.
   if (event?.currentTarget instanceof HTMLElement) {
     event.currentTarget.focus();
   }
@@ -226,9 +224,6 @@ function handleWindowKeydown(event: KeyboardEvent) {
     return;
   }
 
-  // When a conflict banner is shown, allow Tab / Shift+Tab to move focus
-  // between the recorder and the Cancel / Replace buttons, and let Enter /
-  // Space activate those buttons natively.
   if (pendingConflict.value?.commandId === id) {
     if (
       event.key === "Tab" &&

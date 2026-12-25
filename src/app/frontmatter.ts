@@ -56,7 +56,6 @@ function parseMapping(source: string): Document {
   return doc;
 }
 
-/** Read only the leading YAML block. A form never guesses at an unclosed block. */
 export function readFrontmatter(source: string): FrontmatterDraft {
   const block = scanFrontmatter(source, { requireOpeningNewline: true });
   const newline = block?.newline || /\r\n|\n|\r/.exec(source)?.[0] || "\n";
@@ -124,8 +123,6 @@ function serializePair(doc: Document, field: FrontmatterField): string {
 function scalarSource(node: Node, field: FrontmatterField): string | null {
   if (field.kind === "yaml" || !node.srcToken || !CST.isScalar(node.srcToken))
     return null;
-  // Use the schema-aware AST to validate typed input, but retain original
-  // token whitespace/comments through the library's public CST API.
   const token = structuredClone(node.srcToken);
   const type =
     field.kind === "text"
@@ -152,8 +149,6 @@ function sourceValue(
   source: string,
 ): string {
   const next = valueNode(doc, field);
-  // Properties preceding the original value belong to the original CST
-  // separator. Keep its anchor name so existing aliases remain attached.
   if (
     field.kind === "yaml" &&
     "anchor" in original &&
@@ -183,7 +178,6 @@ function sourceValue(
     (next.commentBefore ?? "") !== (original.commentBefore ?? "")
   )
     throw new Error(`“${field.key}”的前置注释更改请使用源码编辑。`);
-  // These comments remain in the original source outside the value range.
   next.comment = undefined;
   next.commentBefore = undefined;
   if (isScalar(next) && typeof next.value === "string")
@@ -209,7 +203,6 @@ function sourceValue(
   return rendered.replace(/\n/g, newline + " ".repeat(column)) + oldEnding;
 }
 
-/** Apply disjoint library-provided ranges without reserializing other pairs. */
 function patchMapping(
   draft: FrontmatterDraft,
   fields: readonly FrontmatterField[],
@@ -281,7 +274,6 @@ function patchMapping(
     if (field.kind === initial.kind && field.value === initial.value) continue;
     valueNode(doc, field);
     for (const token of existing.srcToken?.sep ?? []) {
-      // Explicitly changing the value type must not retain an old !!str tag.
       if (token.type === "tag" && field.kind !== "yaml")
         edits.push({
           from: token.offset,
@@ -329,7 +321,6 @@ function patchMapping(
   return yaml;
 }
 
-/** Explicit Apply changes the metadata block only; a no-op remains byte exact. */
 export function applyFrontmatter(
   draft: FrontmatterDraft,
   fields: readonly FrontmatterField[],
@@ -351,7 +342,6 @@ export function applyFrontmatter(
   const yaml = patchMapping(draft, fields, doc);
   if (yaml.length > 64 * 1024)
     throw new Error("Frontmatter 超过可视编辑大小，请直接编辑源码。");
-  // Validate anchors and aliases after deleting or replacing fields.
   const checked = parseMapping(yaml);
   checked.toJS({ maxAliasCount: 100 });
   let insert: string;

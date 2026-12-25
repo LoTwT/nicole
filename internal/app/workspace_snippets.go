@@ -14,20 +14,13 @@ import (
 )
 
 const (
-	// User templates live in one fixed folder below the open root. The page
-	// never names a folder or a file, so this path is the only place the
-	// service reads outside the normal workspace file rules.
 	snippetsParentDir = ".nicole"
 	snippetsDir       = "snippets"
 
-	// The limits keep one menu load bounded. Candidates are the .md names the
-	// directory reports, so a directory with too many of them is refused before
-	// any file is read.
 	snippetMaxFiles      = 100
 	snippetMaxFileBytes  = 64 * 1024
 	snippetMaxTotalBytes = 1024 * 1024
 
-	// Template ids must not collide with registry ids such as editor.bold.
 	snippetIDPrefix = "snippet:"
 )
 
@@ -37,30 +30,17 @@ var (
 	errSnippetTooMany = errors.New("workspace: too many snippet files")
 )
 
-// WorkspaceSnippet is one user template. Body keeps the variable markers as
-// text; the page expands them when the command runs, so {{date}} uses the
-// execution day rather than the snapshot day.
 type WorkspaceSnippet struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 	Body  string `json:"body"`
 }
 
-// WorkspaceSnippets is one bounded snapshot of .nicole/snippets. Warnings are
-// ready to show to the user and name every skipped file. A missing directory
-// returns empty slices and no warnings; other failures still return the
-// built-in commands to the page and explain themselves here.
 type WorkspaceSnippets struct {
 	Snippets []WorkspaceSnippet `json:"snippets"`
 	Warnings []string           `json:"warnings"`
 }
 
-// ListSnippets reads the user templates of the open workspace. generation
-// must still name the current root; the request names no path, so the page
-// cannot read any other directory. The fixed folder is read only and is never
-// created. Files are read through the same non-blocking, identity-checked
-// primitive as workspace search, limited to 64 KiB per file and 1 MiB in
-// total.
 func (w *Workspace) ListSnippets(generation int) (WorkspaceSnippets, error) {
 	root, err := w.currentRoot(generation)
 	if err != nil {
@@ -89,10 +69,6 @@ func (w *Workspace) ListSnippets(generation int) (WorkspaceSnippets, error) {
 	return WorkspaceSnippets{Snippets: snippets, Warnings: warnings}, nil
 }
 
-// listSnippetsFromRoot reads one snapshot below the workspace root. stop is
-// checked while walking the directory and between files; a changed root or
-// generation ends the read with errWorkspaceChange instead of returning a
-// snapshot for another folder.
 func listSnippetsFromRoot(root *os.Root, stop func() bool) ([]WorkspaceSnippet, []string, error) {
 	parent, err := openSnippetDir(root, snippetsParentDir, stop)
 	if err != nil {
@@ -141,9 +117,7 @@ func listSnippetsFromRoot(root *os.Root, stop func() bool) ([]WorkspaceSnippet, 
 		}
 		data, err := readRegularFile(snippetsRoot, name, snippetMaxFileBytes, stop)
 		if err != nil {
-			// The shared reader reports cancellation as errSearchStopped. For
-			// templates that means the whole snapshot is stale, not that one
-			// file should be skipped and the earlier files returned.
+
 			if errors.Is(err, errWorkspaceChange) || errors.Is(err, errSearchStopped) {
 				return nil, nil, errWorkspaceChange
 			}
@@ -155,8 +129,7 @@ func listSnippetsFromRoot(root *os.Root, stop func() bool) ([]WorkspaceSnippet, 
 			warnings = append(warnings, fmt.Sprintf("用户模板“%s”不是有效的 UTF-8 文本，已跳过", name))
 			continue
 		}
-		// The editor always uses LF; the template's own line endings are not
-		// written back anywhere, so normalize on the way in.
+
 		body := normalizeNewlines(string(data))
 		if total+len(body) > snippetMaxTotalBytes {
 			reason := fmt.Sprintf(
@@ -176,17 +149,13 @@ func listSnippetsFromRoot(root *os.Root, stop func() bool) ([]WorkspaceSnippet, 
 			Body:  body,
 		})
 	}
-	// A change can arrive after the last read but before the snapshot returns;
-	// do not hand the page content for a root that is no longer current.
+
 	if stop() {
 		return nil, nil, errWorkspaceChange
 	}
 	return snippets, warnings, nil
 }
 
-// openSnippetDir opens one fixed subdirectory without following a symlink and
-// checks that it still names the same directory after opening. The caller
-// closes the returned root.
 func openSnippetDir(parent *os.Root, name string, stop func() bool) (*os.Root, error) {
 	if stop() {
 		return nil, errWorkspaceChange
@@ -209,9 +178,6 @@ func openSnippetDir(parent *os.Root, name string, stop func() bool) (*os.Root, e
 	return dir, nil
 }
 
-// snippetFileNames lists at most snippetMaxFiles .md candidates. ReadDir is
-// called in bounded batches, and enumeration stops as soon as one more
-// candidate exists, so a folder with many files is not collected in full.
 func snippetFileNames(dir *os.Root, stop func() bool) ([]string, error) {
 	file, err := dir.Open(".")
 	if err != nil {

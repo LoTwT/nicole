@@ -14,40 +14,22 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// selfWriteWindow is how long a completed write may still explain a watch
-// event. The watch reports changes after a short debounce; a few seconds leave
-// room for busy machines without hiding a real external edit for long.
 const selfWriteWindow = 5 * time.Second
 
-// WorkspaceFileEvent is a change in the workspace that the page did not make
-// itself. It names paths relative to the workspace, separated by slashes.
 type WorkspaceFileEvent struct {
-	// Op is "create", "write", "remove", "rename" or "hint".
 	Op string `json:"op"`
-	// Path is what changed, "." for the watched root itself.
+
 	Path string `json:"path"`
-	// OldPath is where a rename moved from.
+
 	OldPath string `json:"oldPath,omitempty"`
 	IsDir   bool   `json:"isDir"`
 }
 
-// FileWatchPart is what Workspace.Watch streams: "ready" once, then batches of
-// events. The page may ask for a new watch after opening another folder.
 type FileWatchPart struct {
 	Type   string               `json:"type"`
 	Events []WorkspaceFileEvent `json:"events,omitempty"`
 }
 
-// Watch streams changes in the open workspace to parts until the page closes
-// the channel, cancels its call, opens another folder, or the watch stops.
-// Every file in the watched range is reported, Markdown or not, because the
-// file tree shows both. Hidden folders and node_modules are not watched; the
-// file tree reads them again when they are expanded.
-//
-// Changes caused by this app's own writes are left out. Unlike MyGo's watch
-// plugin, which hands the web view's events straight through, this wrapper
-// compares a write's content with the file the watch reports, so an external
-// edit of the same path still reaches the page.
 func (w *Workspace) Watch(ctx context.Context, generation int, parts *mygo.Channel[FileWatchPart]) error {
 	root, err := w.currentRoot(generation)
 	if err != nil {
@@ -104,9 +86,6 @@ func (w *Workspace) Watch(ctx context.Context, generation int, parts *mygo.Chann
 	}
 }
 
-// ignoreWatchEntry leaves out the folders whose contents the file tree reads
-// only when they are expanded, and the files the tree never shows. Other
-// hidden entries are still watched: a file such as .draft.md is visible.
 func ignoreWatchEntry(rel string, isDir bool) bool {
 	base := path.Base(rel)
 	if isDir {
@@ -120,10 +99,6 @@ type selfWriteRecord struct {
 	at     time.Time
 }
 
-// selfWrites remembers this app's latest write to each path. A watch event is
-// this app's own write when the path was written within selfWriteWindow and
-// the file still has exactly the bytes that were written. A different digest
-// means another program changed the file, so that event is delivered.
 type selfWrites struct {
 	mu      sync.Mutex
 	records map[string]selfWriteRecord
@@ -161,7 +136,6 @@ func (s *selfWrites) forget(rel string) {
 	s.mu.Unlock()
 }
 
-// suppress reports whether event describes the write recorded for path.
 func (s *selfWrites) suppress(root string, event mygo.FileEvent) bool {
 	if s == nil || event.IsDir {
 		return false

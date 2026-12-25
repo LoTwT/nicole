@@ -8,7 +8,6 @@ import (
 	"strings"
 )
 
-// WritingPreferences changes the reading surface, never the Markdown bytes.
 type WritingPreferences struct {
 	FocusMode      bool              `json:"focusMode"`
 	TypewriterMode bool              `json:"typewriterMode"`
@@ -82,8 +81,6 @@ func decodeWritingPreferences(raw json.RawMessage) WritingPreferences {
 	return normalizeWritingPreferences(value)
 }
 
-// SetWritingPreferences updates this group atomically without replacing any
-// existing setting outside it. The page merges field intents with a read baseline.
 func (s *Settings) SetWritingPreferences(value WritingPreferences) error {
 	if len(value.CustomCSS) > 20000 {
 		return errors.New("自定义 CSS 不能超过 20 KB")

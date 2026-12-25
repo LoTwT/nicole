@@ -1,7 +1,6 @@
 const OPENING_LINE = /^(?:\uFEFF)?---[ \t]*$/;
 const CLOSING_LINE = /^(---|\.\.\.)[ \t]*$/;
 
-/** Minimal line-indexed document shape (satisfied by CodeMirror `Text`). */
 export interface FrontmatterLineDocument {
   readonly lines: number;
   readonly length: number;
@@ -13,26 +12,17 @@ export interface FrontmatterLineDocument {
 }
 
 export interface FrontmatterScanOptions {
-  /** Require a line break after the opening `---` line (a lone `---` returns `null`). */
   requireOpeningNewline?: boolean;
 }
 
 export interface FrontmatterScan {
-  /** Whether the opening `---` has a matching closing `---` or `...` line. */
   readonly closed: boolean;
-  /** Line ending after the opening `---` line (`"\r\n"`, `"\n"`, `"\r"`, or `""`). */
   readonly newline: string;
-  /** Offset immediately after the opening delimiter line and its line ending. */
   readonly bodyStart: number;
-  /** Offset at the start of the closing delimiter line, or document length when unclosed. */
   readonly closingStart: number;
-  /** Offset at the end of the closing delimiter line (before line ending), or document length when unclosed. */
   readonly closingEnd: number;
-  /** Offset immediately after the closing delimiter line and its line ending, or document length when unclosed. */
   readonly to: number;
-  /** Closing delimiter token (`"---"` or `"..."`), or `null` when unclosed. */
   readonly closing: "---" | "..." | null;
-  /** 1-based line number of the closing delimiter, or total line count when unclosed. */
   readonly endLine: number;
 }
 
@@ -52,11 +42,6 @@ function nextLineBreak(
   return { end: source.length, next: source.length, newline: "" };
 }
 
-/**
- * Pure boundary scanner for leading YAML frontmatter in a plain string.
- * Scans only until the closing delimiter without splitting the whole document
- * or parsing YAML.
- */
 export function scanFrontmatter(
   source: string,
   options: FrontmatterScanOptions = {},
@@ -109,10 +94,6 @@ export function scanFrontmatter(
   };
 }
 
-/**
- * Boundary scanner for leading YAML frontmatter over a line-indexed document
- * (such as CodeMirror's `Text`) without materializing the full string.
- */
 export function scanFrontmatterLines(
   doc: FrontmatterLineDocument,
   options: FrontmatterScanOptions = {},

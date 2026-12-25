@@ -134,7 +134,6 @@ describe("backlinks engine", () => {
       content: "See [[topic]].",
     };
 
-    // (a) Same directory wins over workspace root and other subdirectories.
     const allWithSameDir = ["notes/a.md", "notes/topic.md", "topic.md", "other/topic.md"];
     expect(
       findBacklinks({
@@ -158,7 +157,6 @@ describe("backlinks engine", () => {
       }).totalMatches,
     ).toBe(0);
 
-    // (b) Workspace root wins when same-dir does not exist.
     const allWithRoot = ["notes/a.md", "topic.md", "other/topic.md"];
     expect(
       findBacklinks({
@@ -175,7 +173,6 @@ describe("backlinks engine", () => {
       }).totalMatches,
     ).toBe(0);
 
-    // (c) Unique basename matches when neither same-dir nor root exists.
     const allUnique = ["notes/a.md", "deep/topic.md"];
     expect(
       findBacklinks({
@@ -185,7 +182,6 @@ describe("backlinks engine", () => {
       }).totalMatches,
     ).toBe(1);
 
-    // Ambiguous basename (>1 file shares basename, none in same-dir or root): do NOT guess!
     const allAmbiguous = ["notes/a.md", "deep/topic.md", "other/topic.md"];
     expect(
       findBacklinks({
@@ -251,7 +247,6 @@ describe("backlinks engine", () => {
       allMarkdownPaths: ["source.md", "target.md", "other.md"],
     });
 
-    // Only the double-escaped backslash `\\[[target]]` on the final line is valid prose!
     expect(result.groups).toHaveLength(1);
     expect(result.groups[0]!.sourcePath).toBe("source.md");
     expect(result.groups[0]!.matches).toHaveLength(1);
@@ -268,7 +263,6 @@ describe("backlinks engine", () => {
     ];
     const allPaths = ["a.md", "b.md", "target.md"];
 
-    // Dirty tab a.md deletes its link; dirty tab b.md (absent from disk candidates) adds a new link.
     const result = index.findBacklinks({
       targetPath: "target.md",
       diskCandidates,
@@ -292,7 +286,6 @@ describe("backlinks engine", () => {
     ];
     const allPaths = ["a.md", "b.md", "c.md"];
 
-    // Query for a.md parses b.md and c.md (2 misses, 0 hits).
     const forA = index.findBacklinks({
       targetPath: "a.md",
       diskCandidates,
@@ -301,7 +294,6 @@ describe("backlinks engine", () => {
     expect(forA.groups.map((g) => g.sourcePath)).toEqual(["b.md", "c.md"]);
     expect(index.stats()).toEqual({ hits: 0, misses: 2 });
 
-    // Query for b.md parses a.md (1 miss) and hits cache for c.md (1 hit).
     const forB = index.findBacklinks({
       targetPath: "b.md",
       diskCandidates,
@@ -310,7 +302,6 @@ describe("backlinks engine", () => {
     expect(forB.groups.map((g) => g.sourcePath)).toEqual(["a.md", "c.md"]);
     expect(index.stats()).toEqual({ hits: 1, misses: 3 });
 
-    // Query back for a.md hits cache for both b.md and c.md (0 new misses!).
     index.findBacklinks({
       targetPath: "a.md",
       diskCandidates,
@@ -318,7 +309,6 @@ describe("backlinks engine", () => {
     });
     expect(index.stats()).toEqual({ hits: 3, misses: 3 });
 
-    // Editing c.md invalidates only c.md.
     index.findBacklinks({
       targetPath: "a.md",
       diskCandidates,

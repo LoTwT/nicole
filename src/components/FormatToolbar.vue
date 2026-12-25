@@ -100,8 +100,6 @@ const PARAGRAPH_ACTION_IDS = [
 ] as const;
 const CONTENT_IDS = ["insert.table", "insert.image"] as const;
 
-// The measured row mirrors the real buttons without interactive elements, so
-// a narrow toolbar can move whole commands into the More menu.
 const GAP = 4;
 const SEPARATOR_WIDTH = 1;
 const SIDE_PADDING = 32;
@@ -170,8 +168,6 @@ const moreOpen = ref(false);
 const visibleKeys = ref<ReadonlySet<string> | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 
-// The paragraph trigger lives inside the item v-for, where a string ref would
-// become an array. Assign the one trigger element explicitly.
 function setParagraphTrigger(element: unknown) {
   paragraphTrigger.value =
     element instanceof HTMLButtonElement ? element : null;
@@ -234,10 +230,6 @@ function elementWidth(element: Element): number {
   return rect.width || (element as HTMLElement).offsetWidth || 0;
 }
 
-/**
- * Fits whole commands from left to right. Widths come from the non-interactive
- * mirror, so hiding an item never creates a second working control.
- */
 function fitItems(
   items: readonly ToolbarItem[],
   widths: ReadonlyMap<string, number>,
@@ -340,11 +332,6 @@ function visibleMenuTrigger(kind: MenuKind): HTMLElement | null {
   return hasMore.value ? moreTrigger.value : null;
 }
 
-/**
- * Prefer the trigger for the closed menu, then another toolbar trigger that
- * remains reachable after a responsive reflow. The document is the final
- * fallback so focus never remains on a removed menu item.
- */
 function fallbackMenuTrigger(kind: MenuKind): HTMLElement | null {
   const direct = visibleMenuTrigger(kind);
   if (direct?.isConnected) return direct;
@@ -355,8 +342,6 @@ function fallbackMenuTrigger(kind: MenuKind): HTMLElement | null {
 }
 
 function closeMenus(restoreFocus = false) {
-  // Any close, including a new popover taking over while this menu is already
-  // closed, invalidates a focus restore queued by an earlier Escape.
   dropdown.cancelPendingFocusRestore();
   const paragraphWasOpen = paragraphOpen.value;
   const moreWasOpen = moreOpen.value;
@@ -377,8 +362,6 @@ function closeMenus(restoreFocus = false) {
 }
 
 function closeForLayout() {
-  // Layout watches run before the DOM patch. Only restore when the old menu
-  // owns focus; a new owner keeps its own focus.
   closeMenus(menuOwnsFocus());
 }
 

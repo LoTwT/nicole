@@ -18,21 +18,14 @@ import (
 )
 
 const (
-	// searchMatchLimit bounds the matches a single request returns. The scan
-	// continues only until it knows whether one more match exists, so the page
-	// can tell an exact limit from a truncated result.
 	searchMatchLimit = 1000
-	// searchSnippetLimit bounds the line text sent for one result line, in
-	// UTF-16 code units. Longer lines keep a window around their first match.
+
 	searchSnippetLimit = 400
 	searchSnippetLead  = 100
-	// searchCheckInterval bounds how many UTF-16 units the coordinate and
-	// fingerprint loops process between cancellation checks.
+
 	searchCheckInterval = 4096
 )
 
-// SearchRequest describes one workspace search. It names no path: Go always
-// scans the open workspace and checks Generation against it.
 type SearchRequest struct {
 	Generation    int    `json:"generation"`
 	Query         string `json:"query"`
@@ -40,16 +33,6 @@ type SearchRequest struct {
 	Regex         bool   `json:"regex"`
 }
 
-// SearchMatch is one occurrence on a result line. Column is the match start
-// within the line in UTF-16 code units, independent of where earlier lines
-// end. Length is the full match length in UTF-16 code units, including text
-// after the displayed line. Fingerprint identifies the full match text so the
-// page can prove the selected range is unchanged; it is a pair of FNV-64
-// values over the normalized UTF-16 code units. EndLine and its fingerprint
-// cover the line containing the end of a cross-line match, and the four
-// boundary flags preserve RE2's document/line anchor semantics after a move.
-// HighlightStart and HighlightEnd are offsets in the sent line text; -1 means
-// the match lies outside the bounded snippet.
 type SearchMatch struct {
 	Column                int    `json:"column"`
 	Length                int    `json:"length"`
@@ -64,10 +47,6 @@ type SearchMatch struct {
 	HighlightEnd          int    `json:"highlightEnd"`
 }
 
-// SearchPart is one streamed value of Workspace.Search: a matching line, then
-// a final summary. Type is "line" or "done". One line part carries every match
-// that starts on that line. LineFingerprint covers the full line text, not the
-// bounded snippet.
 type SearchPart struct {
 	Type            string        `json:"type"`
 	Path            string        `json:"path,omitempty"`
@@ -82,17 +61,10 @@ type SearchPart struct {
 	Truncated       bool          `json:"truncated,omitempty"`
 }
 
-// errSearchStopped ends a scan whose page went away or whose workspace changed.
-// It is not a search failure: nothing is sent after it.
 var errSearchStopped = errors.New("workspace: search stopped")
 
-// errSearchSkip means a walked entry is no longer an allowed target when it is
-// opened: it became a symlink, a non-regular file, or its directory chain
-// changed. The entry is skipped like a file removed during the scan.
 var errSearchSkip = errors.New("workspace: search skipped an ineligible path")
 
-// errFileReadLimit means a bounded reader stopped before the whole file was
-// read. The caller decides whether to skip the file or report it.
 var errFileReadLimit = errors.New("workspace: file exceeds the read limit")
 
 var (
@@ -102,15 +74,6 @@ var (
 	errVerifiedFileChanged = errors.New("workspace: file changed while reading")
 )
 
-// Search scans the Markdown files of the open workspace and streams matching
-// lines on parts. It reads the disk, not unsaved editor text. Hidden folders,
-// node_modules, symlinks and files that are not regular Markdown files are
-// skipped with the same facts ListFiles uses. The page may close the channel
-// to cancel; Go also stops when the workspace generation changes.
-//
-// Results are newline-normalized and use UTF-16 offsets for the page's
-// CodeMirror document. At most searchMatchLimit matches are sent; the final
-// part distinguishes an exact limit from a truncated result.
 func (w *Workspace) Search(ctx context.Context, request SearchRequest, parts *mygo.Channel[SearchPart]) error {
 	if parts == nil {
 		return errors.New("workspace: search needs a channel")
@@ -122,8 +85,6 @@ func (w *Workspace) Search(ctx context.Context, request SearchRequest, parts *my
 	return err
 }
 
-// search is Search with a plain callback, so tests can observe each streamed
-// part without a MyGo channel.
 func (w *Workspace) search(ctx context.Context, request SearchRequest, emit func(SearchPart) error) error {
 	root, err := w.currentRoot(request.Generation)
 	if err != nil {
@@ -166,9 +127,6 @@ func compileSearchPattern(request SearchRequest) (*regexp.Regexp, error) {
 	return re, nil
 }
 
-// searchRoot walks the workspace in the same lexical order and with the same
-// exclusions as ListFiles. It streams one line part per matching line and ends
-// with a done part unless the caller canceled or the workspace changed.
 func searchRoot(
 	root *os.Root,
 	pattern *regexp.Regexp,
@@ -197,17 +155,14 @@ func searchRoot(
 			}
 			return nil
 		}
-		// WalkDir does not follow symlinks; leaving them out keeps a link from
-		// standing in for a file the workspace does not contain.
+
 		if !entry.Type().IsRegular() || !isMarkdownName(entry.Name()) {
 			return nil
 		}
 		data, err := readRegularFile(root, name, 0, stop)
 		if err != nil {
 			if errors.Is(err, errSearchSkip) || errors.Is(err, fs.ErrNotExist) {
-				// The entry stopped being a regular Markdown file after the
-				// walk saw it. This is not a failed search, and no link target
-				// may stand in for it.
+
 				return nil
 			}
 			if errors.Is(err, errSearchStopped) {
@@ -259,16 +214,10 @@ func searchRoot(
 	})
 }
 
-// openSearchFile opens a rooted entry without waiting for a writer when the
-// path changed into a FIFO after the Lstat check. The returned descriptor is
-// still inspected before any bytes are read.
 func openSearchFile(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, os.O_RDONLY|searchOpenNonblock, 0)
 }
 
-// openVerifiedDir opens one immediate child directory of parent without
-// following a symlink, verifying before and after opening that the name still
-// refers to the same directory. The caller closes the returned root.
 func openVerifiedDir(parent *os.Root, name string) (*os.Root, error) {
 	before, err := parent.Lstat(name)
 	if err != nil {
@@ -298,11 +247,6 @@ func openVerifiedDir(parent *os.Root, name string) (*os.Root, error) {
 	return dir, nil
 }
 
-// readVerifiedRegularFile walks every directory segment of rel inside root
-// without following symlinks, opens the final regular file without blocking on
-// special files, verifies its identity before and after reading, and enforces
-// maxBytes (when > 0) before growing the buffer. Callers validate rel first
-// according to their path policy.
 func readVerifiedRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool) ([]byte, fs.FileInfo, error) {
 	if stop != nil && stop() {
 		return nil, nil, errSearchStopped
@@ -389,10 +333,6 @@ func readVerifiedRegularFile(root *os.Root, rel string, maxBytes int64, stop fun
 	return data.Bytes(), opened, nil
 }
 
-// readRegularFile is the bounded form used by workspace search (maxBytes 0,
-// unlimited) and user templates (a fixed byte limit). It keeps every identity
-// check of readVerifiedRegularFile and skips entries that stopped being
-// regular Markdown files in visible directories.
 func readRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool) ([]byte, error) {
 	if err := validateWorkspaceFile(rel); err != nil {
 		return nil, errSearchSkip
@@ -410,8 +350,6 @@ func readRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool
 	return data, nil
 }
 
-// searchFile streams the matching lines of one file. It stops after remaining
-// matches and reports whether one more exists, without sending it.
 func searchFile(
 	path string,
 	text string,
@@ -484,10 +422,7 @@ func searchFile(
 	if stop() {
 		return 0, false, errSearchStopped
 	}
-	// The standard regexp API has no context parameter, so this one native
-	// call cannot be interrupted in the middle. The scan stops immediately
-	// before and after it; all surrounding read, coordinate, fingerprint and
-	// send loops check cancellation more frequently.
+
 	locations := pattern.FindAllStringIndex(text, remaining+1)
 	if stop() {
 		return 0, false, errSearchStopped
@@ -586,8 +521,6 @@ func searchFile(
 	return found, truncated, nil
 }
 
-// normalizeNewlines converts CRLF and bare CR line endings to LF so search,
-// snippets, and recovery share the "\n" form the editor and UTF-16 offsets use.
 func normalizeNewlines(text string) string {
 	if !strings.ContainsRune(text, '\r') {
 		return text
@@ -595,8 +528,6 @@ func normalizeNewlines(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
-// lineOffsets returns the byte and UTF-16 offset of the start of every line in
-// text. The text is expected to use "\n" only.
 func lineOffsets(text string, stop func() bool) ([]int, []int, error) {
 	bytes := []int{0}
 	units := []int{0}
@@ -632,8 +563,6 @@ func lineIndexAt(starts []int, offset int) int {
 	}) - 1
 }
 
-// snippetWindow keeps a bounded UTF-16 window of one line around its first
-// match. Offsets are snapped to rune boundaries so an emoji is never split.
 func snippetWindow(line string, firstStart int, stop func() bool) (string, int, int, bool, bool, error) {
 	lineLength, err := utf16LengthChecked(line, stop)
 	if err != nil {
@@ -729,11 +658,6 @@ func runeUTF16Length(r rune) int {
 	return 1
 }
 
-// searchSignature is a 128-bit fingerprint of the normalized UTF-16 code
-// units: the concatenation of FNV-1a/64 and FNV-1/64 over the same
-// little-endian UTF-16 bytes. It is a content identity for stale-result
-// checks, not a password hash. Both halves are checked, so the JS side never
-// accepts a match by length or a bounded prefix alone.
 func searchSignature(text string, stop func() bool) (string, error) {
 	first := fnv.New64a()
 	second := fnv.New64()

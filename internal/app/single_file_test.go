@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// grant is a test-only shortcut to grant a resolved single-file path directly
-// without going through an OS file-open offer. Production callers must use
-// AcceptSingleFile or Recovery.RestoreSingleFile.
 func (s *SingleFileService) grant(path string) (SingleFile, error) {
 	file, err := resolveSingleFile(path)
 	if err != nil {
@@ -56,7 +53,6 @@ func TestSingleFileGrantIsPerFile(t *testing.T) {
 		t.Errorf("content = %q, want the exact bytes", content)
 	}
 
-	// The file next to the granted one stays inaccessible.
 	if _, err := service.ReadSingleFile(second); !errors.Is(err, errSingleFileNotGranted) {
 		t.Errorf("Read(sibling) = %v, want %v", err, errSingleFileNotGranted)
 	}

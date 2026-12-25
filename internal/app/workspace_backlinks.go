@@ -12,15 +12,11 @@ const (
 	maxBacklinkTotalBytes = 20 * 1024 * 1024
 )
 
-// WorkspaceBacklinkCandidate carries raw file bytes for a workspace Markdown
-// document that passed the zero-false-negative link syntax pre-filter.
 type WorkspaceBacklinkCandidate struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
 }
 
-// WorkspaceBacklinkSnapshot is a tolerant, bounded workspace snapshot for
-// computing backlinks in the frontend without a second file-listing IPC.
 type WorkspaceBacklinkSnapshot struct {
 	Candidates       []WorkspaceBacklinkCandidate `json:"candidates"`
 	AllMarkdownPaths []string                     `json:"allMarkdownPaths"`
@@ -34,21 +30,12 @@ var (
 	wikiLinkMarker      = []byte("[[")
 )
 
-// mayContainMarkdownOrWikiLink is a zero-false-negative pre-filter: every
-// inline Markdown link contains "](", every link reference definition contains
-// "]:", and every wiki link contains "[[". Skipping files lacking all three
-// cannot drop percent-encoded, backslash-escaped, or entity-encoded links.
 func mayContainMarkdownOrWikiLink(data []byte) bool {
 	return bytes.Contains(data, inlineLinkMarker) ||
 		bytes.Contains(data, referenceLinkMarker) ||
 		bytes.Contains(data, wikiLinkMarker)
 }
 
-// ReadBacklinkCandidates reads candidate Markdown files from the open
-// workspace under the same root, symlink, hidden-dir, and generation guards as
-// ListFiles and ReadReferenceSnapshot. Unlike reference-rename snapshots, one
-// unreadable, non-regular, non-UTF-8, or oversized file is skipped gracefully
-// instead of aborting the scan.
 func (w *Workspace) ReadBacklinkCandidates(generation int) (WorkspaceBacklinkSnapshot, error) {
 	w.state.mu.RLock()
 	defer w.state.mu.RUnlock()

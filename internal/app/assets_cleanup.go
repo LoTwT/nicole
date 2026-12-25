@@ -24,7 +24,6 @@ const (
 
 var errNotAssetImage = errors.New("assets: path is not an image inside assets")
 
-// UnusedImageEntry describes one unreferenced image inside workspace `assets/`.
 type UnusedImageEntry struct {
 	Path       string `json:"path"`
 	Name       string `json:"name"`
@@ -32,9 +31,6 @@ type UnusedImageEntry struct {
 	ModifiedAt string `json:"modifiedAt"`
 }
 
-// UnusedImagesReport summarizes an explicit unused-image scan for the current
-// workspace. When BlockedReason is non-empty, Unused is empty so incomplete
-// scans never misclassify referenced images.
 type UnusedImagesReport struct {
 	Unused          []UnusedImageEntry `json:"unused"`
 	TotalAssets     int                `json:"totalAssets"`
@@ -42,23 +38,16 @@ type UnusedImagesReport struct {
 	BlockedReason   string             `json:"blockedReason,omitempty"`
 }
 
-// TrashUnusedFailure records a single asset file that failed to move to trash.
 type TrashUnusedFailure struct {
 	Path  string `json:"path"`
 	Error string `json:"error"`
 }
 
-// TrashUnusedResult reports per-file outcomes so partial failures never lose
-// track of items that were already moved to the system trash.
 type TrashUnusedResult struct {
 	Trashed []string             `json:"trashed"`
 	Failed  []TrashUnusedFailure `json:"failed"`
 }
 
-// ScanUnusedImages inspects `<root>/assets/` and all visible workspace
-// Markdown files (applying unsavedOverrides for open dirty tabs) to find
-// unreferenced images. It fails closed whenever any Markdown file cannot be
-// verified so referenced images are never reported as unused.
 func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]string) (UnusedImagesReport, error) {
 	root, err := a.workspace.currentRoot(generation)
 	if err != nil {
@@ -196,7 +185,6 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 		scanText(string(data))
 	}
 
-	// Scan any extra unsaved open tabs (e.g. unsaved new files not yet on disk).
 	for key, override := range unsavedOverrides {
 		if seenOverride[key] {
 			continue
@@ -227,12 +215,6 @@ type assetReferenceViews struct {
 	decodedLower string
 }
 
-// buildAssetReferenceViews creates both a raw lowercase view and a normalized
-// lowercase view with HTML entities, CommonMark punctuation escapes, and valid
-// percent-escapes decoded. Checking both views guarantees zero false negatives
-// across encodePathSegment (`%40`, `%28`, `%29`), partial percent-encoding
-// (`截图%201.png`), CommonMark backslash escapes (`shot\ \(1\).png`), and HTML
-// attributes (`a&amp;b.png`).
 func buildAssetReferenceViews(text string) assetReferenceViews {
 	rawLower := strings.ToLower(text)
 	unescaped := html.UnescapeString(text)
@@ -261,8 +243,6 @@ func (v assetReferenceViews) referencesAsset(name string) bool {
 	return false
 }
 
-// encodePathSegmentLikeJS mirrors src/app/paths.ts `encodePathSegment`
-// (`encodeURIComponent(part)` plus `[!'()*]`).
 func encodePathSegmentLikeJS(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -304,8 +284,6 @@ func unescapeCommonMarkPunctuation(s string) string {
 	return b.String()
 }
 
-// decodePercentTolerant decodes every valid `%XX` hex byte sequence while
-// leaving malformed `%` sequences literal.
 func decodePercentTolerant(s string) string {
 	if !strings.ContainsRune(s, '%') {
 		return s
@@ -363,10 +341,6 @@ func isAssetRightBoundary(b byte) bool {
 	}
 }
 
-// TrashUnusedImages moves selected unreferenced image files inside `<root>/assets/`
-// to the system trash. Every path is validated before any file is moved, and
-// per-file trash errors are returned in Failed alongside Trashed so partial
-// progress is preserved.
 func (a *Assets) TrashUnusedImages(paths []string, generation int) (TrashUnusedResult, error) {
 	a.workspace.referenceMu.Lock()
 	defer a.workspace.referenceMu.Unlock()

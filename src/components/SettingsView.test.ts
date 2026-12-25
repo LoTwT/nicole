@@ -157,7 +157,6 @@ describe("SettingsView", () => {
       '[data-settings-group="shortcuts"]',
     )!;
     expect(shortcutsGroup).not.toBeNull();
-    // No duplicate shortcut accordion inside Editing -> WritingSettings.
     expect(
       host.querySelector('[data-writing-settings] [data-shortcut-recorder]'),
     ).toBeNull();
@@ -309,7 +308,6 @@ describe("SettingsView", () => {
     const { calls } = mount();
     await settle();
 
-    // Untouched default commands do not render per-row reset clutter.
     expect(
       host.querySelector('[data-shortcut-reset="format.bold"]'),
     ).toBeNull();
@@ -323,7 +321,6 @@ describe("SettingsView", () => {
     expect(boldRecorder.dataset.shortcutRecording).toBe("true");
     expect(boldRecorder.textContent?.trim()).toBe("按下快捷键");
 
-    // Pressing Mod-i conflicts with format.italic and offers inline Replace/Cancel.
     window.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "i",
@@ -338,7 +335,6 @@ describe("SettingsView", () => {
     expect(conflict).not.toBeNull();
     expect(conflict.textContent).toContain("斜体");
 
-    // Pressing Tab while the conflict banner is shown must keep the banner open.
     boldRecorder.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "Tab",
@@ -350,8 +346,6 @@ describe("SettingsView", () => {
     await settle();
     expect(host.querySelector("[data-shortcut-conflict]")).not.toBeNull();
 
-    // Even if WebKit blurs the recorder with relatedTarget=null before click,
-    // clicking Replace must still commit atomically.
     boldRecorder.dispatchEvent(new FocusEvent("blur", { relatedTarget: null }));
     await settle();
     const replaceBtn = host.querySelector<HTMLButtonElement>(
@@ -365,7 +359,6 @@ describe("SettingsView", () => {
       { keybindings: { "format.bold": "Mod-i", "format.italic": "" } },
     ]);
 
-    // Backspace while recording clears the binding.
     boldRecorder.click();
     await settle();
     window.dispatchEvent(
@@ -438,7 +431,6 @@ describe("SettingsView", () => {
     await settle();
     expect(host.querySelector("[data-shortcut-conflict]")).not.toBeNull();
 
-    // Moving focus onto another row ends recording cleanly.
     italicRecorder.focus();
     italicRecorder.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     await settle();
@@ -480,19 +472,16 @@ describe("SettingsView", () => {
       )!;
     expect(redoBtn().textContent?.trim()).toBe("Ctrl+Y / Ctrl+Shift+Z");
 
-    // Rebound to a single chord (Mod-Shift-y avoids Linux Ctrl+Alt/AltGr rule).
     writingPreferences.keybindings = { "edit.redo": "Mod-Shift-y" };
     await settle();
     expect(redoBtn().textContent?.trim()).toBe("Ctrl+Shift+Y");
 
-    // Cleared shows dashed strong-border "未设置" and reset control.
     writingPreferences.keybindings = { "edit.redo": "" };
     await settle();
     expect(redoBtn().textContent?.trim()).toBe("未设置");
     expect(redoBtn().className).toContain("border-[var(--border-strong)]");
     expect(host.querySelector('[data-shortcut-reset="edit.redo"]')).not.toBeNull();
 
-    // Resetting restores both Linux default bindings.
     writingPreferences.keybindings = {};
     await settle();
     expect(redoBtn().textContent?.trim()).toBe("Ctrl+Y / Ctrl+Shift+Z");

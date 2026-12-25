@@ -241,7 +241,6 @@ describe("useSettingsStore", () => {
     store.setMode("immersive");
     store.setOutlineVisiblePreference(true);
     store.setFormatToolbarVisible(true);
-    // Explicitly choosing the startup default (true) must still beat a late false.
     store.setShowAllFilesPreference(true);
     store.setHideMarkdownExtensionPreference(true);
     store.setSlashEnabledPreference("live", false);
@@ -322,7 +321,6 @@ describe("useSettingsStore", () => {
 
     await store.loadSettings();
 
-    // Case 1: failed write with no newer choice rolls back to baseline.
     store.setShowAllFilesPreference(false);
     expect(store.showAllFiles.value).toBe(false);
     firstWrite.reject(new Error("disk full"));
@@ -331,7 +329,6 @@ describe("useSettingsStore", () => {
     expect(store.showAllFiles.value).toBe(true);
     expect(onError).toHaveBeenCalledWith("保存设置失败", "disk full");
 
-    // Case 2: failed write superseded by a newer choice does not roll back.
     const supersededFail = deferred<void>();
     const middleWrite = deferred<void>();
     const newerSuccess = deferred<void>();
@@ -347,7 +344,6 @@ describe("useSettingsStore", () => {
 
     supersededFail.reject(new Error("transient"));
     await flushMicrotasks();
-    // Newer revision is still current; value stays at user's latest choice.
     expect(store.showAllFiles.value).toBe(false);
 
     middleWrite.resolve();
@@ -370,7 +366,6 @@ describe("useSettingsStore", () => {
     store.chooseTheme("dark");
     await flushMicrotasks();
 
-    // Baseline is unknown, so preview stays dark until hydration supplies real baseline.
     expect(store.theme.value).toBe("dark");
     expect(onError).toHaveBeenCalledWith("保存设置失败", "read-only");
 
@@ -412,19 +407,16 @@ describe("useSettingsStore", () => {
       backend: { getSettings, setFonts },
     });
 
-    // Startup load fails; font edit before retry reports baseline unavailable once.
     store.setFontPreference("ui", "First");
     await store.loadSettings();
     expect(onError).toHaveBeenCalledWith("保存设置失败", "设置尚未加载");
     expect(setFonts).not.toHaveBeenCalled();
 
-    // Two concurrent retries share a single getSettings IPC call.
     const r1 = store.retrySettingsBaseline();
     const r2 = store.retrySettingsBaseline();
     expect(r1).toBe(r2);
     expect(getSettings).toHaveBeenCalledTimes(2);
 
-    // Edit during retry wins over loaded value; startup hook is not re-run.
     store.setFontPreference("ui", "Second");
     retryGate.resolve(
       makeSettings({ uiFont: "Old UI", readingFont: "Serif", codeFont: "Mono" }),
@@ -436,7 +428,6 @@ describe("useSettingsStore", () => {
     expect(setFonts).toHaveBeenCalledTimes(1);
     expect(setFonts).toHaveBeenCalledWith("Second", "Serif", "Mono");
 
-    // Next debounced font edit fails and rolls back to last saved snapshot.
     store.setFontPreference("code", "BrokenMono");
     expect(setFonts).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(350);
@@ -522,7 +513,6 @@ describe("useSettingsStore", () => {
       expect.objectContaining({ cjkTypography: false, fontSize: 20 }),
     );
 
-    // Failed subsequent toggle rolls back to last saved baseline (false).
     store.updateWritingPreference({ cjkTypography: true });
     await vi.advanceTimersByTimeAsync(400);
     await flushMicrotasks();

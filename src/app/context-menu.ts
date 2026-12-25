@@ -13,28 +13,17 @@ export interface ContextMenuOptions {
   target: MenuTarget;
   platform: AppPlatform;
   isMarkdown: boolean;
-  /** The settings page is not a file; file actions stay disabled. */
   isSettings?: boolean;
-  /** The tab belongs to the open workspace, so it can be revealed there. */
   inWorkspace: boolean;
-  /** Tab menus: more than one tab is open, so "close others" applies. */
   hasOtherTabs?: boolean;
-  /** Tab menus: at least one tab sits to the right of the clicked tab. */
   hasTabsRight?: boolean;
-  /** Tab menus: a closed tab can be reopened. */
   canReopen?: boolean;
 }
 
-/** Menu accelerators always come from the shared registry. */
 function accelerator(id: string, platform: AppPlatform): string {
   return commandShortcut(id, platform);
 }
 
-/**
- * Builds the file-tree, root and tab context menus. IDs are stable so the
- * caller can dispatch the chosen command; labels come from the interface,
- * never from file contents.
- */
 export function buildContextMenu(
   options: ContextMenuOptions,
 ): NativeMenuItem[] {

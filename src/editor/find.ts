@@ -30,7 +30,6 @@ import type { CommandTarget } from "../commands/types";
 
 export type FindReplaceError = "invalid-regexp";
 
-/** Conditions shared by all tabs; the open state and counts stay per view. */
 export interface FindReplaceOptions {
   query: string;
   replacement: string;
@@ -45,7 +44,6 @@ export const EMPTY_FIND_OPTIONS: FindReplaceOptions = {
   regexp: false,
 };
 
-/** What the Nicole find panel renders. The controller owns the open state. */
 export interface FindReplaceState {
   open: boolean;
   replaceVisible: boolean;
@@ -53,25 +51,17 @@ export interface FindReplaceState {
   replacement: string;
   caseSensitive: boolean;
   regexp: boolean;
-  /** One-based index of the main selection when it exactly matches a match. */
   current: number;
   total: number;
   error: FindReplaceError | null;
-  /** Increments when a shortcut asks the panel to focus its input again. */
   focusToken: number;
 }
 
 export interface FindReplaceController {
   snapshot(): FindReplaceState;
   subscribe(listener: (state: FindReplaceState) => void): () => void;
-  /** Opens the panel, optionally revealing the replace row. */
   open(replaceVisible?: boolean): void;
-  /**
-   * Closes the panel. The default restores the opener; overlays that take over
-   * focus pass `restoreFocus: false`.
-   */
   close(options?: { restoreFocus?: boolean }): void;
-  /** Re-focuses the find input when the panel is already open. */
   focus(): void;
   setQuery(query: string): void;
   setReplacement(replacement: string): void;
@@ -101,9 +91,6 @@ const selectedMatchMark = Decoration.mark({
   class: "cm-searchMatch cm-searchMatch-selected",
 });
 
-// CodeMirror's own search panel is never shown: the Vue panel is the only
-// visible one. Keeping a panel factory means an old keymap or a test that
-// calls openSearchPanel() still cannot create a second visible panel.
 const inertSearchPanel = () => {
   const dom = document.createElement("div");
   dom.hidden = true;
@@ -117,11 +104,6 @@ function queryUsable(query: SearchQuery): boolean {
   return query.search !== "" && query.valid;
 }
 
-/**
- * SearchQuery documents that non-literal string queries turn `\n`, `\r`,
- * `\t` and `\\` into their characters. SearchCursor itself is public; using
- * it directly keeps the overlapping string semantics of findNext/findPrevious.
- */
 function unquotedSearch(query: SearchQuery): string {
   return query.search.replace(/\\([nrt\\])/g, (_match, character: string) =>
     character === "n"
@@ -161,10 +143,6 @@ function forEachMatch(
   }
 }
 
-/**
- * Reuses CodeMirror's query cursor rather than a second regular-expression
- * engine. The margin lets a match that crosses a viewport edge still appear.
- */
 function buildDecorations(
   view: EditorView,
   isOpen: boolean,
@@ -205,9 +183,6 @@ function buildDecorations(
 
 class FindHighlighter {
   decorations: DecorationSet;
-  // An IME composition must not have the decorated line rebuilt underneath
-  // the candidate window. Map the existing set through the edit and rebuild
-  // after the composition ends, matching preview()'s rule.
   private stale = false;
 
   constructor(view: EditorView) {
@@ -411,8 +386,6 @@ export function createFindReplaceController(
 
   function dispatchQuery() {
     if (destroyed) return;
-    // A leftover search binding can still open CodeMirror's hidden panel.
-    // Close its state so only Nicole's highlighter owns the match classes.
     if (searchPanelOpen(view.state)) closeSearchPanel(view);
     view.dispatch({ effects: setSearchQuery.of(buildQuery()) });
   }
@@ -421,12 +394,6 @@ export function createFindReplaceController(
     return getSearchQuery(view.state).eq(buildQuery());
   }
 
-  /**
-   * Nicole's inputs are the source of truth. A stale default binding (for
-   * example F3 on macOS) may open the hidden panel and replace the query from
-   * the selection; restore both the closed panel and the displayed query
-   * before any count, navigation or replacement uses the state.
-   */
   function syncSearchState() {
     if (destroyed) return;
     if (searchPanelOpen(view.state)) closeSearchPanel(view);
@@ -613,7 +580,6 @@ export function createFindReplaceController(
   return controller;
 }
 
-/** Looks up the controller a command was invoked against. */
 export function findControllerForTarget(
   target: CommandTarget | null | undefined,
 ): FindReplaceController | null {

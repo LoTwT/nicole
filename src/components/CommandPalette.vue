@@ -34,7 +34,6 @@ const props = defineProps<{
   mode: CommandPaletteMode;
   platform: AppPlatform;
   commands: readonly CommandDefinition[];
-  /** The workspace template snapshot is still being read. */
   commandsLoading?: boolean;
   workspaceOpen: boolean;
   recentFiles: readonly string[];
@@ -68,14 +67,6 @@ interface PaletteItem {
   position?: number;
 }
 
-/**
- * Clearing and writing in the same task can be coalesced into one mutation,
- * which VoiceOver in WKWebView and Narrator in WebView2 treat as no change and
- * do not announce. The empty state must be committed before the new text
- * arrives, so the write waits a short delay in a separate task, which crosses
- * a render pass in both WebViews. Whether 50 ms is enough has not been verified
- * with VoiceOver or Narrator on real hardware.
- */
 const MODE_ANNOUNCEMENT_DELAY_MS = 50;
 
 const panel = ref<HTMLElement | null>(null);
@@ -245,12 +236,6 @@ function announceMode(next: CommandPaletteMode) {
   }, MODE_ANNOUNCEMENT_DELAY_MS);
 }
 
-/**
- * In file mode, the first character typed, pasted, or committed into an empty
- * query can select another mode. Both ASCII (`>`, `@`) and Chinese/full-width
- * (`》`, `＞`, `＠`) prefixes are accepted. The character is not part of the
- * query.
- */
 function adoptLeadingPrefix(previousValue: string) {
   if (mode.value !== "file" || previousValue !== "") return;
   const value = inputValue.value;
@@ -262,10 +247,8 @@ function adoptLeadingPrefix(previousValue: string) {
   void nextTick(focusInput);
 }
 
-/** Applies a shortcut-selected mode; the query text is preserved. */
 function switchMode(next: CommandPaletteMode) {
   if (mode.value === next) {
-    // The mode is unchanged, but the shortcut still confirms it to the user.
     announceMode(next);
     return;
   }
@@ -314,8 +297,6 @@ function execute(index = selectedIndex.value) {
 }
 
 function handleInputKeydown(event: KeyboardEvent) {
-  // The IME owns every key while composing; leave Enter, arrows and Escape to
-  // the candidate window.
   if (composing.value || event.isComposing || event.keyCode === 229) return;
 
   const key = event.key;
@@ -349,8 +330,6 @@ function handleInputKeydown(event: KeyboardEvent) {
     return;
   }
   if (key === "Tab") {
-    // The input is the panel's only tab stop; keep focus inside instead of
-    // letting Tab reach the window controls or the page behind the scrim.
     event.preventDefault();
     input.value?.focus();
   }
@@ -378,9 +357,7 @@ onMounted(async () => {
     .then((loaded) => {
       matcher.value = loaded;
     })
-    .catch(() => {
-      // Labels and ASCII aliases still work without pinyin.
-    })
+    .catch(() => {})
     .finally(() => {
       pinyinLoading.value = false;
     });

@@ -25,10 +25,6 @@ function findDirection(
   return true;
 }
 
-/**
- * Find commands live in the editor scope so the task checkbox can forward
- * Mod-f/Mod-g through the same keymap as ordinary editor focus.
- */
 export const findCommands: readonly CommandDefinition[] = [
   {
     id: "edit.find",
@@ -98,10 +94,6 @@ export const historyCommands: readonly CommandDefinition[] = [
   },
 ];
 
-/**
- * Commands handled by the application shell. Actions arrive through the
- * command context so the registry stays static and testable.
- */
 export const appCommands: readonly CommandDefinition[] = [
   ...([
     ["document.frontmatter", "编辑 Frontmatter", "editFrontmatter", "metadata yaml frontmatter"],

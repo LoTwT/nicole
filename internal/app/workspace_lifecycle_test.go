@@ -152,8 +152,6 @@ func TestClosingKeepsSingleFileHashesAndAReopenClearsTheFlag(t *testing.T) {
 		t.Fatal("WorkspaceClosed was not set")
 	}
 
-	// The closed root remains a recent folder, so it can be opened again; a
-	// successful open clears the start-page flag.
 	folder, err := workspace.OpenFolder(root)
 	if err != nil {
 		t.Fatalf("OpenFolder(recent) after close = %v, want success", err)

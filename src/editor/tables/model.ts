@@ -3,19 +3,16 @@ import type { SyntaxNode } from "@lezer/common";
 
 export type TableAlignment = "left" | "center" | "right" | null;
 
-/** Cell values remain Markdown source, not HTML or a lossy text projection. */
 export interface MarkdownTable {
   source: string;
   headers: string[];
   rows: string[][];
   alignments: TableAlignment[];
-  /** Container prefixes keep blockquotes and list indentation in place. */
   headerPrefix: string;
   delimiterPrefix: string;
   rowPrefixes: string[];
 }
 
-/** GFM requires pipes in code spans to be escaped too. */
 export function splitTableRow(line: string): string[] {
   const parts: string[] = [];
   let start = 0;
@@ -47,7 +44,6 @@ function linePrefix(source: string, position: number): string {
   return source.slice(source.lastIndexOf("\n", position - 1) + 1, position);
 }
 
-/** Extracts a table model directly from an existing Lezer `Table` node. */
 export function extractTableFromNode(
   node: SyntaxNode,
   source: string,
@@ -56,7 +52,6 @@ export function extractTableFromNode(
   const from = node.from - baseOffset;
   const to = node.to - baseOffset;
   if (from < 0 || to > source.length) return null;
-  // Only a complete table (including its container prefix) may be replaced.
   if (source.slice(to).trim() !== "" || source.slice(0, from).includes("\n")) return null;
   const header = node.getChild("TableHeader");
   const delimiter = node.getChild("TableDelimiter");
@@ -84,7 +79,6 @@ export function extractTableFromNode(
   };
 }
 
-/** Uses the same GFM parser as the editor to establish table boundaries. */
 export function parseMarkdownTable(source: string): MarkdownTable | null {
   const tree = markdownLanguage.parser.parse(source);
   let table: SyntaxNode | null = null;
@@ -139,7 +133,6 @@ function sameTableContent(a: MarkdownTable, b: MarkdownTable): boolean {
   return true;
 }
 
-/** A no-op Apply keeps the original table byte-for-byte. */
 export function serializeMarkdownTable(table: MarkdownTable, original?: MarkdownTable): string {
   const baseline = original && original.source === table.source
     ? original

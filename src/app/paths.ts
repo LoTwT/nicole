@@ -1,4 +1,3 @@
-/** Shows the home folder as ~ and leaves other absolute paths alone. */
 export function displayPath(path: string, homeDir: string): string {
   if (homeDir === "") {
     return path;
@@ -29,7 +28,6 @@ export function absoluteParent(path: string): string {
   return clean.slice(0, index);
 }
 
-/** Whether an absolute file path is inside a workspace root. */
 export function isInFolder(root: string, path: string): boolean {
   if (root === "") {
     return false;
@@ -41,7 +39,6 @@ export function isInFolder(root: string, path: string): boolean {
   return path.startsWith(`${normalizedRoot}/`) || path.startsWith(`${normalizedRoot}\\`);
 }
 
-/** Converts a workspace-root child to a slash-separated relative path. */
 export function relativePath(root: string, path: string): string {
   if (!isInFolder(root, path)) {
     return path;
@@ -52,24 +49,20 @@ export function relativePath(root: string, path: string): string {
     .replace(/\\/g, "/");
 }
 
-/** Returns the folder that contains a slash-separated workspace path (`"."` at root). */
 export function relativeParent(path: string): string {
   const index = path.lastIndexOf("/");
   return index === -1 ? "." : path.slice(0, index);
 }
 
-/** Whether a slash-separated workspace path is `folder` itself or inside it. */
 export function containsRelativePath(folder: string, path: string): boolean {
   return path === folder || path.startsWith(`${folder}/`);
 }
 
-/** Final segment of a relative or absolute path using `/` or `\` separators. */
 export function pathBaseName(path: string): string {
   const index = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return index === -1 ? path : path.slice(index + 1);
 }
 
-/** Encodes one URL path segment, including Markdown-significant punctuation. */
 export function encodePathSegment(part: string): string {
   return encodeURIComponent(part).replace(
     /[!'()*]/g,
@@ -78,19 +71,12 @@ export function encodePathSegment(part: string): string {
   );
 }
 
-/** A link path is URL data: separators stay literal, punctuation is encoded. */
 export function encodeWorkspaceLinkPath(path: string): string {
   return path.split("/").map(encodePathSegment).join("/");
 }
 
 const PATH_CONTROL = /[\u0000-\u001F\u007F]/;
 
-/**
- * Resolves a relative or root-relative URL path against a workspace-relative
- * document path. Rejects protocol-relative paths, queries, backslashes,
- * colons, control characters, encoded separators (%2f/%5c), empty segments,
- * and traversal above the workspace root.
- */
 export function resolveWorkspaceRelativePath(
   rawPath: string,
   sourcePath: string,

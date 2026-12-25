@@ -1,9 +1,3 @@
-/**
- * Size thresholds for large-document editing guardrails (see docs/specs/editor-modes.md).
- * Total size is measured in UTF-8 bytes; single-line length is measured in
- * UTF-16 code units between line breaks so minified single-line dumps are caught
- * before CodeMirror lays out or decorates them in Live/Immersive mode.
- */
 export const LARGE_DOCUMENT_WARN_BYTES = 1 * 1024 * 1024;
 export const LARGE_DOCUMENT_FORCE_SOURCE_BYTES = 5 * 1024 * 1024;
 export const LARGE_DOCUMENT_WARN_LINE_CHARS = 10_000;
@@ -19,10 +13,6 @@ export interface LargeDocumentAssessment {
   readonly maxLineLength: number;
 }
 
-/**
- * Computes UTF-8 byte length and longest line length in a single zero-allocation
- * pass over a string.
- */
 export function assessDocumentSize(text: string): LargeDocumentAssessment {
   let utf8Bytes = 0;
   let maxLineLength = 0;

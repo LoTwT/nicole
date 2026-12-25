@@ -442,8 +442,7 @@ func TestImportImagesRollsBackBatchOnWriteFailure(t *testing.T) {
 	writeFailed := errors.New("disk full")
 	assets := testAssets(workspace, fakeClipboard{})
 	assets.write = func(root *os.Root, target string, data []byte) error {
-		// Let the existing two.png collision go through the normal name
-		// retry, then fail the second image after one.png has been written.
+
 		if target == "assets/two-2.png" {
 			return writeFailed
 		}

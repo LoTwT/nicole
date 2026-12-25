@@ -20,7 +20,7 @@ func TestIgnoreWatchEntryKeepsNonMarkdownFiles(t *testing.T) {
 		{".git", true, true},
 		{".obsidian", true, true},
 		{"docs/node_modules", true, true},
-		{"node_modules/pkg", true, false}, // the parent is skipped first
+		{"node_modules/pkg", true, false},
 		{".nicole-0123456789abcdef.tmp", false, true},
 		{"docs/.nicole-0123456789abcdef.tmp", false, true},
 		{".DS_Store", false, true},
@@ -66,7 +66,6 @@ func TestSelfWritesSuppressOwnContent(t *testing.T) {
 		t.Error("suppress() suppressed a path that was not written")
 	}
 
-	// Another program changing the file makes the event external again.
 	if err := os.WriteFile(filepath.Join(root, "note.md"), []byte("external"), 0o644); err != nil {
 		t.Fatal(err)
 	}

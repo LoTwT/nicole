@@ -13,9 +13,6 @@ import type {
 } from "./services/mygo";
 import { searchFingerprint, searchLineFromPart } from "./app/workspace-search";
 
-// jsdom reports an empty navigator.platform, which CodeMirror treats as
-// non-Mac when it resolves `Mod` at module load. Pin it so `Mod` follows the
-// macOS platform this suite declares.
 vi.hoisted(() => {
   Object.defineProperty(navigator, "platform", {
     value: "MacIntel",
@@ -295,13 +292,11 @@ async function settle() {
   }
 }
 
-/** Waits for a macrotask, such as the delayed focus settlement. */
 async function nextTask() {
   await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
   await settle();
 }
 
-/** Advances the command palette's clear-before-write announcement delay. */
 async function settlePaletteAnnouncement() {
   await settle();
   await vi.advanceTimersByTimeAsync(50);
@@ -545,7 +540,6 @@ function clickEditorSequenceAt(
   }
 }
 
-/** Dispatches the browser's complete pointer-to-click sequence for a button. */
 async function pointerClick(element: HTMLElement) {
   element.dispatchEvent(
     new MouseEvent("pointerdown", {
@@ -560,7 +554,6 @@ async function pointerClick(element: HTMLElement) {
     button: 0,
   });
   element.dispatchEvent(down);
-  // jsdom does not perform the browser's default mousedown focus action.
   if (!down.defaultPrevented) element.focus();
   element.dispatchEvent(
     new MouseEvent("pointerup", {
@@ -587,7 +580,6 @@ async function pointerClick(element: HTMLElement) {
   return down.defaultPrevented;
 }
 
-/** Reads the mounted App's setup state for lifecycle snapshot assertions. */
 function appSetupState(): Record<string, any> {
   const instance = (
     app as unknown as {
@@ -1904,8 +1896,6 @@ describe("fixed format toolbar", () => {
     await mountWithSettings();
     expect(toolbar()).toBeNull();
 
-    // The app command works without an editor instance and only remembers the
-    // preference; the start page still has no Markdown editor to decorate.
     await runPaletteCommand("显示格式工具栏");
     expect(mocks.setFormatToolbarVisible).toHaveBeenCalledWith(true);
     expect(toolbar()).toBeNull();
@@ -1966,7 +1956,6 @@ describe("fixed format toolbar", () => {
 
     await runPaletteCommand("隐藏格式工具栏");
     expect(toolbar()).toBeNull();
-    // The second write waits for the first instead of racing it.
     expect(mocks.setFormatToolbarVisible).toHaveBeenCalledOnce();
 
     first.resolve();
@@ -2300,14 +2289,12 @@ describe("autosave during IME composition", () => {
 
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
-    // The retry keeps rechecking instead of dropping the save.
     await vi.advanceTimersByTimeAsync(4500);
     expect(mocks.writeFile).not.toHaveBeenCalled();
     expect(host.querySelector("footer")?.textContent).toContain("编辑中");
 
     endComposition();
     await settle();
-    // Restarted from the composition end, not from the pending recheck.
     await vi.advanceTimersByTimeAsync(999);
     expect(mocks.writeFile).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
@@ -2383,8 +2370,6 @@ describe("autosave during IME composition", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
-    // The view is destroyed while CodeMirror still reports a composition;
-    // no compositionend ever comes for it.
     tabNamed("b.md").click();
     await settle();
     await vi.advanceTimersByTimeAsync(1000);
@@ -2565,8 +2550,6 @@ describe("autosave during IME composition", () => {
     expect(mocks.writeFile).not.toHaveBeenCalledWith("a.md", "# 已上屏 pin\n", 1);
     expect(host.querySelector("footer")?.textContent).toContain("编辑中");
 
-    // The first write kept the on-screen baseline; the committed text saves
-    // once the composition ends.
     endComposition();
     await settle();
     await vi.advanceTimersByTimeAsync(1000);
@@ -2591,7 +2574,6 @@ describe("autosave during IME composition", () => {
     replaceEditorText("# A2\n");
     await vi.advanceTimersByTimeAsync(400);
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
-    // A's timer has fired while B's write is still holding the queue.
     await vi.advanceTimersByTimeAsync(600);
     startComposition();
     replaceEditorText("# A2 pin\n");
@@ -2656,7 +2638,6 @@ describe("autosave during IME composition", () => {
     await settle();
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
 
-    // Focus is back but CodeMirror's flag is still set; a real key ends it.
     view.focus();
     replaceEditorText("# 拼 再输入\n");
     await settle();
@@ -2673,7 +2654,6 @@ describe("autosave during IME composition", () => {
       1,
     );
 
-    // A new composition clears the invalidation and holds its text again.
     view.contentDOM.dispatchEvent(
       new CompositionEvent("compositionstart", { bubbles: true }),
     );
@@ -2811,7 +2791,6 @@ describe("autosave during IME composition", () => {
     replaceEditorText("# A2\n");
     await vi.advanceTimersByTimeAsync(400);
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
-    // A's timer has fired while B's write holds the queue.
     await vi.advanceTimersByTimeAsync(600);
 
     startComposition();
@@ -2886,8 +2865,6 @@ describe("autosave during IME composition", () => {
       otherFolders: 0,
     });
     await mountApp();
-    // vi.waitFor advances fake timers by its interval on every check, so
-    // queued editor timers run while the condition is being awaited.
     await vi.waitFor(
       () => {
         expect(dialogButton("逐个查看")).toBeTruthy();
@@ -2974,8 +2951,6 @@ describe("autosave during IME composition", () => {
       view.contentDOM.dispatchEvent(event);
     };
 
-    // Measured order for the first letter: composition events and the
-    // document update come before its 229/isComposing=true keydown.
     view.contentDOM.dispatchEvent(
       new CompositionEvent("compositionstart", { bubbles: true }),
     );
@@ -2988,7 +2963,6 @@ describe("autosave during IME composition", () => {
     update("nihao");
     replaceEditorText("# A nihao\n");
     press("o", 229, true);
-    // Shortcuts and navigation inside the composition are still 229/true.
     press("s", 229, true, true);
     press("Home", 229, true);
     press("F5", 229, true);
@@ -2997,8 +2971,6 @@ describe("autosave during IME composition", () => {
     await settle();
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
-    // Commit: the text lands, compositionend, then the same key as a
-    // 229/isComposing=false keydown.
     replaceEditorText("# A 你好\n");
     view.contentDOM.dispatchEvent(
       new CompositionEvent("compositionend", { data: "你好", bubbles: true }),
@@ -3347,12 +3319,10 @@ describe("writing feature completion", () => {
       };
     };
 
-    // With cjkTypography enabled (default true): rich-text copy stays false; HTML and PDF receive true.
     expect((await runExport("document.copy-rich-text", mocks.copyRichDocument)).style.cjkTypography).toBe(false);
     expect((await runExport("document.export-html", mocks.saveHTMLExport)).style.cjkTypography).toBe(true);
     expect((await runExport("document.export-pdf", mocks.savePDFExport)).style.cjkTypography).toBe(true);
 
-    // Disable cjkTypography in settings and return to the document tab.
     await openSettingsFromShortcut();
     const toggle = host.querySelector<HTMLInputElement>("[data-writing-settings] input[data-cjk-typography]")!;
     expect(toggle.checked).toBe(true);
@@ -3362,7 +3332,6 @@ describe("writing feature completion", () => {
     pressAppShortcut("w");
     await settle();
 
-    // With cjkTypography disabled: rich-text copy, HTML, and PDF all receive false.
     expect((await runExport("document.copy-rich-text", mocks.copyRichDocument)).style.cjkTypography).toBe(false);
     expect((await runExport("document.export-html", mocks.saveHTMLExport)).style.cjkTypography).toBe(false);
     expect((await runExport("document.export-pdf", mocks.savePDFExport)).style.cjkTypography).toBe(false);
@@ -3462,8 +3431,6 @@ describe("writing feature completion", () => {
       expect(editorView().state.readOnly).toBe(true);
       await state.activateTab(a.id);
       expect(editorView().state.readOnly).toBe(true);
-      // Programmatic/external transactions can still bypass readOnly. The
-      // successful disk batch must preserve this unexpected current text.
       replaceEditorText("[A](a.md)\n异步新编辑\n");
     } finally {
       renamed.resolve({ path: "renamed.md", updatedFiles: ["renamed.md"] });
@@ -3548,7 +3515,6 @@ describe("renames", () => {
     );
     await settle();
 
-    // The watcher can report the rename before RenameEntry resolves.
     watchEvents?.([
       { op: "rename", oldPath: "notes", path: "notes2", isDir: true },
     ]);
@@ -4683,7 +4649,6 @@ describe("sidebar focus", () => {
       expect(host.querySelector("aside")).not.toBeNull();
       expect(document.activeElement).toBe(document.body);
 
-      // The stale overlay flag is gone, so narrowing does not reopen it.
       await resizeTo(800);
       expect(host.querySelector("aside")).toBeNull();
       expect(document.activeElement).toBe(document.body);
@@ -4971,8 +4936,6 @@ describe("multi-tab shell", () => {
           height: 14,
         } as never;
       });
-    // jsdom has no layout. Pin the padding instead of letting the new view
-    // measure a different value than the view that recorded the position.
     const padding = vi
       .spyOn(EditorView.prototype, "documentPadding", "get")
       .mockReturnValue({ top: 48, bottom: 112 });
@@ -6003,8 +5966,6 @@ describe("outline panel", () => {
       await resizeTo(1000);
       expect(outlinePanel()).toBeNull();
 
-      // The panel is closed when the edit arrives. Expanding the window before
-      // CodeMirror's own 20ms ending mounts the outline with the stale pause.
       const view = editorView();
       startDeadKeyComposition(view);
       expect(view.compositionStarted).toBe(true);
@@ -6203,9 +6164,6 @@ describe("outline panel", () => {
       expect(outlinePanel()?.dataset.placement).toBe("fixed");
       expect(mocks.setOutlineVisible).toHaveBeenCalledTimes(1);
 
-      // At 1000px the content area is 748px even after the sidebar hides;
-      // the outline must not jump to a fixed column just because the sidebar
-      // stopped occupying the layout.
       await resizeTo(1000);
       expect(outlinePanel()).toBeNull();
       outlineToggle()!.click();
@@ -6249,8 +6207,6 @@ describe("outline panel", () => {
       expect(outlinePanel()).not.toBeNull();
       expect(outlinePanel()!.contains(document.activeElement)).toBe(true);
 
-      // The focused menu item is unmounted with its menu; closing the outline
-      // must fall back to a control that still exists.
       window.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "Escape",
@@ -6308,14 +6264,10 @@ describe("outline panel", () => {
     );
     await settle();
     expect(outlinePanel()).toBeNull();
-    // The old microtask restore happened here and was then undone by the
-    // browser's default mousedown focus action.
     expect(editorView().dom.contains(document.activeElement)).toBe(false);
     footer.dispatchEvent(
       new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
     );
-    // jsdom does not perform the browser's default blur for a non-focusable
-    // mousedown target; apply it after dispatch to model that step.
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -6343,8 +6295,6 @@ describe("outline panel", () => {
     focusTarget.dispatchEvent(
       new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
     );
-    // jsdom does not apply mousedown's default focus action; focus after the
-    // event dispatch models the browser's post-handler default.
     focusTarget.focus();
     focusTarget.dispatchEvent(
       new MouseEvent("pointerup", { bubbles: true, cancelable: true }),
@@ -6418,8 +6368,6 @@ describe("outline panel", () => {
     footer.dispatchEvent(
       new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
     );
-    // jsdom does not perform the browser's default blur for a non-focusable
-    // mousedown target; apply it after dispatch to model that step.
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -6710,8 +6658,6 @@ describe("command palette", () => {
     await vi.waitFor(() =>
       expect(paletteOptions()[0]?.textContent ?? "").toContain("加粗"),
     );
-    // The palette must restore the selection captured on open instead of
-    // trusting whatever position the editor had while the input held focus.
     editorView().dispatch({ selection: { anchor: 0 } });
     paletteInput().dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -7119,9 +7065,6 @@ describe("command palette", () => {
         document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
       ).not.toBeNull();
 
-      // Resolve the scanner before dispatching the document edit in the same
-      // turn so the scanner .then() microtask runs ahead of handleEditorChange's
-      // close microtask.
       const view = editorView();
       headingMocks.pending.mockReturnValue(null);
       pendingLoad.resolve();
@@ -7130,7 +7073,6 @@ describe("command palette", () => {
       });
       await settle();
 
-      // The palette must still close rather than hydrating stale doc metadata.
       expect(
         document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
       ).toBeNull();
@@ -7161,7 +7103,6 @@ describe("command palette", () => {
       failedLoad.reject(new Error("chunk failed"));
       await settle();
 
-      // Switch out to command mode and back to heading mode -> must retry.
       pressAppShortcut("P", true);
       await settle();
       pressAppShortcut("O", true);
@@ -7194,7 +7135,6 @@ describe("command palette", () => {
     try {
       clickEditorSequenceAt(caret, { metaKey: true });
       await settle();
-      // Start IME composition before any document mutation occurs.
       view.contentDOM.dispatchEvent(
         new CompositionEvent("compositionstart", { bubbles: true }),
       );
@@ -7520,8 +7460,6 @@ describe("find and replace", () => {
       expect(host.querySelector("aside")).not.toBeNull();
       expect(findPanel()).toBeNull();
 
-      // The reverse direction: opening find closes this popover and moves
-      // focus into the find input.
       editorView().contentDOM.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "f",
@@ -7731,8 +7669,6 @@ describe("slash menu with tabs", () => {
     typeSlashAtEnd();
     await settle();
     expect(slashMenuElement()).not.toBeNull();
-    // Save the trigger character first so the tab is clean and the external
-    // change takes the automatic replaceDocument path.
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).toHaveBeenCalled();
 
@@ -8190,7 +8126,6 @@ describe("workspace user templates", () => {
     await settle();
     await vi.waitFor(() => expect(paletteOffers("frame")).toBe(true));
 
-    // The palette restores the selection captured when it opened.
     editorView().dispatch({ selection: { anchor: 0 } });
     paletteInput().dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -8590,8 +8525,6 @@ describe("crash recovery", () => {
     await settle();
     expect(dialog()).not.toBeNull();
 
-    // The modal DOM guard already blocks this path; hide it for one call so
-    // the explicit recovery-state guard is exercised on its own.
     const querySelector = vi
       .spyOn(document, "querySelector")
       .mockReturnValue(null);
@@ -8778,8 +8711,6 @@ describe("crash recovery", () => {
     await mountApp();
     vi.useFakeTimers();
     await openFile();
-    // Keep the model dirty without an autosave success so the timer can be
-    // observed over several intervals.
     mocks.writeFile.mockImplementation(() => new Promise<void>(() => {}));
     replaceEditorText("# A\n0\n");
     await settle();
@@ -8956,8 +8887,6 @@ describe("crash recovery", () => {
       1,
     );
 
-    // Editing rewrote the copy without a disk hash, so List cannot say "same"
-    // even though the file still holds the baseline the review started from.
     mocks.listRecovery.mockResolvedValue({
       items: [
         recoveryItem({
@@ -12139,7 +12068,6 @@ describe("settings tab", () => {
     ).toBe(false);
     expect(editorView().state.doc.toString()).toBe(originalSource);
 
-    // Failed write rolls back to last saved value (false).
     mocks.setWritingPreferences.mockRejectedValueOnce(new Error("disk full"));
     await openSettingsFromShortcut();
     const retryToggle = host.querySelector<HTMLInputElement>(
@@ -13437,13 +13365,11 @@ describe("Backlinks panel", () => {
       host.querySelector<HTMLElement>('[data-tree-path="target.md"]')!.click();
       await settle();
 
-      // Right panel is open on Outline by default -> ZERO backlink IPC calls!
       expect(outlinePanel()?.getAttribute("aria-label")).toBe("大纲");
       expect(rightPanelTabButton("outline")?.getAttribute("aria-selected")).toBe("true");
       expect(rightPanelTabButton("backlinks")?.getAttribute("aria-selected")).toBe("false");
       expect(mocks.readBacklinkCandidates).not.toHaveBeenCalled();
 
-      // Switch to Backlinks tab -> lazy loads once and shows match + count.
       rightPanelTabButton("backlinks")!.click();
       await settle();
 
@@ -13456,7 +13382,6 @@ describe("Backlinks panel", () => {
         "[Target](target.md)",
       );
 
-      // Switching back to Outline unmounts Backlinks and stops scanning.
       rightPanelTabButton("outline")!.click();
       await settle();
       expect(host.querySelector("[data-backlinks-panel]")).toBeNull();
@@ -13501,7 +13426,6 @@ describe("Backlinks panel", () => {
     await settle();
 
     await withViewportWidth(800, async () => {
-      // Open narrow floating panel and switch to Backlinks.
       outlineToggle()!.click();
       await settle();
       expect(outlinePanel()?.dataset.placement).toBe("floating");
@@ -13515,7 +13439,6 @@ describe("Backlinks panel", () => {
       matchButton.click();
       await settle();
 
-      // Source document opened, cursor jumped to start of line 3, floating overlay closed.
       const view = editorView();
       expect(view.state.doc.toString()).toBe(sourceText);
       expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(3);
@@ -13538,7 +13461,6 @@ describe("Backlinks panel", () => {
         truncated: false,
       });
 
-      // Disabled when no Markdown document is active.
       pressPaletteShortcut("P");
       await settle();
       expect(paletteOffers("反向链接")).toBe(false);
@@ -13547,7 +13469,6 @@ describe("Backlinks panel", () => {
       host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
       await settle();
 
-      // Run app.toggle-backlinks when closed -> opens directly to Backlinks tab.
       pressPaletteShortcut("P");
       await settle();
       typePalette("反向链接");
@@ -13563,7 +13484,6 @@ describe("Backlinks panel", () => {
       expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
       expect(host.querySelectorAll("[data-backlink-match]")).toHaveLength(1);
 
-      // Switch to Outline tab, then run app.toggle-backlinks -> switches back to Backlinks without closing.
       rightPanelTabButton("outline")!.click();
       await settle();
       expect(outlinePanel()?.dataset.rightPanelTab).toBe("outline");
@@ -13578,7 +13498,6 @@ describe("Backlinks panel", () => {
       await settle();
       expect(outlinePanel()?.dataset.rightPanelTab).toBe("backlinks");
 
-      // Run app.toggle-backlinks when already open on Backlinks -> closes right panel.
       pressPaletteShortcut("P");
       await settle();
       typePalette("反向链接");
@@ -13599,7 +13518,6 @@ describe("Backlinks panel", () => {
         "b.md": "# B without disk links\n",
       });
 
-      // Open b.md and type an unsaved link to a.md.
       host.querySelector<HTMLElement>('[data-tree-path="b.md"]')!.click();
       await settle();
       const bView = editorView();
@@ -13608,11 +13526,9 @@ describe("Backlinks panel", () => {
       });
       await settle();
 
-      // Switch to a.md without saving b.md.
       host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
       await settle();
 
-      // Disk snapshot has NO candidates (b.md had no links on disk!), but dirty overlay finds b.md!
       const slow = deferred<{
         candidates: { path: string; content: string }[];
         allMarkdownPaths: string[];
@@ -13625,7 +13541,6 @@ describe("Backlinks panel", () => {
       await settle();
       expect(host.querySelector("[data-backlinks-loading]")).not.toBeNull();
 
-      // Switch to Outline before slow IPC finishes, then resolve -> stale result ignored!
       rightPanelTabButton("outline")!.click();
       await settle();
       slow.resolve({
@@ -13637,7 +13552,6 @@ describe("Backlinks panel", () => {
       await settle();
       expect(host.querySelector("[data-backlinks-panel]")).toBeNull();
 
-      // Re-enter Backlinks with fresh response -> dirty tab b.md link appears immediately!
       mocks.readBacklinkCandidates.mockResolvedValueOnce({
         candidates: [],
         allMarkdownPaths: ["a.md", "b.md"],
@@ -13682,16 +13596,12 @@ describe("Backlinks panel", () => {
       expect(host.querySelector("[data-backlinks-count]")?.textContent?.trim()).toBe("1");
       expect(host.querySelector("[data-backlink-match]")?.getAttribute("data-source-path")).toBe("b.md");
 
-      // Switching tabs within the same workspace reuses the cached snapshot: 0 extra IPC calls!
       host.querySelector<HTMLElement>('[data-tree-path="b.md"]')!.click();
       await settle();
       expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
       expect(host.querySelector("[data-backlinks-count]")?.textContent?.trim()).toBe("1");
       expect(host.querySelector("[data-backlink-match]")?.getAttribute("data-source-path")).toBe("a.md");
 
-      // Trigger a debounced disk refresh via watch event, then immediately switch to c.md before debounce fires:
-      // pending forceDisk must be preserved, stale previous-tab results must be cleared while awaiting IPC,
-      // and a failed refresh must hide the count badge.
       vi.useFakeTimers();
       const failingRefresh = deferred<{
         candidates: { path: string; content: string }[];
@@ -13708,7 +13618,6 @@ describe("Backlinks panel", () => {
       await settle();
 
       expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(2);
-      // Stale previous document (b.md) backlinks & count must NOT remain visible while loading c.md.
       expect(host.querySelectorAll("[data-backlink-match]")).toHaveLength(0);
       expect(host.querySelector("[data-backlinks-count]")).toBeNull();
       expect(host.querySelector("[data-backlinks-loading]")).not.toBeNull();
@@ -13741,13 +13650,11 @@ describe("Backlinks panel", () => {
       await settle();
       expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
 
-      // Switch to Settings tab (isBacklinksVisible becomes false).
       await openSettingsFromShortcut();
       expect(outlinePanel()).toBeNull();
 
       mocks.readBacklinkCandidates.mockClear();
 
-      // Leave Settings back to a.md: isBacklinksVisible flips false -> true in the same flush as currentMarkdown changing.
       tabNamed("a.md").click();
       await settle();
 
@@ -13779,7 +13686,6 @@ describe("Backlinks panel", () => {
       expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(1);
       expect(host.querySelector("[data-backlink-match]")?.getAttribute("data-source-path")).toBe("source.md");
 
-      // 1. In-app plain rename (handleEntryRenamed) with suppressed self-rename watch event refreshes Backlinks.
       vi.useFakeTimers();
       mocks.readBacklinkCandidates.mockResolvedValueOnce({
         candidates: [{ path: "source-renamed.md", content: files["source.md"] }],
@@ -13794,7 +13700,6 @@ describe("Backlinks panel", () => {
       expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(2);
       expect(host.querySelector("[data-backlink-match]")?.getAttribute("data-source-path")).toBe("source-renamed.md");
 
-      // 2. Reference-updating rename (renameWithDocumentReferences) refreshes Backlinks after commit.
       vi.useRealTimers();
       const refFiles: Record<string, string> = {
         "target.md": "# Target\n",
@@ -13818,8 +13723,6 @@ describe("Backlinks panel", () => {
       expect(mocks.readBacklinkCandidates).toHaveBeenCalledTimes(3);
       expect(host.querySelector("[data-backlink-match]")?.textContent).toContain("[Target](renamed-target.md)");
 
-      // 3. When switched back to Outline (hidden), an in-app rename makes 0 idle IPC calls
-      // and invalidates the cache so re-opening Backlinks fetches fresh disk data.
       rightPanelTabButton("outline")!.click();
       await settle();
       mocks.readBacklinkCandidates.mockClear();
@@ -13930,7 +13833,6 @@ describe("about version and manual update check", () => {
     await mountAppWithApi();
     await settle();
 
-    // Should activate safe.md instead of crash.md and show a status notice.
     expect(editorView().state.doc.toString()).toContain("safe.md");
     expect(host.querySelector("footer")?.textContent).toContain("crash.md");
     expect(mocks.beginOpeningGuard).toHaveBeenCalledWith(
@@ -14044,7 +13946,6 @@ describe("about version and manual update check", () => {
       .click();
     await settle();
 
-    // Error banner AND remaining failed item stay visible for retry.
     const errorBanner = document.body.querySelector("[data-unused-images-error]");
     expect(errorBanner?.textContent).toContain("assets/locked.png");
     const remaining = document.body.querySelectorAll(
@@ -14060,7 +13961,6 @@ describe("about version and manual update check", () => {
     await mountApp();
     await setupWorkspace({ "a.md": "- [ ] todo\n\nsecond line\n" });
     await openPath("/notes/a.md");
-    // Move selection off line 1 so live-preview renders the task checkbox widget.
     editorView().dispatch({ selection: { anchor: 15 } });
     await settle();
 
@@ -14080,7 +13980,6 @@ describe("about version and manual update check", () => {
       "- [ ] todo\n\nsecond line\n",
     );
 
-    // Focus the editor to open the find bar, then paste-plain into the find input.
     editorView().focus();
     pressMod("f", "KeyF", "macos");
     await settle();
@@ -14238,7 +14137,6 @@ describe("about version and manual update check", () => {
     expect(modeButtons()[1]!.disabled).toBe(true);
     expect(modeButtons()[2]!.getAttribute("aria-pressed")).toBe("true");
 
-    // Attempting to switch back to live mode or re-selecting source does not persist global mode.
     pressAppShortcut("1");
     await settle();
     expect(mocks.setEditorMode).not.toHaveBeenCalled();
@@ -14247,7 +14145,6 @@ describe("about version and manual update check", () => {
     expect(mocks.setEditorMode).not.toHaveBeenCalled();
     expect(modeButtons()[2]!.getAttribute("aria-pressed")).toBe("true");
 
-    // Switching back to the normal tab restores the user's saved live mode.
     const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
     tabs[0]!.click();
     await settle();
@@ -14275,7 +14172,6 @@ describe("about version and manual update check", () => {
       return origDispatch(...args);
     });
 
-    // External reload shrinks huge -> small: replaceDocument MUST happen before re-enabling live mode.
     mocks.readFile.mockResolvedValueOnce(small);
     watchEvents?.([{ op: "write", path: "doc.md", isDir: false }]);
     await settle();
@@ -14287,7 +14183,6 @@ describe("about version and manual update check", () => {
     expect(modeReconfigAfterShrink).toBeGreaterThan(replaceIdx);
     expect(dispatchLog[modeReconfigAfterShrink]!.docLenBefore).toBe(small.length);
 
-    // External reload grows small -> huge: switch to source MUST happen before writing huge text.
     dispatchLog.length = 0;
     mocks.readFile.mockResolvedValueOnce(huge);
     watchEvents?.([{ op: "write", path: "doc.md", isDir: false }]);
@@ -14325,7 +14220,6 @@ describe("about version and manual update check", () => {
 
       await vi.advanceTimersByTimeAsync(200);
       await settle();
-      // Mode reconfiguration must NOT dispatch while IME composition is active.
       expect(
         dispatchSpy.mock.calls.some(([spec]) => {
           const item = spec as { effects?: unknown; changes?: unknown } | undefined;
@@ -14333,7 +14227,6 @@ describe("about version and manual update check", () => {
         }),
       ).toBe(false);
 
-      // Canceling back under threshold before compositionend keeps live mode.
       view.dispatch({ changes: { from: nearLimit.length, to: nearLimit.length + 1, insert: "" } });
       dispatchSpy.mockClear();
       view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
@@ -14393,13 +14286,11 @@ describe("about version and manual update check", () => {
     view.dispatch({ selection: { anchor: nearLimit.length } });
     const content = view.contentDOM;
     content.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-    // Cross the force-source threshold mid-composition so pendingPostCompositionModeSync is armed.
     view.dispatch({ changes: { from: nearLimit.length, insert: "x" } });
     await new Promise((resolve) => setTimeout(resolve, 160));
     await settle();
     expect(modeButtons()[0]!.getAttribute("aria-pressed")).toBe("false");
 
-    // Mutate only the DOM with the final IME commit character before compositionend (not yet in EditorState).
     const line = content.querySelector(".cm-line")!;
     line.textContent = `${nearLimit}x尾`;
     const selection = window.getSelection()!;
@@ -14416,7 +14307,6 @@ describe("about version and manual update check", () => {
       new CompositionEvent("compositionend", { data: "尾", bubbles: true }),
     );
 
-    // Wait for CodeMirror's measure pass + post-composition mode sync microtask.
     for (let i = 0; i < 30; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 16));
       await settle();
@@ -14452,7 +14342,6 @@ describe("about version and manual update check", () => {
     lateSettings.resolve(defaultSettings({ editorMode: "immersive" }));
     await settle();
 
-    // Must not apply immersive mode mid-composition (raw heading mark stays visible).
     expect(view.contentDOM.textContent).toContain("# 标题");
 
     content.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));

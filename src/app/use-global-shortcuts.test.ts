@@ -203,7 +203,6 @@ describe("useGlobalShortcuts", () => {
     h.state.slashOpen = true;
     h.state.findOpen = true;
 
-    // Simulate CodeMirror closing slashState on the target before bubbling to window.
     target.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         h.state.slashOpen = false;
@@ -219,7 +218,6 @@ describe("useGlobalShortcuts", () => {
     );
     expect(h.closeFind).not.toHaveBeenCalled();
 
-    // Next Escape closes find cleanly.
     target.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "Escape",
@@ -271,7 +269,6 @@ describe("useGlobalShortcuts", () => {
     controllers.push(h.controller);
     h.controller.mount();
 
-    // IME keyCode 229 is ignored.
     const imeEvent = new KeyboardEvent("keydown", {
       key: "p",
       metaKey: true,
@@ -282,7 +279,6 @@ describe("useGlobalShortcuts", () => {
     window.dispatchEvent(imeEvent);
     expect(h.runSpy).not.toHaveBeenCalled();
 
-    // App modal blocks shortcuts.
     h.state.appModalOpen = true;
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "p", metaKey: true, cancelable: true }),
@@ -290,7 +286,6 @@ describe("useGlobalShortcuts", () => {
     expect(h.runSpy).not.toHaveBeenCalled();
     h.state.appModalOpen = false;
 
-    // Document dialog prevents default on matched app shortcuts without executing them.
     h.state.documentDialogOpen = true;
     const docDialogEvent = new KeyboardEvent("keydown", {
       key: "p",
@@ -302,7 +297,6 @@ describe("useGlobalShortcuts", () => {
     expect(docDialogEvent.defaultPrevented).toBe(true);
     h.state.documentDialogOpen = false;
 
-    // Palette open routes palette shortcuts to switchMode and Escape to closeCommandPalette.
     h.state.paletteOpen = true;
     const switchEvent = new KeyboardEvent("keydown", {
       key: "p",
@@ -332,7 +326,6 @@ describe("useGlobalShortcuts", () => {
     document.body.append(settingsRoot);
     h.state.settingsActive = true;
 
-    // Mod-w is in SETTINGS_GLOBAL_COMMANDS so it fires from Settings input.
     input.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "w",
@@ -343,7 +336,6 @@ describe("useGlobalShortcuts", () => {
     );
     expect(h.runSpy).toHaveBeenCalledWith("tab.close");
 
-    // Mod-p is NOT in SETTINGS_GLOBAL_COMMANDS so it yields to the Settings input.
     h.runSpy.mockClear();
     input.dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -355,7 +347,6 @@ describe("useGlobalShortcuts", () => {
     );
     expect(h.runSpy).not.toHaveBeenCalled();
 
-    // Dispose detaches all 4 listeners.
     h.controller.dispose();
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "w", metaKey: true, cancelable: true }),

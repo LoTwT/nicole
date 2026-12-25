@@ -230,9 +230,7 @@ const MISSING_FOLDER_ERROR = "workspace: folder does not exist";
 interface Notice {
   text: string;
   tone: "success" | "danger" | "muted";
-  /** Raw backend error; shown as a tooltip, not as the notice text. */
   detail?: string;
-  /** Lets a later successful action dismiss only its own failure notice. */
   kind?: "folder-open-failure";
 }
 
@@ -363,8 +361,6 @@ const formatToolbarState = shallowRef<FormatToolbarState>(
 );
 const formatToolbar = ref<InstanceType<typeof FormatToolbar> | null>(null);
 const editorComposing = ref(false);
-// `editor` is intentionally not reactive: only a changed view should rebuild
-// the outline, not every transaction.
 const editorRevision = ref(0);
 let lastActiveDocumentId: number | null = null;
 let folderOperation: Promise<boolean> | null = null;
@@ -492,8 +488,6 @@ function scheduleOpeningGuardComplete(token: number) {
     if (activeOpeningToken !== token) return;
     finishActiveOpeningGuard();
   };
-  // Fallback timeout ensures minimized/occluded windows (where rAF is paused)
-  // still clear the opening marker once the mount has settled.
   openingCompleteFallback = setTimeout(finish, 2000);
   openingCompleteFrame = requestAnimationFrame(() => {
     openingCompleteFrame = requestAnimationFrame(finish);
@@ -737,15 +731,12 @@ const linkImageEditorPanel = ref<InstanceType<typeof LinkImageEditor> | null>(
 );
 let nextLinkImageEditorID = 1;
 let linkImageEditorRevision = 0;
-// The current root's user templates. Loading starts only when a command menu
-// opens, and a newer request or a root change makes older results stale.
 const workspaceSnippetCommands = shallowRef<readonly CommandDefinition[]>([]);
 const workspaceSnippetCommandsLoading = ref(false);
 let snippetLoadSequence = 0;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let applyingExternal = false;
 let restoringTabs = false;
-// Two entry points can request the same file before either read finishes.
 const openingTabs = new Map<string, Promise<boolean>>();
 const openingSingleRequests = new Map<string, number[]>();
 const openingRequests = new Map<string, WorkspaceOpenRequest[]>();
@@ -845,8 +836,6 @@ function syncTabLargeDocument(tab: DocumentTabModel) {
     return;
   }
   if (isEditorActivelyComposing()) {
-    // Never swap editor extensions mid-IME composition; re-check after CodeMirror
-    // reconciles the committed DOM tail.
     pendingPostCompositionModeSync = true;
     return;
   }
@@ -859,8 +848,6 @@ function schedulePostCompositionModeSync(tabId: number) {
     return;
   }
   const view = targetEditor.view;
-  // Wait for CodeMirror's measure pass to ingest pending DOM composition tail
-  // before dispatching any compartment reconfiguration.
   view.requestMeasure({
     key: postCompositionModeSyncKey,
     read: () => {
@@ -918,8 +905,6 @@ const navigation = useWorkspaceNavigation({
   getLinkImageEditor: () => linkImageEditor.value,
   getLinkImageEditorRevision: () => linkImageEditorRevision,
   onActiveTabChanged: () => {
-    // A toolbar menu belongs to the current tab. Close it without taking
-    // focus; the new tab's editor takes focus through the normal flow.
     formatToolbar.value?.closeMenus();
   },
 });
@@ -1216,18 +1201,9 @@ async function openComparisonLink(href: string, id: number) {
     currentMarkdown.value?.id !== id || source.revision !== revision ||
     comparisonDocument.value?.sourceKey !== sourceKey
   ) return;
-  // href has already been decoded from HTML; preserve literal ampersands and
-  // backslashes through the source-address decoder used by editor navigation.
   await openLinkAddress(href.replace(/&/g, "&amp;").replace(/\\/g, "\\\\"));
 }
 
-/**
- * The content area is the editor-side region to the right of the sidebar. Its
- * width excludes the sidebar even while the sidebar is hidden, so toggling the
- * sidebar does not move the outline between fixed and floating layouts. At
- * window widths where the sidebar floats over the content, it does not take
- * layout width.
- */
 const outlineContentWidth = computed(() => {
   if (!hasWorkspace.value || !isWide.value) {
     return viewportWidth.value;
@@ -1652,8 +1628,6 @@ watch(
   },
 );
 const activeEditorView = computed(() => {
-  // The editor handle is not reactive; bumping the revision after creating or
-  // destroying a view is the signal that this computed depends on.
   void editorRevision.value;
   return editor?.view ?? null;
 });
@@ -1662,7 +1636,6 @@ const outlinePanelKey = computed(() => {
   return tab === null ? "" : `${tab.id}:${editorRevision.value}`;
 });
 
-/** Whether the current page state satisfies a command's runtime requirements. */
 function commandContextAllows(command: CommandDefinition): boolean {
   if (documentDialogOpen()) return false;
   return (
@@ -1686,12 +1659,6 @@ function buildPaletteCommands(): readonly CommandDefinition[] {
   );
 }
 
-/**
- * The command array the open palette actually renders. Keeping it in an
- * explicit ref instead of a computed cache lets close and root cleanup replace
- * the array synchronously, releasing the previous template definitions and
- * bodies even while the panel is unmounted.
- */
 const paletteMenuCommands = shallowRef<readonly CommandDefinition[]>([]);
 
 watchEffect(() => {
@@ -1804,15 +1771,10 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Go reports a missing root with this fixed, locale-independent error. */
 function isMissingFolderError(error: unknown): boolean {
   return errorText(error) === MISSING_FOLDER_ERROR;
 }
 
-/**
- * Short Chinese text for a folder that could not be opened. The raw backend
- * error is kept in the notice tooltip, matching save-failure banners.
- */
 function folderOpenFailureMessage(error: unknown): string {
   const text = errorText(error).toLowerCase();
   if (
@@ -1838,8 +1800,6 @@ function folderOpenFailureMessage(error: unknown): string {
 }
 
 function showFolderOpenFailure(error: unknown) {
-  // A notice with a raw-error tooltip needs more time to be read; showNotice
-  // extends detail notices automatically when no duration is given.
   showNotice(
     folderOpenFailureMessage(error),
     "danger",
@@ -1874,7 +1834,6 @@ function sameFilePath(left: string, right: string): boolean {
   return left.replace(/\\/g, "/") === right.replace(/\\/g, "/");
 }
 
-/** True when a tab already represents a workspace-relative file path. */
 function isTabForWorkspacePath(
   tab: Pick<DocumentTabModel, "kind" | "path">,
   root: string,
@@ -1887,7 +1846,6 @@ function isTabForWorkspacePath(
   );
 }
 
-/** Finds a workspace tab or a single-file tab for the same physical path. */
 function findOpenTabForWorkspacePathIn(
   list: readonly TabModel[],
   root: string,
@@ -1941,7 +1899,6 @@ function showNotice(
   }
 }
 
-/** Clears one notice kind only; unrelated notices keep their own timer. */
 function clearNotice(kind: NonNullable<Notice["kind"]>) {
   if (notice.value?.kind !== kind) {
     return;
@@ -1967,9 +1924,7 @@ async function removeRecent(folder: string) {
   }
   try {
     await removeRecentFolder(folder);
-  } catch {
-    // The list stays changed for this session.
-  }
+  } catch {}
 }
 
 function recentFilesForRoot(root: string): string[] {
@@ -1995,10 +1950,6 @@ function rememberRecentWorkspaceFile(root: string, path: string) {
   schedulePersistTabs();
 }
 
-/**
- * Drops a removed file from the recent list. A removed folder also drops
- * every recent file below it, because those paths no longer exist.
- */
 function forgetRecentWorkspacePath(path: string, isDir: boolean) {
   const root = workspace.value?.root;
   if (root === undefined) return;
@@ -2082,10 +2033,6 @@ function handleEditorChange(tabId: number, text: string) {
     return;
   }
   if (paletteSession.value !== null) {
-    // The editor cannot be typed into while the palette has focus, so any
-    // document change here came from outside it. Close after the current
-    // task; a click already being handled still reaches the stale-session
-    // checks below. Do not close a newer palette opened after this change.
     const sessionAtChange = paletteSession.value;
     queueMicrotask(() => {
       if (paletteSession.value === sessionAtChange) {
@@ -2209,8 +2156,6 @@ function clearEditor() {
   slashState.value = null;
   const search = editor?.search.snapshot();
   if (search !== undefined) {
-    // Find conditions are shared by every tab; the open state, counts and
-    // decorations belong to this view and are dropped with it.
     findOptions = {
       query: search.query,
       replacement: search.replacement,
@@ -2333,8 +2278,6 @@ async function mountActive(
       void refreshSnippetCommands();
     },
     onClose: () => {
-      // Closing the menu also releases the definitions and bodies it was
-      // showing and invalidates any read for that menu.
       clearSnippetCommands();
     },
     onChange: (state) => {
@@ -2430,7 +2373,6 @@ async function activateTab(
   if (target.kind === "workspace" && workspace.value !== null) {
     rememberRecentWorkspaceFile(workspace.value.root, target.path);
   }
-  // The preview placeholder and settings page have no editor view.
   let activation: WorkspaceActivation | null = null;
   if (isEditableTab(target)) {
     activation = await mountActive(focus, navigationIntent);
@@ -2458,11 +2400,8 @@ async function openWorkspaceFile(
   options: {
     silent?: boolean;
     reveal?: boolean;
-    /** A caller-owned intent that must still be current before activation. */
     isRequestCurrent?: () => boolean;
-    /** Called once when this caller wins the shared activation handoff. */
     onHandoff?: (activation: WorkspaceActivation) => void;
-    /** A navigation intent already begun by the caller. */
     navigationIntent?: number;
   } = {},
 ): Promise<boolean> {
@@ -2612,28 +2551,15 @@ async function openTreeEntry(entry: TreeNode) {
   }
 }
 
-/**
- * Forgets the previous root's templates immediately. The body text lives in
- * the command closures, so dropping the list also drops every loaded body.
- */
 function clearSnippetCommands() {
   snippetLoadSequence += 1;
   workspaceSnippetCommands.value = [];
-  // Drop the palette's rendered snapshot in the same synchronous cleanup.
-  // A closed panel must not keep the previous definitions or bodies through a
-  // stale derived array.
   paletteMenuCommands.value = [];
   workspaceSnippetCommandsLoading.value = false;
   slashMenu?.setCommandLoading(false);
   slashMenu?.refreshCommands();
 }
 
-/**
- * Reads one fresh `.nicole/snippets/` snapshot when slash or the command
- * palette opens. A later request, a root switch, or a close makes an older
- * response stale before it can reach the current menus. Missing directories
- * and per-file warnings still leave the built-in commands usable.
- */
 async function refreshSnippetCommands() {
   const current = workspace.value;
   if (current === null) {
@@ -2642,9 +2568,6 @@ async function refreshSnippetCommands() {
   }
   const { root, generation } = current;
   const sequence = ++snippetLoadSequence;
-  // A menu that opens shows the snapshot being read, not the previous open's
-  // list. Reopening after a template change cannot execute the old body while
-  // the new read is in flight.
   workspaceSnippetCommands.value = [];
   workspaceSnippetCommandsLoading.value = true;
   slashMenu?.setCommandLoading(true);
@@ -2767,8 +2690,6 @@ async function restoreTabsForRoot(
     if (item.selection !== undefined || item.scrollTopLine !== undefined) {
       snapshot = markRaw({
         selection: (item.selection as SavedSelection | null) ?? null,
-        // Undo history is deliberately not restored from disk: it only lives
-        // while the app is running.
         history: null,
         scrollTopLine: item.scrollTopLine ?? null,
         scrollTopOffset: item.scrollTopOffset ?? null,
@@ -2825,13 +2746,9 @@ async function applyWorkspace(folder: {
   if (!keepSingle) {
     clearEditor();
   }
-  // Visibility changes and the persist debounce must not write the temporary
-  // list while the remembered tabs are still being read.
   restoringTabs = true;
   try {
     applyWorkspaceState(folder);
-    // A folder is now open; an earlier open-failure notice is stale. Other
-    // notices (including their timers) are deliberately left alone.
     clearNotice("folder-open-failure");
     closedTabs.value = [];
     const retained: TabModel[] = [...singles];
@@ -2873,8 +2790,6 @@ async function applyWorkspace(folder: {
       merged.filter(isDocumentTab).map((tab) => tabKey(tab)),
     );
     for (const tab of restored.tabs) {
-      // A remembered workspace tab can be the same file the user already
-      // opened as a single-file tab before switching to its folder.
       if (
         tab.kind === "workspace" &&
         findOpenTabForWorkspacePathIn(merged, context.root, tab.path) !==
@@ -2896,18 +2811,13 @@ async function applyWorkspace(folder: {
       getTabNavigationRevision() !== restoreStartNavigationRevision;
     const settingsEnteredDuringRestore =
       getSettingsEntryRevision() !== restoreStartSettingsEntryRevision;
-    // A background Settings page is only the restore placeholder. Keep it when
-    // it was active before, explicitly entered, or selected during restore.
     const keepSettings =
       currentActive?.kind === "settings" &&
       (settingsActive ||
         selectionChangedDuringRestore ||
         settingsEnteredDuringRestore ||
         currentActive.id !== restoreStartActiveId);
-    // Leave a tab the user opened or activated during restore in front.
     if (keepSettings) {
-      // The global page survives a root switch and stays in front. Remember a
-      // document as the layout's active tab for the next open.
       lastWorkspaceActivePath = restored.activePath;
     } else if (currentActive === null || currentActive.kind === "settings") {
       const currentSingles = merged.filter(
@@ -2935,15 +2845,11 @@ async function applyWorkspace(folder: {
         lastWorkspaceActivePath = active.path;
       }
       if (active === null && currentSettingsTab !== null) {
-        // No document survives the switch; show the retained global page
-        // instead of an empty content area.
         lastWorkspaceActivePath = restored.activePath;
       }
       if (active?.kind === "workspace") {
         rememberRecentWorkspaceFile(context.root, active.path);
       }
-      // During startup / workspace restore, flush the opening marker to disk
-      // before mounting CodeMirror so a poisoned document cannot crash-loop.
       let restoredOpeningToken: number | null = null;
       if (active?.kind === "workspace") {
         try {
@@ -3018,10 +2924,6 @@ async function switchToFolder(
       if (choice !== "switch") {
         return false;
       }
-      // The user agreed to discard what could not be saved; the copies for
-      // those documents must not outlive this switch. Recovery runs in separate
-      // Go goroutines, so wait for deletes and in-flight writes before the
-      // generation changes; otherwise Go rejects the late deletes.
       for (const tab of closingTabs) {
         forgetRecoveryForTab(tab);
       }
@@ -3089,8 +2991,6 @@ async function openRecentFolder(path: string) {
     switchToFolder(path, { markMissing: true }),
   );
   if (!opened && startState.value) {
-    // WebKit does not move focus to a button on click; a failed retry must
-    // leave the user on the same enabled recent item.
     emptyState.value?.focusRecentItem(path);
   }
 }
@@ -3139,17 +3039,10 @@ async function closeWorkspace() {
       }
     }
 
-    // The layout must be written while Go still treats this folder as the
-    // current root. It stays in tabs.json for the next open.
     await persistTabsNow();
     for (const tab of closing) {
       forgetRecoveryForTab(tab);
     }
-    // Recovery deletes run in separate Go goroutines and are bound to the
-    // current generation. Let deletes and in-flight copy writes finish before
-    // CloseWorkspace advances it; otherwise a discarded copy survives and is
-    // offered again the next time this folder opens. A stuck backend must not
-    // close the workspace with copies still in flight.
     if (!(await waitForRecoveryOperations(RECOVERY_OPERATION_TIMEOUT_MS))) {
       void resumeRecoveryCopiesAfterPending(closing);
       showNotice("关闭工作区失败：恢复副本仍在写入", "danger");
@@ -3217,7 +3110,6 @@ async function restoreLastWorkspace() {
       if (!applied) {
         return false;
       }
-      // Opening the last folder should not move it again; it is already first.
       recentFolders.value = [
         folder.root,
         ...recentFolders.value.filter((item) => item !== folder.root),
@@ -3240,9 +3132,7 @@ function startWatch(generation: number) {
   watcher = watchWorkspace(generation, (events) => {
     void handleWatchEvents(events);
   });
-  watcher.ready.catch(() => {
-    // A watch that cannot start is not fatal for the editor.
-  });
+  watcher.ready.catch(() => {});
   watcher.closed.catch(() => {});
 }
 
@@ -3277,8 +3167,6 @@ function renameTabPaths(oldPath: string, newPath: string, isDir: boolean) {
     }
     const markdown = tab.kind === "workspace";
     if (markdown) {
-      // The copy is keyed by path. Move it together with the tab, and let Go
-      // fail closed for the new path until it reads or writes that file.
       forgetRecoveryForTab(tab);
     }
     tab.path = updated;
@@ -3362,8 +3250,6 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
     }
   }
 
-  // The path changes above follow an external rename. Only other event kinds
-  // can mean that the file content or existence changed.
   const contentEvents = events.filter((event) => event.op !== "rename");
   if (contentEvents.length === 0) {
     schedulePersistTabs();
@@ -3575,8 +3461,6 @@ async function resaveDeleted() {
   if (!saved || tab.kind !== "workspace") {
     return;
   }
-  // The watcher drops the create event for this app's own write, so the tree
-  // would keep hiding the file that just came back. Reload its folder here.
   await sidebar.value?.refreshFolder(relativeParent(tab.path));
 }
 
@@ -3703,8 +3587,6 @@ async function closeTabsById(
       activeTabId.value = null;
       clearEditor();
     } else {
-      // Closing the settings page returns to the last document the user was
-      // reading when it still exists; otherwise the neighbouring tab wins.
       const previous =
         activeBeforeSettings && lastActiveDocumentId !== null
           ? tabs.value.find((tab) => tab.id === lastActiveDocumentId)
@@ -4062,7 +3944,6 @@ async function openPathInWorkspace(path: string, offerId = "") {
     if (!isCurrentWorkspace(context.root, context.generation)) {
       return;
     }
-    // A stale file still opens as an empty preview.
   }
   await openPreviewEntry(
     { path: rel, name: absoluteBaseName(path), size },
@@ -4091,27 +3972,18 @@ async function receiveOpenedFiles() {
   if (referenceRenamePhase.value !== null) { pendingOpenSignal = true; return; }
   openedFilesQueue = openedFilesQueue
     .then(async () => {
-      // The recovery decision comes first; otherwise askOpenSingleFile could
-      // stack another modal on top of it.
       await waitForDialogClosed();
       const entries = await runAfterReferenceRename(takePendingOpenedEntries);
       const last = entries.at(-1);
       if (last) {
         try {
-          // Keep the already-consumed offer alive while a reference batch
-          // owns the document set; a later native drain cannot retrieve it.
           await runAfterReferenceRename(() => handleOpenedPath(last.path, last.offerId));
         } finally {
-          // The offer is one-time: opening the parent consumes it in Go,
-          // AcceptSingleFile consumes it for a single file, and cancelling
-          // or failing to open must not leave the directory grant behind.
           await dismissOfferedFile(last.path, last.offerId).catch(() => {});
         }
       }
     })
-    .catch(() => {
-      // The backend may be absent when only Vite runs.
-    });
+    .catch(() => {});
   await openedFilesQueue;
 }
 
@@ -4167,7 +4039,6 @@ function handleEditCommand(event: Event) {
   }
 }
 
-/** Runs one registered app command with the current page context. */
 function runAppCommand(id: string): boolean {
   const command = getCommand(id);
   if (command === undefined || command.scope !== "app") {
@@ -4179,7 +4050,6 @@ function runAppCommand(id: string): boolean {
   return command.run(commandContext(editor?.view ?? null));
 }
 
-/** Runs a command requested by native chrome, honouring modal guards. */
 function runChromeCommand(id: string) {
   if (isAnyModalBlocking({ includeDocumentDialog: true })) {
     return;
@@ -4187,12 +4057,6 @@ function runChromeCommand(id: string) {
   runAppCommand(id);
 }
 
-/**
- * Runs one toolbar command against the live editor state. The toolbar never
- * stores document positions, so the command always uses the current selection
- * or caret. Link editing keeps its existing popover focus; every other command
- * returns focus to the document after the click.
- */
 function runToolbarCommand(id: string) {
   if (editorComposing.value || documentDialogOpen()) return;
   const command = getCommand(id);
@@ -4210,7 +4074,6 @@ function runToolbarCommand(id: string) {
   }
 }
 
-/** Runs a command the native menu asked for, under the page's own guards. */
 function handleRunCommand(event: Event) {
   const id = (event as CustomEvent<unknown>).detail;
   if (typeof id !== "string") {
@@ -4290,10 +4153,6 @@ async function handleFolderDrop(drop: AssetDrop) {
   });
 }
 
-/**
- * The toolbar highlights follow the live editor selection. This runs from the
- * editor's selection-change signal, not from render or pointer movement.
- */
 function refreshFormatToolbarState() {
   formatToolbarState.value =
     editor === null || !formatToolbarVisible.value
@@ -4308,7 +4167,6 @@ function findSettingsTab(): SettingsTabModel | null {
   );
 }
 
-/** The four entries all run the registry's app.settings command. */
 function openSettings() {
   noteExplicitSettingsEntry();
   closeOverlaySidebar();
@@ -4343,9 +4201,7 @@ function pushNativeSettingsShortcut() {
   if (command === undefined) return;
   const accelerator = nativeAccelerator(command, platform.value);
   if (accelerator === null) return;
-  void setSettingsAccelerator(accelerator).catch(() => {
-    // Windows and Linux have no native Settings item.
-  });
+  void setSettingsAccelerator(accelerator).catch(() => {});
 }
 
 function closeLinkImageEditor(options: { restoreFocus?: boolean } = {}) {
@@ -4451,8 +4307,6 @@ async function jumpToHeading(
     }
   }
   if (!extraction.complete) {
-    // One bounded handoff lets an already-running parse finish without
-    // turning navigation into a polling loop.
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     if (!current() || isEditorActivelyComposing()) return "stale";
     extraction = extractHeadingsWithStatus(view.state);
@@ -4475,11 +4329,6 @@ async function jumpToHeading(
   return "found";
 }
 
-/**
- * The single opening entry used by Mod/Ctrl-click and the link dialog. It
- * classifies the source destination, then delegates HTTP(S) to Go and
- * workspace/fragment navigation to the normal tab and heading flows.
- */
 async function openLinkAddress(
   sourceAddress: string,
   options: { fromDialog?: boolean } = {},
@@ -4647,8 +4496,6 @@ function hydratePendingPaletteHeadings(session: PaletteSession) {
       ) {
         return;
       }
-      // Reset headingsLoaded so switching out and back to heading mode retries
-      // loading the scanner chunk after a transient import failure.
       paletteSession.value = {
         ...live,
         headingsLoaded: false,
@@ -4694,11 +4541,6 @@ function openCommandPalette(mode: CommandPaletteMode) {
   void refreshSnippetCommands();
 }
 
-/**
- * Headings are extracted only when the panel first enters heading mode. That
- * keeps opening the command and file modes from blocking on a large document,
- * and the result stays cached for this panel session.
- */
 function handlePaletteModeChange(mode: CommandPaletteMode) {
   const session = paletteSession.value;
   if (session === null) return;
@@ -4724,21 +4566,9 @@ function handlePaletteModeChange(mode: CommandPaletteMode) {
 function closeCommandPalette() {
   if (paletteSession.value === null) return;
   paletteSession.value = null;
-  // The panel no longer owns a visible list. Release its snapshot and make
-  // any pending response stale before it can show a warning or repopulate a
-  // later menu. Command execution captures its command before this call.
   clearSnippetCommands();
 }
 
-/**
- * Opens a result through the normal tab flow, so an existing dirty tab is
- * switched to rather than reread. The navigation intent and full source
- * snapshot are captured before the disk read; a later source or active-tab
- * change makes this request stale before it can insert, activate or focus
- * another tab. The open flow still protects the workspace generation, and the
- * stable line and UTF-16 column plus full line/match fingerprints decide
- * whether the target is still provable.
- */
 async function openSearchResult(target: SearchOpenTarget): Promise<boolean> {
   const current = workspace.value;
   if (current === null || current.generation !== target.generation) {
@@ -4809,8 +4639,6 @@ function restorePaletteEditor(session: PaletteSession) {
     return null;
   }
   const view = editor.view;
-  // Positions captured when the panel opened are stale if the document was
-  // replaced or edited externally. Do not write them into the new document.
   if (session.doc === null || view.state.doc !== session.doc) {
     return null;
   }
@@ -4898,9 +4726,6 @@ function commandContext(view: CommandContext["view"]): CommandContext {
 async function runPaletteCommand(id: string) {
   const session = paletteSession.value;
   if (session === null) return;
-  // Capture the exact command the open panel displayed before closing, which
-  // now releases the workspace snapshot. A command that differs from the
-  // static registry entry came from the workspace menu snapshot.
   const command = getCommand(id, paletteMenuCommands.value);
   const isSnippetCommand =
     command !== undefined && command !== getCommand(id);
@@ -5020,8 +4845,6 @@ function handleEntryRenaming(
   newPath: string,
   _isDir: boolean,
 ) {
-  // Register before RenameEntry returns: the watcher may report the rename
-  // while the backend call is still in flight.
   recentSelfRename = { oldPath, newPath, at: Date.now() };
 }
 
@@ -5101,8 +4924,6 @@ async function renameWithDocumentReferences(oldPath: string, name: string, isDir
     }));
     applyingExternal = true;
     try {
-      // The disk rename has committed. Update every current tab's path
-      // before touching overlays, including tabs opened by an older task.
       renameTabPaths(oldPath, result.path, isDir);
       for (const { tab, path } of captured) {
         if (!tabs.value.includes(tab) || tab.kind !== "workspace" || unexpected.has(tab)) continue;
@@ -5310,9 +5131,7 @@ async function persistTabsNow(): Promise<void> {
       payload.active,
       payload.recentFiles,
     );
-  } catch {
-    // Remembering tabs is best effort; editing must keep working.
-  }
+  } catch {}
 }
 
 function schedulePersistTabs() {
@@ -5431,8 +5250,6 @@ async function openTabMenu(id: number, x: number, y: number) {
   }
 }
 
-// The native app menu reads the registry-formatted Settings shortcut from the
-// page. Re-send it when the real platform arrives after App.Info().
 watch(platform, pushNativeSettingsShortcut, { immediate: true });
 watch(platform, syncWritingEditorAndKeybindings);
 watch([platform, shortcutRevision, shortcutRecording], () => {
@@ -5484,8 +5301,6 @@ onMounted(async () => {
     const saved = await saveAllTabs();
     await settings.flushWriting();
     await persistTabsNow();
-    // Give the copy writes and deletes a short window to finish, while
-    // keeping room inside Go's five-second close timeout.
     const remaining = Math.max(
       0,
       Math.min(
@@ -5496,9 +5311,7 @@ onMounted(async () => {
     await waitForRecoveryOperations(remaining);
     try {
       await finishClose(token, saved);
-    } catch {
-      // The window may already be gone.
-    }
+    } catch {}
   });
 
   void (async () => {

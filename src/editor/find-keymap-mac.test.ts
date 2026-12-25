@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEditor, type EditorHandle } from "./index";
 import { until } from "./test-helpers";
 
-// CodeMirror resolves `Mod` from navigator.platform when its keymap runs.
 vi.hoisted(() => {
   Object.defineProperty(navigator, "platform", {
     value: "MacIntel",

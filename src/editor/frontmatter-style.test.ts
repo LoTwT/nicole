@@ -43,9 +43,7 @@ describe("frontmatter metadata line styling", () => {
       expect(lines[1]!.classList.contains("cm-nicole-frontmatter")).toBe(true);
       expect(lines[4]!.classList.contains("cm-nicole-frontmatter")).toBe(true);
       expect(lines[4]!.classList.contains("cm-nicole-frontmatter-end")).toBe(true);
-      // Body lines after closing delimiter do not get metadata styling.
       expect(lines[6]!.classList.contains("cm-nicole-frontmatter")).toBe(false);
-      // Source text stays completely intact and editable.
       expect(lines[1]!.textContent).toBe("title: 写作指南");
     });
   }
@@ -60,7 +58,6 @@ describe("frontmatter metadata line styling", () => {
       expect(line.classList.contains("cm-nicole-frontmatter")).toBe(false);
     }
 
-    // Inserting a closing `---` line updates cached boundary and styles lines 1-3.
     const insertAt = handle.view.state.doc.line(2).to;
     handle.view.dispatch({ changes: { from: insertAt, insert: "\n---" } });
     expect(linesOf()[0]!.classList.contains("cm-nicole-frontmatter")).toBe(true);
@@ -68,7 +65,6 @@ describe("frontmatter metadata line styling", () => {
     expect(linesOf()[2]!.classList.contains("cm-nicole-frontmatter-end")).toBe(true);
     expect(linesOf()[3]!.classList.contains("cm-nicole-frontmatter")).toBe(false);
 
-    // Removing the closing `---` clears metadata styling immediately.
     const closingLine = handle.view.state.doc.line(3);
     handle.view.dispatch({
       changes: { from: closingLine.from - 1, to: closingLine.to },

@@ -7,11 +7,6 @@ export interface WordCountBreakdown {
   readonly cjk: number;
 }
 
-/**
- * Counts words and CJK characters in one pass: every CJK character counts once;
- * other letters and digits count once per uninterrupted run; whitespace and
- * punctuation do not count. Markdown markup is not stripped.
- */
 export function countWordsWithBreakdown(text: string): WordCountBreakdown {
   let words = 0;
   let cjk = 0;
@@ -31,7 +26,6 @@ export function countWordsWithBreakdown(text: string): WordCountBreakdown {
       continue;
     }
     if (COMBINING_MARK.test(char)) {
-      // A mark belongs to the preceding letter; on its own it is not a word.
       continue;
     }
     inRun = false;
@@ -39,17 +33,10 @@ export function countWordsWithBreakdown(text: string): WordCountBreakdown {
   return { words, cjk };
 }
 
-/**
- * Counts words with the rule the recovery dialog and, later, the status bar
- * share: every CJK character counts once; other letters and digits count once
- * per uninterrupted run; whitespace and punctuation do not count. Markdown
- * markup is not stripped.
- */
 export function countWords(text: string): number {
   return countWordsWithBreakdown(text).words;
 }
 
-/** Describes the copy's word count relative to the disk version. */
 export function describeWordDifference(
   recovered: string,
   disk: string,

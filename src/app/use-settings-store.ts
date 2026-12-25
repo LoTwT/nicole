@@ -60,21 +60,13 @@ export interface SettingsBackend {
 
 export interface SettingsStoreOptions {
   backend?: Partial<SettingsBackend>;
-  /** Called with full AppSettings during startup hydration for workspace/layout fields. */
   onStartupSettings?: (loaded: AppSettings) => void;
-  /** Called when editorMode changes via hydration or user choice. */
   onModeApplied?: (mode: EditorMode, source: "hydrate" | "user") => void;
-  /** Called when slash menu becomes disabled for the active editor mode. */
   onSlashDisabledForActiveMode?: () => void;
-  /** Called when the fixed format toolbar is toggled visible by the user. */
   onFormatToolbarShown?: () => void;
-  /** Reports persistence failures to the UI. */
   onError: (message: string, detail: string) => void;
-  /** Optional matchMedia override for testing system theme changes. */
   matchMedia?: (query: string) => MediaQueryList;
-  /** Optional storage override for legacy theme migration. */
   storage?: Pick<Storage, "getItem" | "removeItem">;
-  /** Optional favicon hrefs override. */
   icons?: { dark: string; light: string };
 }
 
@@ -137,12 +129,6 @@ function normalizeTheme(value: unknown): ThemeSetting {
   return value === "light" || value === "dark" ? value : "system";
 }
 
-/**
- * Manages global application preferences: hydration, pre-hydration choice
- * preservation, serialized write queue, baseline-aware rollback on write
- * failure, theme/font/custom-reading DOM synchronization, and writing
- * preferences.
- */
 export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
   const api: SettingsBackend = {
     getSettings,
@@ -190,9 +176,6 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
   let initialSettingsLoadFinished = false;
   let settingsBaselineRetry: Promise<boolean> | null = null;
 
-  // Font preferences share a single SetFonts IPC call with debounced writes
-  // and wait for a real stored baseline before writing so unedited fields are
-  // never overwritten with startup defaults.
   const fontChosen: Record<FontField, boolean> = {
     ui: false,
     reading: false,
@@ -208,11 +191,6 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
   let readingStyle: HTMLStyleElement | null = null;
   let mounted = false;
 
-  /**
-   * Serializes every preference write from the settings page and the format
-   * toolbar command. A failed write is reported once; the control returns to
-   * the last saved value unless the user already made a newer choice.
-   */
   function enqueueSettingsWrite(
     persist: () => Promise<unknown>,
     handlers: { onSuccess?: () => void; onError: (error: unknown) => void },
@@ -233,12 +211,6 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     options.onError("保存设置失败", errorText(error));
   }
 
-  /**
-   * Unified state/hydration/baseline/rollback controller for scalar settings.
-   * A preference has a saved baseline once the initial read or a successful
-   * write supplies one; a failed write before that keeps the user's preview
-   * and finishes the rollback when hydration supplies the stored baseline.
-   */
   function createPreferenceField<T>(config: {
     initialBaseline: T;
     get: () => T;
@@ -284,9 +256,7 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
         config.onApplied?.(next, "user");
 
         if (!config.rollbackOnError) {
-          void config.persist(next).catch(() => {
-            // Keep this session's choice if the write fails.
-          });
+          void config.persist(next).catch(() => {});
           return;
         }
 
@@ -424,11 +394,6 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     flush: "sync",
   });
 
-  /**
-   * Font preferences only update inherited CSS variables. The editor theme
-   * already reads them, so a change never rebuilds the view or touches its
-   * selection and undo history.
-   */
   function applyFontPreferences() {
     const root = document.documentElement;
     const fonts: [string, string, string][] = [
@@ -534,15 +499,11 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
         try {
           applySettings(await api.migrateLegacyTheme(legacy));
           if (themeField.isChosen()) {
-            // Migration may have applied the legacy native appearance after the
-            // user already chose another theme in this session.
             chooseTheme(theme.value, false);
           }
           storage.removeItem(LEGACY_THEME_STORAGE_KEY);
           return;
-        } catch {
-          // Keep the legacy value for the next launch.
-        }
+        } catch {}
       }
       try {
         applySettings(await api.getSettings());
@@ -554,11 +515,6 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     }
   }
 
-  /**
-   * A failed startup read leaves the font baseline unknown. A later explicit
-   * Settings open or font edit gets one bounded retry; repeated user intent while
-   * it is in flight shares that promise, and no workspace startup runs again.
-   */
   function retrySettingsBaseline(): Promise<boolean> | null {
     if (fontsBaselineReady || !initialSettingsLoadFinished) return null;
     if (settingsBaselineRetry !== null) return settingsBaselineRetry;
@@ -618,10 +574,6 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     slashFields[modeToChange].set(value);
   }
 
-  /**
-   * Applies font text immediately for preview and writes the last snapshot
-   * after a short pause. Continuous typing therefore produces one write.
-   */
   function setFontPreference(field: FontField, value: string) {
     fontChosen[field] = true;
     fontRevision += 1;

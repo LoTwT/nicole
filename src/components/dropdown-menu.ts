@@ -3,7 +3,6 @@ import { nextTick, onBeforeUnmount, onMounted, type Ref } from "vue";
 const MENU_ITEM_SELECTOR =
   '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
 
-/** True when no live element inside the document currently owns focus. */
 export function focusIsLostToPage(): boolean {
   const active = document.activeElement;
   return (
@@ -14,7 +13,6 @@ export function focusIsLostToPage(): boolean {
   );
 }
 
-/** Moves focus to the first menu item inside a dropdown container. */
 export function focusFirstMenuItem(container: HTMLElement | null): void {
   container?.querySelector<HTMLElement>(MENU_ITEM_SELECTOR)?.focus();
 }
@@ -26,11 +24,6 @@ export interface DropdownMenuOptions {
   onEscape: () => void;
 }
 
-/**
- * Shared dropdown lifecycle: capture outside pointer-down to dismiss,
- * handle Escape with stopPropagation, and manage cancellable nextTick focus
- * restoration so a newer close or focus handoff wins.
- */
 export function useDropdownMenu(options: DropdownMenuOptions) {
   let focusRequest = 0;
 

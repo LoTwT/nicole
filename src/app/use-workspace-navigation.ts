@@ -21,12 +21,6 @@ export interface LinkImageEditorLike {
   readonly fieldRevision: number;
 }
 
-/**
- * Captures the link/image editor popup identity at a synchronous boundary so
- * both activation credentials and navigation sources share one definition of
- * popup freshness (including the initial null state, so opening and closing a
- * popup cannot resurrect an older request).
- */
 export interface LinkImageDialogSnapshot {
   readonly revision: number;
   readonly id: number | null;
@@ -61,12 +55,6 @@ export function isLinkImageDialogSnapshotCurrent(
   );
 }
 
-/**
- * A fixed, invalidatable snapshot of the target at the synchronous activation
- * boundary. Follow-up work uses this credential instead of re-reading "current"
- * state after an await; any later navigation or target lifecycle change makes
- * it stale so an old caller cannot inherit a newer target's authority.
- */
 export interface WorkspaceActivation {
   navigationIntent: number;
   tabNavigationRevision: number;
@@ -81,13 +69,6 @@ export interface WorkspaceActivation {
   dialog: LinkImageDialogSnapshot;
 }
 
-/**
- * A source can be absent for workspace search (the start page or a preview),
- * while link navigation itself still requires an active Markdown editor. The
- * optional editor/view/doc fields therefore record both "present and exactly
- * this instance" and "absent". The popup snapshot also records the initial null
- * state so opening and closing a popup cannot restore an old request.
- */
 export interface NavigationSourceSnapshot {
   navigationIntent: number;
   tabNavigationRevision: number;
@@ -103,12 +84,6 @@ export interface NavigationSourceSnapshot {
   dialog: LinkImageDialogSnapshot;
 }
 
-/**
- * A pending workspace read can satisfy several callers, but only the latest
- * caller whose intent is still current may own the activation and its
- * follow-up work (a search jump or heading anchor). Ordinary opens are kept
- * current unless a Settings activation supersedes them.
- */
 export interface WorkspaceOpenRequest {
   isRequestCurrent?: () => boolean;
   onHandoff?: (activation: WorkspaceActivation) => void;
@@ -164,26 +139,13 @@ export interface WorkspaceNavigationController {
   dispose: () => void;
 }
 
-/**
- * Tracks workspace generation/root identity, tab navigation and Settings-entry
- * revisions, navigation source snapshots, activation credentials, and shared
- * pending-open handoff authority.
- */
 export function useWorkspaceNavigation(
   options: WorkspaceNavigationOptions,
 ): WorkspaceNavigationController {
-  // Search result navigation captures this revision. Any later active-tab
-  // change makes the pending search intent stale before it can take focus.
   let tabNavigationRevision = 0;
-  // Explicit Settings entry is separate from active ID changes: reopening the
-  // same tab during restore still represents a newer user intent.
   let settingsEntryRevision = 0;
-  // A newer result click supersedes an older one even when both are still
-  // waiting for their files.
   let searchNavigationSequence = 0;
   let linkNavigationSequence = 0;
-  // A pending ordinary read may satisfy several callers, but a newer Settings
-  // activation revokes the activation authority of reads requested before it.
   let ordinaryOpenActivationRevision = 0;
   let workspaceNavigationIntentRevision = 0;
 

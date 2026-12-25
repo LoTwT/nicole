@@ -25,7 +25,6 @@ if (blockStart !== -1) {
   body = body.slice(0, blockStart) + body.slice(blockEnd + end.length);
 }
 body = body.trim();
-// Older test releases put this warning directly in the original notes.
 if (prefix === "test-v" && body.startsWith(testWarning)) {
   body = body.slice(testWarning.length).trimStart();
 }

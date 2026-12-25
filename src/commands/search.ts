@@ -1,9 +1,7 @@
 import type { CommandDefinition } from "./types";
 
 export interface PinyinMatcher {
-  /** Full pinyin of the Chinese text, without tones or spaces. */
   full(text: string): string;
-  /** First letters of each syllable. */
   initials(text: string): string;
 }
 
@@ -37,7 +35,6 @@ export function readRecentCommandIds(
   }
 }
 
-/** Records a command at the front and returns the new recency list. */
 export function rememberRecentCommandId(
   id: string,
   storage: CommandStorage | null | undefined = browserStorage(),
@@ -50,16 +47,13 @@ export function rememberRecentCommandId(
   if (storage) {
     try {
       storage.setItem(RECENT_COMMANDS_KEY, JSON.stringify(next));
-    } catch {
-      // A full or disabled storage area must not break command execution.
-    }
+    } catch {}
   }
   return next;
 }
 
 let pinyinMatcher: Promise<PinyinMatcher> | null = null;
 
-/** Loads pinyin-pro on the first menu open; it stays out of the idle bundle. */
 export function loadPinyinMatcher(): Promise<PinyinMatcher> {
   pinyinMatcher ??= import("pinyin-pro").then(({ pinyin }) => ({
     full: (text) =>
@@ -83,7 +77,6 @@ function normalize(value: string): string {
   return value.toLowerCase().replace(/[\s_-]+/g, "");
 }
 
-/** Shared normalization for command, file and heading palette searches. */
 export function normalizeSearchText(value: string): string {
   return normalize(value);
 }
@@ -105,10 +98,6 @@ function rank(value: string, query: string, base: number): number | null {
   return null;
 }
 
-/**
- * Ranks one text against an already-normalized query. Direct text matches
- * score before full pinyin and initials, matching the slash menu ordering.
- */
 export function textMatchRank(
   text: string,
   normalizedQuery: string,
@@ -150,17 +139,11 @@ export interface FilterCommandsOptions {
   recentIds?: readonly string[];
 }
 
-/**
- * Filters by label, pinyin, initials and aliases. Recently used commands stay
- * in front while their own order keeps the most recent first.
- */
 export function filterCommands(
   commands: readonly CommandDefinition[],
   query: string,
   options: FilterCommandsOptions = {},
 ): CommandDefinition[] {
-  // A slash query is a single word; whitespace closes the menu in the
-  // controller and must not silently match a command here either.
   if (/\s/.test(query)) return [];
   const normalized = normalize(query);
   const recentIds = options.recentIds ?? [];

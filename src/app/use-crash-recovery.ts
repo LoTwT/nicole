@@ -29,7 +29,6 @@ import {
 } from "./tabs";
 import { describeWordDifference } from "./word-count";
 
-// Keep close/switch inside the same five-second budget as the window-close path.
 export const RECOVERY_OPERATION_TIMEOUT_MS = 5000;
 
 export interface RecoveryDialogState {
@@ -102,7 +101,6 @@ export interface CrashRecoveryController {
   startRecoveryTimer: (tabId: number) => void;
   stopAllRecoveryTimers: () => void;
   forgetRecoveryForTab: (tab: TabModel) => void;
-  /** Drops epoch tracking for a tab ID already removed from the open tabs list. */
   pruneClosedTabRecovery: (tabId: number) => void;
   writeRecoveryCopy: (tabId: number) => void;
   writeAllRecoveryCopies: () => void;
@@ -138,11 +136,6 @@ function recoveryKindFor(tab: TabModel): "workspace" | "single" | null {
   return null;
 }
 
-/**
- * A clean tab normally needs no copy, because its text is still on disk. An
- * externally deleted file is the exception: the only remaining copy of the
- * content lives in the tab until the user saves or closes it.
- */
 export function needsRecoveryCopy(tab: TabModel): boolean {
   if (!isDocumentTab(tab)) return false;
   return (
@@ -151,7 +144,6 @@ export function needsRecoveryCopy(tab: TabModel): boolean {
   );
 }
 
-/** Formats one backend RecoveryItem into a row for RecoveryDialog. */
 export function presentRecoveryItem(item: RecoveryItem): RecoveryDialogItem {
   let note: string;
   if (!item.restorable) {
@@ -173,10 +165,6 @@ export function presentRecoveryItem(item: RecoveryItem): RecoveryDialogItem {
   };
 }
 
-/**
- * Coordinates crash-recovery copy timers, per-tab write serialization and epoch
- * invalidation, recovery scanning, dialog resolution, and disk re-verification.
- */
 export function useCrashRecovery(
   options: CrashRecoveryOptions,
 ): CrashRecoveryController {
@@ -223,10 +211,6 @@ export function useCrashRecovery(
     };
   }
 
-  /**
-   * Tracks recovery writes and deletes so the close handshake can wait for them
-   * before telling Go the window is ready to close.
-   */
   function trackRecovery<T>(promise: Promise<T>): Promise<T> {
     pendingRecoveryOperations.add(promise);
     void promise
@@ -315,7 +299,6 @@ export function useCrashRecovery(
     options.rescheduleDirtyTabs();
   }
 
-  /** Called every five seconds by the per-tab copy timer after the first copy. */
   function onRecoveryDue(tabId: number): boolean {
     const tab = options.findTab(tabId);
     if (tab === null || !needsRecoveryCopy(tab)) {
@@ -347,12 +330,6 @@ export function useCrashRecovery(
     });
   }
 
-  /**
-   * Stops the copy timer for a tab and removes its copy. It is used when the
-   * text returns to the disk baseline, a tab closes, or a dialog discards the
-   * changes. An in-flight write deletes its own result when it finds the tab
-   * clean or gone.
-   */
   function forgetRecoveryForTab(tab: TabModel) {
     if (!isDocumentTab(tab)) return;
     recoveryTicker.stop(tab.id);
@@ -432,7 +409,6 @@ export function useCrashRecovery(
         }
       })
       .catch((error) => {
-        // A failed copy only goes to the log; the editor keeps working.
         console.warn("recovery: could not write copy", error);
       })
       .finally(() => {
@@ -464,7 +440,6 @@ export function useCrashRecovery(
     }
   }
 
-  /** Re-protects tabs whose copies were removed before a failed close. */
   function resumeRecoveryCopies(closing: readonly TabModel[]) {
     for (const tab of closing) {
       const current = options.findTab(tab.id);
@@ -476,12 +451,6 @@ export function useCrashRecovery(
     }
   }
 
-  /**
-   * A timed-out close/switch may leave an old delete in flight. Recovery ids are
-   * deterministic per kind/root/path, and the write cache suppresses identical
-   * text, so rewriting before that delete settles could lose the new copy. Wait
-   * for the old operations, reset the cache, then write again.
-   */
   async function resumeRecoveryCopiesAfterPending(
     closing: readonly TabModel[],
   ) {
@@ -549,10 +518,6 @@ export function useCrashRecovery(
     }
   }
 
-  /**
-   * Puts recovered text into a tab without writing anything. The copy id stays
-   * attached so saving, loading the disk version or closing the tab removes it.
-   */
   function setRecoveredContent(
     tab: DocumentTabModel,
     item: RecoveryItem,
@@ -565,20 +530,13 @@ export function useCrashRecovery(
     recoveryEpoch.set(tab.id, (recoveryEpoch.get(tab.id) ?? 0) + 1);
 
     const text = normalizeLineEndings(item.text);
-    // The copy on disk already has this text. Remember it so a later
-    // save-before-close pass does not rewrite the copy and lose its diskHash.
     recoveryWrites.set(tab.id, {
       written: text,
-      // A review copy was written before the page could confirm a baseline, so
-      // an untouched tab does not need an identical rewrite on close. Any edit
-      // or external state change compares against the actual current flag.
       writtenBaselineUnconfirmed: mode === "review",
       writing: false,
       queued: false,
     });
 
-    // An existing tab may have received a newer disk baseline from the watcher
-    // while the dialog was open. Never replace it with the older List snapshot.
     const itemDiskText =
       item.diskState === "missing" ? "" : normalizeLineEndings(item.diskText);
     const diskText = existing ? tab.originalText : itemDiskText;
@@ -595,7 +553,6 @@ export function useCrashRecovery(
     } else if (itemDiskText === diskText) {
       diskState = item.diskState === "same" ? "same" : "changed";
     } else if (tab.externalState === "none" && !isDirty(tab)) {
-      // The tab's baseline is current disk content, newer than the snapshot.
       diskState = text === diskText ? "same" : "changed";
     } else {
       diskState = "changed";
@@ -640,12 +597,6 @@ export function useCrashRecovery(
     }
   }
 
-  /**
-   * Opens one recovered document. With mode "review" it stays paused behind the
-   * recovery banner; with "restore" unchanged disk content is queued for the
-   * normal autosave. Returns null when the item cannot be used, typically a
-   * single-file path that no longer resolves safely.
-   */
   async function applyRecoveryItem(
     item: RecoveryItem,
     mode: "review" | "restore",
@@ -724,9 +675,6 @@ export function useCrashRecovery(
     const autosave: number[] = [];
     const skipped: string[] = [];
     try {
-      // The dialog can stay open for a long time. Re-read the disk state so a
-      // sync client or `git pull` cannot be mistaken for the version the user
-      // saw when the dialog opened.
       let listing: RecoveryListing;
       try {
         listing = await api.listRecovery(generation);
@@ -783,7 +731,6 @@ export function useCrashRecovery(
     return listing.items.find((item) => item.id === id) ?? null;
   }
 
-  /** Updates only the disk baseline and external state; the text stays put. */
   function applyRecoveryDiskChange(tab: TabModel, item: RecoveryItem) {
     if (!isDocumentTab(tab)) return;
     options.clearTabSaveTimers(tab.id);
@@ -826,8 +773,6 @@ export function useCrashRecovery(
         return;
       }
       if (current.revision !== revision || current.externalState !== "none") {
-        // A watcher update landed while List was running. Its revision bump
-        // makes the force save fail, but do not keep offering a stale decision.
         current.restored = false;
         return;
       }
@@ -840,9 +785,6 @@ export function useCrashRecovery(
           applyRecoveryDiskChange(current, item);
           return;
         }
-        // The page may have rewritten this copy without a disk hash after an
-        // edit, so List reports "changed" even when the disk text is unchanged.
-        // originalText is the baseline the user saw when reviewing the copy.
         if (normalizeLineEndings(item.diskText) !== current.originalText) {
           applyRecoveryDiskChange(current, item);
           return;

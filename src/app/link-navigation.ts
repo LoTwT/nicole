@@ -26,7 +26,6 @@ const SKIP_HEADING_NODES = new Set([
 
 export interface LinkSource {
   kind: "workspace" | "single";
-  /** Workspace-relative path for a workspace tab; absolute for a single file. */
   path: string;
   root: string | null;
 }
@@ -62,21 +61,12 @@ function decodeCharacterReference(reference: string): string | null {
   }
   if (!/^&[A-Za-z][A-Za-z0-9]+;$/.test(reference)) return null;
   if (typeof document === "undefined") return null;
-  // Attribute parsing keeps the full-name requirement: a legacy prefix such
-  // as `&not` is not expanded when the next character is alphanumeric, so
-  // `&notit;` stays literal while a complete reference such as `&notin;`
-  // decodes. Text content parsing would wrongly accept the prefix.
   const container = document.createElement("div");
   container.innerHTML = `<span data-entity="${reference}"></span>`;
   const decoded = container.firstElementChild?.getAttribute("data-entity") ?? "";
   return decoded === reference ? null : decoded;
 }
 
-/**
- * Applies the one Markdown destination semantic pass used for navigation.
- * Backslash escapes and character references are interpreted exactly once;
- * percent escapes are left for the HTTP or local-path rules that follow.
- */
 export function decodeLinkDestination(source: string): string {
   const value = parseMarkdownDestination(source);
   let result = "";
@@ -120,7 +110,6 @@ function isHttpDestination(value: string): boolean {
   }
 }
 
-/** Classifies a link destination without performing any navigation. */
 export function classifyLinkDestination(
   source: string,
   sourceLink: LinkSource,
@@ -177,11 +166,6 @@ function decodeHeadingEntity(source: string, node: {
   return decodeCharacterReference(source.slice(node.from, node.to));
 }
 
-/**
- * Visible text of a heading: formatting markers are syntax, link URLs and
- * titles are not visible, while code content, link labels and entity text
- * remain part of the heading.
- */
 function visibleHeadingSource(source: string): string {
   const replacements: { from: number; to: number; text: string }[] = [];
   markdownLanguage.parser.parse(source).iterate({
@@ -222,7 +206,6 @@ function visibleHeadingSource(source: string): string {
   return text;
 }
 
-/** Visible heading text for display and exact-text fragment aliases. */
 export function visibleHeadingText(source: string): string {
   return visibleHeadingSource(source).replace(/\s+/g, " ").trim();
 }
@@ -234,7 +217,6 @@ function slugifyHeading(text: string): string {
     .replace(/[^\p{L}\p{N}_-]/gu, "");
 }
 
-/** GitHub-style ids in document order, with collision suffixes. */
 export function headingAnchorIds(
   headings: readonly DocumentHeading[],
 ): string[] {
@@ -252,7 +234,6 @@ export function headingAnchorIds(
   });
 }
 
-/** Finds a generated id first, then an exact visible-text alias. */
 export function findHeadingByFragment(
   headings: readonly DocumentHeading[],
   fragment: string,

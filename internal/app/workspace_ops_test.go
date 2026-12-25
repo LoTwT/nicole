@@ -185,9 +185,7 @@ func TestRenameEntry(t *testing.T) {
 			t.Errorf("RenameEntry(name %q) succeeded, want an error", name)
 		}
 	}
-	// The slash-only check must run before the filesystem: with an existing
-	// folder named a, the old implementation would have renamed the file to
-	// a/b instead of rejecting the name.
+
 	if err := os.Mkdir(filepath.Join(root, "a"), 0o755); err != nil {
 		t.Fatal(err)
 	}

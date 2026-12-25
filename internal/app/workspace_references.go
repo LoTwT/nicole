@@ -20,7 +20,6 @@ const (
 	maxReferenceTotalBytes = 20 * 1024 * 1024
 )
 
-// WorkspaceReferenceDocument carries original bytes, including line endings.
 type WorkspaceReferenceDocument struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
@@ -30,8 +29,6 @@ type WorkspaceReferenceSnapshot struct {
 	Files []WorkspaceReferenceDocument `json:"files"`
 }
 
-// Documents must be the complete original snapshot, not unsaved tab text.
-// Updates contains only changed disk documents, under their original paths.
 type WorkspaceReferenceRenameRequest struct {
 	Source     string                       `json:"source"`
 	Name       string                       `json:"name"`
@@ -45,8 +42,6 @@ type WorkspaceReferenceRenameResult struct {
 	UpdatedFiles []string `json:"updatedFiles"`
 }
 
-// ReadReferenceSnapshot does not expand the ListFiles authorization boundary.
-// Any skipped, invalid or oversized document rejects the complete operation.
 func (w *Workspace) ReadReferenceSnapshot(generation int) (WorkspaceReferenceSnapshot, error) {
 	w.state.mu.RLock()
 	defer w.state.mu.RUnlock()
@@ -155,10 +150,6 @@ func verifyReferenceSnapshot(root *os.Root, expected map[string]string) error {
 	return nil
 }
 
-// RenameEntryWithReferences stages every result and a durable recovery copy
-// before touching source files. This is a recoverable batch, not an OS-wide
-// multi-file transaction. The frontend serializes its own saves and keeps all
-// dirty overlays in memory; this method accepts disk snapshot bytes only.
 func (w *Workspace) RenameEntryWithReferences(request WorkspaceReferenceRenameRequest) (WorkspaceReferenceRenameResult, error) {
 	return w.renameEntryWithReferences(request, nil)
 }
@@ -166,7 +157,7 @@ func (w *Workspace) RenameEntryWithReferences(request WorkspaceReferenceRenameRe
 func (w *Workspace) renameEntryWithReferences(request WorkspaceReferenceRenameRequest, beforeReplace func(int, string) error) (WorkspaceReferenceRenameResult, error) {
 	w.referenceMu.Lock()
 	defer w.referenceMu.Unlock()
-	// Pin the generation until the operation finishes, including rollback.
+
 	w.state.mu.RLock()
 	defer w.state.mu.RUnlock()
 	if w.state.root == "" {
@@ -236,7 +227,7 @@ func (w *Workspace) renameEntryWithReferences(request WorkspaceReferenceRenameRe
 	if err != nil {
 		return WorkspaceReferenceRenameResult{}, err
 	}
-	// Deliberately not an auto-cleaned .nicole-*.tmp: crash evidence survives.
+
 	backup := ".nicole-reference-backup-" + strings.TrimSuffix(strings.TrimPrefix(backupName, tempFilePrefix), tempFileSuffix)
 	if err := root.Mkdir(backup, 0o700); err != nil {
 		return WorkspaceReferenceRenameResult{}, err
@@ -343,8 +334,7 @@ func (w *Workspace) renameEntryWithReferences(request WorkspaceReferenceRenameRe
 			w.recordDiskHash(rootPath, moved, moved, []byte(content))
 		}
 	}
-	// All writes succeeded. A leftover backup is harmless and recoverable;
-	// reporting this as a failed rename would leave frontend tab paths stale.
+
 	_ = root.RemoveAll(backup)
 	return WorkspaceReferenceRenameResult{Path: target, UpdatedFiles: referenceUpdatedPaths(manifest)}, nil
 }
@@ -378,8 +368,6 @@ func writeReferenceStage(root *os.Root, name string, data []byte, mode fs.FileMo
 	return errors.Join(writeErr, chmodErr, syncErr, closeErr)
 }
 
-// This reader also accepts a renamed document whose extension changed. All
-// callers first prove its original path was in the Markdown snapshot.
 func readReferenceBytes(root *os.Root, rel string) ([]byte, fs.FileInfo, error) {
 	if err := validateTreePath(rel); err != nil {
 		return nil, nil, err
@@ -424,8 +412,7 @@ func (w *Workspace) rollbackReferenceRename(root *os.Root, rootPath, source, tar
 		failures = append(failures, err)
 	} else {
 		current, err := root.Lstat(filepath.FromSlash(target))
-		// Updating the renamed source replaces its inode; unchanged content is
-		// still safe to move, while an unrelated replacement is left in place.
+
 		safe := err == nil && os.SameFile(sourceInfo, current)
 		if !safe && !sourceInfo.IsDir() {
 			data, _, readErr := readReferenceBytes(root, target)

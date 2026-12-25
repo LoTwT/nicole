@@ -1,4 +1,3 @@
-/** Waits for a condition on a real clock; do not use it with fake timers. */
 export async function until(
   predicate: () => boolean,
   description: string,
