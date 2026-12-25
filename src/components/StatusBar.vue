@@ -52,7 +52,7 @@ const dotClass = computed(() => {
         @toggle="emit('toggle-theme')"
       />
     </div>
-    <span v-if="statistics" class="min-w-0 truncate text-[var(--text-secondary)]" data-writing-statistics :title="'按中日韩文字250字/分钟、其他文字200词/分钟估算'">
+    <span v-if="statistics" class="min-w-0 truncate tabular-nums text-[var(--text-secondary)]" data-writing-statistics :title="'按中日韩文字250字/分钟、其他文字200词/分钟估算'">
       <template v-if="statistics.hasSelection">选中 {{statistics.selectedWords.toLocaleString()}} 字 · </template>{{statistics.words.toLocaleString()}} 字 · 约 {{statistics.minutes}} 分钟
     </span>
     <span class="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1.5">

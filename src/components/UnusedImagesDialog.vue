@@ -262,14 +262,14 @@ function submit() {
         {{ error }}
       </p>
       <div class="flex items-center justify-between gap-2 text-[12px]">
-        <span>
+        <span class="tabular-nums">
           已扫描 {{ report?.scannedMarkdown ?? 0 }} 篇文档，发现
           {{ items.length }} 张未引用图片（已选 {{ selectedCount }} 张，约
           {{ formatSize(selectedBytes) }}）
         </span>
         <button
           type="button"
-          class="focus-ring rounded px-1.5 py-0.5 text-[var(--text-accent)] hover:bg-[var(--surface-subtle)]"
+          class="focus-ring rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[var(--text-accent)] hover:bg-[var(--surface-subtle)]"
           @click="toggleAll"
         >
           {{ allSelected ? "取消全选" : "全选" }}
@@ -283,7 +283,7 @@ function submit() {
           v-for="item in items"
           :key="item.path"
           :ref="(el) => setRowRef(item.path, el)"
-          class="flex items-center gap-2 rounded px-1.5 py-1 text-[12px] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
+          class="flex items-center gap-2 rounded-[var(--radius-sm)] px-1.5 py-1 text-[12px] text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
         >
           <input
             type="checkbox"
@@ -295,7 +295,7 @@ function submit() {
             "
           />
           <span
-            class="flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-[4px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[var(--text-muted)]"
+            class="flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[var(--text-muted)]"
             aria-hidden="true"
           >
             <img

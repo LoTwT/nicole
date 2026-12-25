@@ -1,22 +1,29 @@
 # `@ayingott/theme` 参考
 
-概要：记录 `@ayingott/theme` 0.4.0 提供的内容、与 0.3.0 的差异和字体文件体积问题，供[主题与字体](../specs/theming.md)引用。
+概要：记录 `@ayingott/theme` 0.5.0 提供的内容、与 0.4.0 / 0.3.0 的差异和字体文件体积问题，供[主题与字体](../specs/theming.md)引用。
 
 - 包名：`@ayingott/theme`
-- 版本：0.4.0
+- 版本：0.5.0
 - 仓库：`LoTwT/design-system`
-- 主题包事实核对日期：2026-11-03
-- Nicole 接入说明更新：2026-11-15
+- 主题包事实核对日期：2026-12-25
+- Nicole 接入说明更新：2026-12-25
 
 ## 提供的内容
 
-0.4.0 是一个纯 CSS 的 Tailwind v4 主题包，没有 JS 运行时。它提供：
+0.5.0 是一个纯 CSS 的 Tailwind v4 主题包，没有 JS 运行时。它提供：
 
 - 语义颜色变量：`--surface-*`、`--text-*`、`--accent-*` 等。
 - Paper（亮色）和 Ink（`.dark`，暗色）主题。
 - 可选的 Brutal 风格：`brutal.css` 加 `.brutal`。
 - 长文阅读层 `--reading-*`：65ch 行宽、1.7 行高、标题字号、链接色、代码背景色。
-- 焦点和无障碍工具类。
+- 焦点和无障碍工具类（`focus-ring`、`focus-ring-inset`、`focus-ring-on-accent`）。
+
+## 0.4.0 → 0.5.0 的变化
+
+- **圆角阶梯对齐 4px 栅格**：`--radius-md` `0.375rem`→`0.5rem`（8px）、`--radius-lg` `0.5rem`→`0.75rem`（12px）、`--radius-xl` `0.75rem`→`1rem`（16px）、`--radius-2xl` `1rem`→`1.5rem`（24px）；语义圆角 `--radius-card` `0.5rem`→`0.75rem`（12px）、`--radius-control` `0.375rem`→`0.5rem`（8px）；`--radius-sm`（4px）与 `--radius-xs`（2px）不变。
+- **边框对比度加强**：Paper 的 `--border-strong` 由 `#85837f` 加深为 `#7a7874`（对 `--surface-panel` 为 3.94:1，对 `--surface-muted` 为 3.37:1）；Ink 的 `--border-default` 透明度由 `0.16` 提高到 `0.22`，`--border-strong` 由 `#7d797b` 提亮为 `#8a8790`（对 `--surface-panel` 为 4.95:1，对 `--surface-muted` 为 3.40:1）。
+- **强调焦点环与交互色**：Paper 的 `--focus-ring-on-accent-color` 由 `var(--accent-contrast)` 改为 `var(--color-lavender-950)`；新增 `focus-ring-on-accent` 工具类（内缩 `outline-offset: -4px`）；`--shadow-focus` 改为读取运行时 `--focus-ring-shadow` 并新增 `shadow-focus` 工具类。Ink 的 `--accent-primary-hover` / `--accent-primary-active` 改为 `#7262ad` / `#57498c`，但 `--accent-primary` 仍为 `--color-lavender-700`（对画布 2.98:1）。
+- **色板与代码高亮微调**：更新 `--color-lavender-500`、`--color-warning-700`（Paper 警示色更深，对画布 5.65:1）以及 `mint-900`、`sky-50/900`、`amber-900`、`rose-900`；Paper 与 Ink 的 `--color-syntax-*`（`keyword`、`string`、`function`、`number`、`comment`、`operator`）均调整以提升可读性。
 
 ## 0.3.0 → 0.4.0 的变化
 
@@ -32,15 +39,16 @@
 
 | 变化 | Nicole 的处理 |
 |---|---|
-| `--accent-primary` 变成填充面 | Nicole 的主按钮颜色改由 `--nicole-primary-*` 承载：Paper 沿用 `--accent-primary-*` / `--accent-contrast-*`，Ink 因对比度改用 `lavender-300` 填充配 `lavender-900` 文字，焦点环改用 on-accent token；取值和依据见[界面与交互](../specs/ui.md#视觉与动效)。编辑器光标从 `--accent-primary` 改为回退到 `--text-accent`。 |
+| 圆角阶梯升级（`--radius-card` 12px、`--radius-control` 8px） | 界面按三层圆角分工：容器/浮层用 `--radius-card`（12px），常规控件用 `--radius-control`（8px），≤24px 紧凑图标按钮、小徽标及 8px 内边距浮层内的紧贴控件用 `--radius-sm`（4px）以保持同心，行内代码与搜索高亮用 `--radius-xs`（2px）。 |
+| `--accent-primary` 变成填充面（0.5.0 Ink 仍为 `lavender-700`） | Nicole 的主按钮颜色继续由 `--nicole-primary-*` 承载：Paper 沿用 `--accent-primary-*` / `--accent-contrast-*`，Ink 因对画布对比度（2.98:1）继续使用 `lavender-300` 填充配 `lavender-900` 文字。焦点环沿用外部 `focus-ring` 覆盖 `--focus-ring-color`/`--focus-ring-shadow` 为 on-accent token（Paper 读取 `--color-lavender-950`，Ink 读取 `#ffffff` 对画布高对比），不切换为内缩的 `focus-ring-on-accent`（否则 Ink 下白色内描边会落在浅色 `lavender-300` 填充上）。 |
 | 默认选区对比度不足 | `src/style.css` 的 `--nicole-selection` 保留 `--reading-selection` 覆盖钩子，Paper 回退到 `--color-lavender-200`（`#ded4ff`），Ink 回退到 `--color-lavender-900`（`#3d345d`）；Ink 的 `--accent-soft` 与代码背景太接近。具体层叠与对比度见[编辑器主题](../specs/theming.md#编辑器主题)。 |
 | Paper 的选中行和文件树悬停对侧栏太淡 | Nicole 用 `--nicole-selected-row`：Paper 为 `lavender-200`，Ink 为 `lavender-900`，文件树、命令面板和 slash 菜单共用；文件树悬停另用 `--nicole-file-tree-hover`：Paper `--surface-muted`，Ink `--surface-subtle`。两者都不改变全局 token。取值见[界面与交互](../specs/ui.md#视觉与动效)。 |
 | 任务框的独立指示色 | `--nicole-checkbox-checked-*` 和勾选标记继续回退到 `--text-accent` / `--surface-canvas`，不随 `--accent-primary` 变浅。 |
 | popover 高于 overlay 和 modal | 打开命令面板前关闭 popover 层和浮出侧栏；对话框只关闭 slash 菜单和模式菜单，浮出侧栏保持打开并使用 `--z-header` 位于对话框之下。 |
 | `--opacity-*` 改为百分比 | Nicole 只用 Tailwind 的 `opacity-0`、`opacity-40`、`opacity-50`、`opacity-100`，不引用主题包的 `--opacity-*` token。 |
 | 移除 `--container-xs` 到 `--container-2xl` | Nicole 使用 `max-w-[420px]` 和 Tailwind 默认的 `max-w-50`，不依赖这些 token。 |
-| `--ease-emphasized`、`--shadow-2xs/2xl`、运行时 `--shadow-card/panel` | Nicole 只直接使用 `--shadow-lg`，没有使用这些 token，不受影响。 |
-| 新增深色 `--color-syntax-*` | 语言高亮已接入，编辑器与只读预览共用 `src/editor/rendering/rendering.css` 的 token 样式，读取主题包的代码高亮变量。 |
+| `--ease-emphasized`、`--shadow-2xs/2xl`、运行时 `--shadow-card/panel/focus` | Nicole 只直接使用 `--shadow-lg` 与 `focus-ring`，不受影响。 |
+| 更新亮暗 `--color-syntax-*` | 编辑器与只读预览共用 `src/editor/rendering/rendering.css` 的 token 样式，读取主题包 0.5.0 代码高亮变量，回退色同步更新。 |
 
 ## 限制
 

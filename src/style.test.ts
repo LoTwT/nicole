@@ -212,7 +212,7 @@ describe("primary button contract", () => {
     expect(focus).not.toMatch(/outline|box-shadow/);
 
     expect(declaration(themeLightCss, "--focus-ring-on-accent-color")).toBe(
-      "var(--accent-contrast)",
+      "var(--color-lavender-950)",
     );
     expect(declaration(themeDarkCss, "--focus-ring-on-accent-color")).toBe(
       "var(--accent-contrast)",

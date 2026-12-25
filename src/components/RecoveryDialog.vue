@@ -37,7 +37,7 @@ const actionClass =
       >
         <div class="flex items-baseline justify-between gap-3">
           <span class="min-w-0 truncate font-medium">{{ item.name }}</span>
-          <span class="shrink-0 text-[12px] text-[var(--text-muted)]">
+          <span class="shrink-0 text-[12px] tabular-nums text-[var(--text-muted)]">
             {{ item.time }}
           </span>
         </div>
@@ -49,7 +49,7 @@ const actionClass =
           {{ item.location }}
         </div>
         <div
-          class="mt-0.5 text-[12px]"
+          class="mt-0.5 text-[12px] tabular-nums"
           :class="
             item.unable
               ? 'text-[var(--status-danger-fg)]'

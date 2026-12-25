@@ -125,7 +125,7 @@ watch(
           @click="emit('select', index)"
         >
           <span
-            class="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[5px] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] font-mono text-[10px] font-medium leading-none text-[var(--text-secondary)]"
+            class="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] font-mono text-[10px] font-medium leading-none text-[var(--text-secondary)]"
             aria-hidden="true"
           >
             {{ item.glyph }}

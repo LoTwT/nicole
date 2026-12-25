@@ -238,7 +238,7 @@ defineExpose({
     <button
       ref="searchButton"
       type="button"
-      class="focus-ring mx-2.5 mb-2 flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--surface-subtle)] px-2 py-1.5 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+      class="focus-ring mx-2 mb-2 flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--surface-subtle)] px-2 py-1.5 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
       :class="{ 'bg-[var(--nicole-selected-row)] text-[var(--text-primary)]': searchActive }"
       :title="`搜索工作区 ${commandShortcut('nav.search', platform)}`"
       :aria-label="`搜索工作区 ${commandShortcut('nav.search', platform)}`"
@@ -250,7 +250,7 @@ defineExpose({
 
     <template v-if="!searchActive">
       <div
-        class="flex h-[26px] shrink-0 items-center gap-0.5 px-2.5"
+        class="flex h-[26px] shrink-0 items-center gap-0.5 px-2"
         role="group"
         aria-label="工作区操作"
       >
@@ -263,7 +263,7 @@ defineExpose({
         <button
           ref="newFileButton"
           type="button"
-          class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+          class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
           :aria-label="newFileHint"
           :title="newFileHint"
           @click="startRootCreate('create-file', newFileButton)"
@@ -273,7 +273,7 @@ defineExpose({
         <button
           ref="newFolderButton"
           type="button"
-          class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+          class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
           :aria-label="newFolderHint"
           :title="newFolderHint"
           @click="startRootCreate('create-folder', newFolderButton)"
@@ -282,7 +282,7 @@ defineExpose({
         </button>
         <button
           type="button"
-          class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+          class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
           :aria-label="collapseHint"
           :title="collapseHint"
           @click="collapseAll"
@@ -292,7 +292,7 @@ defineExpose({
         <button
           ref="moreButton"
           type="button"
-          class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+          class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
           :aria-label="moreHint"
           :title="moreHint"
           aria-haspopup="menu"
@@ -343,7 +343,7 @@ defineExpose({
     >
       <button
         type="button"
-        class="focus-ring grid size-6 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        class="focus-ring grid size-6 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
         :aria-label="`切换文件夹 ${commandShortcut('app.open-folder', platform)}`"
         :title="`切换文件夹 ${commandShortcut('app.open-folder', platform)}`"
         @click="emit('open-folder')"
@@ -358,7 +358,7 @@ defineExpose({
         />
         <button
           type="button"
-          class="focus-ring grid size-6 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          class="focus-ring grid size-6 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
           :aria-label="`设置 ${commandShortcut('app.settings', platform)}`"
           :title="`设置 ${commandShortcut('app.settings', platform)}`"
           @click="emit('run-command', 'app.settings')"

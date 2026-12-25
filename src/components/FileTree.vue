@@ -806,7 +806,7 @@ defineExpose({
   <div class="flex min-h-0 flex-1 flex-col">
     <div
       ref="tree"
-      class="min-h-0 flex-1 overflow-auto"
+      class="min-h-0 flex-1 overflow-auto px-2"
       role="tree"
       aria-label="文件"
       @keydown="handleTreeKeydown"
@@ -832,7 +832,7 @@ defineExpose({
         <div
           v-if="isRootCreate && editing"
           class="flex h-[26px] items-center gap-1.5 pr-1"
-          :style="{ paddingLeft: '8px' }"
+          :style="{ paddingLeft: '4px' }"
         >
           <span class="w-3 shrink-0"></span>
           <AppIcon

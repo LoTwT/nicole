@@ -20,7 +20,7 @@ export const highlightStyle = HighlightStyle.define([
     tag: tags.monospace,
     fontFamily: "var(--reading-font-mono)",
     backgroundColor: "var(--reading-code-bg)",
-    borderRadius: "3px",
+    borderRadius: "var(--radius-xs)",
   },
   { tag: tags.processingInstruction, color: "var(--nicole-syntax-mark)" },
   { tag: tags.heading, fontWeight: "700" },
@@ -185,7 +185,7 @@ export const editorTheme = EditorView.theme({
   ".cm-nicole-image": {
     display: "inline-block",
     maxWidth: "100%",
-    borderRadius: "6px",
+    borderRadius: "var(--radius-control)",
   },
   ".cm-nicole-hr": {
     display: "inline-block",

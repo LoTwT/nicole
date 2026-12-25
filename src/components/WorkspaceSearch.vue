@@ -201,15 +201,15 @@ defineExpose({ focusInput });
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col" data-search-panel>
-    <div class="shrink-0 px-2.5 pb-1.5">
+    <div class="shrink-0 px-2 pb-2">
       <div
-        class="flex h-7 items-center gap-1 rounded-[var(--radius-control)] bg-[var(--surface-subtle)] pl-2 pr-1"
+        class="flex h-7 items-center gap-1 rounded-[var(--radius-control)] bg-[var(--surface-subtle)] px-1"
       >
         <input
           ref="input"
           type="text"
           data-search-input
-          class="focus-ring min-w-0 flex-1 bg-transparent text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          class="focus-ring h-5 min-w-0 flex-1 rounded-[var(--radius-sm)] bg-transparent px-1 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           aria-label="搜索工作区"
           placeholder="搜索工作区"
           autocomplete="off"
@@ -221,7 +221,7 @@ defineExpose({ focusInput });
         <button
           type="button"
           data-search-case
-          class="focus-ring grid size-5 shrink-0 place-items-center rounded-[var(--radius-control)] text-[11px] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+          class="focus-ring grid size-5 shrink-0 place-items-center rounded-[var(--radius-sm)] text-[11px] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
           :class="{ 'bg-[var(--nicole-selected-row)] text-[var(--text-primary)]': caseSensitive }"
           :aria-label="'区分大小写'"
           :aria-pressed="caseSensitive"
@@ -233,7 +233,7 @@ defineExpose({ focusInput });
         <button
           type="button"
           data-search-regex
-          class="focus-ring grid size-5 shrink-0 place-items-center rounded-[var(--radius-control)] text-[11px] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+          class="focus-ring grid size-5 shrink-0 place-items-center rounded-[var(--radius-sm)] text-[11px] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
           :class="{ 'bg-[var(--nicole-selected-row)] text-[var(--text-primary)]': regex }"
           aria-label="使用正则表达式"
           :aria-pressed="regex"
@@ -246,7 +246,7 @@ defineExpose({ focusInput });
     </div>
 
     <div
-      class="min-h-[26px] shrink-0 px-2.5 py-1 text-[11px] leading-4 text-[var(--text-muted)]"
+      class="min-h-[26px] shrink-0 px-2 py-1 text-[11px] leading-4 tabular-nums text-[var(--text-muted)]"
       role="status"
       aria-live="polite"
       aria-atomic="true"
@@ -263,23 +263,23 @@ defineExpose({ focusInput });
         :data-search-path="group.path"
       >
         <div
-          class="flex items-baseline gap-1.5 px-2.5 pb-0.5 pt-2"
+          class="flex items-baseline gap-1.5 px-2 pb-0.5 pt-2"
           role="heading"
           aria-level="2"
         >
           <span
-            class="min-w-0 truncate text-[11px] font-semibold text-[var(--text-secondary)]"
+            class="min-w-0 truncate text-[12px] font-semibold text-[var(--text-secondary)]"
             :title="group.path"
           >
             {{ group.name }}
           </span>
           <span
             v-if="group.folder"
-            class="min-w-0 truncate text-[10px] text-[var(--text-muted)]"
+            class="min-w-0 truncate text-[11px] text-[var(--text-muted)]"
           >
             {{ group.folder }}
           </span>
-          <span class="ml-auto shrink-0 text-[10px] text-[var(--text-muted)]">
+          <span class="ml-auto shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">
             {{ group.matchCount }} 处
           </span>
         </div>
@@ -289,12 +289,12 @@ defineExpose({ focusInput });
           type="button"
           data-search-result
           :data-search-line="line.line"
-          class="focus-ring flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--nicole-file-tree-hover)] hover:text-[var(--text-primary)]"
+          class="focus-ring flex w-full items-baseline gap-2 px-2 py-1 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--nicole-file-tree-hover)] hover:text-[var(--text-primary)]"
           :aria-label="lineLabel(line)"
           :title="line.text"
           @click="openLine(line, $event)"
         >
-          <span class="w-7 shrink-0 text-right text-[10px] text-[var(--text-muted)]">
+          <span class="w-7 shrink-0 text-right text-[11px] tabular-nums text-[var(--text-muted)]">
             {{ line.line }}
           </span>
           <span class="min-w-0 flex-1 truncate">
