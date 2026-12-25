@@ -203,6 +203,17 @@ describe("AppSidebar", () => {
   it("toggles the theme from the sidebar footer", async () => {
     const log = mount();
     await settle();
+    const footer = host
+      .querySelector('[data-settings-button="sidebar"]')!
+      .closest(".border-t")!;
+    const footerLabels = [...footer.querySelectorAll("button")].map((button) =>
+      button.getAttribute("aria-label"),
+    );
+    expect(footerLabels).toEqual([
+      "设置 ⌘,",
+      "切换到暗色主题",
+      "切换文件夹 ⌘O",
+    ]);
     host
       .querySelector<HTMLButtonElement>('button[aria-label="切换到暗色主题"]')!
       .click();

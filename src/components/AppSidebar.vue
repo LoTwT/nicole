@@ -342,21 +342,7 @@ defineExpose({
     <div
       class="flex h-[26px] shrink-0 items-center justify-between border-t border-[var(--border-subtle)] px-2 py-0"
     >
-      <button
-        type="button"
-        class="focus-ring grid size-6 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-        :aria-label="`切换文件夹 ${commandShortcut('app.open-folder', platform)}`"
-        :title="`切换文件夹 ${commandShortcut('app.open-folder', platform)}`"
-        @click="emit('open-folder')"
-      >
-        <AppIcon name="folder-open" :size="14" />
-      </button>
       <div class="flex items-center gap-1">
-        <ThemeToggle
-          data-theme-toggle="sidebar"
-          :is-dark="isDark"
-          @toggle="emit('toggle-theme')"
-        />
         <button
           type="button"
           data-settings-button="sidebar"
@@ -373,7 +359,21 @@ defineExpose({
         >
           <AppIcon name="gear" :size="14" />
         </button>
+        <ThemeToggle
+          data-theme-toggle="sidebar"
+          :is-dark="isDark"
+          @toggle="emit('toggle-theme')"
+        />
       </div>
+      <button
+        type="button"
+        class="focus-ring grid size-6 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        :aria-label="`切换文件夹 ${commandShortcut('app.open-folder', platform)}`"
+        :title="`切换文件夹 ${commandShortcut('app.open-folder', platform)}`"
+        @click="emit('open-folder')"
+      >
+        <AppIcon name="folder-open" :size="14" />
+      </button>
     </div>
 
     <div
