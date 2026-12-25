@@ -55,11 +55,6 @@ const dotClass = computed(() => {
     class="flex h-[26px] shrink-0 items-center gap-3 border-t border-[var(--border-subtle)] px-3.5 text-[12px] text-[var(--text-muted)]"
   >
     <div v-if="showThemeToggle" class="-ml-1.5 flex shrink-0 items-center gap-1">
-      <ThemeToggle
-        data-theme-toggle="status"
-        :is-dark="isDark === true"
-        @toggle="emit('toggle-theme')"
-      />
       <button
         type="button"
         data-settings-button="status"
@@ -76,6 +71,11 @@ const dotClass = computed(() => {
       >
         <AppIcon name="gear" :size="14" />
       </button>
+      <ThemeToggle
+        data-theme-toggle="status"
+        :is-dark="isDark === true"
+        @toggle="emit('toggle-theme')"
+      />
     </div>
     <span v-if="statistics" class="min-w-0 truncate tabular-nums text-[var(--text-secondary)]" data-writing-statistics :title="'按中日韩文字250字/分钟、其他文字200词/分钟估算'">
       <template v-if="statistics.hasSelection">选中 {{statistics.selectedWords.toLocaleString()}} 字 · </template>{{statistics.words.toLocaleString()}} 字 · 约 {{statistics.minutes}} 分钟

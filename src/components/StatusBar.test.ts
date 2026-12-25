@@ -135,6 +135,10 @@ describe("StatusBar", () => {
 
   it("pairs the settings button with the fallback theme toggle and reflects active state", () => {
     const { host, onOpenSettings } = mount(true, { settingsActive: true });
+    const footerButtons = [...host.querySelectorAll("footer button")].map(
+      (button) => button.getAttribute("aria-label"),
+    );
+    expect(footerButtons).toEqual(["设置 ⌘,", "切换到暗色主题"]);
     const settingsBtn = host.querySelector<HTMLButtonElement>(
       '[data-settings-button="status"]',
     )!;
