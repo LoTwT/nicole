@@ -15,6 +15,7 @@ export interface AppInfo {
 export interface AppSettings {
   writingPreferences?: WritingPreferences;
   theme: string;
+  background: BackgroundSettings;
   editorMode: string;
   outlineVisible: boolean;
   formatToolbarVisible: boolean;
@@ -35,6 +36,19 @@ export interface AssetDrop {
   folderToken?: string;
   x: number;
   y: number;
+}
+
+export interface BackgroundPickResult {
+  canceled: boolean;
+  background: BackgroundSettings;
+}
+
+export interface BackgroundSettings {
+  imageFile: string;
+  detectedTheme: string;
+  opacity: number;
+  fit: string;
+  position: string;
 }
 
 export interface DirectoryListing {
@@ -329,9 +343,12 @@ export const Assets = {
 } as const;
 
 export const Settings = {
+  clearBackgroundImage: bind<[], BackgroundSettings>("Settings.ClearBackgroundImage", () => []),
   get: bind<[], AppSettings>("Settings.Get", () => []),
   migrateLegacyTheme: bind<[string], AppSettings>("Settings.MigrateLegacyTheme", (legacy: string) => [legacy]),
+  pickBackgroundImage: bind<[], BackgroundPickResult>("Settings.PickBackgroundImage", () => []),
   removeRecentFolder: bind<[string], void>("Settings.RemoveRecentFolder", (folder: string) => [folder]),
+  setBackground: bind<[number, string, string], void>("Settings.SetBackground", (opacity: number, fit: string, position: string) => [opacity, fit, position]),
   setEditorMode: bind<[string], void>("Settings.SetEditorMode", (mode: string) => [mode]),
   setExpandedFolders: bind<[string, string[]], void>("Settings.SetExpandedFolders", (root: string, folders: string[]) => [root, folders]),
   setFonts: bind<[string, string, string], void>("Settings.SetFonts", (uiFont: string, readingFont: string, codeFont: string) => [uiFont, readingFont, codeFont]),

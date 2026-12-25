@@ -30,7 +30,7 @@ export const editorTheme = EditorView.theme({
   "&": {
     height: "100%",
     color: "var(--reading-fg)",
-    backgroundColor: "var(--reading-bg)",
+    backgroundColor: "var(--nicole-editor-bg)",
     fontSize: "var(--reading-font-size)",
   },
   ".cm-scroller": {

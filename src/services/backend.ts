@@ -16,6 +16,8 @@ import {
   type AppInfo,
   type AppSettings,
   type AssetDrop,
+  type BackgroundPickResult,
+  type BackgroundSettings,
   type DirectoryListing,
   type FileEntry,
   type FolderPick,
@@ -45,6 +47,8 @@ export type {
   AppInfo,
   AppSettings,
   AssetDrop,
+  BackgroundPickResult,
+  BackgroundSettings,
   DirectoryListing,
   FileEntry,
   FolderPick,
@@ -70,7 +74,7 @@ export type {
   WorkspaceSnippets,
 };
 
-export type ThemeSetting = "system" | "light" | "dark";
+export type ThemeSetting = "system" | "light" | "dark" | "background";
 export type EditorModeSetting = "live" | "immersive" | "source";
 
 export interface ReferenceRenameRequest {
@@ -364,6 +368,22 @@ export function migrateLegacyTheme(legacy: string): Promise<AppSettings> {
 
 export function setTheme(theme: ThemeSetting): Promise<void> {
   return Settings.setTheme(theme);
+}
+
+export function pickBackgroundImage(): Promise<BackgroundPickResult> {
+  return Settings.pickBackgroundImage();
+}
+
+export function clearBackgroundImage(): Promise<BackgroundSettings> {
+  return Settings.clearBackgroundImage();
+}
+
+export function setBackground(
+  opacity: number,
+  fit: string,
+  position: string,
+): Promise<void> {
+  return Settings.setBackground(opacity, fit, position);
 }
 
 export function setEditorMode(mode: EditorModeSetting): Promise<void> {

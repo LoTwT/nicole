@@ -1,6 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 
+import {
+  BACKGROUND_FIT_OPTIONS,
+  BACKGROUND_POSITION_OPTIONS,
+  DEFAULT_BACKGROUND_OPACITY,
+  backgroundImageUrl,
+  defaultBackgroundSettings,
+  isBackgroundFit,
+  isBackgroundPosition,
+  type BackgroundFit,
+  type BackgroundPosition,
+  type NormalizedBackgroundSettings,
+} from "../app/background";
 import type { AppPlatform } from "../app/platform";
 import type { FontField, SlashMode } from "../app/settings-display";
 import {
@@ -16,6 +28,8 @@ const props = defineProps<{
   version?: string | null;
   writingPreferences?: WritingPreferences;
   theme: ThemeSetting;
+  background?: NormalizedBackgroundSettings;
+  backgroundBusy?: boolean;
   uiFont: string;
   readingFont: string;
   codeFont: string;
@@ -28,6 +42,15 @@ const props = defineProps<{
 const emit = defineEmits<{
   "update:writing-preferences": [patch: Partial<WritingPreferences>];
   "update:theme": [theme: ThemeSetting];
+  "pick-background": [];
+  "clear-background": [];
+  "update:background": [
+    patch: Partial<{
+      opacity: number;
+      fit: BackgroundFit;
+      position: BackgroundPosition;
+    }>,
+  ];
   "update:font": [field: FontField, value: string];
   "update:show-all-files": [value: boolean];
   "update:hide-markdown-extension": [value: boolean];
@@ -43,9 +66,48 @@ const displayVersion = computed(() => {
 });
 
 const themeSelect = ref<HTMLSelectElement | null>(null);
+const backgroundPickButton = ref<HTMLButtonElement | null>(null);
+const backgroundOpacityInput = ref<HTMLInputElement | null>(null);
+let focusPickAfterClear = false;
 const resolvedWritingPreferences = computed(
   () => props.writingPreferences ?? defaultWritingPreferences(),
 );
+const resolvedBackground = computed(
+  () => props.background ?? defaultBackgroundSettings(),
+);
+const backgroundPreviewUrl = computed(() =>
+  backgroundImageUrl(resolvedBackground.value.imageFile),
+);
+const hasBackgroundImage = computed(() => backgroundPreviewUrl.value !== null);
+const backgroundOpacityPercent = computed(() =>
+  Math.round(resolvedBackground.value.opacity * 100),
+);
+const defaultBackgroundOpacityPercent = Math.round(
+  DEFAULT_BACKGROUND_OPACITY * 100,
+);
+const isDefaultBackgroundOpacity = computed(
+  () => backgroundOpacityPercent.value === defaultBackgroundOpacityPercent,
+);
+const backgroundDetectedLabel = computed(() => {
+  if (resolvedBackground.value.detectedTheme === "dark") {
+    return "检测到深色背景图";
+  }
+  if (resolvedBackground.value.detectedTheme === "light") {
+    return "检测到浅色背景图";
+  }
+  return "";
+});
+const backgroundThemeHint = computed(() => {
+  if (props.theme !== "background") {
+    return "";
+  }
+  if (!hasBackgroundImage.value) {
+    return "未设置背景图时跟随系统外观";
+  }
+  return resolvedBackground.value.detectedTheme === "dark"
+    ? "已按背景图亮度自动切换为暗色主题"
+    : "已按背景图亮度自动切换为亮色主题";
+});
 
 const slashModes: readonly { id: SlashMode; label: string }[] = [
   { id: "live", label: "实时预览" },
@@ -63,10 +125,63 @@ function checkedValue(event: Event): boolean {
 
 function updateTheme(event: Event): void {
   const value = (event.target as HTMLSelectElement).value;
-  if (value === "system" || value === "light" || value === "dark") {
+  if (
+    value === "system" ||
+    value === "light" ||
+    value === "dark" ||
+    value === "background"
+  ) {
     emit("update:theme", value);
   }
 }
+
+function updateBackgroundOpacity(event: Event): void {
+  const percent = Number((event.target as HTMLInputElement).value);
+  if (Number.isFinite(percent)) {
+    emit("update:background", { opacity: percent / 100 });
+  }
+}
+
+function resetBackgroundOpacity(): void {
+  emit("update:background", { opacity: DEFAULT_BACKGROUND_OPACITY });
+  backgroundOpacityInput.value?.focus();
+}
+
+function updateBackgroundFit(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  if (isBackgroundFit(value)) {
+    emit("update:background", { fit: value });
+  }
+}
+
+function updateBackgroundPosition(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  if (isBackgroundPosition(value)) {
+    emit("update:background", { position: value });
+  }
+}
+
+function handleClearBackground(): void {
+  focusPickAfterClear = true;
+  emit("clear-background");
+}
+
+watch(hasBackgroundImage, async (hasImage) => {
+  if (!hasImage && focusPickAfterClear) {
+    focusPickAfterClear = false;
+    await nextTick();
+    backgroundPickButton.value?.focus();
+  }
+});
+
+watch(
+  () => props.backgroundBusy,
+  (busy) => {
+    if (!busy && hasBackgroundImage.value) {
+      focusPickAfterClear = false;
+    }
+  },
+);
 
 onMounted(() => {
   themeSelect.value?.focus();
@@ -92,21 +207,167 @@ onMounted(() => {
           外观
         </h2>
         <div class="mt-3 space-y-4">
-          <div class="flex items-center justify-between gap-4">
-            <label for="settings-theme" class="text-[13px] text-[var(--text-primary)]">
-              主题
-            </label>
-            <select
-              id="settings-theme"
-              ref="themeSelect"
-              class="focus-ring rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
-              :value="theme"
-              @change="updateTheme"
+          <div>
+            <div class="flex items-center justify-between gap-4">
+              <label for="settings-theme" class="text-[13px] text-[var(--text-primary)]">
+                主题
+              </label>
+              <select
+                id="settings-theme"
+                ref="themeSelect"
+                class="focus-ring rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+                :value="theme"
+                @change="updateTheme"
+              >
+                <option value="system">跟随系统</option>
+                <option value="light">亮色</option>
+                <option value="dark">暗色</option>
+                <option value="background">跟随背景图</option>
+              </select>
+            </div>
+            <p
+              v-if="backgroundThemeHint"
+              data-background-theme-hint
+              class="mb-0 mt-1 text-[12px] text-[var(--text-muted)]"
             >
-              <option value="system">跟随系统</option>
-              <option value="light">亮色</option>
-              <option value="dark">暗色</option>
-            </select>
+              {{ backgroundThemeHint }}
+            </p>
+          </div>
+
+          <div class="space-y-3" data-settings-background>
+            <div class="flex items-center justify-between gap-4">
+              <span class="text-[13px] text-[var(--text-primary)]">
+                背景图片
+              </span>
+              <div class="flex items-center gap-2">
+                <button
+                  v-if="hasBackgroundImage"
+                  type="button"
+                  data-background-clear
+                  :disabled="backgroundBusy === true"
+                  class="focus-ring rounded-[var(--radius-control)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-50"
+                  @click="handleClearBackground"
+                >
+                  清除图片
+                </button>
+                <button
+                  ref="backgroundPickButton"
+                  type="button"
+                  data-background-pick
+                  :disabled="backgroundBusy === true"
+                  class="button-secondary focus-ring rounded-[var(--radius-control)] border px-2.5 py-1 text-[12px] disabled:cursor-default disabled:opacity-50"
+                  @click="emit('pick-background')"
+                >
+                  {{ hasBackgroundImage ? "更换图片" : "选择图片" }}
+                </button>
+              </div>
+            </div>
+
+            <template v-if="hasBackgroundImage">
+              <div class="flex items-center gap-3">
+                <div
+                  data-background-preview
+                  class="h-9 w-14 shrink-0 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-cover bg-center"
+                  :style="{
+                    backgroundImage: `url(&quot;${backgroundPreviewUrl}&quot;)`,
+                  }"
+                  aria-hidden="true"
+                ></div>
+                <span
+                  v-if="backgroundDetectedLabel"
+                  data-background-detected-theme
+                  class="text-[12px] text-[var(--text-muted)]"
+                >
+                  {{ backgroundDetectedLabel }}
+                </span>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between gap-4">
+                  <label
+                    for="settings-background-opacity"
+                    class="text-[13px] text-[var(--text-primary)]"
+                  >
+                    背景不透明度
+                  </label>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-background-opacity-reset
+                      :disabled="isDefaultBackgroundOpacity"
+                      class="focus-ring rounded-[var(--radius-control)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-[var(--text-muted)]"
+                      aria-label="背景不透明度恢复默认"
+                      @click="resetBackgroundOpacity"
+                    >
+                      恢复默认
+                    </button>
+                    <span
+                      data-background-opacity-value
+                      class="min-w-[3ch] text-right text-[12px] tabular-nums text-[var(--text-muted)]"
+                    >
+                      {{ backgroundOpacityPercent }}%
+                    </span>
+                  </div>
+                </div>
+                <input
+                  id="settings-background-opacity"
+                  ref="backgroundOpacityInput"
+                  type="range"
+                  min="5"
+                  max="100"
+                  step="1"
+                  class="focus-ring mt-1.5 w-full accent-[var(--text-accent)]"
+                  :value="backgroundOpacityPercent"
+                  @input="updateBackgroundOpacity"
+                />
+              </div>
+
+              <div class="flex items-center justify-between gap-4">
+                <label
+                  for="settings-background-fit"
+                  class="text-[13px] text-[var(--text-primary)]"
+                >
+                  显示方式
+                </label>
+                <select
+                  id="settings-background-fit"
+                  class="focus-ring rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+                  :value="resolvedBackground.fit"
+                  @change="updateBackgroundFit"
+                >
+                  <option
+                    v-for="option in BACKGROUND_FIT_OPTIONS"
+                    :key="option.id"
+                    :value="option.id"
+                  >
+                    {{ option.label }}
+                  </option>
+                </select>
+              </div>
+
+              <div class="flex items-center justify-between gap-4">
+                <label
+                  for="settings-background-position"
+                  class="text-[13px] text-[var(--text-primary)]"
+                >
+                  对齐位置
+                </label>
+                <select
+                  id="settings-background-position"
+                  class="focus-ring rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+                  :value="resolvedBackground.position"
+                  @change="updateBackgroundPosition"
+                >
+                  <option
+                    v-for="option in BACKGROUND_POSITION_OPTIONS"
+                    :key="option.id"
+                    :value="option.id"
+                  >
+                    {{ option.label }}
+                  </option>
+                </select>
+              </div>
+            </template>
           </div>
 
           <div>

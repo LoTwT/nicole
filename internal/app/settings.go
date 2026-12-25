@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,9 +25,10 @@ const (
 	maxSidebarWidth     = 400
 	maxRecentFolders    = 10
 
-	themeSystem = "system"
-	themeLight  = "light"
-	themeDark   = "dark"
+	themeSystem     = "system"
+	themeLight      = "light"
+	themeDark       = "dark"
+	themeBackground = "background"
 
 	editorModeLive      = "live"
 	editorModeImmersive = "immersive"
@@ -34,7 +36,7 @@ const (
 )
 
 var (
-	errInvalidTheme      = errors.New("settings: theme must be system, light or dark")
+	errInvalidTheme      = errors.New("settings: theme must be system, light, dark or background")
 	errInvalidEditorMode = errors.New("settings: editor mode must be live, immersive or source")
 )
 
@@ -48,6 +50,8 @@ type AppSettings struct {
 	WritingPreferences WritingPreferences `json:"writingPreferences,omitempty"`
 
 	Theme string `json:"theme"`
+
+	Background BackgroundSettings `json:"background"`
 
 	EditorMode string `json:"editorMode"`
 
@@ -75,11 +79,15 @@ type AppSettings struct {
 }
 
 type Settings struct {
-	store *settingsStore
+	store          *settingsStore
+	pickBackground func(context.Context) ([]string, error)
 }
 
 func NewSettings(store *settingsStore) *Settings {
-	return &Settings{store: store}
+	return &Settings{
+		store:          store,
+		pickBackground: defaultPickBackgroundImage,
+	}
 }
 
 func (s *Settings) Get() (AppSettings, error) {
@@ -211,6 +219,7 @@ func newSettingsStoreIn(filePath string) *settingsStore {
 type settingsFile struct {
 	WritingPreferences    json.RawMessage     `json:"writingPreferences"`
 	Theme                 *string             `json:"theme"`
+	Background            json.RawMessage     `json:"background"`
 	EditorMode            json.RawMessage     `json:"editorMode"`
 	OutlineVisible        json.RawMessage     `json:"outlineVisible"`
 	FormatToolbarVisible  json.RawMessage     `json:"formatToolbarVisible"`
@@ -230,6 +239,7 @@ func defaultSettings() AppSettings {
 	return AppSettings{
 		WritingPreferences: defaultWritingPreferences(),
 		Theme:              themeSystem,
+		Background:         defaultBackgroundSettings(),
 		EditorMode:         editorModeLive,
 		OutlineVisible:     false,
 		ShowAllFiles:       true,
@@ -253,17 +263,17 @@ func (s *settingsStore) setTheme(theme string) error {
 		return errInvalidTheme
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	settings, _, err := s.readLocked()
-	if err == nil {
-		settings.Theme = theme
-		settings = normalizeSettings(settings)
-		err = writeJSONFileAtomic(s.filePath, settings)
-	}
-	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	applyThemeSource(theme)
+	settings.Theme = theme
+	settings = normalizeSettings(settings)
+	if err := writeJSONFileAtomic(s.filePath, settings); err != nil {
+		return err
+	}
+	applyThemeSource(resolvedTheme(settings))
 	return nil
 }
 
@@ -294,7 +304,7 @@ func (s *settingsStore) migrateLegacyTheme(legacy string) (AppSettings, error) {
 	if err := writeJSONFileAtomic(s.filePath, settings); err != nil {
 		return settings, err
 	}
-	applyThemeSource(settings.Theme)
+	applyThemeSource(resolvedTheme(settings))
 	return settings, nil
 }
 
@@ -347,6 +357,7 @@ func (s *settingsStore) readLocked() (AppSettings, bool, error) {
 	settings := AppSettings{
 		WritingPreferences:    decodeWritingPreferences(file.WritingPreferences),
 		Theme:                 themeSystem,
+		Background:            decodeBackgroundSettings(file.Background),
 		EditorMode:            decodeEditorMode(file.EditorMode),
 		OutlineVisible:        decodeBoolWithDefault(file.OutlineVisible, false),
 		FormatToolbarVisible:  decodeBoolWithDefault(file.FormatToolbarVisible, false),
@@ -364,7 +375,12 @@ func (s *settingsStore) readLocked() (AppSettings, bool, error) {
 	if file.Theme != nil {
 		settings.Theme = *file.Theme
 	}
-	return normalizeSettings(settings), themePresent, nil
+	settings = normalizeSettings(settings)
+	if settings.Background.ImageFile != "" && !backgroundFilePresent(filepath.Dir(s.filePath), settings.Background.ImageFile) {
+		settings.Background.ImageFile = ""
+		settings.Background.DetectedTheme = ""
+	}
+	return settings, themePresent, nil
 }
 
 func decodeEditorMode(raw json.RawMessage) string {
@@ -425,6 +441,7 @@ func normalizeSettings(settings AppSettings) AppSettings {
 	if !validTheme(settings.Theme) {
 		settings.Theme = themeSystem
 	}
+	settings.Background = normalizeBackgroundSettings(settings.Background)
 	settings.EditorMode = strings.TrimSpace(strings.ToLower(settings.EditorMode))
 	if !validEditorMode(settings.EditorMode) {
 		settings.EditorMode = editorModeLive
@@ -465,7 +482,20 @@ func normalizeSettings(settings AppSettings) AppSettings {
 }
 
 func validTheme(theme string) bool {
-	return theme == themeSystem || theme == themeLight || theme == themeDark
+	return theme == themeSystem || theme == themeLight || theme == themeDark || theme == themeBackground
+}
+
+func resolvedTheme(settings AppSettings) string {
+	if settings.Theme == themeBackground {
+		if settings.Background.ImageFile != "" && (settings.Background.DetectedTheme == themeLight || settings.Background.DetectedTheme == themeDark) {
+			return settings.Background.DetectedTheme
+		}
+		return themeSystem
+	}
+	if settings.Theme == themeLight || settings.Theme == themeDark {
+		return settings.Theme
+	}
+	return themeSystem
 }
 
 func validEditorMode(mode string) bool {
@@ -492,7 +522,7 @@ func applySavedTheme(store *settingsStore) {
 	if err != nil {
 		return
 	}
-	applyThemeSource(settings.Theme)
+	applyThemeSource(resolvedTheme(settings))
 }
 
 func prependRecentFolder(folders []string, folder string) []string {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppSettings } from "../services/backend";
+import { defaultBackgroundSettings } from "./background";
 import {
   useSettingsStore,
   type SettingsBackend,
@@ -20,6 +21,7 @@ function deferred<T = void>() {
 function makeSettings(overrides: Partial<AppSettings> = {}): AppSettings {
   return {
     theme: "system",
+    background: defaultBackgroundSettings(),
     editorMode: "live",
     outlineVisible: false,
     formatToolbarVisible: false,
@@ -89,6 +91,14 @@ function createMockBackend(
     getSettings: vi.fn().mockResolvedValue(makeSettings()),
     migrateLegacyTheme: vi.fn().mockResolvedValue(makeSettings()),
     setTheme: vi.fn().mockResolvedValue(undefined),
+    pickBackgroundImage: vi.fn().mockResolvedValue({
+      canceled: true,
+      background: defaultBackgroundSettings(),
+    }),
+    clearBackgroundImage: vi
+      .fn()
+      .mockResolvedValue(defaultBackgroundSettings()),
+    setBackground: vi.fn().mockResolvedValue(undefined),
     setEditorMode: vi.fn().mockResolvedValue(undefined),
     setOutlineVisible: vi.fn().mockResolvedValue(undefined),
     setFormatToolbarVisible: vi.fn().mockResolvedValue(undefined),
@@ -519,5 +529,205 @@ describe("useSettingsStore", () => {
 
     expect(store.writingPreference.value.cjkTypography).toBe(false);
     expect(onError).toHaveBeenCalledWith("保存写作偏好失败", expect.stringContaining("disk full"));
+  });
+
+  it("follows background image polarity in background theme and lets toggleTheme override", async () => {
+    const { store, media, backend } = createStore({
+      backend: {
+        getSettings: vi.fn().mockResolvedValue(
+          makeSettings({
+            theme: "background",
+            background: {
+              imageFile: "background-0123456789abcdef.png",
+              detectedTheme: "dark",
+              opacity: 0.25,
+              fit: "cover",
+              position: "center",
+            },
+          }),
+        ),
+        pickBackgroundImage: vi.fn().mockResolvedValue({
+          canceled: false,
+          background: {
+            imageFile: "background-fedcba9876543210.png",
+            detectedTheme: "light",
+            opacity: 0.25,
+            fit: "cover",
+            position: "center",
+          },
+        }),
+        clearBackgroundImage: vi.fn().mockResolvedValue(
+          defaultBackgroundSettings(),
+        ),
+      },
+    });
+    store.mount();
+    await store.loadSettings();
+
+    expect(store.theme.value).toBe("background");
+    expect(store.isDark.value).toBe(true);
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(store.backgroundImageUrl.value).toBe(
+      "nicole-image://localhost/app/background/background-0123456789abcdef.png",
+    );
+
+    await store.pickBackgroundImage();
+    expect(store.isDark.value).toBe(false);
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+
+    await store.clearBackgroundImage();
+    expect(store.backgroundImageUrl.value).toBeNull();
+    expect(store.isDark.value).toBe(false);
+
+    media.emit(true);
+    expect(store.isDark.value).toBe(true);
+
+    store.toggleTheme();
+    await flushMicrotasks();
+    expect(store.theme.value).toBe("light");
+    expect(backend.setTheme).toHaveBeenCalledWith("light");
+  });
+
+  it("debounces background display updates and rolls back on persistence failure", async () => {
+    vi.useFakeTimers();
+    const setBackground = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("disk full"));
+    const { store, onError } = createStore({
+      backend: {
+        getSettings: vi.fn().mockResolvedValue(
+          makeSettings({
+            background: {
+              imageFile: "background-0123456789abcdef.png",
+              detectedTheme: "light",
+              opacity: 0.18,
+              fit: "cover",
+              position: "center",
+            },
+          }),
+        ),
+        setBackground,
+      },
+    });
+    await store.loadSettings();
+
+    store.updateBackgroundDisplay({ opacity: 0.35 });
+    store.updateBackgroundDisplay({ fit: "contain", position: "top-right" });
+    await vi.advanceTimersByTimeAsync(200);
+    await flushMicrotasks();
+
+    expect(setBackground).toHaveBeenCalledTimes(1);
+    expect(setBackground).toHaveBeenCalledWith(0.35, "contain", "top-right");
+
+    store.updateBackgroundDisplay({ opacity: 0.8 });
+    await vi.advanceTimersByTimeAsync(200);
+    await flushMicrotasks();
+
+    expect(store.background.value.opacity).toBe(0.35);
+    expect(onError).toHaveBeenCalledWith("保存设置失败", "disk full");
+  });
+
+  it("flushes debounced display edits before pickBackgroundImage and prevents baseline regression", async () => {
+    vi.useFakeTimers();
+    const events: string[] = [];
+    const setBackground = vi.fn().mockImplementation(async (opacity: number) => {
+      events.push(`set:${opacity}`);
+    });
+    const pickGate = deferred<{
+      canceled: boolean;
+      background: AppSettings["background"];
+    }>();
+    const pickBackgroundImage = vi.fn().mockImplementation(() => {
+      events.push("pick");
+      return pickGate.promise;
+    });
+    const { store } = createStore({
+      backend: {
+        getSettings: vi.fn().mockResolvedValue(
+          makeSettings({
+            background: {
+              imageFile: "background-0123456789abcdef.png",
+              detectedTheme: "light",
+              opacity: 0.18,
+              fit: "cover",
+              position: "center",
+            },
+          }),
+        ),
+        setBackground,
+        pickBackgroundImage,
+      },
+    });
+    await store.loadSettings();
+
+    store.updateBackgroundDisplay({ opacity: 0.5 });
+    const picking = store.pickBackgroundImage();
+    expect(store.backgroundBusy.value).toBe(true);
+    await store.clearBackgroundImage();
+
+    pickGate.resolve({
+      canceled: false,
+      background: {
+        imageFile: "background-fedcba9876543210.png",
+        detectedTheme: "dark",
+        opacity: 0.5,
+        fit: "cover",
+        position: "center",
+      },
+    });
+    await picking;
+
+    expect(store.backgroundBusy.value).toBe(false);
+    expect(events).toEqual(["set:0.5", "pick"]);
+    expect(store.background.value.imageFile).toBe(
+      "background-fedcba9876543210.png",
+    );
+    expect(store.background.value.opacity).toBe(0.5);
+  });
+
+  it("preserves pre-hydration background display edits and reports error when initial load fails", async () => {
+    vi.useFakeTimers();
+    const loadGate = deferred<AppSettings>();
+    const setBackground = vi.fn().mockResolvedValue(undefined);
+    const { store, onError } = createStore({
+      backend: {
+        getSettings: vi.fn(() => loadGate.promise),
+        setBackground,
+      },
+    });
+
+    const loading = store.loadSettings();
+    store.updateBackgroundDisplay({ opacity: 0.42 });
+    loadGate.resolve(
+      makeSettings({
+        background: {
+          imageFile: "background-0123456789abcdef.png",
+          detectedTheme: "light",
+          opacity: 0.18,
+          fit: "contain",
+          position: "top",
+        },
+      }),
+    );
+    await loading;
+    await flushMicrotasks();
+
+    expect(setBackground).toHaveBeenCalledWith(0.42, "contain", "top");
+    expect(onError).not.toHaveBeenCalled();
+
+    const failingStore = createStore({
+      backend: {
+        getSettings: vi.fn().mockRejectedValue(new Error("offline")),
+      },
+    });
+    await failingStore.store.loadSettings();
+    failingStore.store.updateBackgroundDisplay({ opacity: 0.6 });
+    await flushMicrotasks();
+
+    expect(failingStore.onError).toHaveBeenCalledWith(
+      "保存设置失败",
+      "设置尚未加载",
+    );
   });
 });

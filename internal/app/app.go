@@ -132,7 +132,7 @@ func Run() {
 
 	mygo.Use(updater.Plugin)
 
-	if err := registerImageProtocol(workspace); err != nil {
+	if err := registerImageProtocol(workspace, settingsStore); err != nil {
 		log.Fatal(err)
 	}
 

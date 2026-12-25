@@ -452,7 +452,7 @@ defineExpose({ closeMenus });
   <div
     ref="root"
     data-format-toolbar
-    class="relative flex h-9 shrink-0 items-center justify-center border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-4"
+    class="relative flex h-9 shrink-0 items-center justify-center border-b border-[var(--border-subtle)] bg-[var(--nicole-toolbar-bg)] px-4"
     @keydown="dropdown.handleKeydown"
   >
     <div data-format-row class="flex h-full min-w-0 items-center gap-1">

@@ -118,7 +118,7 @@ onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
 </script>
 
 <template>
-  <aside id="comparison-pane" aria-label="只读文档对照" class="comparison-pane flex min-h-0 min-w-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--reading-bg)]">
+  <aside id="comparison-pane" aria-label="只读文档对照" class="comparison-pane flex min-h-0 min-w-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--nicole-editor-bg)]">
     <div class="flex min-w-0 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
       <label for="comparison-document" class="shrink-0 text-[12px] text-[var(--text-muted)]">只读对照</label>
       <select

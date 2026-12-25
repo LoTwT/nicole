@@ -1,8 +1,11 @@
 package app
 
 import (
+	"io/fs"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -10,7 +13,10 @@ import (
 	"github.com/egoist/mygo/protocol"
 )
 
-const imageScheme = "nicole-image"
+const (
+	imageScheme           = "nicole-image"
+	backgroundRoutePrefix = "/app/background/"
+)
 
 var imageContentTypes = map[string]string{
 	".png":  "image/png",
@@ -26,19 +32,27 @@ func imageContentType(name string) (string, bool) {
 	return contentType, ok
 }
 
-func registerImageProtocol(workspace *Workspace) error {
-	return protocol.Handle(imageScheme, newImageHandler(workspace.state))
+func registerImageProtocol(workspace *Workspace, settings *settingsStore) error {
+	return protocol.Handle(imageScheme, newImageHandler(workspace.state, settings))
 }
 
-func newImageHandler(state *workspaceState) http.Handler {
+func newImageHandler(state *workspaceState, settings *settingsStore) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if !strings.EqualFold(r.Host, "localhost") {
+			http.NotFound(w, r)
+			return
+		}
+		if name, ok := backgroundRequestFile(r.URL.Path); ok {
+			serveBackgroundImage(w, r, settings, name)
+			return
+		}
 		generation, rel, ok := imageRequestPath(r.URL.Path)
-		if !ok || !strings.EqualFold(r.Host, "localhost") {
+		if !ok {
 			http.NotFound(w, r)
 			return
 		}
@@ -49,6 +63,58 @@ func newImageHandler(state *workspaceState) http.Handler {
 		}
 		serveImage(w, r, root, rel)
 	})
+}
+
+func backgroundRequestFile(requestPath string) (string, bool) {
+	if !strings.HasPrefix(requestPath, backgroundRoutePrefix) {
+		return "", false
+	}
+	name := strings.TrimPrefix(requestPath, backgroundRoutePrefix)
+	if !validBackgroundFileName(name) {
+		return "", false
+	}
+	return name, true
+}
+
+func serveBackgroundImage(w http.ResponseWriter, r *http.Request, settings *settingsStore, name string) {
+	if settings == nil {
+		http.NotFound(w, r)
+		return
+	}
+	current, err := settings.get()
+	if err != nil || current.Background.ImageFile != name {
+		http.NotFound(w, r)
+		return
+	}
+	contentType, ok := imageContentType(name)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	rootFS, err := os.OpenRoot(filepath.Dir(settings.filePath))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer rootFS.Close()
+	info, err := rootFS.Lstat(name)
+	if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := rootFS.Open(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	statInfo, err := file.Stat()
+	if err != nil || !os.SameFile(info, statInfo) || !statInfo.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	writeImageHeaders(w, contentType)
+	http.ServeContent(w, r, name, statInfo.ModTime(), file)
 }
 
 func imageRequestPath(requestPath string) (generation int, rel string, ok bool) {
@@ -80,13 +146,15 @@ func serveImage(w http.ResponseWriter, r *http.Request, root, rel string) {
 		return
 	}
 
+	writeImageHeaders(w, contentType)
+	http.ServeContent(w, r, path.Base(target), info.ModTime(), file)
+}
+
+func writeImageHeaders(w http.ResponseWriter, contentType string) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; sandbox")
-
 	w.Header().Set("Cache-Control", "private, no-cache")
-	http.ServeContent(w, r, path.Base(target), info.ModTime(), file)
 }
 
 func blockImageNavigation(page *mygo.Page) {
