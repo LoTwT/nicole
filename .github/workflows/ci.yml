@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -50,7 +51,6 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - macos-latest
           - windows-latest
           - ubuntu-latest
     steps:
@@ -67,3 +67,19 @@ jobs:
       - name: Race test backend (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: go test -race ./...
+
+  go-macos:
+    name: Go (macos-latest)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: ./.github/actions/setup-toolchain
+        with:
+          bun: "false"
+      - name: Vet
+        run: go vet ./...
+      - name: Test backend
+        run: go test ./...

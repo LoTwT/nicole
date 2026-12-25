@@ -241,10 +241,11 @@ python3 scripts/measure-memory-protocol.py --settle-seconds 60
 
 ## CI
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 PR 和 push 到 `main` 时运行，分为两个 job：
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 PR、push 到 `main` 以及手动 `workflow_dispatch` 时运行，分为三个 job：
 
 - `checks`（`ubuntu-latest`）：执行与操作系统无关的前端检查、首屏包体积门禁、许可检查和格式检查——`bun install --frozen-lockfile`、`bun run typecheck`、`bun run build:web`、`bun run check:bundle`、`bun run test`、`bun run licenses` 加 `git diff --exit-code`，以及 `gofmt -l .`。
-- `go`（`macos-latest`、`windows-latest`、`ubuntu-latest` 矩阵）：在三个目标平台上分别执行 `go vet ./...` 和 `go test ./...`；其中 `ubuntu-latest` 额外执行 `go test -race ./...` 检查 Go 后端并发竞态。
+- `go`（`windows-latest`、`ubuntu-latest` 矩阵）：执行 `go vet ./...` 和 `go test ./...`；其中 `ubuntu-latest` 额外执行 `go test -race ./...` 检查 Go 后端并发竞态。
+- `go-macos`（`macos-latest`，显示名 `Go (macos-latest)`）：保留与 `go` 相同的 `go vet ./...` 和 `go test ./...` 流程，但通过 `if: github.event_name == 'workflow_dispatch'` 在自动 `pull_request` / `push` 触发时直接跳过，避免 GitHub Actions 的 macOS runner 排队阻塞日常流程；手动触发 `workflow_dispatch` 时照常执行。
 
 工作流只有 `contents: read` 权限，所有 action 都用提交 SHA 固定版本，Go/Bun 工具链安装由本地 composite action [`.github/actions/setup-toolchain/action.yml`](../.github/actions/setup-toolchain/action.yml) 统一维护。打包与发布由两个独立工作流承担：[`package.yml`](../.github/workflows/package.yml) 手动打测试安装包，[`release.yml`](../.github/workflows/release.yml) 由 `test-v*` / `v*` 标签触发发布，见[打包 workflow](#打包-workflow)与[发布与自动更新](release.md)。
 
