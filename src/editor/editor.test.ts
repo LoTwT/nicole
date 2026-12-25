@@ -6,10 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEditor, type EditorHandle, type EditorMode } from "./index";
 import { until } from "./test-helpers";
 
-// jsdom reports an empty navigator.platform, which CodeMirror treats as
-// non-Mac when it resolves `Mod` at module load. Pin it to Windows so the Ctrl
-// forwarding cases use one default keymap; mount() without a platform then
-// defaults to windows as well. The macOS cases below spell out Meta explicitly.
 vi.hoisted(() => {
   Object.defineProperty(navigator, "platform", {
     value: "Win32",
@@ -190,17 +186,12 @@ describe("IME composition", () => {
       });
       await settle();
 
-      // With text in front of it the item no longer parses as a task, so the
-      // widget surviving means the decorations were not recomputed. It is also
-      // the same DOM node, because the widget is only mapped, not rebuilt.
       expect(checkboxes(view)).toHaveLength(1);
       expect(checkboxes(view)[0]).toBe(box);
 
       composition(view, "compositionend");
       expect(view.compositionStarted).toBe(false);
 
-      // The first update after the composition refreshes the rendering, even
-      // when it carries no change of its own.
       view.dispatch({});
       await settle();
 
@@ -291,7 +282,6 @@ describe("task checkbox", () => {
     });
     await settle();
 
-    // Typing earlier in the document must not recreate the widget.
     expect(checkboxes(view)[0]).toBe(box);
 
     click();
@@ -304,8 +294,6 @@ describe("task checkbox", () => {
       checkboxes(view)[0]!.classList.contains("cm-nicole-checkbox-checked"),
     ).toBe(true);
 
-    // The DOM was reused, so this also proves the toggle reads the current
-    // document state instead of the state captured when `toDOM` ran.
     click();
     await settle();
     expect(view.state.doc.toString()).toBe(`前${doc}`);
@@ -391,8 +379,6 @@ describe("task checkbox", () => {
       } finally {
         input.removeEventListener("keydown", observe);
       }
-      // A capture listener on the content editor must run before the event
-      // reaches the input; a bubble listener would let CodeMirror act first.
       expect(preventedAtTarget).toEqual(blocked.map(() => true));
       await settle();
 
@@ -495,8 +481,6 @@ describe("task checkbox", () => {
     expect(view.state.selection.main.from).toBe(at);
     expect(view.state.selection.main.to).toBe(at + 2);
 
-    // A collapsed native caret must be cleared too; leaving it behind lets
-    // WebKit route native editing to the wrong position.
     const collapsed = selectRenderedText(view, 1, 1);
     expect(collapsed.rangeCount).toBe(1);
     input.focus();
@@ -670,8 +654,6 @@ describe("task checkbox", () => {
     expect(document.activeElement).toBe(input);
     expect(checkboxes(view)[0]!.querySelector("input")).toBe(input);
 
-    // The ordinary update must not forget the box: removing it afterwards still
-    // returns the keyboard to the editor.
     instance.replaceDocument("只有普通文字\n\n第二段\n");
     await settleTimer();
 
@@ -1211,8 +1193,6 @@ describe("preview decorations after a truncated parse", () => {
       let calls = 0;
       const clock = vi.spyOn(Date, "now").mockImplementation(() => {
         calls += 1;
-        // The first read sets the 20 ms parse deadline; every later read jumps
-        // past it so the initial tree stops at the first block.
         return calls === 1 ? realNow() : realNow() + calls * 10_000;
       });
       let instance: EditorHandle;
@@ -1241,8 +1221,6 @@ describe("preview decorations after a truncated parse", () => {
         ),
       });
 
-      // Only the background parser runs here: no selection or document update
-      // may be needed to draw the task box, heading and hidden emphasis marks.
       await until(
         () => syntaxTreeAvailable(view.state, view.state.doc.length),
         "the full syntax tree",
@@ -1291,8 +1269,6 @@ describe("background restore state", () => {
   });
 
   it("restores multiple selections", () => {
-    // Dispatching a fresh multi-selection needs layout that jsdom does not
-    // provide; restoring one directly exercises the app's background-tab path.
     editor = createEditor({
       parent,
       doc: "alpha beta gamma",
@@ -1359,7 +1335,6 @@ describe("background restore state", () => {
       editor.view.scrollDOM.scrollTop = 70;
       const restore = editor.getRestoreState();
 
-      // 70 - 48 padding, plus one pixel to stay on the line at the edge.
       expect(blockAtHeight).toHaveBeenCalledWith(23);
       expect(restore.scrollTopLine).toBe(2);
       expect(restore.scrollTopOffset).toBe(12);
@@ -1416,13 +1391,10 @@ describe("background restore state", () => {
     try {
       editor = createEditor({ parent, doc: "a\nb\nc\nd" });
       editor.view.scrollDOM.scrollTop = 100;
-      // Line 3 ("c") is the top line, 12px into it.
       const top = blockForLine(editor.view, 3) as { from: number };
       expect(editor.view.state.doc.lineAt(top.from).text).toBe("c");
 
       editor.replaceDocument("x\na\nb\nc\nd");
-      // One line moved above the anchor, so the same text is line 4 now and
-      // the scroll offset follows it.
       expect(editor.view.scrollDOM.scrollTop).toBe(120);
       await settle();
       expect(editor.view.scrollDOM.scrollTop).toBe(120);
@@ -1516,7 +1488,6 @@ describe("scroll restore correction", () => {
         doc: "one\ntwo\nthree",
         restore: restoreLine2,
       });
-      // Before measuring, the top padding is reported as zero.
       expect(editor.view.scrollDOM.scrollTop).toBe(22);
 
       paddingTop = 48;
@@ -1612,15 +1583,12 @@ describe("scroll restore correction", () => {
       expect(instance.view.scrollDOM.scrollTop).toBe(22);
 
       instance.replaceDocument("x\na\nb\nc");
-      // The same text ("b") is line 3 now; its block starts at 100.
       expect(instance.view.scrollDOM.scrollTop).toBe(112);
 
       paddingTop = 48;
       const readsBeforeFrames = line2Reads;
       for (let frame = 0; frame < 8; frame += 1) await settle();
 
-      // The new anchor wins even though the old correction would keep running
-      // for six frames, and the old line is no longer read.
       expect(instance.view.scrollDOM.scrollTop).toBe(160);
       expect(line2Reads).toBe(readsBeforeFrames);
     } finally {
@@ -1642,8 +1610,6 @@ describe("scroll restore correction", () => {
           restore: restoreLine2,
         });
         const scroll = trackScrollTop(instance.view.scrollDOM, 22);
-        // The listener sits on the editor root in the capture phase; a
-        // user event on the content bubbles through it.
         instance.view.dom.dispatchEvent(
           new Event(type, { bubbles: true, cancelable: true }),
         );

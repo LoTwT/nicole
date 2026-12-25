@@ -24,31 +24,18 @@ export interface DialogState {
 }
 
 export interface FocusReturnRestoreOptions {
-  /** Skip restoration if another control already took focus (default: true). */
   onlyIfUnfocused?: boolean;
-  /** Skip focusing the saved origin directly and delegate to `fallback`. */
   skipOriginFocus?: boolean;
-  /** Optional override run before checking the saved origin; return true if handled. */
   beforeOrigin?: () => boolean;
-  /** Fallback when the captured origin is missing, disconnected, or skipped. */
   fallback?: (origin: HTMLElement | null) => void;
 }
 
 export interface FocusReturnTracker {
-  /** Captures the currently focused control, or an optional fallback element. */
   capture: (fallbackElement?: HTMLElement | null) => HTMLElement | null;
-  /** Reads the captured element without clearing it. */
   peek: () => HTMLElement | null;
-  /** Replaces the captured element. */
   set: (element: HTMLElement | null) => void;
-  /** Consumes and returns the captured element without restoring focus. */
   take: () => HTMLElement | null;
-  /** Clears the captured element without restoring focus. */
   clear: () => void;
-  /**
-   * Consumes the captured element and restores focus on the next Vue tick
-   * unless `restoreFocus === false`.
-   */
   restoreOnNextTick: (
     options?: FocusReturnRestoreOptions & { restoreFocus?: boolean },
   ) => void;
@@ -141,7 +128,6 @@ export interface PopoversAndFocusController {
   dispose: () => void;
 }
 
-/** The element that currently owns focus, excluding the implicit page body. */
 export function focusedControl(doc: Document = document): HTMLElement | null {
   const active = doc.activeElement;
   return active instanceof HTMLElement &&
@@ -151,11 +137,6 @@ export function focusedControl(doc: Document = document): HTMLElement | null {
     : null;
 }
 
-/**
- * Moves focus to the control that replaces the one removed by a sidebar
- * visibility change. Routing by the removed element keeps shortcuts, palette
- * commands, pointer clicks and viewport changes on the same destinations.
- */
 export function focusAfterRemovedSidebarControl(
   removed: HTMLElement | null,
   doc: Document = document,
@@ -180,10 +161,6 @@ export function focusAfterRemovedSidebarControl(
   return target !== null;
 }
 
-/**
- * Schedules focus restoration on the next Vue tick using a previously captured
- * origin element, guarding against disconnected nodes and focus handoffs.
- */
 export function restoreElementOnNextTick(
   origin: HTMLElement | null,
   options: FocusReturnRestoreOptions = {},
@@ -207,7 +184,6 @@ export function restoreElementOnNextTick(
   });
 }
 
-/** Creates a reusable capture/restore tracker for one transient surface. */
 export function createFocusReturnTracker(
   doc: Document = document,
 ): FocusReturnTracker {
@@ -256,11 +232,6 @@ export function createFocusReturnTracker(
   };
 }
 
-/**
- * Unifies transient shell surfaces (overlay sidebar, floating outline,
- * workspace search, modal dialog), mutual popover exclusion, modal-blocking
- * predicates, and return-focus restoration.
- */
 export function usePopoversAndFocus(
   options: PopoversAndFocusOptions,
 ): PopoversAndFocusController {
@@ -336,11 +307,6 @@ export function usePopoversAndFocus(
     cancel?.();
   }
 
-  /**
-   * Keeps keyboard focus on a surviving control when another surface replaces
-   * the outline. Its return-focus handlers would otherwise point at a heading
-   * button that is about to unmount.
-   */
   function focusOutlineToggleIfInside() {
     const panel = doc.querySelector("[data-outline-panel]");
     if (panel?.contains(doc.activeElement)) {
@@ -411,7 +377,6 @@ export function usePopoversAndFocus(
     });
   }
 
-  /** The compact mode menu is a popover; opening it replaces other popovers. */
   function handleModeMenuWillOpen() {
     closePopovers({
       linkImage: true,
@@ -421,7 +386,6 @@ export function usePopoversAndFocus(
     });
   }
 
-  /** Toolbar menus replace the other temporary popovers in the editor area. */
   function handleFormatToolbarMenuWillOpen() {
     closePopovers({
       linkImage: true,
@@ -432,7 +396,6 @@ export function usePopoversAndFocus(
     });
   }
 
-  /** Find is a popover, so opening it replaces the temporary outline. */
   function handleFindOpened() {
     closePopovers({
       modeMenu: true,
@@ -454,9 +417,6 @@ export function usePopoversAndFocus(
   }
 
   function askDialog(state: DialogState): Promise<string> {
-    // 0.4.0 stacks --z-popover above --z-modal. Close only the transient menus;
-    // the floating sidebar stays open underneath the dialog so focus can return
-    // to the control that opened it.
     closePopoverMenus();
     if (dialogResolve !== null) {
       resolveDialog("cancel");
@@ -498,16 +458,10 @@ export function usePopoversAndFocus(
   }
 
   function dismissOverlaySidebar() {
-    // A window that widened while the overlay was open leaves the overlay flag
-    // set even though the sidebar is now pinned by sidebarOpen. Esc only clears
-    // that stale flag; there is no overlay to dismiss or focus to restore.
     if (options.isWide.value) {
       overlaySidebar.value = false;
       return;
     }
-    // The dismissal owns its focus restoration. It runs even when closing and
-    // reopening the overlay in one tick leaves sidebarShown unchanged, so no
-    // stale origin can be applied to a later visibility change.
     const dismissal = {
       origin: overlaySidebarFocus.peek(),
       removed: focusedControl(doc),
@@ -556,8 +510,6 @@ export function usePopoversAndFocus(
       return;
     }
     cancelPendingOutlineFocusSettlement();
-    // Opening or closing the outline is a popover takeover: close any toolbar
-    // menu, mode menu, slash menu, or link/image editor without restoring old focus.
     closePopovers({
       formatToolbar: true,
       modeMenu: true,
@@ -580,8 +532,6 @@ export function usePopoversAndFocus(
       closeOutlineOverlay(true);
       return;
     }
-    // The floating outline and the find panel are both popovers. Closing find
-    // first restores a connected return target before the outline takes focus.
     options.closeFind();
     outlineFocus.capture();
     outlineOverlayOpen.value = true;
@@ -589,8 +539,6 @@ export function usePopoversAndFocus(
       if (!outlineOverlayOpen.value) {
         return;
       }
-      // Closing the mode menu can unmount the focused item. Keep a return
-      // target that still exists before moving focus into the outline.
       const captured = outlineFocus.peek();
       if (captured !== null && !captured.isConnected) {
         outlineFocus.set(outlineToggleElement());
@@ -667,12 +615,6 @@ export function usePopoversAndFocus(
     outlineFocus.clear();
   }
 
-  /**
-   * An outside pointer's default focus action runs after the pointerdown and
-   * mousedown listeners, so deciding in a microtask is too early. Wait for the
-   * mouse sequence to finish, then respect a control that took focus; only a
-   * click that leaves the page body focused restores the pre-open control.
-   */
   function closeOutlineOverlayAfterPointer() {
     const origin = outlineFocus.take();
     if (!outlineOverlayOpen.value) {
@@ -739,7 +681,6 @@ export function usePopoversAndFocus(
     closeOutlineOverlayAfterPointer();
   }
 
-  /** Opens the sidebar search view, or focuses its input when already open. */
   function openWorkspaceSearch() {
     if (
       !options.hasWorkspace.value ||
@@ -756,11 +697,6 @@ export function usePopoversAndFocus(
     void nextTick(() => options.focusSearchInput());
   }
 
-  /**
-   * Leaves the search view for the file tree. The opener receives focus again;
-   * if it disappeared with an overlay sidebar, the search entry or the sidebar
-   * toggle is the fallback.
-   */
   function closeWorkspaceSearch(
     closeOptions: { restoreFocus?: boolean } = {},
   ) {
@@ -790,8 +726,6 @@ export function usePopoversAndFocus(
     );
   }
 
-  // Remember where the user was before the overlay sidebar replaced part of
-  // the page, and close any floating outline underneath it.
   const stopOverlayWatch = watch(overlaySidebar, (open) => {
     if (open) {
       overlaySidebarFocus.capture();
@@ -803,8 +737,6 @@ export function usePopoversAndFocus(
   const stopSidebarShownWatch = watch(sidebarShown, () => {
     const removed = focusedControl(doc);
     void nextTick().then(() => {
-      // The dismissal handler owns Esc and outside clicks. The command palette
-      // focuses its input on mount and restores its own opener when it closes.
       if (overlayDismissal !== null || options.isPaletteOpen.value) {
         return;
       }
@@ -816,8 +748,6 @@ export function usePopoversAndFocus(
   });
 
   const stopOutlineWideWatch = watch(options.outlineWide, () => {
-    // A remembered wide-layout choice must not turn into an automatic floating
-    // panel when the content narrows; the floating panel is always user-opened.
     focusOutlineToggleIfInside();
     closeOutlineOverlay(false);
   });
@@ -839,9 +769,6 @@ export function usePopoversAndFocus(
     if (open || !wasOpen) {
       return;
     }
-    // The panel restores a connected opener itself. When the opener was inside
-    // the overlay sidebar, that sidebar was already hidden when the panel
-    // opened, so apply the same fallback as an explicit sidebar dismissal.
     paletteFocus.restoreOnNextTick({
       onlyIfUnfocused: true,
       skipOriginFocus: true,

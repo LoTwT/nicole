@@ -8,9 +8,6 @@ import { getCommand } from "../commands/registry";
 import { createCommandKeymap } from "./keymap";
 import { setCommandKeybindings } from "../commands/keybinding-settings";
 
-// jsdom reports an empty navigator.platform, which CodeMirror treats as
-// non-Mac when it resolves `Mod` at module load. Pin it so `Mod` follows the
-// macOS platform this suite declares.
 vi.hoisted(() => {
   Object.defineProperty(navigator, "platform", {
     value: "MacIntel",

@@ -1,4 +1,3 @@
-// jsdom has no layout, so CodeMirror's coordinate measurements need these stubs.
 if (!Range.prototype.getClientRects) {
   Range.prototype.getClientRects = function getClientRects() {
     return {

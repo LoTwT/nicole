@@ -19,7 +19,6 @@ const (
 	tempFileSuffix = ".tmp"
 )
 
-// writeAndSyncFile writes data to f, flushes it to storage, and closes f.
 func writeAndSyncFile(f *os.File, data []byte) error {
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
@@ -32,9 +31,6 @@ func writeAndSyncFile(f *os.File, data []byte) error {
 	return f.Close()
 }
 
-// createRootTempFile creates an exclusive temporary file in dir inside root,
-// writes and syncs data, and closes it. On error, any created file is removed
-// with remove (defaulting to (*os.Root).Remove when nil).
 func createRootTempFile(root *os.Root, dir string, data []byte, remove func(*os.Root, string) error) (string, error) {
 	tempName, err := newTempFileName()
 	if err != nil {
@@ -56,18 +52,12 @@ func createRootTempFile(root *os.Root, dir string, data []byte, remove func(*os.
 	return tempPath, nil
 }
 
-// writeWorkspaceFile replaces target inside root with data in one rename.
-// Until the rename succeeds, target is untouched, and a failure removes the
-// temporary file. A new file gets the process umask; an existing file keeps
-// its permission bits.
 func writeWorkspaceFile(root *os.Root, target string, data []byte, mode fs.FileMode) error {
 	return writeWorkspaceFileWith(root, target, data, mode, func(root *os.Root, oldName, newName string) error {
 		return retryRename(func() error { return root.Rename(oldName, newName) })
 	})
 }
 
-// writeWorkspaceFileWith is writeWorkspaceFile with the rename step passed
-// in, so a test can observe a failure after the new content was written.
 func writeWorkspaceFileWith(root *os.Root, target string, data []byte, mode fs.FileMode, rename func(*os.Root, string, string) error) (err error) {
 	dir := path.Dir(target)
 	targetPath := filepath.FromSlash(target)
@@ -91,8 +81,6 @@ func writeWorkspaceFileWith(root *os.Root, target string, data []byte, mode fs.F
 	return syncRootDirectory(root, dir)
 }
 
-// writeFileAtomicAbs replaces an absolute regular file path in one rename,
-// preserving existing permission bits and retrying on Windows sharing errors.
 func writeFileAtomicAbs(target string, data []byte) (err error) {
 	mode := fs.FileMode(0o644)
 	preserveMode := false
@@ -143,9 +131,6 @@ func newTempFileName() (string, error) {
 	return tempFilePrefix + hex.EncodeToString(random[:]) + tempFileSuffix, nil
 }
 
-// syncOpenedDirectory flushes a directory handle to make renames durable.
-// Windows has no directory fsync; opening a directory for this purpose is not
-// supported there.
 func syncOpenedDirectory(open func() (*os.File, error)) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -158,23 +143,18 @@ func syncOpenedDirectory(open func() (*os.File, error)) error {
 	return f.Sync()
 }
 
-// syncDirectoryPath makes a rename durable. Windows has no directory fsync.
 func syncDirectoryPath(dir string) error {
 	return syncOpenedDirectory(func() (*os.File, error) {
 		return os.Open(dir)
 	})
 }
 
-// syncRootDirectory makes the rename durable. Windows has no directory fsync;
-// opening a directory for this purpose is not supported there.
 func syncRootDirectory(root *os.Root, dir string) error {
 	return syncOpenedDirectory(func() (*os.File, error) {
 		return root.Open(filepath.FromSlash(dir))
 	})
 }
 
-// retryRename retries a rename while Windows reports the file in use, as
-// MyGo's own file replacement does.
 func retryRename(fn func() error) error {
 	for i := 1; ; i++ {
 		err := fn()

@@ -4,16 +4,13 @@ export interface SearchSegment {
   text: string;
   highlighted: boolean;
   zeroWidth: boolean;
-  /** Index in the line's matches array; null for plain text. */
   matchIndex: number | null;
 }
 
-/** One matching line, ready for display and for the editor jump. */
 export interface SearchResultLine {
   path: string;
   line: number;
   text: string;
-  /** Fingerprint of the full line, independent of the bounded snippet. */
   fingerprint: string;
   prefixTruncated: boolean;
   suffixTruncated: boolean;
@@ -21,7 +18,6 @@ export interface SearchResultLine {
   segments: SearchSegment[];
 }
 
-/** A file in the sidebar, with its matching lines in stream order. */
 export interface SearchFileGroup {
   path: string;
   name: string;
@@ -30,14 +26,12 @@ export interface SearchFileGroup {
   lines: SearchResultLine[];
 }
 
-/** A result the page should open and select. */
 export interface SearchOpenTarget {
   generation: number;
   line: SearchResultLine;
   match: SearchMatch;
 }
 
-/** Turns one streamed Go part into a display line; summary parts return null. */
 export function searchLineFromPart(part: SearchPart): SearchResultLine | null {
   if (part.type !== "line") return null;
   const path = part.path ?? "";
@@ -57,11 +51,6 @@ export function searchLineFromPart(part: SearchPart): SearchResultLine | null {
   };
 }
 
-/**
- * Adds a streamed line to its file group. Go sends paths in one walk, but a
- * group is looked up by path so a late or reordered part cannot create a
- * second file heading.
- */
 export function addSearchLine(
   groups: readonly SearchFileGroup[],
   part: SearchPart,
@@ -103,7 +92,6 @@ export function formatSearchSummary(files: number, matches: number): string {
   return `${files} 个文件中有 ${matches} 处结果`;
 }
 
-/** Short Chinese text for a failed search; Go's raw detail stays readable. */
 export function searchErrorText(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const invalid = "workspace: invalid search pattern: ";
@@ -122,10 +110,6 @@ export function searchErrorText(error: unknown): string {
   return detail === "" ? "搜索失败" : `搜索失败：${detail}`;
 }
 
-/**
- * Highlights the ranges of every match visible in the bounded line snippet.
- * Matches outside the snippet keep their count but are not drawn.
- */
 export function searchLineSegments(
   text: string,
   matches: readonly SearchMatch[],
@@ -193,12 +177,6 @@ export function searchLineSegments(
   return segments;
 }
 
-/**
- * Fingerprint of normalized UTF-16 code units: FNV-1a/64 and FNV-1/64 over
- * little-endian UTF-16 bytes, concatenated. Go computes the same value. It
- * proves full line and match content without sending an unbounded line over
- * IPC; it is a staleness check, not a password hash.
- */
 const FNV_OFFSET_BASIS = 14695981039346656037n;
 const FNV_PRIME = 1099511628211n;
 const FNV_MASK = (1n << 64n) - 1n;
@@ -224,13 +202,6 @@ function hex64(value: bigint): string {
   return value.toString(16).padStart(16, "0");
 }
 
-/**
- * Finds the editor range for a result from the stable line number and UTF-16
- * column. The complete target line and the complete match must still have their
- * original fingerprints; any change to either is stale, and a duplicate on the
- * same line is never substituted. Earlier lines may change length without
- * moving the column of an unchanged target line.
- */
 export function locateSearchMatch(
   docText: string,
   line: SearchResultLine,

@@ -15,7 +15,6 @@ async function settle() {
   }
 }
 
-/** Advances the deliberate clear-before-write announcement delay. */
 async function settleAnnouncement() {
   await settle();
   await vi.advanceTimersByTimeAsync(50);
@@ -42,7 +41,6 @@ function modeAnnouncement(): HTMLParagraphElement {
   return region;
 }
 
-/** Records every non-empty value written into the announcement region. */
 function recordAnnouncementWrites(region: HTMLElement): string[] {
   const writes: string[] = [];
   const observer = new MutationObserver((records) => {

@@ -13,9 +13,7 @@ import {
 import { richContentReplaces } from "./rendering";
 
 interface CodeBlockChunk {
-  /** Start of the first visible line of this chunk. */
   from: number;
-  /** End of the last visible line of this chunk. */
   to: number;
   startsBlock: boolean;
   endsBlock: boolean;
@@ -31,8 +29,6 @@ export function collectCodeBlocks(
   chunks: readonly CodeBlockChunk[];
 } {
   const { state } = view;
-  // A node that ends at the parse frontier may still grow as the background
-  // parser continues, so its bottom corner must not be rounded yet.
   const treeComplete = tree.length >= state.doc.length;
   const lines: { from: number; decoration: Decoration }[] = [];
   const chunks: CodeBlockChunk[] = [];
@@ -95,8 +91,6 @@ export const codeBlockPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
     chunks: readonly CodeBlockChunk[];
-    // Mirrors preview(): a composition must not rebuild the line under the
-    // candidate window, so map what is already drawn and refresh afterwards.
     private stale = false;
 
     constructor(view: EditorView) {
@@ -137,9 +131,6 @@ export const codeBlockPlugin = ViewPlugin.fromClass(
   { decorations: (value) => value.decorations },
 );
 
-// A layer is painted behind the content and, because it is registered after
-// CodeMirror's selection layer, behind the selection too. Line backgrounds
-// would otherwise cover a selection that crosses a code block.
 export const codeBlockBackground = layer({
   above: false,
   class: "cm-nicole-code-bg-layer",
@@ -157,8 +148,6 @@ export const codeBlockBackground = layer({
     const scroller = view.scrollDOM.getBoundingClientRect();
     const baseLeft = scroller.left - view.scrollDOM.scrollLeft * view.scaleX;
     const baseTop = scroller.top - view.scrollDOM.scrollTop * view.scaleY;
-    // lineBlockAt() is relative to the document, before the content's top
-    // padding; the layer is positioned against the content box in the viewport.
     const contentTop = content.top + view.documentPadding.top;
     const right = content.right - CODE_BLOCK_SIDE_MARGIN;
     const markers: RectangleMarker[] = [];
@@ -166,9 +155,6 @@ export const codeBlockBackground = layer({
     for (const chunk of chunks) {
       const first = view.lineBlockAt(chunk.from);
       const last = view.lineBlockAt(chunk.to);
-      // Keep 16px between the text and the outer edge of the background. A
-      // blockquote line has its border and gutter before the text, so measuring
-      // from the line start also keeps the quote rule outside the background.
       const textLeft =
         view.coordsAtPos(chunk.from, 1)?.left ?? content.left + 32;
       const left = textLeft - CODE_BLOCK_SIDE_MARGIN;
@@ -198,13 +184,6 @@ interface SelectionClipGeometry {
   right: number;
 }
 
-// CodeMirror's selection rectangles span the whole content box, including its
-// 32px side padding. Clip the layer to the same 16px inset as the code
-// backgrounds so a multi-line selection does not extend past their rounded
-// edges. Keep the layer at its natural zero size: sizing it would enlarge the
-// scroller. A polygon with a very tall vertical range clips every line without
-// giving the element a box; 1e7px exceeds the MaxDOMHeight cap (7,000,000px)
-// that CodeMirror's BigScaler applies to the rendered document.
 export const selectionLayerClip = ViewPlugin.fromClass(
   class {
     private readonly request = {

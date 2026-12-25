@@ -29,7 +29,6 @@ const showLoading = computed(
 const estimatedHeight = computed(
   () => 40 + props.state.items.length * 32 + (showLoading.value ? 32 : 0),
 );
-// Start at the estimated position so the first frame does not flash at (0, 0).
 const position = ref<SlashMenuPlacement>(
   placeSlashMenu(
     props.state.anchor,

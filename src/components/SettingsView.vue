@@ -69,8 +69,6 @@ function updateTheme(event: Event): void {
 }
 
 onMounted(() => {
-  // The first control is the page's predictable entry point when the tab
-  // opens from the sidebar, a shortcut, the palette or the native menu.
   themeSelect.value?.focus();
 });
 </script>

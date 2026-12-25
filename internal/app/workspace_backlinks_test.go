@@ -142,7 +142,6 @@ func TestBacklinkCandidatesTruncateOnTotalBytesAndFileCount(t *testing.T) {
 	}
 	defer root.Close()
 
-	// Total bytes cap: fits a.md (30 bytes), stops before b.md.
 	byBytes, err := readBacklinkCandidates(root, 100, 1024, 40)
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +156,6 @@ func TestBacklinkCandidatesTruncateOnTotalBytesAndFileCount(t *testing.T) {
 		t.Fatalf("byBytes.AllMarkdownPaths = %v", byBytes.AllMarkdownPaths)
 	}
 
-	// File count cap: stops after 2 scanned files.
 	byCount, err := readBacklinkCandidates(root, 2, 1024, 1024*1024)
 	if err != nil {
 		t.Fatal(err)

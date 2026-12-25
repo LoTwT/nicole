@@ -16,7 +16,6 @@ export interface ReferenceDocument {
 }
 
 export interface ReferenceTextEdit {
-  /** UTF-16 offsets into the unchanged source document. */
   from: number;
   to: number;
   before: string;
@@ -53,7 +52,6 @@ export function relativeWorkspaceLinkPath(
   return [...parent.map(() => ".."), ...destination].join("/");
 }
 
-/** Boundary scan only: never execute or interpret YAML, including an unfinished header. */
 export function frontmatterEnd(source: string): number {
   const block = scanFrontmatter(source, { requireOpeningNewline: true });
   return block ? block.to : 0;
@@ -86,8 +84,6 @@ function rewriteDestination(
     : encodeWorkspaceLinkPath(
         relativeWorkspaceLinkPath(movedSource, movedTarget),
       );
-  // Fragments are not paths. Preserve their exact escaping rather than
-  // decoding/re-encoding heading text or changing unrelated source bytes.
   const shell = raw.startsWith("<") && raw.endsWith(">");
   const address = shell ? raw.slice(1, -1) : raw;
   let rawFragmentAt = -1;
@@ -116,11 +112,6 @@ function rewriteDestination(
   return shell ? `<${rewritten}>` : rewritten;
 }
 
-/**
- * Rewrite only parsed link/image destinations and reference definitions.
- * Labels, titles, whitespace, line endings and all unrelated source survive.
- * The same pure function accepts disk snapshots or unsaved tab overlays.
- */
 export function planLinkReferenceUpdates(
   documents: readonly ReferenceDocument[],
   oldPath: string,

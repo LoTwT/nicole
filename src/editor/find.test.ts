@@ -184,8 +184,6 @@ describe("find/replace controller", () => {
     controller.setQuery("aa");
     expect(controller.snapshot()).toMatchObject({ current: 0, total: 2 });
 
-    // CodeMirror's string navigation starts inside the current match, so a
-    // caret at offset 1 selects the overlapping [1, 3] match.
     instance.view.dispatch({ selection: { anchor: 1 } });
     controller.next();
     expect(instance.view.state.selection.main.from).toBe(1);
@@ -321,8 +319,6 @@ describe("find/replace controller", () => {
         `the ${mode} search highlight`,
       );
 
-      // Hidden leading markup is still navigable, and navigating it must not
-      // rewrite the Markdown source.
       controller.setQuery("#");
       expect(controller.snapshot().total).toBe(1);
       controller.next();

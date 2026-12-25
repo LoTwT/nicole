@@ -267,7 +267,6 @@ describe("rich content in the editor", () => {
     expect(parent.querySelectorAll(".cm-nicole-callout-toggle")[2]).toBe(innerToggleEl);
     expect(mermaid.render).toHaveBeenCalledTimes(mermaidCallsBefore);
 
-    // Click reused callout toggle after shift: expand then collapse at live offset.
     noteToggleEl!.click();
     await settleUntil(() => parent.querySelectorAll(".cm-nicole-callout-toggle")[0]?.getAttribute("aria-expanded") === "true");
     expect(editor.view.contentDOM.textContent).toContain("note body");
@@ -275,18 +274,15 @@ describe("rich content in the editor", () => {
     await settleUntil(() => parent.querySelectorAll(".cm-nicole-callout-toggle")[0]?.getAttribute("aria-expanded") === "false");
     expect(editor.view.state.selection.main.head).toBe(shifted.indexOf("> [!NOTE]- Closed"));
 
-    // Click reused toggle while header line is selected (Decoration.widget branch).
     editor.view.dispatch({ selection: { anchor: shifted.indexOf("Closed") } });
     parent.querySelectorAll<HTMLButtonElement>(".cm-nicole-callout-toggle")[0]!.click();
     await settleUntil(() => parent.querySelectorAll(".cm-nicole-callout-toggle")[0]?.getAttribute("aria-expanded") === "true");
     editor.view.dispatch({ selection: { anchor: 0 } });
 
-    // Click reused nested callout toggle after shift.
     parent.querySelectorAll<HTMLButtonElement>(".cm-nicole-callout-toggle")[2]!.click();
     await settleUntil(() => parent.querySelectorAll(".cm-nicole-callout-toggle")[2]?.getAttribute("aria-expanded") === "true");
     expect(editor.view.contentDOM.textContent).toContain("inner body");
 
-    // Click reused inline math, block math, and Mermaid edit buttons after shift.
     inlineMathEl.querySelector<HTMLButtonElement>(".cm-nicole-rich-edit")!.click();
     expect(editor.view.state.selection.main.head).toBe(shifted.indexOf("x^2"));
     editor.view.dispatch({ selection: { anchor: 0 } });

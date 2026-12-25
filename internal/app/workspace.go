@@ -18,18 +18,11 @@ import (
 )
 
 const (
-	// closeSaveTimeout bounds how long closing the window waits for the page
-	// to save. A page that cannot answer must not leave the window stuck.
 	closeSaveTimeout = 5 * time.Second
 
-	// tempFileCleanupAge leaves recent temporary files for the instance that
-	// created them; only clearly abandoned files are removed.
 	tempFileCleanupAge = 10 * time.Minute
 )
 
-// workspaceSaveBeforeClose asks the page to save pending edits before its
-// window closes. The token identifies this close attempt, so a late answer
-// cannot close a newer attempt. The page answers with Workspace.FinishClose.
 var workspaceSaveBeforeClose = mygo.NewEvent[int]("workspace:save-before-close")
 
 var (
@@ -46,52 +39,36 @@ var (
 	errFolderDrop      = errors.New("workspace: unknown or expired folder drop token")
 )
 
-// WorkspaceFolder is the result of choosing a folder. Canceled is true when
-// the dialog was dismissed; the other fields are then empty.
 type WorkspaceFolder struct {
-	// Root is the absolute path of the folder, with symlinks resolved.
 	Root     string   `json:"root"`
 	Files    []string `json:"files"`
 	Canceled bool     `json:"canceled"`
-	// Generation identifies this folder. Writes and file operations must
-	// carry it so work prepared for one folder cannot land in the next one.
+
 	Generation int `json:"generation"`
 }
 
-// Workspace serves the folder the user opened: its Markdown files, and
-// reading and replacing them. `mygo generate` turns the methods into typed
-// functions in src/services/mygo.ts.
 type Workspace struct {
 	state *workspaceState
-	// referenceMu serializes normal saves/tree mutations with reference batches.
+
 	referenceMu sync.Mutex
 	writes      *selfWrites
 	hashes      *diskHashes
-	// openSingleFiles reports the single-file tabs that still hold a grant.
-	// Their hashes must survive a workspace switch even when they live below
-	// the old root.
+
 	openSingleFiles func() []string
 
 	close *closeCoordinator
 
-	// pickMu guards lastPicked. The page may only open a folder the user just
-	// chose in the native picker; OpenFolder also accepts recent folders and
-	// the parent folder of a system-provided file.
 	pickMu     sync.Mutex
 	lastPicked string
-	// settings and offeredFiles are optional so tests can build a workspace
-	// without the app's settings store or single-file service.
+
 	settings          *settingsStore
 	offeredFiles      func() []string
 	takeOfferedFolder func(string) bool
 
-	// folderDrops keeps the paths of native folder drops until the page
-	// claims one with its one-time token. Paths never reach the page.
 	now         func() time.Time
 	folderDrops *dropTokenStore[string]
 }
 
-// NewWorkspace returns a workspace with no folder open.
 func NewWorkspace() *Workspace {
 	return &Workspace{
 		state:       &workspaceState{},
@@ -102,56 +79,38 @@ func NewWorkspace() *Workspace {
 	}
 }
 
-// useSettings lets OpenFolder accept folders from the recent list. It is set
-// once during startup, before the page can call methods.
 func (w *Workspace) useSettings(store *settingsStore) {
 	w.settings = store
 }
 
-// useOfferedFiles lets OpenFolder accept the folder of a file the system
-// passed to the app. takeOfferedFolder removes the one-time offer after the
-// folder opens, so the same file cannot keep authorizing that directory.
 func (w *Workspace) useOfferedFiles(paths func() []string, takeFolder func(string) bool) {
 	w.offeredFiles = paths
 	w.takeOfferedFolder = takeFolder
 }
 
-// useDiskHashes lets reads and writes remember the SHA-256 of the content
-// Nicole last saw, so a recovery copy can record the disk version it started
-// from without reading the file again. It is set once during startup.
 func (w *Workspace) useDiskHashes(hashes *diskHashes) {
 	w.hashes = hashes
 }
 
-// useOpenSingleFiles lets a workspace switch keep the recorded hashes of
-// single-file tabs that remain open.
 func (w *Workspace) useOpenSingleFiles(paths func() []string) {
 	w.openSingleFiles = paths
 }
 
-// openRoot reports the open workspace root for WorkspaceTabs and Recovery.
 func (w *Workspace) openRoot() string {
 	root, _ := w.state.snapshot()
 	return root
 }
 
-// openGeneration reports the generation of the open workspace. Recovery
-// copies use it so a late write cannot land in another folder.
 func (w *Workspace) openGeneration() int {
 	_, generation := w.state.snapshot()
 	return generation
 }
 
-// FolderPick is the result of choosing a folder without switching to it. The
-// page confirms the switch, then calls OpenFolder.
 type FolderPick struct {
 	Path     string `json:"path"`
 	Canceled bool   `json:"canceled"`
 }
 
-// PickFolder shows the native folder picker and returns the chosen folder
-// without changing the workspace. Only the returned path may be passed to
-// OpenFolder, so confirming the switch cannot lose the current workspace.
 func (w *Workspace) PickFolder(ctx context.Context) (FolderPick, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent:      mygo.CallerWindow(ctx),
@@ -176,9 +135,6 @@ func (w *Workspace) PickFolder(ctx context.Context) (FolderPick, error) {
 	return FolderPick{Path: clean}, nil
 }
 
-// OpenFolder switches to a folder the user chose in the picker, a recent
-// folder, or the folder of a file the system asked to open. Arbitrary paths
-// are refused so a compromised page cannot browse the disk by opening a root.
 func (w *Workspace) OpenFolder(path string) (WorkspaceFolder, error) {
 	clean := filepath.Clean(path)
 	if !filepath.IsAbs(clean) {
@@ -188,10 +144,7 @@ func (w *Workspace) OpenFolder(path string) (WorkspaceFolder, error) {
 	if source == folderSourceNone {
 		return WorkspaceFolder{}, fmt.Errorf("%w: %q", errFolderNotChosen, path)
 	}
-	// An authorization that comes only from a system-provided file must not
-	// expand to the whole disk or home directory. A folder the user picked,
-	// the current root, or a recent folder is an explicit workspace choice
-	// and keeps its existing behavior.
+
 	if source == folderSourceOffered && forbiddenWorkspaceRoot(clean) {
 		return WorkspaceFolder{}, fmt.Errorf("%w: %q", errFolderForbidden, path)
 	}
@@ -220,8 +173,6 @@ const (
 	folderSourceOffered
 )
 
-// forbiddenWorkspaceRoot rejects the filesystem root, a Windows drive root,
-// and the user's home folder. It is applied only to folderSourceOffered.
 func forbiddenWorkspaceRoot(root string) bool {
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		root = filepath.Clean(resolved)
@@ -241,10 +192,6 @@ func forbiddenWorkspaceRoot(root string) bool {
 	return err == nil && root == filepath.Clean(resolved)
 }
 
-// OpenDroppedFolder opens the folder of a native drop the page claimed with
-// its one-time token. The token is consumed even when the path no longer
-// opens, so one drop can authorize at most one attempt. PickFolder and
-// OpenFolder remain the only other ways to name a root.
 func (w *Workspace) OpenDroppedFolder(token string) (WorkspaceFolder, error) {
 	path, err := w.takeFolderDrop(token)
 	if err != nil {
@@ -253,9 +200,6 @@ func (w *Workspace) OpenDroppedFolder(token string) (WorkspaceFolder, error) {
 	return w.open(path)
 }
 
-// acceptFolderDrop remembers a native drop that is exactly one real folder and
-// returns a one-time token for the page. Multiple paths, files, symlinks and
-// paths that cannot be inspected get no token.
 func (w *Workspace) acceptFolderDrop(paths []string) (string, bool) {
 	if len(paths) != 1 {
 		return "", false
@@ -279,10 +223,6 @@ func (w *Workspace) takeFolderDrop(token string) (string, error) {
 	return folder, nil
 }
 
-// CloseWorkspace returns the app to the start page. The tab layout and
-// recovery copies stay on disk; only the in-process root and its disk hashes
-// are cleared. The recent folder is kept first and workspaceClosed makes the
-// next launch skip restoring it until a folder is opened again.
 func (w *Workspace) CloseWorkspace() error {
 	root, _ := w.state.snapshot()
 	if root == "" {
@@ -295,8 +235,7 @@ func (w *Workspace) CloseWorkspace() error {
 	w.hashes.clearUnder(root, keep)
 	w.state.replace("")
 	if w.settings != nil {
-		// The workspace is already closed; remembering the start state is
-		// best effort, like the recent list.
+
 		_ = w.settings.recordRecentFolder(root)
 		_ = w.settings.markWorkspaceClosed()
 	}
@@ -334,9 +273,6 @@ func (w *Workspace) folderSource(clean string) folderSource {
 	return folderSourceNone
 }
 
-// closeCoordinator owns the close handshake. Its dependencies are fields so
-// tests can observe the emitted token, timer, dialog choice and destroy call
-// without a running app.
 type closeCoordinator struct {
 	mu      sync.Mutex
 	closing bool
@@ -383,9 +319,6 @@ func confirmDiscard(win *mygo.Window) (bool, error) {
 	return result.Button == 0, nil
 }
 
-// workspaceState is the one current workspace of the process. The file tree,
-// the file watch and the protocol handler that follows read it; switching
-// folders replaces this state in place, not the registrations that read it.
 type workspaceState struct {
 	mu         sync.RWMutex
 	root       string
@@ -406,9 +339,6 @@ func (s *workspaceState) replace(root string) (generation int) {
 	return s.generation
 }
 
-// open switches the workspace to root and lists its Markdown files. The
-// switch happens only after the folder resolves and lists, so a failure
-// leaves the current workspace in place.
 func (w *Workspace) open(root string) (WorkspaceFolder, error) {
 	resolved, err := resolveWorkspaceRoot(root)
 	if err != nil {
@@ -435,8 +365,7 @@ func (w *Workspace) open(root string) (WorkspaceFolder, error) {
 		w.hashes.clearUnder(previousRoot, keep)
 	}
 	if w.settings != nil {
-		// Failing to remember a folder must not prevent the user from
-		// working in it; the recent list is best effort.
+
 		_ = w.settings.recordRecentFolder(resolved)
 		_ = w.settings.clearWorkspaceClosed()
 	}
@@ -447,9 +376,6 @@ func (w *Workspace) open(root string) (WorkspaceFolder, error) {
 	}, nil
 }
 
-// resolveWorkspaceRoot turns the folder the picker returned into the path
-// every file operation is checked against: absolute, clean and with its
-// symlinks resolved.
 func resolveWorkspaceRoot(root string) (string, error) {
 	if !filepath.IsAbs(root) {
 		return "", fmt.Errorf("workspace: folder is not absolute: %q", root)
@@ -474,9 +400,6 @@ func resolveWorkspaceRoot(root string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-// ListFiles lists the Markdown files of the open folder as paths relative to
-// it, separated by slashes. Hidden folders and node_modules are not entered,
-// and symlinks are neither followed nor listed.
 func (w *Workspace) ListFiles() ([]string, error) {
 	root, _ := w.state.snapshot()
 	if root == "" {
@@ -505,8 +428,7 @@ func listMarkdownFiles(root *os.Root) ([]string, error) {
 			}
 			return nil
 		}
-		// WalkDir does not follow symlinks; leaving them out keeps a link
-		// from standing in for a file the workspace does not contain.
+
 		if !entry.Type().IsRegular() {
 			return nil
 		}
@@ -523,8 +445,6 @@ func listMarkdownFiles(root *os.Root) ([]string, error) {
 	return files, nil
 }
 
-// ignoredFolder reports whether a folder is left out of listings, watches,
-// and file access: a name starting with a dot, or node_modules.
 func ignoredFolder(name string) bool {
 	return strings.HasPrefix(name, ".") || name == "node_modules"
 }
@@ -545,11 +465,6 @@ func isWorkspaceTempName(name string) bool {
 	return err == nil
 }
 
-// removeTempFiles removes temporary files this app left behind. It only
-// removes exact names generated by newTempFileName and leaves files modified
-// in the last ten minutes alone: another instance may still be writing them.
-// Failures are ignored because opening a folder must work even when old
-// temporary files cannot be deleted.
 func removeTempFiles(root *os.Root) {
 	cutoff := time.Now().Add(-tempFileCleanupAge)
 	_ = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
@@ -574,8 +489,6 @@ func removeTempFiles(root *os.Root) {
 	})
 }
 
-// ReadFile returns the exact bytes of a Markdown file in the open folder as a
-// string, without changing its line endings or adding a final newline.
 func (w *Workspace) ReadFile(rel string) (string, error) {
 	root, _ := w.state.snapshot()
 	if root == "" {
@@ -605,9 +518,6 @@ func (w *Workspace) ReadFile(rel string) (string, error) {
 	return string(data), nil
 }
 
-// recordDiskHash remembers the bytes Nicole read or wrote for both the path
-// the page named and the file a symlink resolves to. Recovery copies ask for
-// the named path, while writes land on the resolved target.
 func (w *Workspace) recordDiskHash(root, requested, target string, data []byte) {
 	if w.hashes == nil {
 		return
@@ -620,11 +530,6 @@ func (w *Workspace) recordDiskHash(root, requested, target string, data []byte) 
 	}
 }
 
-// WriteFile replaces a Markdown file in the open folder with content.
-// generation is the value OpenFolder or OpenDroppedFolder returned for that
-// folder; a write prepared for an earlier folder is refused. It writes a
-// temporary file next to the target and renames it into place, so a failure
-// leaves the original file as it was, and the bytes are written unchanged.
 func (w *Workspace) WriteFile(rel, content string, generation int) error {
 	w.referenceMu.Lock()
 	defer w.referenceMu.Unlock()
@@ -642,9 +547,6 @@ func (w *Workspace) WriteFile(rel, content string, generation int) error {
 	}
 	defer rootFS.Close()
 
-	// Record the write before replacing the file: the watch can report the
-	// replacement as soon as it happens, and the page may receive that batch
-	// before this call returns.
 	w.writes.record(target, []byte(content))
 	info, err := rootFS.Stat(filepath.FromSlash(target))
 	if err == nil {
@@ -667,8 +569,7 @@ func (w *Workspace) WriteFile(rel, content string, generation int) error {
 		w.writes.forget(target)
 		return err
 	}
-	// A dangling link has nothing to write through; replacing it would
-	// silently turn a link into a regular file.
+
 	if info, err := rootFS.Lstat(filepath.FromSlash(rel)); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 		w.writes.forget(target)
 		return fmt.Errorf("%w: %q", errDanglingLink, rel)
@@ -681,9 +582,6 @@ func (w *Workspace) WriteFile(rel, content string, generation int) error {
 	return nil
 }
 
-// resolveExistingPath resolves a path relative to root to an existing target
-// below it, following symlinks inside the workspace and re-validating both the
-// input and the resolved target with validate.
 func resolveExistingPath(root, rel string, validate func(string) error) (string, error) {
 	if err := validate(rel); err != nil {
 		return "", err
@@ -703,16 +601,10 @@ func resolveExistingPath(root, rel string, validate func(string) error) (string,
 	return target, nil
 }
 
-// resolveExistingFile resolves a path relative to root to an existing regular
-// Markdown file below it, after following any symlinks inside the workspace.
 func resolveExistingFile(root, rel string) (string, error) {
 	return resolveExistingPath(root, rel, validateWorkspaceFile)
 }
 
-// resolveWritableFile resolves a path relative to root to where its
-// replacement goes. An existing file is resolved through its symlinks, so a
-// link that leaves the workspace is rejected; a new file is created in its
-// resolved folder, which must also be a usable workspace folder.
 func resolveWritableFile(root, rel string) (string, error) {
 	if err := validateWorkspaceFile(rel); err != nil {
 		return "", err
@@ -761,18 +653,11 @@ func relWithinRoot(root, target string) (string, bool) {
 	return rel, true
 }
 
-// withinRoot reports whether target is root or below it. Rel compares path
-// components, so a sibling whose name merely starts with root's name is not
-// taken for a child, and a path that differs from root only by case is
-// refused rather than guessed at: the frontend passes the names listing
-// returned, which have the case on disk.
 func withinRoot(root, target string) bool {
 	_, ok := relWithinRoot(root, target)
 	return ok
 }
 
-// relativeToRoot returns target relative to root in slash form, or "" when
-// target is outside root or root itself.
 func relativeToRoot(root, target string) string {
 	rel, ok := relWithinRoot(root, target)
 	if !ok || rel == "." {
@@ -781,8 +666,6 @@ func relativeToRoot(root, target string) string {
 	return filepath.ToSlash(rel)
 }
 
-// validateVisibleWorkspacePath accepts a workspace-relative path whose file
-// name satisfies allowed and whose parent directories are not ignored folders.
 func validateVisibleWorkspacePath(rel string, allowed func(string) bool, invalidErr error) error {
 	if err := validateRelativePath(rel); err != nil {
 		return err
@@ -802,17 +685,10 @@ func validateVisibleWorkspacePath(rel string, allowed func(string) bool, invalid
 	return nil
 }
 
-// validateWorkspaceFile accepts only a Markdown file that is not in an
-// ignored folder, with the same rules listing and watching use.
 func validateWorkspaceFile(rel string) error {
 	return validateVisibleWorkspacePath(rel, isMarkdownName, errNotMarkdown)
 }
 
-// validateRelativePath accepts only a path relative to the workspace that
-// names a file: no absolute paths, no parent traversal in either slash
-// style, no drive or other colon paths, and no empty segments. Keeping the
-// rules the same on every platform means a path rejected on one is rejected
-// everywhere.
 func validateRelativePath(rel string) error {
 	if rel == "" || rel == "." {
 		return fmt.Errorf("workspace: invalid path: %q", rel)
@@ -829,9 +705,6 @@ func validateRelativePath(rel string) error {
 	return nil
 }
 
-// requestClose asks the page to save before its window closes. It reports
-// whether the close was delayed; a page that does not answer is closed when
-// closeSaveTimeout passes. Repeated close requests keep the first attempt.
 func (w *Workspace) requestClose(win *mygo.Window) bool {
 	c := w.close
 	c.mu.Lock()
@@ -866,10 +739,6 @@ func (w *Workspace) requestClose(win *mygo.Window) bool {
 	return true
 }
 
-// FinishClose answers the close request identified by token. A true saved
-// value closes the window. A false value asks whether to discard the unsaved
-// edits; only an explicit confirmation closes it. Answers for an expired
-// attempt are ignored.
 func (w *Workspace) FinishClose(ctx context.Context, token int, saved bool) {
 	w.finishClose(mygo.CallerWindow(ctx), token, saved)
 }

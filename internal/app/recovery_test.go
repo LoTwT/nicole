@@ -78,8 +78,6 @@ func TestRecoveryWorkspaceDiskStates(t *testing.T) {
 		t.Errorf("Restorable = false, reason %q", item.Reason)
 	}
 
-	// A change made outside Nicole after the copy must be detected from the
-	// recorded hash, without the page comparing files.
 	mustWriteFile(t, filePath, []byte("changed outside\n"))
 	listing, err = recovery.List(generation)
 	if err != nil {
@@ -125,7 +123,6 @@ func TestRecoveryMissingDiskHashFailsClosed(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "new.md"), []byte("on disk\n"))
 	generation := workspace.openGeneration()
 
-	// No read or write has recorded this file's hash yet.
 	saveTestCopy(t, recovery, RecoveryCopy{
 		Kind:       recoveryKindWorkspace,
 		Root:       root,
@@ -228,7 +225,6 @@ func TestRecoverySingleFileAuthorization(t *testing.T) {
 	target := filepath.Join(directory, "note.md")
 	mustWriteFile(t, target, []byte("first\n"))
 
-	// Without a grant, even an existing Markdown file is refused.
 	if _, err := recovery.Save(RecoveryCopy{
 		Kind: recoveryKindSingle, Path: target, LineEnding: "\n", Text: "changed\n",
 	}, 0); !errors.Is(err, errRecoveryNotAllowed) {
@@ -260,8 +256,6 @@ func TestRecoverySingleFileAuthorization(t *testing.T) {
 		t.Errorf("DiskState = %q, want same", listing.Items[0].DiskState)
 	}
 
-	// Grants do not survive a restart; restore is the one way to re-authorize
-	// a single-file path.
 	singleFiles.ReleaseSingleFile(file.Path)
 	if _, err := singleFiles.ReadSingleFile(file.Path); err == nil {
 		t.Fatal("ReadSingleFile succeeded after release")
@@ -430,8 +424,7 @@ func TestRecoveryPruneKeepsNewestCorruptBackupsAndValidCopies(t *testing.T) {
 		}
 	}
 	for i := 0; i < maxCorruptBackups+5; i++ {
-		// Names sort oldest-first, timestamps newest-first, so ordering by the
-		// whole file name would discard the newest backups.
+
 		at := base.Add(time.Duration(maxCorruptBackups+4-i) * time.Minute)
 		name := fmt.Sprintf("backup-%02d.json%s%s", i, corruptBackupMarker, at.Format(corruptBackupTimeLayout))
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
@@ -473,8 +466,6 @@ func TestRecoveryLimits(t *testing.T) {
 		t.Errorf("Save over the file limit = %v, want errRecoveryTooLarge", err)
 	}
 
-	// Replacing a path does not count its old copy against the folder limit,
-	// but another path still does.
 	store := recovery.store
 	store.maxFile = 100
 	store.maxTotal = 230
@@ -543,8 +534,6 @@ func TestRecoveryRepeatedCopyKeepsDiskHash(t *testing.T) {
 	}
 	saveTestCopy(t, recovery, copy, generation)
 
-	// Simulate a later page session that has not read the file again. The
-	// stored copy still knows the disk baseline.
 	recovery.hashes = newDiskHashes()
 	copy.Text = "second edit\n"
 	saveTestCopy(t, recovery, copy, generation)

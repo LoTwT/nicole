@@ -11,19 +11,12 @@ import { tabProblem, type SavePhase } from "./status";
 export type DocumentTabKind = "workspace" | "single" | "preview";
 export type ExternalTabState = "none" | "modified" | "deleted";
 
-/**
- * The per-path document model. The editor view is disposable; text, save
- * state, line endings and the background restore state live here. Saves only
- * ever use this model's path, never whichever tab happens to be active.
- */
 export interface DocumentTabModel {
   id: number;
   kind: DocumentTabKind;
-  /** Workspace-relative for workspace/preview tabs, absolute for single files. */
   path: string;
   name: string;
   text: string;
-  /** The text on disk, normalized to \n. Dirty means text differs from this. */
   originalText: string;
   lineEnding: LineEnding;
   mixedLineEndings: boolean;
@@ -31,28 +24,17 @@ export interface DocumentTabModel {
   saveError: string | null;
   saveErrorDetail: string | null;
   externalState: ExternalTabState;
-  /** Bumped by every external event; a forced save captured an older value. */
   revision: number;
-  /** Workspace generation captured when the tab was opened; 0 for single files. */
   generation: number;
-  /** True while the tab holds content restored from an unsaved-copy file. */
   restored: boolean;
-  /** The recovery copy backing this tab, if one has been written or restored. */
   recoveryId: string | null;
   previewSize?: number;
   previewFolder?: string;
-  /** Cached size/line-length assessment for large-document guardrails. */
   largeDocument?: LargeDocumentAssessment;
-  /** True after the user dismisses the soft warning banner on this tab. */
   largeWarningDismissed?: boolean;
-  /** Present while the tab is in the background. */
   snapshot: EditorRestoreState | null;
 }
 
-/**
- * The global settings page is a typed tab, not a document with an empty or
- * invented path. It owns no view, save state or workspace membership.
- */
 export interface SettingsTabModel {
   id: number;
   kind: "settings";
@@ -95,11 +77,6 @@ export function tabBadge(model: DocumentTabModel): {
   return { tone, label: "换行风格混合" };
 }
 
-/**
- * The reasons a tab cannot be closed without discarding something. A save
- * failure or mixed endings always count, even if the text was undone back to
- * the disk version: the user still has to acknowledge the state.
- */
 export function tabCloseProblems(model: DocumentTabModel): string[] {
   const problems: string[] = [];
   if (model.externalState === "deleted") {
@@ -134,12 +111,6 @@ export interface DistinguishablePath {
   path: string;
 }
 
-/**
- * Same-named items get a suffix. A workspace file uses its parent folder; a
- * single file uses the folder of its absolute path. Root files fall back to
- * the root name so the suffix is never empty. Recent folders reuse this
- * shared counting and suffix logic.
- */
 export function distinguishingSuffixes(
   tabs: readonly DistinguishablePath[],
   rootName: string,
@@ -165,7 +136,6 @@ export function tabTooltip(model: DocumentTabModel, rootName: string): string {
     : `${rootName}/${model.path}`;
 }
 
-/** New tabs open immediately to the right of the active tab. */
 export function insertionIndex(
   tabs: readonly { id: number }[],
   activeId: number | null,
@@ -205,12 +175,6 @@ function clamp(value: number, length: number): number {
   return Math.max(0, Math.min(length, value));
 }
 
-/**
- * Maps a background tab's selection and broken undo history to content loaded
- * from disk. The text is replaced as one change so a selection after an
- * insertion still points at the same words; history is dropped because it
- * describes transactions against the old document.
- */
 export function mapSnapshotForReplacement(
   snapshot: EditorRestoreState | null,
   oldText: string,
@@ -289,7 +253,6 @@ export function mapSnapshotForReplacement(
   };
 }
 
-/** Reorders existing tab models without replacing their identity or active state. */
 export function reorderTabs<T extends { id: number }>(
   tabs: readonly T[],
   sourceId: number,
@@ -305,7 +268,6 @@ export function reorderTabs<T extends { id: number }>(
   return next;
 }
 
-/** Background tabs receive the same single history step without mounting another view. */
 export function referenceUpdatedSnapshot(
   snapshot: EditorRestoreState | null,
   update: ReferenceDocumentUpdate,

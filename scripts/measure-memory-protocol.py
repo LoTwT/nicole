@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""Reproducible macOS memory verification protocol for Nicole releases.
-
-Runs a fixed, isolated suite against build/<os>-<arch>/Nicole.app (never reads
-or writes ~/Library/Application Support/Nicole/) using the same resource
-coalition and `footprint` accounting as scripts/measure-memory.py:
-
-  1. idle (3 runs, median total_mb)
-  2. typical-writing (single 15 KB doc with frontmatter, table, code block)
-  3. multi-image (single doc with 30 local 1024x768 PNGs: top, scrolled, settled)
-  4. rich-media (single 15 KB doc with KaTeX + Mermaid)
-  5. long-doc-stress (10 x 100 KB = 1 MB: static, 20 tab/mode switches, 60s settle,
-     close-all-tabs 60s settle)
-
-macOS only; not intended for CI runners.
-"""
 
 from __future__ import annotations
 
@@ -237,7 +222,6 @@ def main() -> int:
     print(f"Protocol app: {app_path}")
     print(f"Settle seconds: {args.settle_seconds}\n")
 
-    # 1. Idle (3 independent runs)
     idle_runs = [run_measure_py(app_path, wait=10) for _ in range(3)]
     idle_totals = [int(r["total_mb"]) for r in idle_runs]
     median_run = sorted(idle_runs, key=lambda r: int(r["total_mb"]))[len(idle_runs) // 2]
@@ -251,7 +235,6 @@ def main() -> int:
 
     ws_root = os.path.realpath(tempfile.mkdtemp(prefix="nicole-proto-ws-"))
     try:
-        # 2. Typical writing (15 KB doc)
         ws_typ = os.path.join(ws_root, "typical")
         os.makedirs(ws_typ)
         with open(os.path.join(ws_typ, "article.md"), "w", encoding="utf-8") as f:
@@ -267,7 +250,6 @@ def main() -> int:
         finally:
             shutil.rmtree(ud_typ, ignore_errors=True)
 
-        # 3. Multi-image doc (30 x 1024x768 PNGs)
         ws_img = os.path.join(ws_root, "images")
         os.makedirs(os.path.join(ws_img, "assets"))
         lines = ["# 30 图长文测试\n\n"]
@@ -282,7 +264,7 @@ def main() -> int:
         def drive_images(pid: int, _ud: str) -> None:
             s0 = sample_live(pid)
             print(f"[3. multi-image-30x t0-top] {s0}")
-            osa('tell application "System Events" to key code 125 using {command down}', 2.0)  # Cmd+Down to EOF
+            osa('tell application "System Events" to key code 125 using {command down}', 2.0)
             s1 = sample_live(pid)
             print(f"[3. multi-image-30x after-eof] {s1}")
             time.sleep(15)
@@ -291,7 +273,6 @@ def main() -> int:
 
         run_live_session(app_exe, ws_img, ["gallery.md"], "gallery.md", {}, drive_images)
 
-        # 4. Rich media (KaTeX + Mermaid)
         ws_rich = os.path.join(ws_root, "rich")
         os.makedirs(ws_rich)
         with open(os.path.join(ws_rich, "rich.md"), "w", encoding="utf-8") as f:
@@ -307,7 +288,6 @@ def main() -> int:
         finally:
             shutil.rmtree(ud_rich, ignore_errors=True)
 
-        # 5. Long-doc stress (10 x 100 KB = 1 MB) + settle + close-all-tabs settle
         ws10 = os.path.join(ws_root, "stress10")
         os.makedirs(ws10)
         names10 = [f"note-{i:02d}.md" for i in range(1, 11)]
@@ -390,7 +370,6 @@ def main() -> int:
                 if int(sr["total"]) > int(peak_sample["total"]):
                     peak_sample = sr
                 print(f"[5. stress-10x100KB after-round-{rnd}] {sr}")
-            # Return to live mode before settle so settle compares against live static baseline.
             if read_editor_mode(ud) != "live":
                 osa('tell application "System Events" to keystroke "1" using {control down, command down}', 0.35)
                 actual_mode = wait_editor_mode(ud, "live")
@@ -402,7 +381,6 @@ def main() -> int:
             time.sleep(args.settle_seconds)
             s_settle = sample_live(pid)
             print(f"[5. stress-10x100KB after-{args.settle_seconds}s-settle] {s_settle}")
-            # Close all 10 tabs with Cmd+W and verify tabs.json reports 0 open tabs.
             for _ in range(10):
                 osa('tell application "System Events" to keystroke "w" using {command down}', 0.25)
             remaining_tabs = wait_open_tab_count(ud, 0)

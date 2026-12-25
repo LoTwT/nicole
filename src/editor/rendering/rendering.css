@@ -6,7 +6,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Display-only CJK visual typography for read-only surfaces; never applied to .cm-content. */
 .nicole-reading-preview[data-nicole-cjk-typography="true"] {
   text-autospace: normal;
   text-spacing-trim: trim-start;

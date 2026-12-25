@@ -19,10 +19,6 @@ function stripCssComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
-/**
- * Extracts the full top-level `<template>` block of a Vue SFC, balancing nested
- * `<template v-if>` / `<template #slot>` tags so checks never truncate early.
- */
 function extractRootTemplate(source: string): string {
   const startMatch = /^<template\b[^>]*>/m.exec(source);
   if (!startMatch || startMatch.index === undefined) return "";
@@ -129,7 +125,6 @@ describe("UI spec static contracts (docs/specs/ui.md)", () => {
       "</template>",
     ].join("\n");
     expect(extractRootTemplate(sample)).toContain("<kbd>after-nested</kbd>");
-    // Real SFCs with many nested <template> tags (e.g. App.vue) must include their tail.
     expect(extractRootTemplate(vueSources["./App.vue"] ?? "")).toContain(
       "UnusedImagesDialog",
     );
@@ -177,16 +172,13 @@ describe("UI spec static contracts (docs/specs/ui.md)", () => {
 
   it("P-2: Vue UI components do not hardcode color literals in templates or styles", () => {
     const violations: string[] = [];
-    // Tailwind arbitrary color classes like text-[#111], bg-[rgb(...)], etc.
     const arbitraryColorClass =
       /\b(?:bg|text|border|ring|outline|fill|stroke|from|to|via)-\[(?:#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i;
-    // Direct CSS color literals in <style> blocks or inline style attributes
     const cssColorLiteral = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\s*\(/i;
     const inlineStyleAttr = /\b:?style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
 
     for (const [file, source] of Object.entries(vueSources)) {
       const tpl = extractRootTemplate(source);
-      // Strip example placeholders (e.g. CSS example text in WritingSettings).
       const cleaned = tpl.replace(/\bplaceholder="[^"]*"/g, "");
       if (arbitraryColorClass.test(cleaned)) {
         violations.push(`${file} <template>: hardcoded arbitrary color class`);

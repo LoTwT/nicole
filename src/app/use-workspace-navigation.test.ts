@@ -115,7 +115,6 @@ describe("useWorkspaceNavigation", () => {
 
     const empty = captureLinkImageDialogSnapshot(0, null);
     expect(isLinkImageDialogSnapshotCurrent(empty, 0, null)).toBe(true);
-    // Opening and closing bumps revision, so null->open->null still invalidates.
     expect(isLinkImageDialogSnapshotCurrent(empty, 2, null)).toBe(false);
 
     const openState = { id: 1, session: sessionA, fieldRevision: 0 };
@@ -150,30 +149,25 @@ describe("useWorkspaceNavigation", () => {
     expect(activation).not.toBeNull();
     expect(h.nav.workspaceActivationCurrent(activation)).toBe(true);
 
-    // Popup open+close cycles revision and invalidates.
     const session = {} as LinkImageEditorSession;
     h.setLinkImage({ id: 1, session, fieldRevision: 0 });
     expect(h.nav.workspaceActivationCurrent(activation)).toBe(false);
     h.setLinkImage(null);
     expect(h.nav.workspaceActivationCurrent(activation)).toBe(false);
 
-    // Capture fresh activation with no popup.
     const intent2 = h.nav.beginWorkspaceNavigationIntent();
     const act2 = h.nav.captureWorkspaceActivation(tab, intent2)!;
     expect(h.nav.workspaceActivationCurrent(act2)).toBe(true);
 
-    // Document edit invalidates.
     fake.replaceDoc("# Edited");
     expect(h.nav.workspaceActivationCurrent(act2)).toBe(false);
 
-    // Fresh activation invalidated by view rebuild.
     const intent3 = h.nav.beginWorkspaceNavigationIntent();
     const act3 = h.nav.captureWorkspaceActivation(tab, intent3)!;
     const rebuilt = makeFakeEditor("# Edited");
     h.setEditor(rebuilt.handle);
     expect(h.nav.workspaceActivationCurrent(act3)).toBe(false);
 
-    // Fresh activation invalidated by generation change.
     const intent4 = h.nav.beginWorkspaceNavigationIntent();
     const act4 = h.nav.captureWorkspaceActivation(tab, intent4)!;
     h.workspace.value = { root: "/ws", generation: 2 };
@@ -183,25 +177,21 @@ describe("useWorkspaceNavigation", () => {
   });
 
   it("qualifies NavigationSourceSnapshot across empty start page, settings tab, and editable document", () => {
-    // 1. Start page (no active tab, no editor)
     const h = createHarness({ tabs: [], activeTabId: null, editor: null });
     const startIntent = h.nav.beginWorkspaceNavigationIntent();
     const startSnap = h.nav.captureNavigationSource(startIntent);
     expect(h.nav.navigationSourceCurrent(startSnap)).toBe(true);
 
-    // Opening a tab invalidates the start-page snapshot synchronously via activeTabId watch.
     const settingsTab: SettingsTabModel = { id: 10, kind: "settings" };
     h.tabs.value = [settingsTab];
     h.activeTabId.value = 10;
     expect(h.onActiveTabChanged).toHaveBeenCalledWith(10, null);
     expect(h.nav.navigationSourceCurrent(startSnap)).toBe(false);
 
-    // 2. Settings tab snapshot
     const settingsIntent = h.nav.beginWorkspaceNavigationIntent();
     const settingsSnap = h.nav.captureNavigationSource(settingsIntent);
     expect(h.nav.navigationSourceCurrent(settingsSnap)).toBe(true);
 
-    // Switching to document tab invalidates settings snapshot.
     const docTab = makeDocTab({ id: 2, text: "hello" });
     const fake = makeFakeEditor("hello");
     h.tabs.value = [settingsTab, docTab];
@@ -209,7 +199,6 @@ describe("useWorkspaceNavigation", () => {
     h.setEditor(fake.handle);
     expect(h.nav.navigationSourceCurrent(settingsSnap)).toBe(false);
 
-    // 3. Editable document with open popup
     const session = {} as LinkImageEditorSession;
     const popup = { id: 5, session, fieldRevision: 0 };
     h.setLinkImage(popup);
@@ -219,7 +208,6 @@ describe("useWorkspaceNavigation", () => {
     expect(h.nav.sourceDialogCurrent(docSnap)).toBe(true);
     expect(h.nav.navigationSourceCurrent(docSnap)).toBe(true);
 
-    // Editing a popup field invalidates source without closing the popup.
     popup.fieldRevision += 1;
     expect(h.nav.sourceDialogCurrent(docSnap)).toBe(false);
     expect(h.nav.navigationSourceCurrent(docSnap)).toBe(false);
@@ -268,7 +256,6 @@ describe("useWorkspaceNavigation", () => {
     expect(onHandoff).toHaveBeenCalledTimes(1);
     expect(onHandoff).toHaveBeenCalledWith(activation);
 
-    // Ordinary open invalidation revokes older single-file requests.
     const revBefore = h.nav.getOrdinaryOpenActivationRevision();
     h.nav.invalidateOlderOrdinaryOpens();
     const revAfter = h.nav.getOrdinaryOpenActivationRevision();

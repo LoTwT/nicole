@@ -10,7 +10,6 @@ import {
 
 describe("assessDocumentSize", () => {
   it("computes exact UTF-8 byte lengths for ASCII, CJK, 2-byte, and surrogate-pair emoji", () => {
-    // "a" (1) + "é" (2) + "中" (3) + "🚀" (4, 2 UTF-16 code units) + "\r\n" (2) + "b" (1) = 13 bytes
     const text = "aé中🚀\r\nb";
     const expectedBytes = new TextEncoder().encode(text).byteLength;
     const result = assessDocumentSize(text);
@@ -30,7 +29,7 @@ describe("assessDocumentSize", () => {
   });
 
   it("triggers warn and force-source strictly above byte thresholds", () => {
-    const line = `${"a".repeat(999)}\n`; // 1000 bytes per line, short lines
+    const line = `${"a".repeat(999)}\n`;
     const atWarn = line.repeat(Math.floor(LARGE_DOCUMENT_WARN_BYTES / 1000)) +
       "a".repeat(LARGE_DOCUMENT_WARN_BYTES % 1000);
     expect(assessDocumentSize(atWarn)).toMatchObject({

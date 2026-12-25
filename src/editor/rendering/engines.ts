@@ -85,8 +85,6 @@ export async function renderMermaid(
   const inspected = source.length <= MAX_DIAGRAM_LENGTH
     ? normalizeCssForInspection(source)
     : "";
-  // Document-controlled renderer configuration could load external styles or
-  // weaken the host's policy. Diagram definitions use the fixed host config.
   if (
     source.length > MAX_DIAGRAM_LENGTH ||
     /%%\s*\{/.test(inspected) ||

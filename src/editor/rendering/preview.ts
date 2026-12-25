@@ -12,7 +12,6 @@ import "./rendering.css";
 export interface MarkdownPreviewOptions {
   resolveImage?: ImageResolver;
   signal?: AbortSignal;
-  /** Host navigation metadata; omitted from exported HTML by default. */
   sourceLines?: boolean;
 }
 
@@ -253,12 +252,8 @@ async function render(
   const env: RenderEnvironment = { options, jobs: [] };
   const md = previewParser();
   const html = inline ? md.renderInline(source, env) : md.render(source, env);
-  // User Markdown is sanitized before trusted, individually sanitized math/
-  // SVG/code fragments replace these host-generated placeholder elements.
   const sanitized = sanitizePreview(html);
   if (env.jobs.length === 0) {
-    // Preserve the microtask abort check of the async job path while avoiding
-    // a redundant second <template> parse/serialization pass.
     await Promise.resolve();
     throwIfAborted(options.signal);
     return sanitized;
@@ -277,7 +272,6 @@ async function render(
   return template.innerHTML;
 }
 
-/** Safe read-only HTML; links are inert until the host handles navigation. */
 export function renderMarkdownPreview(
   source: string,
   options: MarkdownPreviewOptions = {},
@@ -285,7 +279,6 @@ export function renderMarkdownPreview(
   return render(source, options, false);
 }
 
-/** The same rendering policy for a table cell or another inline-only surface. */
 export function renderInlineMarkdownPreview(
   source: string,
   options: MarkdownPreviewOptions = {},

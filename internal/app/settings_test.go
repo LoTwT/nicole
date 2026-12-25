@@ -597,7 +597,6 @@ func TestSettingsMigrateLegacyTheme(t *testing.T) {
 		t.Errorf("applied themes = %q, want %q", *applied, want)
 	}
 
-	// A theme already in the file wins over the legacy value.
 	settings, err = store.migrateLegacyTheme("light")
 	if err != nil {
 		t.Fatal(err)

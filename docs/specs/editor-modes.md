@@ -26,7 +26,7 @@
 | 软提醒（`warn`） | 归一化正文 UTF-8 总字节 `> 1 MiB`（`1,048,576 B`）或单行 `> 10,000` 字符 | 保持用户当前编辑模式；若当前不是源码模式且该标签尚未忽略提示，编辑区顶部显示警告横幅，提供“切换到源码模式”和“忽略提示”两个操作。忽略状态仅在该标签存活期间生效，文档缩回普通范围后重置；切换到源码模式后横幅自动消失。 |
 | 强制源码（`force-source`） | 归一化正文 UTF-8 总字节 `> 5 MiB`（`5,242,880 B`）或单行 `> 50,000` 字符 | 该标签强制以源码模式打开或降级为源码模式，并显示提示横幅；顶栏（含窄屏模式菜单）禁用“实时预览”和“沉浸”选项并提示原因，快捷键或命令面板尝试切出源码模式时阻止并提示；**不改写全局 `editorMode` 设置**（包括再次点击“源码”或触发 `⌃⌘3`），切回普通标签页自动恢复用户保存的模式。只读文档对照面板（`ComparisonPane`）选中该文档时跳过 `markdown-it` 预览渲染并禁用同步滚动，显示原因提示。 |
 
-- 打开、外部重载、引用更新与崩溃恢复时同步评估文档分级，且严格遵守模式与文档替换顺序（进入强制源码先切源码再写正文；退出强制源码先写小正文再恢复偏好模式）；编辑器内持续输入时由独立的 `120 ms` 防抖（早于对照面板 `160 ms` 渲染防抖，不受选区移动重置）或切出标签快照时重新评估；输入法组合期间推迟模式重配，待 `compositionend` 结束后按最新正文核对。
+- 打开、外部重载、引用更新与崩溃恢复时同步评估文档分级，且严格遵守模式与文档替换顺序（进入强制源码先切源码再写正文；退出强制源码先写小正文再恢复偏好模式）；编辑器内持续输入时由独立的 `120 ms` 防抖（早于对照面板 `160 ms` 渲染防抖，不受选区移动重置）或切出标签快照时重新评估；输入法组合期间推迟模式重配，在 `compositionend` 后通过 `view.requestMeasure` 回调加微任务执行，等待 CodeMirror 先将待提交的 DOM 组合尾部同步入 `EditorState` 后再派发 Compartment 扩展切换。
 - 降级仅保护自动实时渲染（实时预览、沉浸模式与只读对照预览），不影响文件保存、搜索、撤销历史或显式手动导出。
 - 顶部横幅优先级位于“换行风格混合”之后、“这个文件不在已打开的文件夹中”之前，见[界面与交互](ui.md#外部修改与删除)。
 
@@ -91,7 +91,7 @@ Backspace/⌃H 在块第一行内容起点按上面的规则删除整段行首�
 - `composing` 要到第一次组合文本变化时才为真；`compositionStarted` 还覆盖了从 `compositionstart` 到第一次变化之间的更新，在这段时间里重建同样会让 WKWebView 丢掉候选框。
 - 跳过重建时记下“渲染已过期”，组合结束后的第一次更新重新构建 decorations。这样即使那次更新只有空事务（例如用 Backspace 撤销整个组合，文档回到原样）也会重新渲染。
 - 映射而不是直接保留原位置，是因为组合期间文档仍在变化；映射后 widget 和 decorations 的位置始终有效，但不会重新判断当前行、隐藏符号或任务框。
-- 表格、公式和图表在组合结束后通过 `requestMeasure` 等待 CodeMirror 读取待提交的 DOM 文本，再于测量结束后刷新 decorations，避免覆盖组合尾部或紧随其后的输入。源码模式不发出这类渲染事务；只更新 decorations 且文档、选区不变的事务保留尚未送达的组合尾部。
+- 表格、公式和图表在组合结束后通过 `requestMeasure` 等待 CodeMirror 读取待提交的 DOM 文本，再于测量结束后刷新 decorations，避免覆盖组合尾部或紧随其后的输入。源码模式不发出这类渲染事务；只更新 decorations 且文档、选区不变的事务保留尚未送达的组合尾部。块级装饰共享的 `compositionStateExtension` 必须作为模块级单例常量导出（不可改为工厂函数），依靠 CodeMirror 扩展去重确保 `rendering` 与 `tables` 同时引入时每次组合只派发一次状态切换。
 
 ### 手测清单
 
@@ -118,8 +118,8 @@ Backspace/⌃H 在块第一行内容起点按上面的规则删除整段行首�
 
 - **行内元素（按元素展开）**：只要任一选区（含多光标）与包裹元素的闭区间 `[from, to]` 相交（`range.from <= to && range.to >= from`，含起止边界），就展开该元素的语法标记；同行未命中的其他行内元素保持渲染。
   - `EmphasisMark` 对应外层 `Emphasis` / `StrongEmphasis`，非围栏代码的 `CodeMark` 对应外层 `InlineCode`，`StrikethroughMark` 对应外层 `Strikethrough`。
-  - `Link` 对应整个链接节点：未命中时隐藏 `[` 与 `](url)`，同时继续遍历非重叠的行内子元素（如 `[**加粗链接**](url)`、`[![alt](img.png)](url)`）；命中时显示链接标记并继续按元素粒度处理子元素。
-  - `Image` 对应整个图片节点：未命中且 `resolveImage` 返回地址时替换为图片 widget 并停止遍历子节点（避免 `![*alt*](img.png)` 等 alt 标记产生重叠装饰）；命中时跳过 widget 并停止遍历子节点，完整显示原始 `![alt](url)` 语法。
+  - `Link` 对应整个链接节点：未命中时隐藏 `[` 与 `](url)`，同时继续遍历非重叠的行内子元素（如 `[**加粗链接**](url)`、`[![alt](img.png)](url)`）；命中时显示链接标记并继续按元素粒度处理子元素。因 `ViewPlugin` 的行内 `Decoration.replace` 不能跨换行符，尾部 `](...)` 跨行的链接同时保留 `[` 与 `](...)` 以维持平衡原文（仅标签跨行、尾部单行的链接仍隐藏标记）。
+  - `Image` 对应整个图片节点：未命中且 `resolveImage` 返回地址时替换为图片 widget 并停止遍历子节点（避免 `![*alt*](img.png)` 等 alt 标记产生重叠装饰）；跨行图片保持原文，不生成跨行 `ImageWidget`；命中时跳过 widget 并停止遍历子节点，完整显示原始 `![alt](url)` 语法。
 - **块级行首标记（按行展开）**：`HeaderMark`、`QuoteMark`、`ListMark`、`TaskMarker`、`HorizontalRule` 以及当前 Callout 标题行的 `[!TYPE]` 标记在任一选区命中该行时展开原文，便于直接修改标题层级、引用、列表、任务项与 Callout 类型；同一行上的行内格式仍独立遵循元素级展开。
 
 ## 代码块背景
@@ -129,10 +129,10 @@ Backspace/⌃H 在块第一行内容起点按上面的规则删除整段行首�
 - 背景跨过正文列但左右各留 16px 外边距；代码文字仍与正文起点对齐，文字到背景边缘为 16px。首行和末行有圆角，块内各行之间没有缝隙，空行也在背景内。
 - 代码块内整行使用 `--reading-font-mono`，围栏、语言标识和缩进代码的空格也使用等宽字体；行高随字体度量略有变化，不影响行首规则、光标定位或背景对齐。
 - 引用内的代码块背景左边缘从引用竖线右侧开始，右边缘与其他代码块一致；列表里的代码块保持整列背景。
-- 选区层按同样的 16px 范围裁剪，正文和代码块里的选区都不会超出正文列的左右边界；光标不被裁剪。引用内代码块的背景左缘比选区左缘更靠右，选区仍按正文列裁剪。
+- 选区层按同样的 16px 范围裁剪，正文和代码块里的选区都不会超出正文列的左右边界；光标不被裁剪。引用内代码块的背景左缘比选区左缘更靠右，选区仍按正文列裁剪。`.cm-selectionLayer` 必须保持自然零尺寸（显式设宽高会撑大 `.cm-scroller`），因此使用纵向跨度 `1e7px`（大于 CodeMirror `BigScaler` 的 `MaxDOMHeight` 上限 `7,000,000px`）的 `clip-path: polygon(...)` 裁剪以覆盖全部可见行。
 - 行内代码仍是贴着文字的小块背景，不随代码块规则变化；代码块内的搜索匹配、选中词匹配和括号匹配保留自己的高亮背景。
-- 背景画在正文内容下面的独立层，位于 CodeMirror 选区层之下，因此选区、光标和输入法组合文字都不会被背景遮住；Paper 和 Ink 都如此。
-- 只为可见范围内的代码行建立装饰。大文档刚打开、语法树还没解析到可见区域时，先不画背景；解析推进后补上，不改变行高或布局，避免背景跳动或错位。
+- 背景画在正文内容下面的独立层（`layer({ above: false })`），必须在 `drawSelection()` 之后注册才能按倒序插入到 CodeMirror 选区层之下，纵坐标需加 `view.documentPadding.top`（`lineBlockAt()` 以正文首行起算，图层按视口内容盒定位），因此选区、光标和输入法组合文字都不会被背景遮住；Paper 和 Ink 都如此。
+- 只为可见范围内的代码行建立装饰。大文档刚打开、语法树还没解析到可见区域时，先不画背景；结尾恰好落在语法树解析前沿的代码块暂不画底部圆角，待后台解析确认真实块尾后再补上，不改变行高或布局，避免背景跳动或错位。
 - 背景色使用 `--reading-code-bg`，外侧圆角使用 `--radius-control`，不写死颜色。
 
 ## 公式、图表、Callout 与语言高亮
@@ -142,8 +142,8 @@ Backspace/⌃H 在块第一行内容起点按上面的规则删除整段行首�
 - 闭合 Mermaid 围栏在实时预览和沉浸模式显示图表，包括列表、引用内的围栏；传给渲染器的正文由语法树的文本片段组成，不包含容器前缀。块预览保留容器缩进、引用边界及首行列表标记。公式或图表的选区进入源范围（含首行容器前缀）时显示原文；渲染旁的“编辑公式 / 编辑图表”按钮只移动光标，不产生文档变化。离开后重新呈现，源码模式始终保留可编辑原文。
 - Mermaid 懒加载并使用固定 strict 配置，不执行图表点击回调；文档内的初始化/前置配置、style/classDef/linkStyle 等样式命令、节点元数据、外部 URL 或图片引用会保留为源码并显示提示。资源检查先规范化 CSS 转义，生成 SVG 再经 DOMPurify 清理；只保留渲染器与宿主自身的样式。语法错误同样保留源码，不抛出页面错误。
 - `> [!NOTE]` 等 Callout 以引用语法保存；显示类型标签、标题和正文底色，支持 note/info/tip/important/warning/caution 等常用类型及嵌套 Callout。无后缀的 Callout 始终展开；`[!TYPE]+` 初始展开，`[!TYPE]-` 初始折叠。按钮只改变当前 EditorView 的临时状态，不改写 `+/-`、不进撤销历史；状态随编辑位置映射，切换模式或重建编辑器后按源码重新初始化。选区进入折叠正文时临时显示原文，离开后恢复已选状态；折叠按钮会把光标移到标题，避免藏起当前选区。当前标题行的类型标记仍可直接编辑；组合输入期间不触发折叠。只读预览用原生 `details/summary` 保留相同初始展开语义。普通引用保持原样。
-- 公式和图表使用 StateField 直接提供可替换块的 decorations；组合输入期间只映射已有装饰，组合结束后刷新。异步渲染按 widget 的 AbortController 取消应用，销毁或切到源码模式后不会把旧结果写回。
-- 只读预览使用 markdown-it 加相同的数学、图表、Callout 约定；支持普通 GFM 表格、任务项和代码语言高亮。开头已闭合的 `---` Frontmatter（以 `---` 或 `...` 结束）不作为正文渲染；未闭合时整段保留转义源码，不解析或执行 YAML。文档中的原生 HTML 以文本显示；生成 HTML/MathML/SVG 清理后再插入 DOM。图片通过调用方的既有解析器解析，链接交给调用方导航，源码不经过 HTML 反向序列化。`renderMarkdownPreview` 仅在调用方显式传入 `sourceLines: true` 时为块添加 `data-source-line`（从 1 开始的真实源码行号，含 Frontmatter 行），供同文档同步滚动；默认及导出 HTML 不附加锚点。
+- 公式和图表使用 `StateField`（而非 `ViewPlugin`，因为 CodeMirror 禁止视口插件在布局阶段改动跨行块级布局）直接提供可替换块的 decorations；组合输入期间只映射已有装饰，组合结束后刷新。遍历 `syntaxTree` 跳过 Frontmatter（`node.from < metadataEnd`）时不得跳过起点恒为 `0` 的 `Document` 根节点，否则会中止整棵树遍历。`src/editor/rendering/syntax.ts` 通过公开 `parse` 包装器在同步 `advance()` 期间注入并恢复当前文档输入源，兼容 `parseCode` 混合语言包装与可重入嵌套解析，不在 `advance()` 之间持有源码，也不读取 Lezer 私有字段。异步渲染按 widget 的 AbortController 取消应用，销毁或切到源码模式后不会把旧结果写回。
+- 只读预览使用 markdown-it 加相同的数学、图表、Callout 约定；支持普通 GFM 表格、任务项和代码语言高亮。开头已闭合的 `---` Frontmatter（以 `---` 或 `...` 结束）不作为正文渲染；未闭合时整段保留转义源码，不解析或执行 YAML。文档中的原生 HTML 以文本显示；`renderMarkdownPreview` 必须先对用户 Markdown 输出执行 DOMPurify 清洗，再把各自独立清洗过的公式/SVG/代码片段替换进宿主生成的占位元素（`text-utils.ts` 的 CSS 转义规范化仅用于安全检查，严禁作为文档或 HTML 源码输出）。图片通过调用方的既有解析器解析，链接交给调用方导航，源码不经过 HTML 反向序列化。`renderMarkdownPreview` 仅在调用方显式传入 `sourceLines: true` 时为块添加 `data-source-line`（从 1 开始的真实源码行号，含 Frontmatter 行），供同文档同步滚动；默认及导出 HTML 不附加锚点。
 
 ## 表格
 
@@ -152,7 +152,7 @@ Backspace/⌃H 在块第一行内容起点按上面的规则删除整段行首�
 - “编辑表格”按钮、单元格双击或表格内的 Alt+Enter 打开同一个有界编辑对话框；源码模式也可用 Alt+Enter。对话框中单元格输入的是 Markdown，Tab/Shift+Tab 移动焦点，工具行按当前单元格增加或删除行、列并修改列对齐。表头不能当作数据行删除，至少保留一列。
 - 对话框只保存 UI 草稿；“应用修改”或 ⌘/Ctrl+Enter 才把该表格作为一个隔离撤销步骤写回，表格之外的文本保持不变。不做修改直接应用时保留原表格的空白与管道格式，不新增撤销步骤。
 - “取消”或 Esc 丢弃草稿，不写回文档并保留原选区；“编辑源码”丢弃草稿并把光标移到该表格原文。输入法组合期间 Enter/Esc 归输入法，不应用或关闭草稿。文档变化、切换模式、销毁视图会取消草稿，旧按钮不能把过期数据写回。
-- 表格行内显示复用安全渲染器；等待或失败时保留可读的单元格源码。异步完成后核对 widget 生命周期，销毁时取消请求；链接交回应用导航，不让 WebView 直接跳页。引用或列表容器的前缀在编辑后保留。GFM 忽略的多余数据单元格不会在编辑其他位置时被静默丢弃。
+- 表格行内显示复用安全渲染器；等待或失败时保留可读的单元格源码。GFM 在行内解析前消费表格级的 `\|` 管道转义（含行内代码内部），因此网格预览在行内渲染前反转义管道符并保持源码不变，表单序列化写回时对代码片段内的管道符同样转义。异步完成后核对 widget 生命周期，销毁时取消请求；点击表格单元格链接时，DOM `anchor.getAttribute("href")` 已完成 HTML 实体解码，交回按 Markdown destination 源码解析的应用链接导航入口前须将 `&` 与 `\` 重新转义为 `&amp;` 和 `\\` 防止二次解码，不让 WebView 直接跳页。引用或列表容器的前缀在编辑后保留。GFM 忽略的多余数据单元格不会在编辑其他位置时被静默丢弃。
 - 可视网格与草稿表单最多承载 2,000 个单元格、256 Ki 个 UTF-16 码元的表格源码；超过任一边界时保留原文并提示直接编辑源码，不创建大量单元格 DOM，也不限制文件的普通编辑。表格对话框带 `data-nicole-table-dialog`，打开和关闭通过 `nicole:table-dialog-change` 通知应用；应用级快捷键、Esc 和其他浮层应让位于该对话框。
 
 ## 当前实现
@@ -162,15 +162,15 @@ Backspace/⌃H 在块第一行内容起点按上面的规则删除整段行首�
 - `preview(reveal)` 生成一个 `ViewPlugin`；文档、视口、选区或语法树变化时，在可见范围内重建 decorations。首次解析只按时间预算解析到文档的一部分；后台解析推进后，新进入语法树的标题、任务框和隐藏标记会自动补上，不需要选区或文档更新。组合输入期间跳过重建，只做位置映射，见[中文输入法](#中文输入法)。
 - 遍历语法树：隐藏 `HeaderMark`、`EmphasisMark`、`CodeMark`、`StrikethroughMark`、`QuoteMark`、任务项的列表符号和链接的起止/URL 标记（同时允许链接内非重叠的行内子元素继续渲染）；把列表符号、任务框、图片、分割线替换成 widget；标题和引用用行级 decoration。实时预览中，行内元素通过 `selectionTouchesRange` 按外层节点闭区间决定是否展开，块级行首标记与当前 Callout 标题行标记通过 `activeLines` 按行展开。
 - 代码块背景由独立 layer 绘制，规则见[代码块背景](#代码块背景)。
-- 任务框自绘：`appearance: none` 的 `<input type="checkbox">` 覆盖在容器上，负责点击和键盘操作；外框、背景和勾选标记都由容器上的 CSS 绘制，读取 `--nicole-checkbox-*` 变量，回退见 `src/editor/index.ts` 的 `editorTheme`，因此亮暗切换不需要重建编辑器。任务框 widget 的 `eq` 只比较勾选状态，`updateDOM` 原地更新勾选样式以保留焦点；点击时用 `view.posAtDOM` 和文档内容取当前位置与状态，避免在前面输入文字时重建任务框。
-- 任务框聚焦时，裸空格切换勾选；任一修饰键加空格（⌃、⇧、⌥、⌘）属于编辑或系统快捷键，不会切换勾选。Tab / ⌥Tab 移动焦点。主修饰键加 F/G/A 和 ⇧G（macOS 为 ⌘，Windows/Linux 为 ⌃）先交回编辑器焦点再执行查找、查找下一个、查找上一个和全选；其他编辑键、输入法组合和提交、paste/cut 及原生编辑动作不能落到正文，焦点也不被抢回正文。
+- 任务框自绘：`appearance: none` 的 `<input type="checkbox">` 覆盖在容器上，负责点击和键盘操作；外框、背景和勾选标记都由容器上的 CSS 绘制，读取 `--nicole-checkbox-*` 变量，回退见 `src/editor/index.ts` 的 `editorTheme`，因此亮暗切换不需要重建编辑器。任务框 widget 的 `eq` 只比较勾选状态，`updateDOM` 原地更新勾选样式以保留焦点；点击交互中 `mousedown` 调用 `preventDefault()` 保留正文选区与光标，`click` 不调用 `preventDefault()`（让浏览器原生翻转 `checked` 并由 `updateDOM` 同步），回调通过 `view.posAtDOM` 和 `view.state.doc` 读取当前位置与状态（因复用 DOM 仍闭包持有旧 widget 实例）；`TaskCheckboxWidget.ignoreEvent` 对键盘事件返回 `true`（防 CodeMirror keymap 如 `Enter` 拆行）、对鼠标事件返回 `false`。
+- 任务框聚焦时，裸空格切换勾选；任一修饰键加空格（⌃、⇧、⌥、⌘）属于编辑或系统快捷键，不会切换勾选。Tab / ⌥Tab 移动焦点。所有命令注册表中的查找快捷键（含 `⌥⌘F`、`Ctrl+H`、`F3`/`Shift+F3` 及用户自定义覆盖）须在**焦点离开任务框之前**先转发执行，以便查找控制器把该任务框记为 `opener` 并在关闭面板时归还焦点；仅全选（`Mod+A`）等回退命令先 `focusEditor()` 再执行。拦截非放行按键时只调用 `preventDefault()`、不得调用 `stopPropagation()`（以免窗口级 IME 组合守卫漏看按键；应用快捷键因目标是 `<input>` 且已 `defaultPrevented` 不会误触发）。其他编辑键、输入法组合和提交、paste/cut 及原生编辑动作不能落到正文，焦点也不被抢回正文。
 - 任务框获得焦点时清除 WebKit 可能留在正文 contentEditable 里的原生选区，这是挡住不可取消的输入法提交的关键；CodeMirror 的选区仍保存在编辑器状态中。焦点回到正文时先调用 `view.focus()` 恢复 CodeMirror 的选区，避免 WebKit 在清空后的 contentEditable 起点写入光标并把长文档滚回顶部。原生 Select All 菜单动作在 `selectstart` 落在页面背景时显式执行编辑器的全选，不再依赖这段被清空的原生选区；焦点不在任务框时不会拦截 `selectstart`。
 - 聚焦的任务框被 `replaceDocument`、撤销或虚拟化移除、WebKit 把焦点直接丢到 BODY 时，编辑器在文档或视口更新、任务框失焦后的定时器、窗口重新获得焦点三处检查并交还焦点。焦点已转到其他控件、窗口仍失焦或编辑器已销毁时不抢焦点；窗口失焦期间移除的任务框会等到窗口重新激活后再恢复。点击任务框不抢焦点，光标留在原处，之后的按键再进入正文。
-- 沉浸模式额外注册 `EditorView.atomicRanges`，让光标跳过隐藏的符号；行首的隐藏标记另由选择守卫修正，守卫只移动空选区并处理边界移动，不改动 decorations，因此组合输入期间不会重建渲染。有序列表的 `1.` 仍按原文显示（`buildDecorations` 只把 `-*+` 换成圆点 widget），并且不跳过，光标可以停在序号前编辑序号。
+- 沉浸模式额外注册 `EditorView.atomicRanges`，让光标跳过隐藏的符号；行首的隐藏标记另由选择守卫修正，守卫只移动空选区并处理边界移动，不改动 decorations，因此组合输入期间不会重建渲染。CodeMirror 重配 `modeCompartment` 时不会过滤当前选区、初始/恢复选区也不是事务，因此切入或挂载沉浸模式时须显式调用 `normalizeImmersiveSelection`（组合输入期间不动，语法树未覆盖目标行时按短时间片增量解析后再修正）；前序遍历命中的首个块节点即最外层块，带缩进的标题和引用起点在 `firstContent` 而非 `line.from`。WKWebView 在常规 CodeMirror keymap 之前会原生执行 `Shift-Enter` 与 macOS `Ctrl-O`，因此 `attachImmersiveBoundaryKeyHandler` 在块首边界通过 DOM `keydown` 提前拦截；视图重建后未点击即按键时，WKWebView 可能在 `.cm-content` 残留元素级旧选区并在首行结构编辑后被 CodeMirror DOM observer 误读为文档开头，因此块上方插行后须调用 `placeNativeCaret` 将原生选区显式折叠到目标文本节点。有序列表的 `1.` 仍按原文显示（`buildDecorations` 只把 `-*+` 换成圆点 widget），并且不跳过，光标可以停在序号前编辑序号。
 - 用 ⌘B（CodeMirror 的 `Mod-b`）切换加粗；光标折叠时插入一对空标记，选中文本时在两侧加 `**`。
 - 图片 widget 只在 `resolveImage` 返回地址时替换原文，否则保留 Markdown；应用层按当前文件和 generation 生成协议地址（见[工作区与文件](workspace.md#图片)）。
 - 编辑区拦截含图片的粘贴和含文件的拖放。粘贴时通过 `onPasteImage` 交出插入凭据；拖放路径和坐标来自 MyGo 事件，应用层先用 `containsPoint(x, y)` 确认落点在编辑区内，再用同一坐标调用 `createInsertionTicket`。`insertImages(ticket, markdown)` 在一个事务里插入，因此是一个撤销步；编辑器持续映射凭据位置，组合输入期间排队，组合结束后逐条插入。非空行开头单独占一行（三种模式一致）。沉浸模式第一行按上面的块第一行规则插到块上方；续行和实时预览/源码模式保持基线，图片插在标记后或在光标处。空块在标记后的内容位置插入。
 - 三种模式的扩展通过同一个 Compartment 切换，`EditorView` 不重建。
 - 编辑器主题只读 CSS 变量，亮暗切换只改 class（见[主题与字体](theming.md#编辑器主题)）。
-- 选区包裹由 `src/editor/wrap.ts` 的直接键入处理接入 CodeMirror 公开 `inputHandler`：直接输入意图来自 DOM `beforeinput` 的 `insertText` 单字符事件，`keydown` 作为后备；意图绑定当前文档和选区，消费前再次校验，组合开始、文档/选区变化、焦点离开和销毁都会清除旧状态。只有所有选区非空、单行、非空白且位于普通正文时才包裹；首尾使用同一套 Unicode 空白定义。混合空选区按普通替换处理，全空选区仍由 `closeBrackets` 处理；已识别的粘贴、拖放、DOM replacement 和组合输入类型不产生直接输入意图，非空/混合输入也不会落到配对括号，交给默认替换事务。CodeMirror 自身的 autocomplete 正常通过 `input.complete` 事务提交，不经过 DOM `inputHandler`；若宿主自动补全或其他程序化输入以普通 `insertText` 到达，当前识别层无法仅凭公开事件区分，不宣称已排除。组合操作按 epoch 记录 composition `beforeinput`/DOM `input`、`inputHandler` 是否已消费最后输入，以及组合开始时替换的文档与范围；最终 data 与已消费输入一致，或文档尚未变化且最终文本已经等于组合范围原有文本，都视为已完成，其余非空结束保留一次匹配尾部，随后 `insertText` 连同其它非直接输入在不误入配对处理的前提下按普通替换消费。空结束、未被 CM 消费的取消清理、文档/选区版本变化和销毁会清除对应 epoch；外部载入/替换按已有 ChangeSet 映射组合范围并更新文档身份，无关位置的变化不会误造尾部，组合输入已由 CM 消费时仍走已消费输入或 pending tail 路径；迟到的 compositionend 不能使用过期范围，不使用超时；尾部之后的新 direct 仍正常。反引号只允许紧接着上一次包裹的同一文档和选区继续加层，选择或文档变化后失效。实时预览和源码模式下输入 `[` 生成 `[文字]()` 并把光标放在括号内，沉浸模式打开一个可包含多个目标的批量链接草稿。每次包裹和批量完成都是一个隔离的撤销步。
+- 选区包裹由 `src/editor/wrap.ts` 的直接键入处理接入 CodeMirror 公开 `inputHandler`：直接输入意图以 DOM `beforeinput` 的 `insertText` 单字符事件为权威早边界，`keydown` 作为后备（WebKit 有时会在 DOM `beforeinput`/`input` 甚至 `inputHandler` 之后才派发 `keydown`，迟到的同键 `keydown` 不得清除已登记的直接输入意图）；意图绑定当前文档和选区，消费前再次校验，组合开始、文档/选区变化、焦点离开和销毁都会清除旧状态。`src/editor/markdown-context.ts` 有意区分点位排除检查 `inExcludedContext`（供 slash 与补全，仅排除 `FencedCode`/`CodeBlock`/`HTMLBlock`、已闭合 Frontmatter 及严格位于 `InlineCode` 内部的点，在 `pos === doc.length` 时以 `bias = -1` 向左解析捕获文件尾未闭合块）与区间正文检查 `rangeInOrdinaryBody`（供选区包裹与智能粘贴，额外排除含分隔符的 `HTMLTag`/`Comment`/`CommentBlock`/`ProcessingInstruction*`，并受限于 `ensureSyntaxTree(state, to, 20)` 的 20 ms 解析预算，超时未覆盖选区时 fail closed 返回 `false`）。只有所有选区非空、单行、非空白且位于普通正文时才包裹；首尾使用同一套 Unicode 空白定义。混合空选区按普通替换处理，全空选区仍由 `closeBrackets` 处理；已识别的粘贴、拖放、DOM replacement 和组合输入类型不产生直接输入意图，非空/混合输入也不会落到配对括号，交给默认替换事务。CodeMirror 自身的 autocomplete 正常通过 `input.complete` 事务提交，不经过 DOM `inputHandler`；若宿主自动补全或其他程序化输入以普通 `insertText` 到达，当前识别层无法仅凭公开事件区分，不宣称已排除。组合操作按 epoch 记录 composition `beforeinput`/DOM `input`、`inputHandler` 是否已消费最后输入，以及组合开始时替换的文档与范围；最终 data 与已消费输入一致，或文档尚未变化且最终文本已经等于组合范围原有文本，都视为已完成，其余非空结束保留一次匹配尾部，随后 `insertText` 连同其它非直接输入在不误入配对处理的前提下按普通替换消费。空结束、未被 CM 消费的取消清理、文档/选区版本变化和销毁会清除对应 epoch；外部载入/替换按已有 ChangeSet 映射组合范围并更新文档身份，无关位置的变化不会误造尾部，组合输入已由 CM 消费时仍走已消费输入或 pending tail 路径；迟到的 compositionend 不能使用过期范围，不使用超时；尾部之后的新 direct 仍正常。反引号只允许紧接着上一次包裹的同一文档和选区继续加层，选择或文档变化后失效。实时预览和源码模式下输入 `[` 生成 `[文字]()` 并把光标放在括号内，沉浸模式打开一个可包含多个目标的批量链接草稿。每次包裹和批量完成都是一个隔离的撤销步。
 - 链接/图片编辑由 `src/editor/link-editor.ts` 的会话和 `src/components/LinkImageEditor.vue` 组成。⌘K 在唯一命令注册表里打开链接弹框；沉浸模式普通点击链接或图片保留正文焦点，Tab 进入弹框。多选区直接输入 `[` 时，所有合格目标进入同一个批量草稿，每个目标各有文本/链接字段；完成或 Enter 一次性写回并只形成一个撤销步，Esc 取消全部，任一目标失效则整批失效。新建和已有目标的草稿只存在 UI 中，完成或移除时才写文档；文档变化按位置映射所有目标，目标被修改、删除、外部载入、切标签、换根或销毁时使会话失效。读取已有目标时，Markdown 的尖括号 destination 外壳只作为源语法剥离，输入框显示可编辑地址；只改替代文本或文本时不写原 destination，真正改地址才按 remote/data/local 语义序列化，再经 link/image 共用的最终边界生成合法 CommonMark destination：可裸写时保留地址字节，空格或不成对括号用尖括号外壳，外壳内无法字面出现的语法字符才百分号转义；地址清空而 title 仍在时写显式空 destination `<>`，无 title 时保留省略空 destination `()`。本地图片路径仍逐段转义，未编辑的 title 等语法原样保留，完成后仍解析为同一 Link/Image。⌘/Ctrl 加点击链接和弹框“打开”共用 `src/app/link-navigation.ts` 的分类：HTTP(S) 经 `Application.OpenExternalURL` 在系统浏览器打开；工作区相对/根相对 Markdown 按来源目录打开或复用已有标签（包括已授权的同物理路径脏单文件标签）；只有 `#fragment` 在当前文档定位。修饰键链接在 `mousedown` 阶段消费，避免 CodeMirror 先增加选区；普通正文仍增加选区，图片、复选框和其他按键组合保持原行为。源码字段单遍解释 Markdown 转义/字符引用，只有完整命名引用会解码，未知完整引用和无分号引用原样保留；本地路径按段 URI 解码一次；单文件只允许 HTTP(S) 和当前锚点。标题锚点沿用现有 ATX/Setext 识别、GitHub 风格 slug、重复后缀和可读文本别名；只有普通空格变成 `-`，其他空白直接移除；`complete=false` 只做一次异步让出后的有界补齐，仍不完整时提示重试而不当作缺失。弹框以编辑器宿主与窗口 viewport 的交集为定位边界，两轴各留 8px，窗口、滚动、宿主尺寸以及 sidebar/固定大纲引起的布局变化都会更新；宿主不可用时不绘制，小可用区域内宽度和高度有上限且字段区滚动、“完成”保持可达。窗口 Esc 捕获只在正文拥有焦点时关闭草稿，查找输入框等控件保留自己的键位。图片“在 Finder 中显示”只对当前根可安全解析的本地图片启用。链接的打开导航已实现；E-14 的完整范围按本段执行。

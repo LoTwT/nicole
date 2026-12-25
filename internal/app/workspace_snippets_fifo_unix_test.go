@@ -46,8 +46,7 @@ func TestListSnippetsSkipsFIFOWithoutBlocking(t *testing.T) {
 			t.Fatalf("warnings = %#v", got.result.Warnings)
 		}
 	case <-time.After(2 * time.Second):
-		// Open a writer only after the failure so a blocking read can finish
-		// and the helper goroutine does not outlive the test.
+
 		if writer, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
 			_ = writer.Close()
 		}

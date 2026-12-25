@@ -15,18 +15,10 @@ export interface ImageInsertionOptions {
 }
 
 export interface ImageInsertion {
-  /** Handles an image paste ticket created by the editor. */
   handlePaste(ticket: InsertionTicket): void;
-  /** Imports a native drop after Go supplied its one-time token. */
   handleDrop(drop: ImageDrop): void;
 }
 
-/**
- * Connects editor image events to the Go asset service. Image data and
- * trusted paths stay in Go; this module only passes the document, generation
- * and a drop token, then inserts the returned Markdown if the editor and file
- * are still the ones that started the request.
- */
 export function createImageInsertion(
   options: ImageInsertionOptions,
 ): ImageInsertion {

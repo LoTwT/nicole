@@ -9,15 +9,12 @@ export interface TreeNode extends FileEntry {
   loading: boolean;
 }
 
-/** Inline editor state for creating or renaming an entry. */
 export interface TreeEditState {
   kind: "create-file" | "create-folder" | "rename";
-  /** Folder that receives a new entry, or the entry being renamed. */
   target: string;
   value: string;
 }
 
-/** The selected text in the inline editor; renames keep the suffix. */
 export function editSelectionRange(edit: TreeEditState): [number, number] {
   if (edit.kind === "create-folder") {
     return [0, edit.value.length];
@@ -28,7 +25,6 @@ export function editSelectionRange(edit: TreeEditState): [number, number] {
 
 const collator = new Intl.Collator("zh-Hans-CN", { numeric: true });
 
-/** Sorts folders before files and applies the interface's natural ordering. */
 export function sortEntries(entries: readonly FileEntry[]): FileEntry[] {
   return [...entries].sort((left, right) => {
     if (left.isDir !== right.isDir) {
@@ -50,7 +46,6 @@ export function toTreeNodes(
   }));
 }
 
-/** All folder paths currently expanded, for the settings store. */
 export function expandedPaths(nodes: readonly TreeNode[]): string[] {
   const result: string[] = [];
   const walk = (list: readonly TreeNode[]) => {
@@ -68,10 +63,6 @@ export function expandedPaths(nodes: readonly TreeNode[]): string[] {
   return result.sort();
 }
 
-/**
- * Updates one loaded folder's entries while keeping the existing node objects
- * for unchanged entries, so expansion and focus survive a watch refresh.
- */
 export function mergeChildren(
   current: readonly TreeNode[],
   entries: readonly FileEntry[],

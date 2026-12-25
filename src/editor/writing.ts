@@ -61,11 +61,6 @@ const plugin = ViewPlugin.fromClass(
     decorations: DecorationSet;
     timer: ReturnType<typeof setTimeout> | null = null;
     userScrollUntil = 0;
-    /**
-     * Suppresses typewriter recentering during pointer interactions (click,
-     * double-click, drag selection, checkbox click) until the next keyboard
-     * input, navigation, or mode enable ("Glance" stability).
-     */
     pointerGlance = false;
     constructor(readonly view: EditorView) {
       this.decorations = focusDecorations(view);

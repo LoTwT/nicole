@@ -14,23 +14,13 @@ import (
 
 const maxNativeMenuItems = 64
 
-// appMenu sets the standard menus and puts "Check for Updates…" in the app
-// menu, where macOS users expect it. The updater disables the check itself in
-// builds that cannot update, such as `mygo dev` and package-managed installs.
-//
-// The View and Window menus replace MyGo's defaults: reloading the page would
-// lose editor state, and closing the window from Ctrl+W on Windows and Linux
-// would bypass the tab close command. Zoom, full screen and the window
-// controls remain. DevTools is a development-only item.
 func appMenu(dev bool) *mygo.Menu {
 	appItems := []*mygo.MenuItem{
 		{Role: mygo.RoleAbout},
 		updater.MenuItem(),
 	}
 	if runtime.GOOS == "darwin" {
-		// The label and shortcut belong to the page's command registry. The
-		// page sends the shortcut text after it reads the registry; this item
-		// only forwards the command like the File menu does.
+
 		appItems = append(appItems, &mygo.MenuItem{
 			ID:    "app.settings",
 			Label: "设置",
@@ -52,9 +42,6 @@ func appMenu(dev bool) *mygo.Menu {
 	return mygo.NewMenu(items)
 }
 
-// menuBarItems puts the app menu first and the File menu directly after it,
-// then the standard menus. Keeping the order in one function lets tests check
-// the placement without building the updater's app menu.
 func menuBarItems(appMenu *mygo.MenuItem, dev bool) []*mygo.MenuItem {
 	return []*mygo.MenuItem{
 		appMenu,
@@ -65,17 +52,12 @@ func menuBarItems(appMenu *mygo.MenuItem, dev bool) []*mygo.MenuItem {
 	}
 }
 
-// fileMenuItems holds workspace lifecycle items. "关闭工作区" asks the page to
-// run the registered command, so the menu does not own a second implementation
-// or a native accelerator that could conflict with page key dispatch.
 func fileMenuItems() []*mygo.MenuItem {
 	return []*mygo.MenuItem{
 		{Label: "关闭工作区", Click: dispatchPageEvent("nicole:run-command", "app.close-workspace")},
 	}
 }
 
-// dispatchPageEvent sends a CustomEvent to the menu's window (or the focused
-// window) so command registry actions and CodeMirror history run in the page.
 func dispatchPageEvent(eventName, detail string) func(*mygo.MenuItem, *mygo.Window) {
 	return func(_ *mygo.MenuItem, win *mygo.Window) {
 		if win == nil {
@@ -95,11 +77,6 @@ func dispatchPageEvent(eventName, detail string) func(*mygo.MenuItem, *mygo.Wind
 	}
 }
 
-// customizeEditMenu makes Undo and Redo send an edit command to the page
-// instead of AppKit's undo: and redo: selectors. The selectors act on the web
-// view's own undo manager, which knows nothing of CodeMirror's history. The
-// page runs CodeMirror's history itself so it can ignore the command during an
-// IME composition. The labels and accelerators stay the ones MyGo localizes.
 func customizeEditMenu(menu *mygo.Menu) {
 	if menu == nil {
 		return
@@ -144,9 +121,6 @@ func viewMenuItems(dev bool) []*mygo.MenuItem {
 	)
 }
 
-// windowMenuItems keeps the window controls but leaves out RoleClose:
-// CmdOrCtrl+W belongs to the page's close-tab command, and a window close from
-// the menu would skip saving.
 func windowMenuItems() []*mygo.MenuItem {
 	items := []*mygo.MenuItem{{Role: mygo.RoleMinimize}}
 	if runtime.GOOS == "darwin" {
@@ -159,9 +133,6 @@ func windowMenuItems() []*mygo.MenuItem {
 	return items
 }
 
-// trimPageContextMenu removes the web view's navigation and reload items, and
-// its inspector outside development builds. The page adds no app items here:
-// the file tree and tabs ask for their own native menus.
 func trimPageContextMenu(event *mygo.ContextMenuEvent, dev bool) {
 	if event == nil || event.Menu == nil {
 		return
@@ -176,8 +147,6 @@ func trimPageContextMenu(event *mygo.ContextMenuEvent, dev bool) {
 	}
 }
 
-// NativeMenuItem describes one entry of a native context menu the page asks
-// for. IDs are returned to the page; separators need none.
 type NativeMenuItem struct {
 	ID          string `json:"id"`
 	Label       string `json:"label"`
@@ -186,18 +155,12 @@ type NativeMenuItem struct {
 	Disabled    bool   `json:"disabled,omitempty"`
 }
 
-// NativeMenuRequest is a menu at a position relative to the page's top-left
-// corner, in CSS pixels, as a context menu.
 type NativeMenuRequest struct {
 	X     int              `json:"x"`
 	Y     int              `json:"y"`
 	Items []NativeMenuItem `json:"items"`
 }
 
-// NativeMenu shows the native context menus the file tree and tabs assemble.
-// The page chooses the labels and shortcut text; the menu itself, keyboard
-// navigation and platform look come from the system. It also forwards the
-// registry's shortcut text to the application menu's Settings item.
 type NativeMenu struct {
 	settingsItem   *mygo.MenuItem
 	undoItem       *mygo.MenuItem
@@ -205,7 +168,6 @@ type NativeMenu struct {
 	pastePlainItem *mygo.MenuItem
 }
 
-// NewNativeMenu returns the service bound to the application menu.
 func NewNativeMenu(menu *mygo.Menu) NativeMenu {
 	if menu == nil {
 		return NativeMenu{}
@@ -218,8 +180,6 @@ func NewNativeMenu(menu *mygo.Menu) NativeMenu {
 	}
 }
 
-// SetEditAccelerators keeps native Undo/Redo in step with the page's bindings.
-// Empty disables an accelerator while keeping the menu action available.
 func (m NativeMenu) SetEditAccelerators(undo, redo string) error {
 	if m.undoItem != nil {
 		m.undoItem.SetAccelerator(strings.TrimSpace(undo))
@@ -230,9 +190,6 @@ func (m NativeMenu) SetEditAccelerators(undo, redo string) error {
 	return nil
 }
 
-// SetPastePlainAccelerator keeps macOS's native "Paste and Match Style"
-// accelerator in step with the page's `edit.paste-plain` binding (and clears
-// it while recording shortcuts).
 func (m NativeMenu) SetPastePlainAccelerator(accelerator string) error {
 	if m.pastePlainItem != nil {
 		m.pastePlainItem.SetAccelerator(strings.TrimSpace(accelerator))
@@ -240,9 +197,6 @@ func (m NativeMenu) SetPastePlainAccelerator(accelerator string) error {
 	return nil
 }
 
-// SetSettingsAccelerator copies the page's registry-formatted shortcut onto
-// the native Settings item. The page owns the registry; Go stores no second
-// key table.
 func (m NativeMenu) SetSettingsAccelerator(accelerator string) error {
 	if m.settingsItem == nil {
 		return errors.New("menu: the Settings menu item is unavailable")
@@ -255,9 +209,6 @@ func (m NativeMenu) SetSettingsAccelerator(accelerator string) error {
 	return nil
 }
 
-// PopupNativeMenu shows the menu and returns the ID of the chosen item, or an
-// empty string when the menu was dismissed. Disabled items and separators
-// never produce an ID.
 func (NativeMenu) PopupNativeMenu(ctx context.Context, request NativeMenuRequest) (string, error) {
 	win := mygo.CallerWindow(ctx)
 	if win == nil {
@@ -288,9 +239,6 @@ func (NativeMenu) PopupNativeMenu(ctx context.Context, request NativeMenuRequest
 	return selected, nil
 }
 
-// nativeMenuItems validates and turns the page's description into MyGo menu
-// items. The Click handlers are filled in by PopupNativeMenu once the items
-// exist.
 func nativeMenuItems(specs []NativeMenuItem) ([]*mygo.MenuItem, error) {
 	if len(specs) == 0 {
 		return nil, errors.New("menu: no items")

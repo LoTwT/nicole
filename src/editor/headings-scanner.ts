@@ -280,13 +280,12 @@ function trimSpacesTabs(text: string): string {
   return text.slice(start, end);
 }
 
-/** O(1) check whether `raw[contentStart..trimEnd]` begins with a valid ATX `#` prefix. */
 function parseAtxPrefix(
   raw: string,
   contentStart: number,
   trimEnd: number,
 ): { level: HeadingLevel; bodyStart: number } | null {
-  if (contentStart >= trimEnd || raw.charCodeAt(contentStart) !== 35 /* '#' */) {
+  if (contentStart >= trimEnd || raw.charCodeAt(contentStart) !== 35 ) {
     return null;
   }
   let hashes = 0;
@@ -300,10 +299,6 @@ function parseAtxPrefix(
   return { level: hashes as HeadingLevel, bodyStart: pos };
 }
 
-/**
- * Linear-time CommonMark ATX heading boundary parser (no backtracking regex,
- * preserves U+2028/U+2029 inside headings). For short lines (< BUDGET_CHAR_INTERVAL).
- */
 function parseAtxBounds(
   raw: string,
   contentStart: number,
@@ -317,9 +312,8 @@ function parseAtxBounds(
   while (start < end && isSpaceOrTab(raw.charCodeAt(start))) start += 1;
   while (end > start && isSpaceOrTab(raw.charCodeAt(end - 1))) end -= 1;
 
-  // Optional closing '#' sequence must be preceded by space/tab or be the entire body.
   let hashEnd = end;
-  while (hashEnd > start && raw.charCodeAt(hashEnd - 1) === 35 /* '#' */) {
+  while (hashEnd > start && raw.charCodeAt(hashEnd - 1) === 35 ) {
     hashEnd -= 1;
   }
   if (hashEnd < end) {
@@ -341,7 +335,7 @@ function isThematicBreakRange(
 ): boolean {
   if (start >= end) return false;
   const marker = raw.charCodeAt(start);
-  if (marker !== 42 /* '*' */ && marker !== 45 /* '-' */ && marker !== 95 /* '_' */) {
+  if (marker !== 42  && marker !== 45  && marker !== 95 ) {
     return false;
   }
   let count = 0;
@@ -363,7 +357,7 @@ function parseSetextUnderlineRange(
 ): HeadingLevel | null {
   if (start >= end) return null;
   const marker = raw.charCodeAt(start);
-  if (marker !== 61 /* '=' */ && marker !== 45 /* '-' */) return null;
+  if (marker !== 61  && marker !== 45 ) return null;
   for (let i = start + 1; i < end; i += 1) {
     if (raw.charCodeAt(i) !== marker) return null;
   }
@@ -377,7 +371,7 @@ function parseFenceOpenRange(
 ): { char: string; length: number } | null {
   if (start >= end) return null;
   const ch = raw.charCodeAt(start);
-  if (ch !== 96 /* '`' */ && ch !== 126 /* '~' */) return null;
+  if (ch !== 96  && ch !== 126 ) return null;
   let pos = start;
   while (pos < end && raw.charCodeAt(pos) === ch) pos += 1;
   const length = pos - start;
@@ -390,21 +384,17 @@ function parseFenceOpenRange(
   return { char: ch === 96 ? "`" : "~", length };
 }
 
-/**
- * Linear-time matcher for Lezer's HTML Block Type 7 (a single complete open
- * tag without self-closing `/>` or a closing tag alone on the line).
- */
 function isHtmlType7Range(raw: string, start: number, end: number): boolean {
-  if (start + 3 > end || raw.charCodeAt(start) !== 60 /* '<' */) return false;
+  if (start + 3 > end || raw.charCodeAt(start) !== 60 ) return false;
   let pos = start + 1;
-  const isClose = raw.charCodeAt(pos) === 47 /* '/' */;
+  const isClose = raw.charCodeAt(pos) === 47 ;
   if (isClose) pos += 1;
 
   if (pos >= end || !isAsciiLetter(raw.charCodeAt(pos))) return false;
   pos += 1;
   while (pos < end) {
     const ch = raw.charCodeAt(pos);
-    if (isAsciiLetter(ch) || isAsciiDigit(ch) || ch === 45 /* '-' */ || ch === 95 /* '_' */) {
+    if (isAsciiLetter(ch) || isAsciiDigit(ch) || ch === 45  || ch === 95 ) {
       pos += 1;
     } else {
       break;
@@ -413,19 +403,19 @@ function isHtmlType7Range(raw: string, start: number, end: number): boolean {
 
   if (isClose) {
     while (pos < end && isSpaceOrTab(raw.charCodeAt(pos))) pos += 1;
-    return pos === end - 1 && raw.charCodeAt(pos) === 62 /* '>' */;
+    return pos === end - 1 && raw.charCodeAt(pos) === 62 ;
   }
 
   for (;;) {
     const wsStart = pos;
     while (pos < end && isSpaceOrTab(raw.charCodeAt(pos))) pos += 1;
-    if (pos === end - 1 && raw.charCodeAt(pos) === 62 /* '>' */) {
+    if (pos === end - 1 && raw.charCodeAt(pos) === 62 ) {
       return true;
     }
     if (pos === wsStart || pos >= end) return false;
 
     const first = raw.charCodeAt(pos);
-    if (!isAsciiLetter(first) && first !== 58 /* ':' */ && first !== 95 /* '_' */) {
+    if (!isAsciiLetter(first) && first !== 58  && first !== 95 ) {
       return false;
     }
     pos += 1;
@@ -434,9 +424,9 @@ function isHtmlType7Range(raw: string, start: number, end: number): boolean {
       if (
         isAsciiLetter(ch) ||
         isAsciiDigit(ch) ||
-        ch === 95 /* '_' */ ||
-        ch === 45 /* '-' */ ||
-        ch === 46 /* '.' */
+        ch === 95  ||
+        ch === 45  ||
+        ch === 46
       ) {
         pos += 1;
       } else {
@@ -446,12 +436,12 @@ function isHtmlType7Range(raw: string, start: number, end: number): boolean {
 
     const afterName = pos;
     while (pos < end && isSpaceOrTab(raw.charCodeAt(pos))) pos += 1;
-    if (pos < end && raw.charCodeAt(pos) === 61 /* '=' */) {
+    if (pos < end && raw.charCodeAt(pos) === 61 ) {
       pos += 1;
       while (pos < end && isSpaceOrTab(raw.charCodeAt(pos))) pos += 1;
       if (pos >= end) return false;
       const quote = raw.charCodeAt(pos);
-      if (quote === 39 /* '\'' */ || quote === 34 /* '"' */) {
+      if (quote === 39  || quote === 34 ) {
         pos += 1;
         while (pos < end && raw.charCodeAt(pos) !== quote) pos += 1;
         if (pos >= end) return false;
@@ -486,16 +476,12 @@ interface HtmlOpenMatch {
   readonly endPattern?: RegExp;
 }
 
-/**
- * Matches CommonMark / Lezer HTML Block Types 1-6 in O(1) using only the first
- * 24 characters. Type 7 is handled separately so long lines can be chunked.
- */
 function matchHtmlBlockTypes1to6(
   raw: string,
   start: number,
   end: number,
 ): HtmlOpenMatch | null {
-  if (start >= end || raw.charCodeAt(start) !== 60 /* '<' */) return null;
+  if (start >= end || raw.charCodeAt(start) !== 60 ) return null;
   const head = raw.slice(start, Math.min(end, start + 24));
   if (HTML_TYPE1_OPEN.test(head)) {
     return { kind: "end-pattern", endPattern: HTML_TYPE1_CLOSE };
@@ -518,7 +504,6 @@ function matchHtmlBlockTypes1to6(
   return null;
 }
 
-/** Parses `[label]:` prefix (max 1000 chars, O(1) bounded). */
 function parseLinkRefLabelPrefix(
   raw: string,
   start: number,
@@ -527,7 +512,7 @@ function parseLinkRefLabelPrefix(
   | { readonly kind: "closed"; readonly afterColon: number }
   | { readonly kind: "open"; readonly labelChars: number }
   | null {
-  if (start >= end || raw.charCodeAt(start) !== 91 /* '[' */) return null;
+  if (start >= end || raw.charCodeAt(start) !== 91 ) return null;
   let pos = start + 1;
   const labelLimit = Math.min(end, pos + 1000);
   let hasNonWs = false;
@@ -536,15 +521,15 @@ function parseLinkRefLabelPrefix(
     const ch = raw.charCodeAt(pos);
     if (escaped) {
       escaped = false;
-    } else if (ch === 93 /* ']' */) {
+    } else if (ch === 93 ) {
       if (!hasNonWs) return null;
       pos += 1;
-      if (pos >= end || raw.charCodeAt(pos) !== 58 /* ':' */) return null;
+      if (pos >= end || raw.charCodeAt(pos) !== 58 ) return null;
       return { kind: "closed", afterColon: pos + 1 };
     } else {
       if (!isSpaceOrTab(ch)) hasNonWs = true;
-      if (ch === 91 /* '[' */) return null;
-      if (ch === 92 /* '\\' */) escaped = true;
+      if (ch === 91 ) return null;
+      if (ch === 92 ) escaped = true;
     }
     pos += 1;
   }
@@ -554,11 +539,10 @@ function parseLinkRefLabelPrefix(
   return null;
 }
 
-/** Matches a standalone quoted/parenthesized link title on a line (`"..."`, `'...'`, `(...)`). */
 function isStandaloneLinkTitle(raw: string, start: number, end: number): boolean {
   if (start >= end) return false;
   const opener = raw.charCodeAt(start);
-  if (opener !== 34 /* '"' */ && opener !== 39 /* '\'' */ && opener !== 40 /* '(' */) {
+  if (opener !== 34  && opener !== 39  && opener !== 40 ) {
     return false;
   }
   const closer = opener === 40 ? 41 : opener;
@@ -572,7 +556,7 @@ function isStandaloneLinkTitle(raw: string, start: number, end: number): boolean
       pos += 1;
       while (pos < end && isSpaceOrTab(raw.charCodeAt(pos))) pos += 1;
       return pos >= end;
-    } else if (ch === 92 /* '\\' */) {
+    } else if (ch === 92 ) {
       escaped = true;
     }
     pos += 1;
@@ -580,10 +564,6 @@ function isStandaloneLinkTitle(raw: string, start: number, end: number): boolean
   return false;
 }
 
-/**
- * Matches destination URL + optional title starting at `start` (for short lines
- * `< BUDGET_CHAR_INTERVAL`). Returns `"no-title"`, `"with-title"`, or `null`.
- */
 function parseLinkRefDestinationAndTitle(
   raw: string,
   start: number,
@@ -593,18 +573,18 @@ function parseLinkRefDestinationAndTitle(
   while (pos < end && isSpaceOrTab(raw.charCodeAt(pos))) pos += 1;
   if (pos >= end) return null;
 
-  if (raw.charCodeAt(pos) === 60 /* '<' */) {
+  if (raw.charCodeAt(pos) === 60 ) {
     pos += 1;
     let urlEsc = false;
     let closed = false;
     while (pos < end) {
       const ch = raw.charCodeAt(pos);
-      if (ch === 62 /* '>' */ && !urlEsc) {
+      if (ch === 62  && !urlEsc) {
         closed = true;
         pos += 1;
         break;
       }
-      if (ch === 60 /* '<' */ && !urlEsc) return null;
+      if (ch === 60  && !urlEsc) return null;
       urlEsc = !urlEsc && ch === 92;
       pos += 1;
     }
@@ -618,12 +598,12 @@ function parseLinkRefDestinationAndTitle(
       if (isSpaceOrTab(ch)) break;
       if (urlEsc) {
         urlEsc = false;
-      } else if (ch === 40 /* '(' */) {
+      } else if (ch === 40 ) {
         depth += 1;
-      } else if (ch === 41 /* ')' */) {
+      } else if (ch === 41 ) {
         if (depth === 0) return null;
         depth -= 1;
-      } else if (ch === 92 /* '\\' */) {
+      } else if (ch === 92 ) {
         urlEsc = true;
       }
       pos += 1;
@@ -642,13 +622,12 @@ function parseLinkRefDestinationAndTitle(
 function hasUnescapedPipe(raw: string, start: number, end: number): boolean {
   for (let i = start; i < end; i += 1) {
     const ch = raw.charCodeAt(i);
-    if (ch === 124 /* '|' */) return true;
-    if (ch === 92 /* '\\' */) i += 1;
+    if (ch === 124 ) return true;
+    if (ch === 92 ) i += 1;
   }
   return false;
 }
 
-/** Exact cell-count port of Lezer's `parseRow` (without building syntax nodes). */
 function countTableRowCells(raw: string, start: number, end: number): number {
   let count = 0;
   let first = true;
@@ -656,24 +635,19 @@ function countTableRowCells(raw: string, start: number, end: number): number {
   let esc = false;
   for (let i = start; i < end; i += 1) {
     const ch = raw.charCodeAt(i);
-    if (ch === 124 /* '|' */ && !esc) {
+    if (ch === 124  && !esc) {
       if (!first || cellStart > -1) count += 1;
       first = false;
       cellStart = -1;
     } else if (esc || !isSpaceOrTab(ch)) {
       if (cellStart < 0) cellStart = i;
     }
-    esc = !esc && ch === 92 /* '\\' */;
+    esc = !esc && ch === 92 ;
   }
   if (cellStart > -1) count += 1;
   return count;
 }
 
-/**
- * Consumes up to `maxCols` columns of spaces/tabs starting from `(index, col,
- * virtualSpaces)`. If a tab overshoots `maxCols`, consumes the tab character
- * and returns the leftover columns in `virtualSpaces` (CommonMark §2.2).
- */
 function advanceColumns(
   raw: string,
   index: number,
@@ -743,10 +717,6 @@ function measureLeadingIndent(
   return { index: i, col: c, indent: c - startCol };
 }
 
-/**
- * Measures at most `maxChars` spaces/tabs from `(index, col, virtualSpaces)`,
- * allowing callers to check `indent <= 3` in O(1) even on lines with 100k spaces.
- */
 function measureIndentBounded(
   raw: string,
   index: number,
@@ -793,7 +763,7 @@ function matchOpenContainers(
     const container = containers[d]!;
     if (container.kind === "quote") {
       const lead = measureIndentBounded(raw, index, col, 4, virtualSpaces);
-      if (lead.done && lead.indent <= 3 && raw.charCodeAt(lead.index) === 62 /* '>' */) {
+      if (lead.done && lead.indent <= 3 && raw.charCodeAt(lead.index) === 62 ) {
         index = lead.index + 1;
         col = lead.col + 1;
         virtualSpaces = 0;
@@ -801,7 +771,6 @@ function matchOpenContainers(
           index += 1;
           col += 1;
         } else if (raw.charCodeAt(index) === 9) {
-          // Optional single space consumes 1 column of the tab; remainder stays virtual.
           const tabWidth = 4 - (col % 4);
           index += 1;
           col += 1;
@@ -813,7 +782,6 @@ function matchOpenContainers(
       break;
     }
 
-    // List container: blank lines keep the list open; non-blank lines must indent to contentCol.
     const step = advanceColumns(raw, index, col, virtualSpaces, container.contentCol);
     if (step.consumed >= container.contentCol) {
       index = step.index;
@@ -913,7 +881,7 @@ function parseListMarker(
 } | null {
   if (start >= end) return null;
   const first = raw.charCodeAt(start);
-  if (first === 45 /* '-' */ || first === 43 /* '+' */ || first === 42 /* '*' */) {
+  if (first === 45  || first === 43  || first === 42 ) {
     const next = start + 1;
     if (next === end || isSpaceOrTab(raw.charCodeAt(next))) {
       return { listKind: "bullet", markerLen: 1, isOrderedOne: false };
@@ -927,7 +895,7 @@ function parseListMarker(
   }
   if (pos >= end) return null;
   const delim = raw.charCodeAt(pos);
-  if (delim !== 46 /* '.' */ && delim !== 41 /* ')' */) return null;
+  if (delim !== 46  && delim !== 41 ) return null;
   const afterDelim = pos + 1;
   if (afterDelim < end && !isSpaceOrTab(raw.charCodeAt(afterDelim))) {
     return null;
@@ -935,7 +903,7 @@ function parseListMarker(
   return {
     listKind: "ordered",
     markerLen: afterDelim - start,
-    isOrderedOne: pos - start === 1 && first === 49 /* '1' */,
+    isOrderedOne: pos - start === 1 && first === 49 ,
   };
 }
 
@@ -958,7 +926,7 @@ function openNestedContainers(
   for (;;) {
     const lead = measureIndentBounded(raw, curIdx, curCol, 4, curVirtual);
     if (!lead.done || lead.indent > 3 || lead.index >= raw.length) break;
-    if (raw.charCodeAt(lead.index) === 62 /* '>' */) {
+    if (raw.charCodeAt(lead.index) === 62 ) {
       curIdx = lead.index + 1;
       curCol = lead.col + 1;
       curVirtual = 0;
@@ -1146,7 +1114,7 @@ function enqueueLongTableCheck(
   );
   if (!lead.done || lead.indent > 3) return false;
   const firstCh = nextLine.charCodeAt(lead.index);
-  if (firstCh !== 124 /* '|' */ && firstCh !== 58 /* ':' */ && firstCh !== 45 /* '-' */) {
+  if (firstCh !== 124  && firstCh !== 58  && firstCh !== 45 ) {
     return false;
   }
   scan.pending = {
@@ -1176,12 +1144,6 @@ function enqueueLongTableCheck(
   return true;
 }
 
-/**
- * Classifies and applies a single line once its leading indent (`contentStart`,
- * `indent`) and trailing trim (`trimEnd`) are known. Never runs an unbounded
- * O(L) scan on lines >= BUDGET_CHAR_INTERVAL; instead enqueues a resumable
- * `PendingWork` task that yields every `BUDGET_CHAR_INTERVAL` chars.
- */
 function applyClassifiedLine(
   doc: Text,
   scan: ResumableScanState,
@@ -1198,7 +1160,6 @@ function applyClassifiedLine(
   const isBlankContent = contentStart >= trimEnd;
   const isLongBody = trimEnd - contentStart >= BUDGET_CHAR_INTERVAL;
 
-  // Lazy continuation resolution when open containers dropped off.
   if (lazyContinueCandidate) {
     if (isBlankContent) {
       scan.containers = [...activeContainers];
@@ -1210,7 +1171,6 @@ function applyClassifiedLine(
     }
 
     if (indent <= 3) {
-      // O(1) interruption checks first (ATX prefix, HTML Types 1-6).
       const fastInterrupts =
         parseAtxPrefix(raw, contentStart, trimEnd) !== null ||
         matchHtmlBlockTypes1to6(raw, contentStart, trimEnd) !== null;
@@ -1220,10 +1180,9 @@ function applyClassifiedLine(
         scan.paragraph = null;
         scan.linkRefCandidate = null;
         scan.linkRefPendingTitle = false;
-        // Fall through to parse this line in `activeContainers`.
       } else if (isLongBody) {
         const first = raw.charCodeAt(contentStart);
-        if (first === 96 /* '`' */ || first === 126 /* '~' */) {
+        if (first === 96  || first === 126 ) {
           scan.pending = {
             kind: "long-fence-open",
             lineNumber: number,
@@ -1240,7 +1199,7 @@ function applyClassifiedLine(
           };
           return;
         }
-        if (first === 42 /* '*' */ || first === 45 /* '-' */ || first === 95 /* '_' */) {
+        if (first === 42  || first === 45  || first === 95 ) {
           scan.pending = {
             kind: "long-rule-check",
             lineNumber: number,
@@ -1275,7 +1234,6 @@ function applyClassifiedLine(
         ) {
           return;
         }
-        // Not an interrupting block -> lazy continuation of the open paragraph.
         if (scan.paragraph !== null) {
           scan.linkRefCandidate = null;
           enqueueLongParagraphOrPush(
@@ -1349,13 +1307,12 @@ function applyClassifiedLine(
     return;
   }
 
-  // Standalone title line immediately following a completed `[label]: url`.
   if (scan.linkRefPendingTitle) {
     scan.linkRefPendingTitle = false;
     if (scan.paragraph === null && !openedNewContainer && indent <= 3) {
       if (isLongBody) {
         const opener = raw.charCodeAt(contentStart);
-        if (opener === 34 /* '"' */ || opener === 39 /* '\'' */ || opener === 40 /* '(' */) {
+        if (opener === 34  || opener === 39  || opener === 40 ) {
           scan.pending = {
             kind: "long-link-ref",
             lineNumber: number,
@@ -1381,7 +1338,6 @@ function applyClassifiedLine(
     }
   }
 
-  // Indented code block (only when no paragraph is open).
   if (indent >= 4 && scan.paragraph === null) {
     scan.linkRefCandidate = null;
     scan.nextLine = number + 1;
@@ -1389,14 +1345,11 @@ function applyClassifiedLine(
   }
 
   if (indent <= 3) {
-    // BlockMath (`$$...$$` single-line or validated multi-line `$$`).
-    // Matches `src/editor/rendering/syntax.ts`: BlockMath has no `endLeaf`,
-    // so it NEVER interrupts an open paragraph.
     if (
       scan.paragraph === null &&
       trimEnd - contentStart >= 2 &&
-      raw.charCodeAt(contentStart) === 36 /* '$' */ &&
-      raw.charCodeAt(contentStart + 1) === 36 /* '$' */
+      raw.charCodeAt(contentStart) === 36  &&
+      raw.charCodeAt(contentStart + 1) === 36
     ) {
       if (
         trimEnd - contentStart >= 4 &&
@@ -1418,9 +1371,8 @@ function applyClassifiedLine(
       }
     }
 
-    // Fenced code block open.
     const firstCh = raw.charCodeAt(contentStart);
-    if (firstCh === 96 /* '`' */ || firstCh === 126 /* '~' */) {
+    if (firstCh === 96  || firstCh === 126 ) {
       if (isLongBody) {
         scan.pending = {
           kind: "long-fence-open",
@@ -1452,8 +1404,7 @@ function applyClassifiedLine(
       }
     }
 
-    // HTML blocks (Types 1-6 in O(1); Type 7 only when no paragraph is active).
-    if (firstCh === 60 /* '<' */) {
+    if (firstCh === 60 ) {
       const html16 = matchHtmlBlockTypes1to6(raw, contentStart, trimEnd);
       if (html16 !== null) {
         scan.paragraph = null;
@@ -1494,7 +1445,7 @@ function applyClassifiedLine(
       if (scan.paragraph === null) {
         if (isLongBody) {
           const second = raw.charCodeAt(contentStart + 1);
-          const isClose = second === 47 /* '/' */;
+          const isClose = second === 47 ;
           const nameStart = isClose ? contentStart + 2 : contentStart + 1;
           if (nameStart < trimEnd && isAsciiLetter(raw.charCodeAt(nameStart))) {
             scan.pending = {
@@ -1524,7 +1475,6 @@ function applyClassifiedLine(
       }
     }
 
-    // ATX heading (O(1) prefix check; chunked scan & copy for long lines).
     const atxPrefix = parseAtxPrefix(raw, contentStart, trimEnd);
     if (atxPrefix !== null) {
       scan.paragraph = null;
@@ -1555,12 +1505,11 @@ function applyClassifiedLine(
       return;
     }
 
-    // Setext underline (for long lines) & Thematic break.
     if (
-      firstCh === 61 /* '=' */ ||
-      firstCh === 45 /* '-' */ ||
-      firstCh === 42 /* '*' */ ||
-      firstCh === 95 /* '_' */
+      firstCh === 61  ||
+      firstCh === 45  ||
+      firstCh === 42  ||
+      firstCh === 95
     ) {
       const canSetext =
         (firstCh === 61 || firstCh === 45) &&
@@ -1602,7 +1551,6 @@ function applyClassifiedLine(
       }
     }
 
-    // Multi-line link reference definition continuation (`[r]:\n  /url` or `[r\n2]: /url`).
     if (
       scan.linkRefCandidate !== null &&
       !openedNewContainer &&
@@ -1638,7 +1586,6 @@ function applyClassifiedLine(
           return;
         }
       } else {
-        // stage === "await-label": look for closing `]:` within remaining 1000-char label limit.
         const maxRemaining = Math.max(0, 1000 - cand.labelChars);
         const searchLimit = Math.min(trimEnd, contentStart + maxRemaining);
         let pos = contentStart;
@@ -1649,13 +1596,13 @@ function applyClassifiedLine(
           const ch = raw.charCodeAt(pos);
           if (escaped) {
             escaped = false;
-          } else if (ch === 93 /* ']' */) {
+          } else if (ch === 93 ) {
             closedAt = pos;
             break;
-          } else if (ch === 91 /* '[' */) {
+          } else if (ch === 91 ) {
             failed = true;
             break;
-          } else if (ch === 92 /* '\\' */) {
+          } else if (ch === 92 ) {
             escaped = true;
           }
           pos += 1;
@@ -1707,8 +1654,7 @@ function applyClassifiedLine(
       }
     }
 
-    // Link reference definition start when no paragraph is active.
-    if (scan.paragraph === null && firstCh === 91 /* '[' */) {
+    if (scan.paragraph === null && firstCh === 91 ) {
       const label = parseLinkRefLabelPrefix(raw, contentStart, trimEnd);
       if (label !== null) {
         if (label.kind === "open") {
@@ -1750,7 +1696,6 @@ function applyClassifiedLine(
         let ws = label.afterColon;
         while (ws < trimEnd && isSpaceOrTab(raw.charCodeAt(ws))) ws += 1;
         if (ws >= trimEnd) {
-          // `[label]:` alone on line -> wait for destination URL on next line.
           scan.linkRefCandidate = {
             stage: "await-url",
             containerDepth: scan.containers.length,
@@ -1776,8 +1721,6 @@ function applyClassifiedLine(
       }
     }
 
-    // GFM table header interrupts a preceding paragraph so any subsequent
-    // Setext underline starts at the table header line (matching Lezer GFM).
     if (scan.paragraph !== null) {
       if (
         isLongBody ||
@@ -1808,7 +1751,6 @@ function applyClassifiedLine(
     }
   }
 
-  // Ordinary paragraph line (candidate for a following Setext underline).
   scan.linkRefCandidate = null;
   enqueueLongParagraphOrPush(
     scan,
@@ -1825,7 +1767,7 @@ function stepTableDelimiter(
   pending: Extract<PendingWork, { kind: "long-table-check" }>,
   ch: number,
 ): boolean {
-  if (ch === 124 /* '|' */) {
+  if (ch === 124 ) {
     pending.delimHasPipe = true;
     if (pending.delimState === "start") {
       pending.delimState = "cell-ws1";
@@ -1852,7 +1794,7 @@ function stepTableDelimiter(
     }
     return true;
   }
-  if (ch === 58 /* ':' */) {
+  if (ch === 58 ) {
     if (pending.delimState === "start" || pending.delimState === "cell-ws1") {
       pending.delimState = "cell-colon1";
       return true;
@@ -1863,7 +1805,7 @@ function stepTableDelimiter(
     }
     return false;
   }
-  if (ch === 45 /* '-' */) {
+  if (ch === 45 ) {
     if (
       pending.delimState === "start" ||
       pending.delimState === "cell-ws1" ||
@@ -1879,11 +1821,6 @@ function stepTableDelimiter(
   return false;
 }
 
-/**
- * Advances any in-progress intra-line, BlockMath lookahead, or Setext join work
- * in chunks of at most `BUDGET_CHAR_INTERVAL` chars. Returns `false` when the
- * time budget expired and the caller should yield.
- */
 function resumePendingWork(
   doc: Text,
   scan: ResumableScanState,
@@ -1918,8 +1855,8 @@ function resumePendingWork(
         if (
           lead.done &&
           lead.indent <= 3 &&
-          lineObj.text.charCodeAt(lead.index) === 36 /* '$' */ &&
-          lineObj.text.charCodeAt(lead.index + 1) === 36 /* '$' */
+          lineObj.text.charCodeAt(lead.index) === 36  &&
+          lineObj.text.charCodeAt(lead.index + 1) === 36
         ) {
           let onlyTrailingWs = true;
           for (let i = lead.index + 2; i < lineObj.text.length; i += 1) {
@@ -2031,7 +1968,7 @@ function resumePendingWork(
         while (
           pending.hashEnd > pending.start &&
           moved < BUDGET_CHAR_INTERVAL &&
-          raw.charCodeAt(pending.hashEnd - 1) === 35 /* '#' */
+          raw.charCodeAt(pending.hashEnd - 1) === 35
         ) {
           pending.hashEnd -= 1;
           moved += 1;
@@ -2358,7 +2295,7 @@ function resumePendingWork(
             moved += 1;
           } else {
             pending.urlStart = pending.cursor;
-            if (ch === 60 /* '<' */) {
+            if (ch === 60 ) {
               pending.phase = "url-angle";
               pending.cursor += 1;
               moved += 1;
@@ -2374,10 +2311,10 @@ function resumePendingWork(
           const ch = raw.charCodeAt(pending.cursor);
           pending.cursor += 1;
           moved += 1;
-          if (ch === 62 /* '>' */ && !pending.escaped) {
+          if (ch === 62  && !pending.escaped) {
             pending.phase = "after-url";
             pending.wsBeforeTitle = false;
-          } else if (ch === 60 /* '<' */ && !pending.escaped) {
+          } else if (ch === 60  && !pending.escaped) {
             outcome = "fail";
           } else {
             pending.escaped = !pending.escaped && ch === 92;
@@ -2405,15 +2342,15 @@ function resumePendingWork(
           moved += 1;
           if (pending.escaped) {
             pending.escaped = false;
-          } else if (ch === 40 /* '(' */) {
+          } else if (ch === 40 ) {
             pending.parenDepth += 1;
-          } else if (ch === 41 /* ')' */) {
+          } else if (ch === 41 ) {
             if (pending.parenDepth === 0) {
               outcome = "fail";
             } else {
               pending.parenDepth -= 1;
             }
-          } else if (ch === 92 /* '\\' */) {
+          } else if (ch === 92 ) {
             pending.escaped = true;
           }
         } else if (pending.phase === "after-url") {
@@ -2449,11 +2386,10 @@ function resumePendingWork(
             pending.escaped = false;
           } else if (ch === pending.titleCloser) {
             pending.phase = "after-title";
-          } else if (ch === 92 /* '\\' */) {
+          } else if (ch === 92 ) {
             pending.escaped = true;
           }
         } else {
-          // after-title
           if (pending.cursor >= pending.trimEnd) {
             outcome = "with-title";
             break;
@@ -2533,7 +2469,7 @@ function resumePendingWork(
           if (isSpaceOrTab(ch)) {
             pending.cursor += 1;
             moved += 1;
-          } else if (ch === 62 /* '>' */ && pending.cursor === pending.trimEnd - 1) {
+          } else if (ch === 62  && pending.cursor === pending.trimEnd - 1) {
             outcome = "match";
           } else {
             outcome = "fail";
@@ -2543,7 +2479,7 @@ function resumePendingWork(
             pending.sawWs = true;
             pending.cursor += 1;
             moved += 1;
-          } else if (ch === 62 /* '>' */ && pending.cursor === pending.trimEnd - 1) {
+          } else if (ch === 62  && pending.cursor === pending.trimEnd - 1) {
             outcome = "match";
           } else if (
             pending.sawWs &&
@@ -2574,11 +2510,11 @@ function resumePendingWork(
             pending.sawWs = true;
             pending.cursor += 1;
             moved += 1;
-          } else if (ch === 61 /* '=' */) {
+          } else if (ch === 61 ) {
             pending.cursor += 1;
             moved += 1;
             pending.state = "after-eq-ws";
-          } else if (ch === 62 /* '>' */ && pending.cursor === pending.trimEnd - 1) {
+          } else if (ch === 62  && pending.cursor === pending.trimEnd - 1) {
             outcome = "match";
           } else if (
             pending.sawWs &&
@@ -2619,7 +2555,6 @@ function resumePendingWork(
             pending.sawWs = false;
           }
         } else {
-          // val-bare
           if (
             isSpaceOrTab(ch) ||
             ch === 34 ||
@@ -2671,7 +2606,7 @@ function resumePendingWork(
         let moved = 0;
         while (pending.cursor < pending.trimEnd && moved < BUDGET_CHAR_INTERVAL) {
           const ch = raw.charCodeAt(pending.cursor);
-          if (ch === 124 /* '|' */ && !pending.esc) {
+          if (ch === 124  && !pending.esc) {
             pending.hasPipe = true;
             if (!pending.firstCell || pending.inCell) pending.headerCells += 1;
             pending.firstCell = false;
@@ -2765,7 +2700,6 @@ function resumePendingWork(
       continue;
     }
 
-    // kind === "long-line-scan": chunked leading indent + trailing trim, then classify.
     const raw = doc.line(pending.lineNumber).text;
     if (pending.phase === "lead-indent") {
       const step = measureIndentBounded(
@@ -2782,7 +2716,6 @@ function resumePendingWork(
         continue;
       }
       if (pending.scanIdx >= raw.length) {
-        // Entire long line was whitespace -> treat as blank line.
         scan.containers.length = pending.matchedDepth;
         scan.paragraph = null;
         scan.linkRefCandidate = null;
@@ -2859,7 +2792,6 @@ export function advanceHeadingScan(
 
     const number = scan.nextLine;
 
-    // Fast-skip lines inside a validated multi-line BlockMath without reading line text.
     if (scan.blockMathEndLine > 0) {
       scan.nextLine += 1;
       if (number >= scan.blockMathEndLine) {
@@ -2871,7 +2803,6 @@ export function advanceHeadingScan(
     const lineObj = doc.line(number);
     const raw = lineObj.text;
 
-    // Check budget before starting a line that would cross BUDGET_CHAR_INTERVAL.
     if (
       budget.charsProcessed > 0 &&
       budget.charsProcessed + raw.length + 1 >= BUDGET_CHAR_INTERVAL
@@ -2882,7 +2813,6 @@ export function advanceHeadingScan(
       }
     }
 
-    // 1. Active fenced code block: only consume up to fence.containerDepth.
     if (scan.fence !== null) {
       const matched = matchOpenContainers(
         raw,
@@ -2934,7 +2864,6 @@ export function advanceHeadingScan(
       }
     }
 
-    // 2. Active HTML block: exits when its container closes, or on endPattern / blank line.
     if (scan.htmlBlock !== null) {
       const matched = matchOpenContainers(
         raw,
@@ -2983,7 +2912,6 @@ export function advanceHeadingScan(
       }
     }
 
-    // 3. Match open containers on this line.
     const openMatch = matchOpenContainers(raw, scan.containers);
     let index = openMatch.index;
     let col = openMatch.col;
@@ -3000,7 +2928,6 @@ export function advanceHeadingScan(
       continue;
     }
 
-    // Check Setext underline BEFORE opening new containers (short lines).
     if (
       scan.paragraph !== null &&
       matchedDepth === scan.paragraph.containerDepth &&
@@ -3024,7 +2951,6 @@ export function advanceHeadingScan(
       }
     }
 
-    // Try opening nested blockquote / list containers starting from `index`.
     let openedNewContainer = false;
     let lazyContinueCandidate = false;
     const previousDepth = scan.containers.length;
@@ -3051,7 +2977,6 @@ export function advanceHeadingScan(
       lazyContinueCandidate = true;
     }
 
-    // For long lines (or unknown blank status), run leading-indent + trailing-trim chunked.
     if (openMatch.blankStatus === "unknown" || raw.length - index >= BUDGET_CHAR_INTERVAL) {
       scan.pending = {
         kind: "long-line-scan",

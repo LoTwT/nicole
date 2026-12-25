@@ -280,8 +280,6 @@ func TestListSnippetsTreatsReadCancellationAsWholeSnapshot(t *testing.T) {
 	}
 	defer rootFS.Close()
 
-	// Stop during the file read (the second read-loop guard) so the shared
-	// reader returns errSearchStopped rather than the directory walk ending.
 	calls := 0
 	snippets, warnings, err := listSnippetsFromRoot(rootFS, func() bool {
 		calls++

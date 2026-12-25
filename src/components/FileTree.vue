@@ -157,10 +157,6 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * The inline name editor handles Enter/Escape itself; every other key must
- * stay inside the input instead of reaching tree navigation or commands.
- */
 function isTextEntryTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&

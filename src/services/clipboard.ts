@@ -1,17 +1,10 @@
-/**
- * Copies interface text such as a path. The WebView exposes the async
- * clipboard when the page is a secure context; the textarea fallback keeps
- * local development builds working.
- */
 export async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
       return true;
     }
-  } catch {
-    // Fall through to the selection-based copy.
-  }
+  } catch {}
   if (typeof document.execCommand !== "function") {
     return false;
   }

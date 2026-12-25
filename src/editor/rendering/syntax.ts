@@ -40,7 +40,6 @@ function continuationPrefix(prefix: string): string {
   });
 }
 
-/** Dollar delimiters shared with the read-only Markdown renderer. */
 export function inlineMathEnd(
   text: string,
   from: number,
@@ -70,10 +69,6 @@ export function inlineMathEnd(
 }
 
 export const mathMarkdown: MarkdownConfig = {
-  // A public parse wrapper exposes the source during synchronous advance,
-  // including when parseCode's mixed-language wrapper surrounds BlockContext.
-  // Restoring the previous input also handles reentrant nested parses. No
-  // source is held between advances or accessed through private parser fields.
   wrap(parse, input) {
     return {
       get parsedPos() { return parse.parsedPos; },
@@ -142,9 +137,6 @@ export const mathMarkdown: MarkdownConfig = {
         Math.min(nextLineFrom, input.length),
         limit,
       );
-      // Validate the closing line before advancing the live block context.
-      // A dedent/missing quote marker ends this container, so an unrelated $$
-      // later in the document cannot swallow following Markdown.
       const prefix = continuationPrefix(line.text.slice(0, line.basePos));
       let closingLineFrom = nextLineFrom;
       let close = -1;

@@ -1,5 +1,4 @@
-// @ts-expect-error The test environment runs on Node, but the project does not
-// install Node type declarations for the browser-only TypeScript config.
+// @ts-expect-error
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -54,8 +53,6 @@ function zIndex(name: string): number {
   return Number(match[1]);
 }
 
-// jsdom does not resolve Vite's CSS imports; the rest of the stylesheet is
-// enough to let its cascade decide the sidebar's position.
 const cascadeCss = styleCss.replace(/^@import[^;]+;\s*$/gm, "");
 
 function computedPosition(classNames: string): string {
@@ -153,8 +150,6 @@ describe("primary button contract", () => {
     expect(rule(".button-primary:active:not(:disabled)")).toMatch(
       /color:\s*var\(--nicole-primary-content-active\);/,
     );
-    // Only the color is shared; width and style stay with the component so a
-    // borderless button does not gain a border or change size.
     expect(rule(".button-primary")).not.toMatch(/border-(width|style):/);
   });
 
@@ -196,8 +191,6 @@ describe("primary button contract", () => {
     );
 
     const canvas = cssVariable(themeDarkCss, "--surface-canvas");
-    // The old dark fill was lavender-700 on the same canvas; this one is
-    // clearly brighter, not just a different hue.
     const oldFill = cssVariable(themeColorsCss, "--color-lavender-700");
     expect(contrast(fill, canvas)).toBeGreaterThan(contrast(oldFill, canvas));
     expect(contrast(fill, canvas)).toBeGreaterThanOrEqual(4.5);
@@ -216,7 +209,6 @@ describe("primary button contract", () => {
     expect(focus).toMatch(
       /--focus-ring-shadow:\s*var\(--focus-ring-on-accent-shadow\);/,
     );
-    // The utility owns outline width and the contrast/forced-colors fallbacks.
     expect(focus).not.toMatch(/outline|box-shadow/);
 
     expect(declaration(themeLightCss, "--focus-ring-on-accent-color")).toBe(
@@ -308,7 +300,6 @@ describe("primary button contract", () => {
     expect(base).toBeGreaterThan(-1);
     expect(hover).toBeGreaterThan(base);
     expect(active).toBeGreaterThan(hover);
-    // A depth of zero means the rules are not nested in @layer, @media, etc.
     expect(braceDepthAt(base)).toBe(0);
     expect(braceDepthAt(hover)).toBe(0);
     expect(braceDepthAt(active)).toBe(0);

@@ -909,8 +909,6 @@ describe("direct input integration", () => {
         bubbles: true,
       }),
     );
-    // The DOM already shows the committed text, while CodeMirror has not
-    // consumed it yet; the end arrives before its asynchronous flush.
     expect(view.state.doc.toString()).toBe("文字");
 
     compositionEvent(view, "compositionend", "[");
@@ -1022,8 +1020,6 @@ describe("direct input integration", () => {
           cancelable: true,
         }),
       );
-      // The result equals the selected composition range, so no DOM text or
-      // selection mutation is needed.
       view.contentDOM.dispatchEvent(
         new InputEvent("input", {
           inputType: "insertCompositionText",
@@ -1047,7 +1043,6 @@ describe("direct input integration", () => {
       expect(view.state.doc.toString()).toBe("*\n外部");
       expect(view.state.selection.main.to).toBe(1);
 
-      // The distinct direct key after the composition must still wrap.
       view.contentDOM.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "*",
@@ -1124,8 +1119,6 @@ describe("direct input integration", () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     editor.replaceDocument("*\n外部");
 
-    // The final data differs from the mapped, unchanged selected text and is
-    // delivered after compositionend; it must remain a literal tail.
     compositionEvent(view, "compositionend", "[");
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(view.state.doc.toString()).toBe("*\n外部");

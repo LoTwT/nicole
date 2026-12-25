@@ -1,4 +1,3 @@
-/** Escapes HTML special characters for plain-text error and code fallback output. */
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;",
@@ -6,7 +5,6 @@ export function escapeHtml(text: string): string {
   })[ch]!);
 }
 
-/** Inspection only: never use this canonical form as document/source output. */
 export function normalizeCssForInspection(source: string): string {
   return source
     .replace(/\\(?:\r\n|[\n\r\f])/g, "")

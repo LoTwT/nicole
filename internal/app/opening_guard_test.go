@@ -11,13 +11,11 @@ func TestOpeningGuardLifecycleAndTokenOrdering(t *testing.T) {
 	dir := t.TempDir()
 	guard := newOpeningGuard(filepath.Join(dir, openingGuardFileName))
 
-	// Fresh startup has no interrupted record.
 	got, err := guard.TakeInterrupted()
 	if err != nil || got != nil {
 		t.Fatalf("initial TakeInterrupted() = (%+v, %v), want (nil, nil)", got, err)
 	}
 
-	// Recording and completing with matching token leaves no leftover marker.
 	t1, err := guard.Begin("workspace", "/notes", "chapter.md")
 	if err != nil || t1 <= 0 {
 		t.Fatalf("Begin() = (%d, %v)", t1, err)
@@ -30,7 +28,6 @@ func TestOpeningGuardLifecycleAndTokenOrdering(t *testing.T) {
 		t.Fatalf("after Complete TakeInterrupted() = (%+v, %v), want (nil, nil)", got, err)
 	}
 
-	// Stale token Complete must NOT clear a newer Begin marker.
 	t2, err := guard.Begin("workspace", "/notes", "first.md")
 	if err != nil {
 		t.Fatalf("Begin(first) = %v", err)
@@ -49,12 +46,12 @@ func TestOpeningGuardLifecycleAndTokenOrdering(t *testing.T) {
 	if got == nil || got.Kind != "workspace" || got.Root != "/notes" || got.Path != "huge.md" {
 		t.Fatalf("TakeInterrupted() = %+v, want workspace /notes huge.md", got)
 	}
-	// Consuming once leaves nothing behind.
+
 	second, err := guard.TakeInterrupted()
 	if err != nil || second != nil {
 		t.Fatalf("second TakeInterrupted() = (%+v, %v), want (nil, nil)", second, err)
 	}
-	// Force cleanup (token 0) clears any active marker.
+
 	if _, err := guard.Begin("workspace", "/notes", "clean.md"); err != nil {
 		t.Fatal(err)
 	}

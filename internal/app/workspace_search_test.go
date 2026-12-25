@@ -275,7 +275,6 @@ func TestSearchHandlesCrossLineAndEmptyMatches(t *testing.T) {
 		t.Fatalf("zero-width done = %#v", done)
 	}
 
-	// A pattern that can always match the empty string must still advance.
 	repeatRoot := t.TempDir()
 	mustWriteFile(t, filepath.Join(repeatRoot, "note.md"), []byte("bbb"))
 	repeatWorkspace := openTestWorkspace(t, repeatRoot)

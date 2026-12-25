@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-/**
- * Measures the total raw byte size of the initial static JS dependency closure
- * referenced by dist/index.html (entry module scripts, modulepreload links, and
- * all static ES import/export edges). Dynamic `import(...)` chunks are excluded.
- *
- * Usage: node scripts/check-entry-bundle.mjs [--max-bytes N]
- */
 import fs from "node:fs";
 import path from "node:path";
 
@@ -52,7 +45,6 @@ if (initialRelPaths.size === 0) {
   process.exit(1);
 }
 
-// Walk static ES import/re-export edges (excluding dynamic `import(...)`).
 const STATIC_IMPORT_RE =
   /(?:^|[;}\n])\s*(?:import(?:\s+[^"'()]+?\s+from)?|export\s+[^"'()]+?\s+from)\s*["']([^"']+)["']/g;
 

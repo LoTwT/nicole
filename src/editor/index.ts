@@ -59,10 +59,6 @@ import {
 } from "./rendering";
 let inlinePreviewModule: Promise<typeof import("./rendering/preview")> | null = null;
 const MAX_TABLE_INLINE_CACHE = 256;
-// Any character that can start Markdown inline syntax, math, HTML/entities,
-// NUL normalization (\0 -> U+FFFD), or linkify-it URLs/emails/IDN domains.
-// Cells without these render identically as plain textContent without loading
-// markdown-it or DOMPurify.
 const PLAIN_TABLE_CELL_SPECIAL = /[*_`~\\[\]<>!&$\0\n\r:@]|\.(?=\p{L})/u;
 
 function isPlainTableCell(source: string): boolean {
@@ -96,9 +92,6 @@ function createTableInlineRenderer(cache: Map<string, string>) {
       : options;
     return inlinePreviewModule.then(async ({ renderInlineMarkdownPreview }) => {
       const html = await renderInlineMarkdownPreview(source, renderOptions);
-      // Do not cache cells whose output depended on `resolveImage`, because
-      // directory renames update `tab.path` in place without rebuilding the
-      // editor instance.
       if (!options?.signal?.aborted && !usedImageResolver) {
         if (!cache.has(source) && cache.size >= MAX_TABLE_INLINE_CACHE) {
           const oldest = cache.keys().next().value;
@@ -249,13 +242,9 @@ class CheckboxWidget extends WidgetType {
   }
 
   override eq(other: CheckboxWidget) {
-    // Position is intentionally not part of the comparison: typing earlier in
-    // the document would otherwise recreate every task box after the edit.
     return other.checked === this.checked;
   }
 
-  // Updating the existing DOM instead of letting CodeMirror recreate it keeps
-  // focus on the checkbox when it is toggled from the keyboard.
   override updateDOM(dom: HTMLElement) {
     const input = dom.querySelector<HTMLInputElement>(
       ".cm-nicole-checkbox-input",
@@ -283,14 +272,8 @@ class CheckboxWidget extends WidgetType {
     mark.setAttribute("aria-hidden", "true");
     box.append(input, mark);
 
-    // The box is drawn with CSS, so the native control only handles the click
-    // and keyboard activation. Preventing mousedown keeps the caret and the
-    // current selection in place while the task is toggled.
     box.addEventListener("mousedown", (event) => event.preventDefault());
     box.addEventListener("click", () => {
-      // Don't cancel the click: the browser then toggles `checked` itself and
-      // `updateDOM` keeps it in sync. Read the state from the document below,
-      // because a reused DOM still closes over the old widget instance.
       const pos = view.posAtDOM(box);
       const checked = /x/i.test(view.state.sliceDoc(pos + 1, pos + 2));
       view.dispatch({
@@ -304,11 +287,6 @@ class CheckboxWidget extends WidgetType {
     return box;
   }
 
-  // Keyboard events belong to the checkbox: Space toggles it natively and Tab
-  // moves focus. Letting CodeMirror handle the rest would run its keymap
-  // against the editor's last caret position, so Enter would split the
-  // document while the user is on the task box. Mouse events stay with the
-  // editor so clicking the box can be handled by its own listeners.
   override ignoreEvent(event: Event) {
     return event.type.startsWith("key");
   }
@@ -326,8 +304,6 @@ class ImageWidget extends WidgetType {
     return other.src === this.src && other.alt === this.alt;
   }
 
-  // A click must reach the editor's link/image handler. Keyboard events still
-  // belong to the document rather than to the non-focusable image.
   override ignoreEvent(event: Event) {
     return event.type.startsWith("key");
   }
@@ -507,8 +483,6 @@ function buildDecorations(
       to,
       enter: (node) => {
         if (node.name !== "Document" && node.from < metadataEnd) return false;
-        // Tables own their complete block and expose untouched source while
-        // selected; inline preview decorations must not partially hide it.
         if (node.name === "Table") return false;
         if (richCalloutMarkerReplaces(state, node.from, node.to)) return false;
         const line = state.doc.lineAt(node.from);
@@ -569,8 +543,6 @@ function buildDecorations(
             break;
           }
           case "Link": {
-            // On an active callout header line, rich rendering reveals `[!TYPE]`
-            // for direct editing; do not hide its brackets as a shortcut link.
             if (
               reveal &&
               active.has(line.number) &&
@@ -598,8 +570,6 @@ function buildDecorations(
             break;
           }
           case "Image": {
-            // Stop descending whether rendered as a widget (to avoid overlapping
-            // replace ranges from alt-text marks) or revealed for raw editing.
             if (reveal && selectionTouchesRange(state, node.from, node.to)) {
               return false;
             }
@@ -687,9 +657,6 @@ function preview(reveal: boolean, resolveImage: ImageResolver): Extension {
   const plugin = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
-      // Set when an update during a composition skipped the rebuild, so the
-      // first later update refreshes the decorations even when it carries no
-      // document, viewport or selection change of its own.
       private stale = false;
 
       constructor(view: EditorView) {
@@ -704,12 +671,6 @@ function preview(reveal: boolean, resolveImage: ImageResolver): Extension {
           syntaxTree(update.startState) !== syntaxTree(update.state);
 
         if (update.view.compositionStarted) {
-          // Replacing the DOM under an active IME composition makes WKWebView
-          // drop the candidate window, so live preview and immersive mode keep
-          // the current decorations until the composition ends. The mapped set
-          // follows the edits without re-evaluating the syntax tree.
-          // `compositionStarted` also covers the interval before the first
-          // composition change, where `composing` is still false.
           if (update.docChanged) {
             this.decorations = this.decorations.map(update.changes);
           }
@@ -732,7 +693,6 @@ function preview(reveal: boolean, resolveImage: ImageResolver): Extension {
 
   if (reveal) return plugin;
 
-  // Immersive mode: the cursor skips hidden Markdown markers instead of stepping into them.
   return [
     plugin,
     EditorView.atomicRanges.of(
@@ -823,8 +783,6 @@ function imageHandlers(
     },
     drop(event) {
       if (!transferHasFiles(event.dataTransfer)) return false;
-      // The browser would otherwise navigate to the dropped file. The native
-      // MyGo drop event supplies the paths, token, and coordinates.
       event.preventDefault();
       return true;
     },
@@ -898,10 +856,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
 
   const enabledCommands = [...commands, ...commandRegistry];
 
-  // An image insertion may arrive while an IME composition is still running.
-  // It waits, and its ticket follows edits until the composition ends, so the
-  // candidate window is never interrupted and the text lands where the user
-  // dropped or pasted it.
   const pendingInsertions: PendingInsertion[] = [];
   const tickets = new Map<number, TicketState>();
   let nextTicketID = 1;
@@ -922,21 +876,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     stopScrollRestore = null;
   };
 
-  /**
-   * Scrolls a line back to an in-line offset. The first assignment paints the
-   * position right away, then up to six animation frames correct it against
-   * the measured blocks: before the first measurement the top padding is still
-   * zero and lines outside the viewport only have estimated heights, and
-   * CodeMirror re-anchors estimated positions while it measures. Both would
-   * otherwise move the restored line by several lines.
-   *
-   * The correction yields as soon as the user scrolls or types, the document
-   * changes, the view is destroyed, or a newer anchor request arrives. The
-   * alternative, mapping the anchor through every transaction, would make the
-   * window in which the editor overrides the caret's own scrollIntoView and
-   * the user's scroll longer; a new edit or external reload is the better
-   * owner of the viewport, and reloads install a fresh anchor anyway.
-   */
   const scrollToAnchor = (anchor: ScrollAnchor) => {
     cancelScrollRestore();
     const generation = scrollRestoreGeneration;
@@ -1021,9 +960,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
   const insertTextAt = (at: number, text: string) => {
     const position = Math.max(0, Math.min(at, view.state.doc.length));
     const line = view.state.doc.lineAt(position);
-    // Live and source modes keep the baseline placement: an image at the
-    // beginning of a non-empty line gets its own line, otherwise it stays at
-    // the cursor.
     if (mode !== "immersive") {
       const insert =
         position === line.from && line.length > 0 ? `${text}\n` : text;
@@ -1036,11 +972,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     }
 
     const info = leadingMarkInfo(view.state, line);
-    // A coordinate anywhere in a block's leading markup is ambiguous: putting
-    // the image at that character would split the marker. Only on the block's
-    // first line, treat the whole leading range as the block content start and
-    // insert above the block; continuation lines keep the marker and place the
-    // image after it. Empty blocks still receive the image after the marker.
     const inLeadingMarkup =
       info.block &&
       position <= info.contentStart &&
@@ -1061,8 +992,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     view.dispatch({
       changes: { from, insert },
       selection: { anchor },
-      // Keep every image insertion its own undo step, even when it follows
-      // typing closely.
       annotations: isolateHistory.of("full"),
     });
   };
@@ -1101,12 +1030,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     tickets.delete(ticket.id);
   };
 
-  // A composition tail, or another non-direct input that reaches
-  // `inputHandler` (such as a spell-check replacement), keeps CodeMirror's
-  // default semantics, except that a non-empty selection must never reach
-  // closeBrackets pairing. `insert` is CodeMirror's own literal replacement
-  // transaction for the observed input, so dispatching it preserves its
-  // change mapping while bypassing the later input handlers.
   const applyNonDirectInput = (
     editorView: EditorView,
     text: string,
@@ -1138,9 +1061,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     if (pendingInsertions.length > 0) scheduleInsertion();
   };
 
-  // External edits are one change over the common prefix and suffix. That is
-  // enough for CodeMirror to map the selection and scroll position through an
-  // insertion or deletion elsewhere in the document.
   const replaceDocument = (text: string) => {
     const current = view.state.doc.toString();
     if (current === text) return;
@@ -1165,8 +1085,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     const { line: topLine, anchor } = currentScrollAnchor(view);
     const mappedTop = changes.mapPos(topLine.from, 1);
     view.dispatch({ changes });
-    // The top line keeps its text across an edit elsewhere, so it is the
-    // stable reference for both the selection and the visible area.
     scrollToAnchor({
       line: view.state.doc.lineAt(mappedTop).number,
       offset: anchor.offset,
@@ -1231,9 +1149,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
           }
           const target = inlineTargetAtEvent(editorView, event);
           if (target?.kind !== "link") return false;
-          // CodeMirror adds a selection range during mousedown. Consume the
-          // modified link gesture here so the later click can open it without
-          // changing the selection or starting a drag.
           event.preventDefault();
           return true;
         },
@@ -1357,9 +1272,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     writingCompartment.of(writingExtensions(options.writingPreferences)),
     imageHandlers(onPasteImage, createTicketAt),
     EditorView.updateListener.of((update) => {
-      // Keep the composition range evidence valid across document updates.
-      // An external edit elsewhere must not make an already-complete no-op
-      // composition look pending, and a late end must not use stale positions.
       if (directInput.composition !== null && update.docChanged) {
         const mapped = EditorSelection.single(
           directInput.composition.startRange.from,
@@ -1376,7 +1288,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       if (pendingCompositionEnd !== null && update.state !== pendingCompositionEnd.state) {
         if (update.state.doc === pendingCompositionEnd.state.doc &&
             update.state.selection.eq(pendingCompositionEnd.state.selection, true)) {
-          // Decoration refreshes preserve the pending IME input's content and range.
           pendingCompositionEnd.state = update.state;
         } else {
           directInput.pendingCompositionEnd = null;
@@ -1417,7 +1328,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       }
       checkboxFocus?.onViewUpdate();
       if (update.docChanged) {
-        // The edit, not the pending restore, owns the viewport now.
         cancelScrollRestore();
         for (const ticket of tickets.values()) {
           ticket.at = update.changes.mapPos(ticket.at, 1);
@@ -1447,10 +1357,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
         { extensions },
         { history: historyField },
       );
-    } catch {
-      // A history entry from a document that changed on disk should not keep
-      // the tab from opening; fall back to the same text without history.
-    }
+    } catch {}
   }
   view = new EditorView({
     parent,
@@ -1478,11 +1385,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     isDestroyed: () => destroyed,
   });
 
-  // Reconfiguring a compartment is not filtered by the newly installed
-  // compartment, and an initial or restored selection is not a transaction at
-  // all. Normalize both cases explicitly so entering immersive mode never
-  // leaves the caret inside hidden markup. A live composition keeps its
-  // selection untouched.
   if (mode === "immersive") normalizeImmersiveSelection(view);
 
   if (restore?.scrollTopLine != null) {

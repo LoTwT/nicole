@@ -1,8 +1,3 @@
-/**
- * Splits recent folders into centered rows. CSS flex-wrap can center each
- * visual line, but cannot redistribute a trailing 1 item back into earlier
- * lines, so the caller measures pill widths and supplies explicit rows.
- */
 export function layoutRecentRows<T>(
   items: readonly T[],
   widths: readonly number[],
@@ -18,11 +13,6 @@ export function layoutRecentRows<T>(
     item,
     width: Math.max(0, widths[index] ?? 0),
   }));
-  // Try one visual line, then two, and so on. For each row count, every
-  // balanced allocation (row sizes differ by at most one) is tried, starting
-  // with the front-loaded one (3+2 before 2+3). A row count is only abandoned
-  // after all of its balanced allocations fail, so the next line is not used
-  // merely because the first slice left a single item on it.
   for (let rowCount = 1; rowCount <= measured.length; rowCount++) {
     for (const counts of balancedRowCounts(measured.length, rowCount)) {
       const rows: (typeof measured)[] = [];
@@ -43,11 +33,6 @@ export function layoutRecentRows<T>(
   return measured.map((entry) => [entry.item]);
 }
 
-/**
- * Returns every way to distribute `total` items over `rowCount` rows so that
- * no two rows differ by more than one. Allocations are ordered front-loaded
- * first: rows that get the extra item come as early as possible.
- */
 function balancedRowCounts(total: number, rowCount: number): number[][] {
   const base = Math.floor(total / rowCount);
   const extra = total % rowCount;

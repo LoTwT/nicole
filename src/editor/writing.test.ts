@@ -84,8 +84,6 @@ it("keeps typewriter mode still on pointer clicks and double-clicks, then resume
   vi.runAllTimers();
 
   const dispatchSpy = vi.spyOn(view, "dispatch");
-  // Pointer click / double-click (even well past the old 800ms pause window)
-  // must not recenter the document under the mouse.
   view.dom.dispatchEvent(new Event("pointerdown", { bubbles: true }));
   vi.advanceTimersByTime(2000);
   view.dispatch({ selection: { anchor: 5 }, userEvent: "select.pointer" });
@@ -93,14 +91,11 @@ it("keeps typewriter mode still on pointer clicks and double-clicks, then resume
   vi.runAllTimers();
   expect(dispatchSpy).not.toHaveBeenCalled();
 
-  // A pointer checkbox toggle (doc change while in pointer glance with no
-  // keyboard userEvent) must also stay still under the pointer.
   view.dispatch({ changes: { from: 0, insert: " " } });
   dispatchSpy.mockClear();
   vi.runAllTimers();
   expect(dispatchSpy).not.toHaveBeenCalled();
 
-  // Keyboard navigation or typing resumes typewriter recentering immediately.
   view.dispatch({
     changes: { from: 1, insert: "字" },
     selection: { anchor: 2 },

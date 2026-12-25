@@ -13,7 +13,6 @@ const compositionStateField = StateField.define<boolean>({
   },
 });
 
-/** Returns whether an active IME composition is freezing block decorations. */
 export function isEditorComposing(state: EditorState): boolean {
   return state.field(compositionStateField, false) ?? false;
 }
@@ -27,8 +26,6 @@ const compositionLifecycle = ViewPlugin.fromClass(class {
   finishComposition() {
     if (this.pending) return;
     this.pending = true;
-    // Let CodeMirror's measurement pass reconcile pending DOM input before
-    // dispatching decorations, including text typed immediately after the IME.
     this.view.requestMeasure({
       key: this,
       read: () => queueMicrotask(() => {
@@ -72,11 +69,6 @@ const compositionLifecycle = ViewPlugin.fromClass(class {
   },
 });
 
-/**
- * Shared IME composition bridge for state-provided block decorations.
- * CodeMirror deduplicates this constant when multiple extensions include it,
- * so each composition emits only one state transition.
- */
 export const editorCompositionBridge: Extension = [
   compositionStateField,
   compositionLifecycle,

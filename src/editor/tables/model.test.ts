@@ -75,12 +75,10 @@ describe("GFM table data", () => {
       expect(original.alignments).toEqual(["left", "right"]);
       expect(original.rows).toEqual([["1", "2"]]);
 
-      // No-op Apply with original baseline preserves source byte-for-byte without re-parsing.
       const noopDraft = cloneMarkdownTable(original);
       expect(serializeMarkdownTable(noopDraft, original)).toBe(original.source);
       expect(parseSpy).not.toHaveBeenCalled();
 
-      // Edited draft with original baseline also serializes without re-parsing.
       const editedDraft = cloneMarkdownTable(original);
       editedDraft.rows[0]![0] = "改";
       expect(serializeMarkdownTable(editedDraft, original)).toBe(
@@ -88,7 +86,6 @@ describe("GFM table data", () => {
       );
       expect(parseSpy).not.toHaveBeenCalled();
 
-      // Direct extractTableFromNode rejects out-of-range offsets cleanly.
       const tree = markdownLanguage.parser.parse("| X |\n|---|\n| 1 |");
       const tableNode = tree.topNode.firstChild!;
       expect(extractTableFromNode(tableNode, "| X |\n|---|\n| 1 |", 10)).toBeNull();

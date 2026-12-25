@@ -16,7 +16,6 @@ import {
 } from "../image-url";
 import { splitEdgeWhitespace } from "./whitespace";
 
-/** Asks the editor to show the link dialog for the current selection. */
 export const openLinkEditorEffect = StateEffect.define<null>();
 
 export type LinkImageKind = "link" | "image";
@@ -40,7 +39,6 @@ export interface PopoverPlacement {
 
 export type PopoverBounds = PopoverAnchor;
 
-/** Clips the editor host to the window viewport, or null if they do not meet. */
 export function intersectPopoverBounds(
   host: PopoverBounds,
   viewport: { width: number; height: number },
@@ -58,10 +56,6 @@ export interface PopoverPlacementOptions {
   gap?: number;
 }
 
-/**
- * Places a fixed popover below `anchor`, flipping above when there is not
- * enough room below, and clamping within `bounds` minus `margin`.
- */
 export function placePopover(
   anchor: Pick<PopoverAnchor, "left" | "top" | "bottom">,
   size: { width: number; height: number },
@@ -96,7 +90,6 @@ export function placePopover(
   return { left, top, placement };
 }
 
-/** The fixed 340px dialog flips above its target when the lower edge is short. */
 export function placeLinkImagePopover(
   anchor: PopoverAnchor,
   size: { width: number; height: number },
@@ -187,7 +180,6 @@ function targetAtBias(
   }
 }
 
-/** Finds an inline link or image at a document position. */
 export function inlineTargetAt(
   state: EditorState,
   position: number,
@@ -223,15 +215,12 @@ interface NewLinkDraft {
   trailing: string;
 }
 
-/** Resolves Mod-K/slash: edit a link, otherwise draft a new one. */
 export function linkEditorTarget(
   state: EditorState,
 ): InlineLinkTarget | NewLinkDraft {
   const range = state.selection.main;
   const existing = inlineTargetInSelection(state, range);
   if (existing?.kind === "link") return existing;
-  // Inserting a new link inside image syntax would split it. A collapsed
-  // caret inside an image continues after the image instead.
   if (existing?.kind === "image" && range.empty) {
     return newLinkDraft(state, EditorSelection.cursor(existing.to));
   }
@@ -261,16 +250,13 @@ export interface LinkImageFieldValues {
 export interface LinkImageEditorSession {
   readonly kind: LinkImageKind;
   readonly isNew: boolean;
-  /** One entry per target; batch new links keep their fields separate. */
   readonly fields: readonly LinkImageFieldValues[];
   readonly initialText: string;
   readonly initialUrl: string;
-  /** Plain clicks keep the caret in the document until Tab enters the dialog. */
   readonly preserveEditorFocus: boolean;
   readonly canRemove: boolean;
   readonly valid: boolean;
   anchor(): PopoverAnchor | null;
-  /** Bounds of the editor host; the dialog must not render outside them. */
   hostBounds(): PopoverBounds | null;
   update(update: ViewUpdate): void;
   complete(values: readonly LinkImageFieldValues[]): boolean;
@@ -349,11 +335,6 @@ function sessionTargets(
   return [newSessionTarget(target, preserveEditorFocus)];
 }
 
-/**
- * Serializes an edited address value. Images keep the existing path escaping
- * contract; both link and image then pass through the same final Markdown
- * destination legality boundary.
- */
 function destinationForTarget(target: SessionTarget, value: string): string {
   const address = parseMarkdownDestination(value);
   return formatMarkdownDestination(
@@ -381,8 +362,6 @@ class EditorLinkImageSession implements LinkImageEditorSession {
       Math.max(0, anchorIndex),
       Math.max(0, targets.length - 1),
     );
-    // CodeMirror reports its own geometry changes, but a sidebar or fixed
-    // outline can resize the host without changing the document viewport.
     if (typeof ResizeObserver !== "undefined") {
       this.hostObserver = new ResizeObserver(() => {
         if (this.valid) this.notifyGeometry();
@@ -462,9 +441,6 @@ class EditorLinkImageSession implements LinkImageEditorSession {
         bottom: rect.bottom,
       };
     }
-    // Layout-less DOMs (jsdom) report zero for every element. Their window
-    // still provides a viewport, while a hidden host in a real layout does
-    // not; gating on the document's zero layout keeps hidden editors hidden.
     const document = this.view.dom.ownerDocument;
     const window = document.defaultView;
     if (
@@ -515,8 +491,6 @@ class EditorLinkImageSession implements LinkImageEditorSession {
         return;
       }
       const changes = update.changes;
-      // Edits exactly at a boundary are outside the target: an insertion at
-      // the start stays before it and an insertion at the end stays after it.
       this.targets = this.targets.map((target) => ({
         ...target,
         from: changes.mapPos(target.from, 1),

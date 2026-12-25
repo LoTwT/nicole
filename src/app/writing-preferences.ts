@@ -84,7 +84,6 @@ export function normalizeWritingPreferences(
 const allowedProperties =
   /^(?:color|background-color|font(?:-family|-size|-weight|-style|-variant)?|line-height|letter-spacing|word-spacing|text-(?:align|decoration|indent|transform|shadow)|border(?:-(?:top|right|bottom|left))?(?:-color|-width|-style|-radius)?|padding(?:-(?:top|right|bottom|left))?|margin(?:-(?:top|right|bottom|left))?|--[a-z][a-z0-9-]*)$/i;
 
-/** A deliberately small reading-only CSS subset: no resource loading or UI escape. */
 export function compileReadingCSS(source: string): {
   css: string;
   error: string | null;
@@ -139,7 +138,6 @@ export interface WritingDocumentStatistics {
   readonly minutes: number;
 }
 
-/** Mixed text estimate: CJK 250 characters/minute, other words 200/minute. */
 export function writingDocumentStatistics(
   text: string,
 ): WritingDocumentStatistics {
@@ -163,7 +161,6 @@ export function writingStatisticsForSelection(
   };
 }
 
-/** Mixed text estimate: CJK250 characters/minute, other words200/minute. */
 export function writingStatistics(text: string, selection = "") {
   return writingStatisticsForSelection(
     writingDocumentStatistics(text),
@@ -171,7 +168,6 @@ export function writingStatistics(text: string, selection = "") {
   );
 }
 
-/** Field intents are held until a real stored baseline is known. */
 export function useWritingPreferences(options: {
   load: () => Promise<Partial<WritingPreferences> | undefined>;
   save: (value: WritingPreferences) => Promise<unknown>;

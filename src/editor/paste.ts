@@ -162,11 +162,6 @@ function plainTextMatchesImageFiles(
   });
 }
 
-/**
- * Distinguishes real image/screenshot/Finder-file pastes from rich-text or
- * spreadsheet copies (Word, Excel, Keynote, WeChat, etc.) that attach a
- * preview PNG alongside text/html and text/plain.
- */
 export function shouldTreatAsImagePaste(data: DataTransfer | null): boolean {
   if (!data) return false;
   const { hasImage, names } = collectImageFiles(data);
@@ -178,19 +173,12 @@ export function shouldTreatAsImagePaste(data: DataTransfer | null): boolean {
   if (plainText.trim() === "") {
     return html.trim() === "" || isImageOnlyHtml(html);
   }
-  // Finder and desktop file managers place the copied file name(s) in
-  // text/plain with no text/html.
   if (html.trim() === "" && plainTextMatchesImageFiles(plainText, names)) {
     return true;
   }
   return false;
 }
 
-/**
- * Returns true when any selection range sits inside code, HTML, comments, or
- * YAML frontmatter, where smart HTML/TSV conversion must downgrade to plain
- * text.
- */
 export function isLiteralPasteContext(state: EditorState): boolean {
   for (const range of state.selection.ranges) {
     if (range.empty) {
@@ -212,7 +200,6 @@ function extractHtmlFragment(raw: string): string {
       return raw.slice(start + startMarker.length, end);
     }
   }
-  // Strip Windows CF_HTML header lines if markers were absent.
   const htmlStart = raw.search(
     /<(?:!doctype|html|body|p|div|h[1-6]|ul|ol|table|pre|blockquote)\b/i,
   );
@@ -585,8 +572,6 @@ function serializeTable(
 
   if (grid.length === 0 || maxCols === 0) return "";
 
-  // Copying a single spreadsheet cell produces a 1x1 <td> table; return plain
-  // cell content instead of an unwanted 1x1 header table.
   if (grid.length === 1 && maxCols === 1 && !hasHeaderCell) {
     return grid[0]![0] ?? "";
   }
@@ -822,9 +807,6 @@ function serializeBlocks(
     }
 
     if (BLOCK_CONTAINER_TAGS.has(tag) || hasBlockDescendant(el)) {
-      // Google Docs wraps copied documents in `<b style="font-weight:normal;">`
-      // around block elements; unwrap block-containing inline wrappers rather
-      // than flattening them into one bold paragraph.
       flushInline();
       blocks.push(...serializeBlocks(el, state, depth + 1));
       continue;
@@ -837,12 +819,6 @@ function serializeBlocks(
   return blocks;
 }
 
-/**
- * Converts clipboard HTML to clean Markdown. Only marks `rich: true` when
- * semantic structures or inline formatting are present (or >= 2 paragraphs),
- * so plain wrapper HTML (such as code editors copying styled plain text)
- * falls back to text/plain untouched.
- */
 export function htmlToMarkdown(rawHtml: string): HtmlConversionResult {
   if (!rawHtml || rawHtml.length > MAX_HTML_BYTES) {
     return { markdown: "", rich: false };
@@ -866,11 +842,6 @@ export function htmlToMarkdown(rawHtml: string): HtmlConversionResult {
   return { markdown, rich: state.rich };
 }
 
-/**
- * Converts tab-separated spreadsheet rows into a GFM pipe table when there are
- * at least 2 rows, every row has the same column count (>= 2), and the text is
- * not merely tab-indented code/prose (all-empty first column).
- */
 export function tsvToMarkdownTable(rawText: string): string | null {
   if (!rawText || !rawText.includes("\t")) return null;
   const lines = normalizeNewlines(rawText).replace(/\n+$/, "").split("\n");
@@ -894,8 +865,6 @@ export function tsvToMarkdownTable(rawText: string): string | null {
     rows.push(cells);
   }
 
-  // Leading-tab indented code (`\tx := 1\n\ty := 2`) has an empty first column
-  // on every line; do not turn code into a table.
   if (rows.every((row) => row[0] === "")) return null;
 
   let nonEmptyColumns = 0;
@@ -910,14 +879,6 @@ export function tsvToMarkdownTable(rawText: string): string | null {
   return [header, separator, ...body].join("\n");
 }
 
-/**
- * Resolves a DOM paste event inside CodeMirror:
- * 1. Real images / screenshots / Finder image files -> `image`
- * 2. Code / HTML / Frontmatter literal context -> `default` (raw plain text)
- * 3. Rich HTML -> clean Markdown
- * 4. Uniform TSV -> GFM pipe table
- * 5. Everything else -> `default`
- */
 export function resolveSmartPaste(
   state: EditorState,
   data: DataTransfer | null,

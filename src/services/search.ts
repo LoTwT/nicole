@@ -8,29 +8,17 @@ import {
 
 export type { SearchPart, SearchRequest };
 
-/** The final counts of a completed search. */
 export interface SearchSummary {
   files: number;
   matches: number;
   truncated: boolean;
 }
 
-/** A running workspace search. */
 export interface WorkspaceSearch {
-  /**
-   * Resolves when Go sends its done part and rejects when the search fails.
-   * It stays pending after close(), because a canceled search has no result.
-   */
   result: Promise<SearchSummary>;
-  /** Stops the scan; late parts and errors are ignored. */
   close(): void;
 }
 
-/**
- * Streams matching lines from the open workspace until Go sends done. Closing
- * the channel cancels the Go call, so a new query stops the old scan instead
- * of letting it run beside the new one.
- */
 export function searchWorkspace(
   request: SearchRequest,
   onLine: (part: SearchPart) => void,

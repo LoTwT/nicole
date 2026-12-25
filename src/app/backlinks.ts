@@ -17,17 +17,11 @@ export interface BacklinkCandidateDocument {
 
 export interface BacklinkMatch {
   sourcePath: string;
-  /** 1-based line number in the source document. */
   line: number;
-  /** 1-based UTF-16 column within the source line. */
   column: number;
-  /** 0-based UTF-16 offset in the source document. */
   offset: number;
-  /** Trimmed single-line context snippet. */
   context: string;
-  /** Start offset of the matched link within `context`. */
   matchStart: number;
-  /** End offset of the matched link within `context`. */
   matchEnd: number;
   kind: BacklinkKind;
 }
@@ -91,7 +85,6 @@ type ExtractedOutgoingLink =
   | {
       kind: "wiki";
       resolvedPath: string | null;
-      /** Non-null only for wiki targets without `/`, resolved against known workspace paths. */
       basenameTarget: string | null;
       from: number;
       to: number;
@@ -248,9 +241,6 @@ function extractOutgoingLinks(
         return;
       }
       if (node.name === "Link") {
-        // Lezer parses any bare `[text]` (including the inner `[target]` of
-        // `[[target]]`) as a shortcut `Link` with no destination or label.
-        // Only real inline/reference links exclude wiki-link syntax inside them.
         const syntaxNode = node.node;
         const isRealLink =
           syntaxNode.getChild("URL") !== null ||
@@ -367,19 +357,15 @@ function resolveOutgoingLinkTarget(
   if (basename === null) {
     return null;
   }
-  // Strict priority order:
-  // (a) same directory <sourceDir>/<name>.md
   const sourceDir = relativeParent(sourcePath);
   const sameDirCandidate =
     sourceDir === "." ? basename : `${sourceDir}/${basename}`;
   if (knownPaths.has(sameDirCandidate)) {
     return sameDirCandidate;
   }
-  // (b) workspace root <name>.md
   if (sourceDir !== "." && knownPaths.has(basename)) {
     return basename;
   }
-  // (c) unique basename match in allMarkdownPaths (ambiguous -> do not guess)
   const matches = basenameMap.get(basename);
   if (matches !== undefined && matches.length === 1) {
     return matches[0]!;
@@ -477,11 +463,6 @@ function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-/**
- * Creates a reusable backlinks query index with a per-(path, content)
- * outgoing-link cache so switching active tabs avoids re-parsing unchanged
- * workspace documents.
- */
 export function createBacklinksIndex(): BacklinksIndex {
   const cache = new Map<string, CachedDocumentLinks>();
   let hits = 0;
@@ -500,7 +481,6 @@ export function createBacklinksIndex(): BacklinksIndex {
       }
     }
 
-    // Prune stale cache entries so deleted or switched-workspace files do not linger.
     for (const cachedPath of cache.keys()) {
       if (!merged.has(cachedPath)) {
         cache.delete(cachedPath);
@@ -604,7 +584,6 @@ export function createBacklinksIndex(): BacklinksIndex {
   return { findBacklinks, clear, stats };
 }
 
-/** Stateless convenience wrapper for one-off backlink queries. */
 export function findBacklinks(
   options: FindBacklinksOptions,
 ): BacklinkQueryResult {

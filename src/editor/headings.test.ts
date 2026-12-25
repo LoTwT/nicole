@@ -34,7 +34,6 @@ describe("extractHeadings lazy scanner loading", () => {
     expect(first.complete).toBe(false);
     const loading = fresh.pendingHeadingScanner();
     expect(loading).not.toBeNull();
-    // Concurrent calls while in flight share the exact same load promise.
     const concurrent = fresh.extractHeadingsWithStatus(docState);
     expect(concurrent.complete).toBe(false);
     expect(fresh.pendingHeadingScanner()).toBe(loading);
@@ -207,17 +206,14 @@ describe("extractHeadings", () => {
 
   it("matches full production markdown+mathMarkdown parser across tricky block constructs without expanding EditorState syntaxTree", () => {
     const cases = [
-      // Unclosed block math, paragraph-interruption rules, and single-line block math + Setext
       "$$\n# Real\n",
       "$$x$$\n---\n",
       "$$\n# Hidden Math\n$$\n\n# After Math\n",
       "intro\n$$\n# Real\n$$\n",
       "intro\n$$x$$\n---\n",
       "> para\n$$\n# Real\n$$\n",
-      // Container-crossing fences
       "- ~~~\n  x\n# Real\n",
       "~~~\n> ~~~\n# Fake\n~~~\n",
-      // List / indent / lazy continuation / Setext / paragraph interruption boundaries
       "-     # Fake\n",
       "1. item\n\n    # Real\n",
       "- item\n\n\t# Real\n",
@@ -227,7 +223,6 @@ describe("extractHeadings", () => {
       "> One\nlazy\n> ===\n",
       "text\n2. # fake\n",
       "text\n1. # real\n",
-      // HTML blocks (types 1-7), space-only blank lines, and comments inside quotes
       "<div>\n# Fake\n</div>\n\n# Real\n",
       "<div>\n     \n# First\n## Second\n",
       "> <!--\n# Real\n",
@@ -236,7 +231,6 @@ describe("extractHeadings", () => {
       "<![CDATA[\n# hidden\n]]>\n",
       "<custom>\n# hidden\n</custom>\n",
       "para\n<custom>\n# real\n</custom>\n",
-      // Link references (single-line and multi-line) and GFM tables before Setext underlines
       "[ref]: /url\n---\n",
       "[ref]: /url extra\n---\n",
       '[ref]: /url "title"\n---\n',
@@ -250,11 +244,9 @@ describe("extractHeadings", () => {
       "Intro\n| a |\n|---|\n| x |\n===\n",
       "Intro\n|a|b|\n|-|\n===\n",
       "> para\n| a |\n|---|\n===\n",
-      // U+2028 line separator inside ATX heading
       "# A\u2028B\n",
     ];
 
-    // Pad with enough trailing text so each case forces the unparsed block-only path.
     const fullProdParser = (
       markdownLanguage.parser as MarkdownParser
     ).configure(mathMarkdown);
@@ -309,7 +301,6 @@ describe("extractHeadings", () => {
   });
 
   it("yields mid-line on a long final ATX heading, BlockMath lookahead, and large Setext join before completing", () => {
-    // 1. Long final ATX heading line (20,000 spaces) yields on first tight deadline.
     const longFinalAtx = `${"普通正文段落。\n".repeat(1_500)}# a${" ".repeat(20_000)}B`;
     const atxState = state(longFinalAtx);
     expect(syntaxTreeAvailable(atxState, longFinalAtx.length)).toBe(false);
@@ -334,7 +325,6 @@ describe("extractHeadings", () => {
       expect(latestAtx.headings).toHaveLength(1);
       expect(latestAtx.headings[0]?.text).toBe(`a${" ".repeat(20_000)}B`);
 
-      // 2. Unclosed BlockMath lookahead (~19,000 chars) yields and resumes cleanly.
       const mathDoc = `$$\n${"x".repeat(100)}\n`.repeat(1) + `${"x".repeat(90)}\n`.repeat(220) + "# 数学后标题\n";
       const mathState = state(mathDoc);
       expect(syntaxTreeAvailable(mathState, mathDoc.length)).toBe(false);
@@ -350,7 +340,6 @@ describe("extractHeadings", () => {
       expect(latestMath.complete).toBe(true);
       expect(latestMath.headings.map((h) => h.text)).toEqual(["数学后标题"]);
 
-      // 3. Large multi-line Setext heading (>16,384 chars) yields during join and completes.
       const setextDoc = `${"行内容abcdefg\n".repeat(1_800)}===\n`;
       const setextState = state(setextDoc);
       expect(syntaxTreeAvailable(setextState, setextDoc.length)).toBe(false);
@@ -368,7 +357,6 @@ describe("extractHeadings", () => {
       expect(latestSetext.headings[0]?.level).toBe(1);
       expect(latestSetext.headings[0]?.line).toBe(1);
 
-      // 4. Long single-line link reference definition (`[asset]: /aaa...`) yields mid-line and completes.
       const longLinkRefDoc = `[asset]: /${"a".repeat(20_000)}\n---\n# After LinkRef\n`;
       const linkRefState = state(longLinkRefDoc);
       expect(syntaxTreeAvailable(linkRefState, longLinkRefDoc.length)).toBe(false);
@@ -384,7 +372,6 @@ describe("extractHeadings", () => {
       expect(latestLinkRef.complete).toBe(true);
       expect(latestLinkRef.headings.map((h) => h.text)).toEqual(["After LinkRef"]);
 
-      // 5. Long fence info string and 20,000-space HTML blank terminator yield mid-line and complete.
       const longFenceDoc = `\`\`\`${"a".repeat(20_000)}\n# Hidden\n\`\`\`\n# Visible\n`;
       const fenceState = state(longFenceDoc);
       expect(syntaxTreeAvailable(fenceState, longFenceDoc.length)).toBe(false);
@@ -413,7 +400,6 @@ describe("extractHeadings", () => {
       expect(latestBlankHtml.complete).toBe(true);
       expect(latestBlankHtml.headings.map((h) => h.text)).toEqual(["After Blank"]);
 
-      // 6. Long whitespace between `:` and URL (`[asset]:   .../a`) yields and completes.
       const longColonWsDoc = `[asset]:${" ".repeat(20_000)}/a\n---\n# After Colon Spaces\n`;
       const colonWsState = state(longColonWsDoc);
       expect(syntaxTreeAvailable(colonWsState, longColonWsDoc.length)).toBe(false);
@@ -429,7 +415,6 @@ describe("extractHeadings", () => {
       expect(latestColonWs.complete).toBe(true);
       expect(latestColonWs.headings.map((h) => h.text)).toEqual(["After Colon Spaces"]);
 
-      // 7. Standalone link title > 16,384 chars yields and matches short-title behavior (only `# Real`).
       const longTitleDoc = `[r]: /url\n"${"a".repeat(20_000)}"\n---\n# Real\n`;
       const longTitleState = state(longTitleDoc);
       expect(syntaxTreeAvailable(longTitleState, longTitleDoc.length)).toBe(false);
@@ -492,7 +477,6 @@ describe("extractHeadings", () => {
       expect(latest.headings.at(-1)?.text).toBe("最终结尾");
       expect(syntaxTree(docState).length).toBe(beforeLen);
 
-      // Subsequent call hits the WeakMap cache immediately with zero extra advances.
       const callsBeforeCache = nowSpy.mock.calls.length;
       const cached = extractHeadingsWithStatus(docState, 5);
       expect(cached.complete).toBe(true);

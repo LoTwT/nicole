@@ -31,19 +31,16 @@ import "./rendering.css";
 
 export { mathMarkdown } from "./syntax";
 
-/** The language parsers supply tags; these stable classes share preview colors. */
 export const codeLanguageHighlighting = syntaxHighlighting(classHighlighter);
 const richMode = Facet.define<EditorMode, EditorMode>({
   combine: (values) => values[0] ?? "source",
 });
 
-/** Used by source-only painting layers to leave replaced blocks alone. */
 export function richContentReplaces(state: EditorState, from: number, to: number) {
   return state.facet(richMode) !== "source" &&
     !selectionTouches(state, state.doc.lineAt(from).from, to);
 }
 
-/** Callout widgets own the marker even when Markdown parses it as a link. */
 export function richCalloutMarkerReplaces(state: EditorState, from: number, to: number): boolean {
   if (state.facet(richMode) === "source" || to - from < 3 ||
       state.doc.sliceString(from, from + 2) !== "[!") return false;
@@ -167,10 +164,7 @@ class RichWidget extends WidgetType {
       if (controller.signal.aborted || !target.preview || !target.view) return;
       target.preview.innerHTML = html;
       target.view.requestMeasure();
-    }).catch(() => {
-      // Source remains visible when a chunk cannot be loaded or work was
-      // cancelled; a destroyed widget never updates another document.
-    });
+    }).catch(() => {});
     return wrapper;
   }
 
@@ -289,7 +283,6 @@ function buildRichDecorations(
     from: window?.from,
     to: window?.to,
     enter(node) {
-      // The root starts at zero even when its body follows Frontmatter.
       if (node.name !== "Document" && node.from < metadataEnd) return false;
       if (node.name === "InlineMath" || node.name === "BlockMath") {
         const marks = node.node.getChildren("MathMark");
@@ -418,10 +411,6 @@ function sensitiveTouchChanged(
   return false;
 }
 
-/**
- * State-provided decorations may replace whole math/diagram blocks. Keeping
- * them out of viewport plugins avoids changing block layout during layout.
- */
 export function createRichRenderingExtensions(
   options: { mode: EditorMode },
 ): Extension {

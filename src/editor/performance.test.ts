@@ -68,12 +68,10 @@ describe("editor performance hot-path contracts", () => {
     const firstPassCalls = lineSpy.mock.calls.length;
     expect(firstPassCalls).toBeGreaterThan(4_000);
 
-    // Repeated calls on the same Text hit the WeakMap cache with zero line reads.
     expect(frontmatterEnd(state)).toBeNull();
     expect(frontmatterEnd(state)).toBeNull();
     expect(lineSpy.mock.calls.length).toBe(firstPassCalls);
 
-    // Closing the frontmatter produces a new Text instance and invalidates the cache.
     const closedState = state.update({
       changes: { from: state.doc.line(3).from, insert: "---\n" },
     }).state;
@@ -84,14 +82,12 @@ describe("editor performance hot-path contracts", () => {
     const filler = "普通中文段落内容，用于构造十万字节长文测试基线与选区早退验证。\n".repeat(1_200);
     const doc = `Intro line.\n\nInline math $x + y$ here.\n\n> [!NOTE]- Folded\n> Hidden body\n\n${filler}`;
     const { editor } = mountEditor(doc, "live");
-    // Ensure Lezer has parsed the full 100 KB document before benchmarking.
     ensureSyntaxTree(editor.view.state, doc.length, 1_000);
     editor.view.dispatch({ selection: { anchor: 0 } });
 
     const richDecorationSets = () =>
       editor.view.state.facet(EditorView.decorations).filter((v) => typeof v !== "function");
 
-    // Plain selection move far from math/callout keeps every state decoration set object identical.
     const plainStart = doc.indexOf("普通中文段落内容");
     editor.view.dispatch({ selection: { anchor: plainStart } });
     const beforeSets = richDecorationSets();
@@ -106,21 +102,17 @@ describe("editor performance hot-path contracts", () => {
     for (let i = 0; i < beforeSets.length; i++) {
       expect(afterSets[i]).toBe(beforeSets[i]);
     }
-    // Generous deterministic sanity bound ensuring O(1) early exit (not 40 full-tree walks).
     expect(elapsedMs).toBeLessThan(1_500);
 
-    // Moving cursor into inline math MUST rebuild decorations to reveal raw source.
     const mathPos = doc.indexOf("$x + y$") + 2;
     editor.view.dispatch({ selection: { anchor: mathPos } });
     const insideMathSets = richDecorationSets();
     expect(insideMathSets.some((set, i) => set !== afterSets[i])).toBe(true);
 
-    // Moving cursor out of inline math MUST rebuild again to restore widget.
     editor.view.dispatch({ selection: { anchor: plainStart } });
     const afterMathSets = richDecorationSets();
     expect(afterMathSets.some((set, i) => set !== insideMathSets[i])).toBe(true);
 
-    // Moving cursor into folded callout body MUST rebuild to unfold it.
     const calloutBodyPos = doc.indexOf("Hidden body") + 2;
     editor.view.dispatch({ selection: { anchor: calloutBodyPos } });
     const insideCalloutSets = richDecorationSets();
@@ -147,7 +139,6 @@ describe("editor performance hot-path contracts", () => {
     editor.search.setQuery("needle");
     expect(latest.total).toBe(400);
 
-    // Jump selection onto match #1 and match #200 without editing the doc.
     const firstAt = doc.indexOf("needle");
     editor.view.dispatch({ selection: { anchor: firstAt, head: firstAt + 6 } });
     expect(latest.current).toBe(1);
@@ -156,12 +147,10 @@ describe("editor performance hot-path contracts", () => {
     editor.view.dispatch({ selection: { anchor: line200At, head: line200At + 6 } });
     expect(latest.current).toBe(200);
 
-    // Cursor not matching a search span reports current=0 while keeping total=400.
     editor.view.dispatch({ selection: { anchor: 0 } });
     expect(latest.current).toBe(0);
     expect(latest.total).toBe(400);
 
-    // Editing invalidates the cached match scan.
     editor.view.dispatch({ changes: { from: 0, insert: "needle " } });
     expect(latest.total).toBe(401);
   });
@@ -192,7 +181,6 @@ describe("editor performance hot-path contracts", () => {
       ],
     });
     ensureSyntaxTree(largeState, largeDoc.length, 2_000);
-    // Force a syntax-tree-aware rebuild at position 0.
     const parsedState = largeState.update({ selection: { anchor: 0 } }).state;
     const window = getViewportWindow(parsedState);
     expect(window).not.toBeNull();
@@ -205,7 +193,6 @@ describe("editor performance hot-path contracts", () => {
     expect(windowedTables.length).toBeGreaterThan(0);
     expect(windowedTables.length).toBeLessThan(allTables.length / 2);
 
-    // State-provided decoration sets only cover the buffered viewport window.
     const stateDecorations = parsedState
       .facet(EditorView.decorations)
       .filter((entry) => typeof entry !== "function");
@@ -235,7 +222,6 @@ describe("editor performance hot-path contracts", () => {
     expect(afterPasteWindow).not.toBeNull();
     expect(afterPasteWindow!.to - afterPasteWindow!.from).toBeLessThanOrEqual(16_000);
 
-    // 9,000-line expanded callout: only lines overlapping the [0, 6000] window get line decorations.
     const expandedCallout = `> [!NOTE]+\n${"> body\n".repeat(9_000)}`;
     const expandedState = EditorState.create({
       doc: expandedCallout,
@@ -263,7 +249,6 @@ describe("editor performance hot-path contracts", () => {
     expect(expandedCount).toBeLessThan(1_200);
     expect(expandedMaxTo).toBeLessThanOrEqual(expandedWindow.to + 32);
 
-    // 5,000-line folded callout: scrolling viewport strictly past it preserves the collapsed block replace range.
     const foldedCallout = `> [!NOTE]-\n${"> hidden\n".repeat(5_000)}\n${"trailing paragraph line\n".repeat(1_000)}`;
     const foldedState = EditorState.create({
       doc: foldedCallout,
@@ -292,7 +277,6 @@ describe("editor performance hot-path contracts", () => {
     };
     expect(hasFoldReplacement(atTop)).toBe(true);
 
-    // Shift viewport window strictly past the folded callout; collapsed block height decoration must persist.
     const moved = atTop.update({
       effects: setViewportWindow.of({ from: 48_000, to: 60_000 }),
     }).state;

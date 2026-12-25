@@ -1,5 +1,4 @@
-// @ts-expect-error The test environment runs on Node, but the project does not
-// install Node type declarations for the browser-only TypeScript config.
+// @ts-expect-error
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -105,8 +104,6 @@ function selectionCandidates(focused: boolean): Candidate[] {
 function winningCandidate(focused: boolean): Candidate {
   let winner: Candidate | null = null;
   for (const candidate of selectionCandidates(focused)) {
-    // Equal specificity means the later rule wins, so every candidate that is
-    // at least as specific as the current winner replaces it.
     if (
       winner === null ||
       compare(candidate.specificity, winner.specificity) >= 0

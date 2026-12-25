@@ -1,8 +1,3 @@
-// Generates THIRD-PARTY-LICENSES.md from the actual frontend bundle and the
-// Go modules linked into every release target. The committed result ships in
-// the app's resources; CI regenerates it and fails on a diff. See
-// docs/development.md.
-
 import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -11,9 +6,6 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = join(root, "THIRD-PARTY-LICENSES.md");
 
-// Vite's license plugin scans JavaScript chunks only. These packages
-// contribute CSS or Vite's injected modulepreload helper, so their license
-// files are added here.
 const extraPackages = ["@ayingott/theme", "tailwindcss", "vite"];
 
 const targets = ["darwin/arm64", "darwin/amd64", "windows/amd64", "linux/amd64"];

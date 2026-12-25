@@ -14,7 +14,6 @@ export interface ComparisonDocument {
   id: number;
   name: string;
   text: string;
-  /** Changes when a document's image/navigation context changes. */
   sourceKey: string;
   largeDocumentTier?: LargeDocumentTier;
 }
@@ -64,15 +63,12 @@ watch(
       pending.value = false;
       return;
     }
-    // Keep a stable reading surface while typing in the same document.
-    // A different document or image authority must clear the previous preview.
     if (next[0] !== previous?.[0] || next[1] !== previous?.[1]) html.value = "";
     failed.value = false;
     pending.value = doc !== undefined;
     if (!doc) return;
     const controller = new AbortController();
     pendingRender = controller;
-    // Coalesce continuous typing; stale documents never replace this preview.
     timer = setTimeout(async () => {
       timer = null;
       try {
@@ -143,7 +139,6 @@ onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
         <p role="status" class="text-[13px] text-[var(--text-muted)]">暂时无法预览，以下显示 Markdown 原文。</p>
         <pre class="whitespace-pre-wrap break-words text-[13px]">{{ selected?.text }}</pre>
       </template>
-      <!-- Both renderers and all generated SVG/HTML are sanitized at the shared boundary. -->
       <div v-else class="nicole-reading-preview" :data-nicole-cjk-typography="cjkTypography ? 'true' : undefined" @click="handleLink" @auxclick="handleLink" v-html="html"></div>
     </div>
   </aside>

@@ -6,22 +6,15 @@ import type { AppPlatform } from "../app/platform";
 
 export type CommandScope = "editor" | "app" | "file-tree";
 
-/** Toolbar grouping; commands without a toolbar use `insert`, app commands use `app`. */
 export type CommandGroup = "inline" | "paragraph" | "block" | "insert" | "app";
 
 export interface CommandKeyBinding {
-  /** CodeMirror key binding used when no platform-specific key is given. */
   key?: string;
   mac?: string;
   win?: string;
   linux?: string;
 }
 
-/**
- * The part of an editor that commands need. `EditorView` satisfies it; the
- * slash menu can also run a command against a state with the trigger removed
- * before committing the combined transaction.
- */
 export interface CommandTarget {
   readonly state: EditorState;
   dispatch(...specs: TransactionSpec[]): void;
@@ -29,11 +22,6 @@ export interface CommandTarget {
 
 export type CommandEditorMode = "live" | "immersive" | "source";
 
-/**
- * Application actions supplied by `App.vue`. Keeping them in the context
- * lets the static registry own the command definitions while reactive state
- * stays in the component.
- */
 export interface AppCommandActions {
   chooseFolder(): void | Promise<void>;
   newFile(): void | Promise<void>;
@@ -66,75 +54,36 @@ export interface AppCommandActions {
   openWorkspaceSearch(): void | Promise<void>;
 }
 
-/** The focused tree row and the actions a file-tree command can run. */
 export interface FileTreeCommandContext {
   focusedNode: TreeNode | null;
   open(node: TreeNode): void | Promise<void>;
   rename(node: TreeNode): void | Promise<void>;
   trash(node: TreeNode): void | Promise<void>;
-  /** Creates a folder next to the focused node; `null` means the root. */
   createFolder(node: TreeNode | null): void | Promise<void>;
 }
 
 export interface CommandContext {
-  /** Null when an application command is invoked outside an editor. */
   view: CommandTarget | null;
   platform: AppPlatform;
-  /** Present when `App.vue` dispatches an app command. */
   app?: AppCommandActions;
-  /** Present when `FileTree.vue` dispatches a file-tree command. */
   fileTree?: FileTreeCommandContext;
 }
 
 export interface CommandDefinition {
-  /** Stable identifier shared by slash commands, keymaps, menus and toolbars. */
   id: string;
   label: string;
-  /** Extra search text: pinyin without tones and English aliases. */
   pinyin?: string;
-  /** Lucide icon name for the future formatting toolbar. */
   icon?: string;
   group: CommandGroup;
   scope: CommandScope;
-  /** Compact 22px glyph shown in the slash menu, for example `H2`. */
   glyph?: string;
-  /** At least one entry per visible shortcut; each entry may vary by platform. */
   keys?: readonly CommandKeyBinding[];
-  /** Commands shown by the slash menu; shortcuts do not imply this. */
   inSlashMenu?: boolean;
-  /**
-   * True when the command needs an open workspace. The palette does not list
-   * it and key dispatch does not run it while there is no root.
-   */
   requiresWorkspace?: boolean;
-  /**
-   * True when the command needs at least one open tab. The palette does not
-   * list it and key dispatch does not run it on the start page or when the
-   * last tab was closed.
-   */
   requiresOpenTab?: boolean;
-  /**
-   * True when the command needs the active tab to be a Markdown file. The
-   * palette does not list it while a preview tab or the start page is active;
-   * key dispatch does not run it in that state.
-   */
   requiresActiveMarkdown?: boolean;
-  /**
-   * True when the command needs more than one open tab. The palette does not
-   * list it with zero or one tab; key dispatch does not run it in that state.
-   */
   requiresMultipleTabs?: boolean;
-  /**
-   * True when the command needs at least one tab in the closed history. The
-   * palette does not list it while the history is empty; key dispatch does not
-   * run it in that state.
-   */
   requiresClosedTab?: boolean;
-  /**
-   * Shows the command only while the global formatting toolbar preference is
-   * in this state. The preference is independent of the visible toolbar, so
-   * the command stays usable while no Markdown tab is active.
-   */
   formatToolbarState?: "visible" | "hidden";
   run: (context: CommandContext) => boolean;
 }

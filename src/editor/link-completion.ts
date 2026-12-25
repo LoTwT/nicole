@@ -14,11 +14,8 @@ import {
 import { scanFrontmatterLines } from "./frontmatter";
 
 export interface WorkspaceLinkCompletionOptions {
-  /** Null for single-file tabs, previews, and while a workspace is changing. */
   getSource(): string | null;
-  /** The current workspace's existing, authorized Markdown file listing. */
   getFiles(): readonly string[];
-  /** Root/generation or tab identity; stale menus must not cross an owner. */
   getIdentity?(): unknown;
 }
 
@@ -56,7 +53,6 @@ function escapedAt(value: string, position: number): boolean {
   return backslashes % 2 === 1;
 }
 
-/** Both trigger forms produce ordinary Markdown source; no wiki syntax persists. */
 export function createWorkspaceLinkCompletionSource(
   options: WorkspaceLinkCompletionOptions,
 ): CompletionSource {
@@ -82,9 +78,6 @@ export function createWorkspaceLinkCompletionSource(
     if (query.includes("#") || query.includes("?") || query.includes(":"))
       return null;
     if (!wiki) {
-      // Incomplete destinations are plain text in the live tree. Close a
-      // synthetic candidate and require a real parsed Link/Image URL, so a
-      // stray `](` or an escaped label cannot summon filesystem candidates.
       let blockFrom = line.from;
       for (
         let node = syntaxTree(context.state).resolveInner(from, -1);
@@ -124,9 +117,7 @@ export function createWorkspaceLinkCompletionSource(
     let decodedQuery = query;
     try {
       decodedQuery = decodeURIComponent(query);
-    } catch {
-      /* An incomplete percent escape can still be typed. */
-    }
+    } catch {}
     const lowered = decodedQuery.toLocaleLowerCase();
     const files = [...new Set(options.getFiles())]
       .filter(
@@ -214,7 +205,6 @@ export function createWorkspaceLinkCompletionSource(
   };
 }
 
-/** The editor setup owns the completion UI; language data adds only this source. */
 export function workspaceLinkCompletion(
   options: WorkspaceLinkCompletionOptions,
 ): Extension {

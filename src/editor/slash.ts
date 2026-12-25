@@ -54,7 +54,6 @@ export interface SlashMenuState {
   anchor: SlashAnchor;
   items: readonly SlashMenuItem[];
   selectedIndex: number;
-  /** The workspace snapshot is still loading; no item may be executed yet. */
   loading: boolean;
 }
 
@@ -62,40 +61,22 @@ export type SlashMenuSnapshot = SlashMenuState | null;
 
 interface SlashMenuOptions {
   view: EditorView;
-  /**
-   * The command source for every refresh. A function lets a lazily loaded
-   * workspace snapshot join the menu without rebuilding it; the registry's
-   * static list remains the default.
-   */
   commands?:
     | readonly CommandDefinition[]
     | (() => readonly CommandDefinition[]);
   platform: AppPlatform;
   onChange: (state: SlashMenuSnapshot) => void;
-  /**
-   * False disables new triggers for the current editor mode. An open menu is
-   * closed by the owner when the preference changes.
-   */
   enabled?: () => boolean;
-  /** Called after the menu opens, so the page can refresh its snapshot. */
   onOpen?: () => void;
-  /** Called once when an open menu closes or is destroyed. */
   onClose?: () => void;
   loadPinyin?: () => Promise<PinyinMatcher>;
   storage?: CommandStorage | null;
 }
 
 export interface SlashMenuController {
-  /** Runs the item at the index (defaults to the current selection). */
   execute(index?: number): void;
   highlight(index: number): void;
-  /** Re-reads the command source after a dynamic list arrives. */
   refreshCommands(): void;
-  /**
-   * Marks the dynamic command source as loading. While true, an empty query
-   * match shows a status row instead of closing the menu, so a template-only
-   * query can wait for the first snapshot.
-   */
   setCommandLoading(loading: boolean): void;
   close(): void;
   destroy(): void;
@@ -108,7 +89,6 @@ interface Size {
   height: number;
 }
 
-/** Places the fixed menu below the cursor, flipping above when needed. */
 export function placeSlashMenu(
   anchor: SlashAnchor,
   menu: Size,
@@ -179,7 +159,6 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
     onChange(snapshot());
   }
 
-  /** Drops every item and query reference the closed menu no longer needs. */
   function clearMenuState() {
     open = false;
     triggerPosition = -1;
@@ -203,10 +182,6 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
   }
 
   function refresh() {
-    // Every list refresh goes through here. While the IME owns the input the
-    // menu keeps its current items and selection; composition-end sync reads
-    // the latest query and dynamic snapshot. Position mapping still happens in
-    // the update listener before this guard.
     if (!open || destroyed || composing()) return;
     const filtered = filterCommands(readCommands(), query, {
       matcher: pinyinMatcher,
@@ -246,8 +221,6 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
     matches = [];
     items = [];
     refresh();
-    // A source with no usable entry can close during the initial refresh; do
-    // not start a read for a menu that is no longer showing.
     if (!open) return;
     options.onOpen?.();
     if (!pinyinMatcher && !pinyinLoading) {
@@ -256,9 +229,7 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
         .then((matcher) => {
           pinyinMatcher = matcher;
         })
-        .catch(() => {
-          // Search still works for labels and aliases without pinyin.
-        })
+        .catch(() => {})
         .finally(() => {
           pinyinLoading = false;
           if (open) refresh();
@@ -270,8 +241,6 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
     if (options.enabled !== undefined && !options.enabled()) {
       return;
     }
-    // Pasting or programmatic insertion at a valid position is not typing a
-    // slash; only direct input (including IME output) opens the menu.
     if (!update.transactions.some((tr) => tr.isUserEvent("input.type"))) {
       return;
     }
@@ -288,8 +257,6 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
     const candidate = candidates[0];
     if (changes !== 1 || !candidate) return;
 
-    // Use the state before the slash was typed so the surrounding Markdown
-    // block is still the one the user was editing.
     const state = update.startState;
     const line = state.doc.lineAt(candidate.position);
     const previous =
@@ -324,8 +291,6 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
       state.doc.lineAt(head).number !==
         state.doc.lineAt(triggerPosition).number;
     if (offTrigger) {
-      // Candidate-window keys can move the selection or (in synthetic input)
-      // insert text. Wait for compositionend before deciding to close.
       if (composing()) return;
       close();
       return;
@@ -394,9 +359,6 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
     };
 
     command.run({ view: target, platform });
-    // Keep the selected command in this local scope, but close through the
-    // same lifecycle as every other exit. The controller no longer retains
-    // matches, items, query or a template body after execution.
     close();
 
     const changes = capture.changes
@@ -435,8 +397,6 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
       execute(selectedIndex);
       return true;
     }
-    // A loading row is not executable. Close and let Enter behave as normal
-    // input, including the newline, instead of swallowing the key.
     close();
     return false;
   }
@@ -481,9 +441,6 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
     if (update.selectionSet) syncFromView(update);
   });
 
-  // The menu must see these keys before CodeMirror's default bindings. A DOM
-  // handler rather than a keymap keeps `isComposing`/keyCode 229 in the same
-  // decision and leaves every key untouched while an IME owns it.
   const menuKeys = Prec.highest(
     EditorView.domEventHandlers({
       keydown(event) {
@@ -538,17 +495,12 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
       emit();
     },
     refreshCommands() {
-      // An IME owns the query and the selection while composing. The regular
-      // composition-end sync reads the new list without moving keys or items
-      // in the middle of the composition.
       if (!open || destroyed || composing()) return;
       refresh();
     },
     setCommandLoading(loading) {
       if (commandsLoading === loading) return;
       commandsLoading = loading;
-      // Defer the visual refresh during composition; the composition-end sync
-      // reads both flags without taking the key from the IME.
       if (!open || destroyed || composing()) return;
       refresh();
     },
@@ -557,8 +509,6 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
       if (destroyed) return;
       destroyed = true;
       if (open) close();
-      // Also clear any state left by an exit that did not run through close()
-      // before this contract was unified.
       clearMenuState();
       if (imeKeyTimer !== null) clearTimeout(imeKeyTimer);
       imeKeyTimer = null;

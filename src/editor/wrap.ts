@@ -11,11 +11,6 @@ import { splitEdgeWhitespace } from "./whitespace";
 
 export type WrapCharacter = "*" | "`" | "~" | "[";
 
-/**
- * Every character closeBrackets might pair in Markdown. `[` is also in the
- * wrapping set; the other brackets only need literal replacement so a
- * non-empty selection never turns into `(文字)`, `{文字}` or a quoted pair.
- */
 export type DirectInputCharacter =
   | WrapCharacter
   | "("
@@ -58,7 +53,6 @@ export function isBracketInputCharacter(
   return BRACKET_CHARACTERS.has(text);
 }
 
-/** A single selection that can become a new link without touching the document yet. */
 export interface LinkDraftRange {
   from: number;
   to: number;
@@ -70,19 +64,11 @@ export interface LinkDraftRange {
 export interface WrapPlan {
   changes: ChangeSet;
   selection: EditorSelection;
-  /** Present only when the input will open one or more immersive link drafts. */
   linkDrafts: readonly LinkDraftRange[];
-  /** True when the plan wrapped instead of applying a literal replacement. */
   wrapped: boolean;
-  /** True when `~` would only repeat an existing `~~` pair. */
   noop: boolean;
 }
 
-/**
- * The immediately preceding backtick wrap. It is accepted only for the exact
- * document and selection the wrap produced, so an existing InlineCode that
- * the user navigates back into stays excluded.
- */
 export interface WrapContinuation {
   doc: Text;
   selection: EditorSelection;
@@ -136,12 +122,6 @@ function replacementPlan(
   };
 }
 
-/**
- * Decides what a directly typed `*`, backtick, `~` or `[` does to the current
- * selections. All-empty selections return null so CodeMirror's closeBrackets
- * keeps handling them. Any non-empty selection takes the whole input away from
- * closeBrackets, even when wrapping conditions fail.
- */
 export function planWrapInput(
   state: EditorState,
   character: WrapCharacter,
@@ -213,11 +193,6 @@ export function planWrapInput(
   };
 }
 
-/**
- * Literal replacement for the bracket characters closeBrackets would
- * otherwise pair. All-empty selections return null so closeBrackets keeps its
- * normal behavior.
- */
 export function planBracketInput(
   state: EditorState,
   character: DirectInputCharacter,
@@ -226,14 +201,6 @@ export function planBracketInput(
   return replacementPlan(state, character);
 }
 
-/**
- * A direct input can be recognized from either a keyboard event or the
- * browser's `beforeinput` event. The latter is the authoritative early
- * boundary: WebKit sometimes delivers the keydown after the DOM input (and
- * after CodeMirror's inputHandler), while still identifying ordinary typing
- * as `insertText`. A token is tied to the document and selection where it was
- * observed so a delayed event cannot consume it after unrelated state changes.
- */
 export interface DirectInputIntent {
   character: DirectInputCharacter;
   doc: Text;
@@ -243,30 +210,16 @@ export interface DirectInputIntent {
 
 export interface CompositionInput {
   data: string;
-  /** The inputHandler has consumed this DOM input. */
   handled: boolean;
 }
 
 export interface CompositionOperation {
-  /**
-   * The document and selected range the composition replaces. A composition
-   * whose final text already equals this range changes nothing, even when
-   * CodeMirror never sees an input to consume.
-   */
   startDoc: Text;
   startRange: { from: number; to: number; text: string };
-  /** A composition input has been consumed by CodeMirror's input handler. */
   hasHandledInput: boolean;
   lastInput: CompositionInput | null;
 }
 
-/**
- * A composition whose end carried text that was not yet reconciled by
- * CodeMirror can still deliver that text afterwards. Keep the exact editor
- * state so the next matching input is consumed once as the composition tail,
- * not as a new direct key; an intervening document or selection change
- * invalidates it. Decoration-only updates preserve it.
- */
 export interface PendingCompositionEnd {
   data: string;
   state: EditorState;
@@ -343,12 +296,6 @@ export function noteCompositionEnd(
   const last = composition?.lastInput ?? null;
   const finalResultObserved =
     last !== null && last.data === data && last.handled;
-  // A composition can finish without an input for CodeMirror to consume: if
-  // its final text equals the range it replaces, the document already holds
-  // the result. The range is kept mapped through document updates, so an
-  // external edit elsewhere must not invalidate that evidence. A composition
-  // input that itself changed the document still needs the last-input or
-  // pending-tail path.
   const rangeAlreadyFinal =
     composition !== null &&
     data.length > 0 &&
@@ -405,8 +352,6 @@ export function noteDirectKeydown(
     event.altKey ||
     !isDirectInputCharacter(event.key)
   ) {
-    // A late keydown is part of the same input that was already recognized by
-    // `beforeinput`; it must not invalidate that earlier direct-input intent.
     if (
       pending?.source === "beforeinput" &&
       pending.character === event.key &&

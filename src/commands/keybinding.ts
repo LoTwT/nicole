@@ -51,30 +51,13 @@ function keyFromCode(code: string): string | null {
   return CODE_KEYS[code] ?? null;
 }
 
-/** The key as produced by the layout, after `keyName` normalization. */
 function characterKey(event: KeyboardEvent): string {
   return canonicalKeyName(keyName(event));
 }
 
-/**
- * Physical-key fallbacks for layouts where `key` is not the US label of the
- * pressed key. CodeMirror only takes this path after the character lookup
- * fails, for events with a command modifier, and when the physical key differs
- * from the character.
- *
- * Differences from CodeMirror: printable ASCII input uses only `keyCode`
- * (assumed to follow the layout) and never `event.code`, so Dvorak ⌘+ and
- * ⇧⌘? cannot borrow the QWERTY bracket labels. Non-ASCII input, `Dead` and
- * `Unidentified` also use `event.code`, which CodeMirror ignores; this keeps
- * Cyrillic ⌘W working from the physical letter position. Pairs from the
- * `shift` table are considered only when Shift is held, and a candidate equal
- * to the produced character is skipped.
- */
 function physicalKeys(event: KeyboardEvent): Set<string> {
   const keys = new Set<string>();
   const character = characterKey(event);
-  // Single printable ASCII characters already identify the produced key.
-  // Letters may not be derived from the physical position in that case.
   const allowLetters = !(
     character.length === 1 && character.charCodeAt(0) < 0x80
   );
@@ -85,10 +68,7 @@ function physicalKeys(event: KeyboardEvent): Set<string> {
     if (key !== character) keys.add(key);
   };
 
-  // `event.code` is physical, so it is only safe when the layout did not
-  // produce a printable ASCII character of its own.
   if (allowLetters) add(keyFromCode(event.code));
-  // keyCode is the same physical-key fallback CodeMirror uses.
   const fromKeyCode = event.keyCode;
   if (fromKeyCode) {
     add(base[fromKeyCode]);
@@ -102,9 +82,7 @@ function allowsPhysicalFallback(
   platform: AppPlatform,
 ): boolean {
   if (!(event.altKey || event.ctrlKey || event.metaKey)) return false;
-  // Ctrl+Alt is AltGr on some Windows/Linux layouts.
   if (platform !== "macos" && event.ctrlKey && event.altKey) return false;
-  // Option-only combinations type characters on macOS.
   if (platform === "macos" && event.altKey && !event.ctrlKey && !event.metaKey) {
     return false;
   }
@@ -123,7 +101,6 @@ function modifiersMatch(
   );
 }
 
-/** Matches the character part of a binding without any physical fallback. */
 function matchesCharacter(
   event: KeyboardEvent,
   parsed: ParsedKeyBinding,
@@ -131,7 +108,6 @@ function matchesCharacter(
   return modifiersMatch(event, parsed) && characterKey(event) === parsed.key;
 }
 
-/** Matches one binding through the physical fallback for this platform. */
 function matchesPhysicalKey(
   event: KeyboardEvent,
   parsed: ParsedKeyBinding,
@@ -142,7 +118,6 @@ function matchesPhysicalKey(
   return physicalKeys(event).has(parsed.key);
 }
 
-/** Whether one CodeMirror-style binding matches this keyboard event. */
 export function matchesKeyBinding(
   event: KeyboardEvent,
   binding: CommandKeyBinding,
@@ -155,19 +130,12 @@ export function matchesKeyBinding(
   );
 }
 
-/**
- * Finds the command in `scope` bound to this event. The search is two-pass so
- * a character match always wins over a physical-key fallback, regardless of
- * registry order.
- */
 export function matchCommand(
   event: KeyboardEvent,
   platform: AppPlatform,
   commands: readonly CommandDefinition[],
   scope: CommandScope,
 ): CommandDefinition | null {
-  // The IME owns every key while composing. Components also guard this, but
-  // keeping the check here makes every registry consumer safe by default.
   if (event.isComposing || event.keyCode === 229) return null;
 
   const candidates: { command: CommandDefinition; parsed: ParsedKeyBinding }[] =
@@ -203,7 +171,6 @@ function sameBindings(
   );
 }
 
-/** Suppress a replaced app binding so WebView defaults do not take it over. */
 export function matchesRetiredAppShortcut(
   event: KeyboardEvent,
   platform: AppPlatform,

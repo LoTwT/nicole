@@ -2,11 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as preview from "../editor/rendering/preview";
 import { captureExportReadingStyle, prepareDocumentExport } from "./document-export";
 
-// Vitest disables CSS transforms by default, including raw CSS imports.
-// Read the installed/project styles here so font embedding exercises real CSS.
-// @ts-expect-error Node-backed fixtures follow the project's browser-only TS config.
+// @ts-expect-error
 vi.mock("katex/dist/katex.css?raw", async () => ({ default: await (await import("node:fs/promises")).readFile("node_modules/katex/dist/katex.css", "utf8") }));
-// @ts-expect-error Node-backed fixtures follow the project's browser-only TS config.
+// @ts-expect-error
 vi.mock("../editor/rendering/rendering.css?raw", async () => ({ default: await (await import("node:fs/promises")).readFile("src/editor/rendering/rendering.css", "utf8") }));
 
 vi.mock("mermaid", () => ({ default: {

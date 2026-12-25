@@ -2,9 +2,6 @@ import type { EditorView } from "@codemirror/view";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// CodeMirror decides which modifier it calls "Mod" at module load time. Set the
-// platform before importing the editor so the macOS Cmd-ArrowLeft binding is
-// the one under test.
 Object.defineProperty(navigator, "platform", {
   value: "MacIntel",
   configurable: true,

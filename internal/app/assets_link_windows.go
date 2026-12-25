@@ -8,14 +8,15 @@ import (
 	"syscall"
 )
 
-// hardLinkUnsupported limits the exclusive-create fallback to errors that
-// filesystems use when hard links are unavailable. EPERM is included because
-// some mounts report it for Link; the fallback still opens with O_EXCL, so a
-// real permission error remains an error. Windows uses raw Errno values
-// because the syscall package does not name all of these constants.
+const (
+	winErrInvalidFunction = syscall.Errno(1)
+	winErrNotSameDevice   = syscall.Errno(17)
+	winErrNotSupported    = syscall.Errno(50)
+)
+
 func hardLinkUnsupported(err error) bool {
 	return errors.Is(err, fs.ErrPermission) ||
-		errors.Is(err, syscall.Errno(1)) || // ERROR_INVALID_FUNCTION
-		errors.Is(err, syscall.Errno(17)) || // ERROR_NOT_SAME_DEVICE
-		errors.Is(err, syscall.Errno(50)) // ERROR_NOT_SUPPORTED
+		errors.Is(err, winErrInvalidFunction) ||
+		errors.Is(err, winErrNotSameDevice) ||
+		errors.Is(err, winErrNotSupported)
 }

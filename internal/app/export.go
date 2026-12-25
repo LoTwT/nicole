@@ -32,8 +32,6 @@ type exportGrant struct {
 	cancel       context.CancelFunc
 }
 
-// DocumentExports writes only to one-time destinations chosen in a native
-// save dialog. Paths supplied by page content never grant filesystem access.
 type DocumentExports struct {
 	mu        sync.Mutex
 	grants    map[string]*exportGrant
@@ -135,7 +133,6 @@ func (e *DocumentExports) Pick(ctx context.Context, format, title string) (Expor
 	return ExportDestination{Token: token}, nil
 }
 
-// Cancel revokes an unused destination or cancels its in-progress PDF job.
 func (e *DocumentExports) Cancel(token string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -234,8 +231,6 @@ func (e *DocumentExports) CopyRichText(html, plainText string) error {
 	)))
 }
 
-// The first CSP is mandatory even if a future caller accidentally supplies
-// weaker markup. Host Eval is not subject to CSP; document scripts are.
 const exportPrintPolicy = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">`
 
 const exportPrintReady = `if (!document.querySelector("[data-nicole-reading]")) throw new Error("导出页面尚未加载");

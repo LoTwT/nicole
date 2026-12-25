@@ -186,17 +186,14 @@ describe("useTabSaving", () => {
     expect(h.editorComposing.value).toBe(true);
     h.controller.scheduleAutosave(1);
 
-    // Timer fires while composing -> rescheduled without writing.
     vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
     await Promise.resolve();
     expect(h.backend.writeFile).not.toHaveBeenCalled();
 
-    // Lone modifier does not invalidate a stuck composition.
     h.controller.noteCompositionEndKey(new KeyboardEvent("keydown", { key: "Shift" }));
     expect(h.editorComposing.value).toBe(true);
     expect(h.controller.autosaveBlockedByComposition(1)).toBe(true);
 
-    // A non-modifier real key invalidates a stuck composition flag so autosave can run.
     h.controller.noteCompositionEndKey(new KeyboardEvent("keydown", { key: "a" }));
     expect(h.editorComposing.value).toBe(false);
     expect(h.controller.autosaveBlockedByComposition(1)).toBe(false);
@@ -231,14 +228,12 @@ describe("useTabSaving", () => {
       },
     });
 
-    // Stale revision stops a forced save without writing.
     await expect(h.controller.saveTab(1, true, 4)).resolves.toBe(false);
     expect(h.backend.writeFile).not.toHaveBeenCalled();
     expect(tab.savePhase).toBe("paused");
     expect(h.markExternalState).toHaveBeenCalledWith(tab, "modified");
     expect(h.writeRecoveryCopy).toHaveBeenCalledWith(1);
 
-    // Matching revision attempts write, captures failure, and saves recovery copy.
     tab.externalState = "none";
     const currentRev = tab.revision;
     await expect(h.controller.saveTab(1, true, currentRev)).resolves.toBe(false);
@@ -262,7 +257,6 @@ describe("useTabSaving", () => {
     await Promise.resolve();
     expect(writeFile).toHaveBeenCalledWith("old.md", "content", 1);
 
-    // Simulate rename while write is in flight.
     tab.path = "new.md";
     first.resolve();
 
@@ -305,7 +299,6 @@ describe("useTabSaving", () => {
     await h.controller.waitForSaveQueue();
     expect(h.backend.writeFile).toHaveBeenCalledTimes(1);
 
-    // Dispose unregisters listeners and clears pending autosave timers.
     tab.text = "later";
     h.controller.scheduleAutosave(1);
     h.controller.dispose();

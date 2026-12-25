@@ -105,8 +105,6 @@ function setReplacement(event: Event) {
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  // The candidate window owns every key during a composition. Enter, arrows
-  // and Escape must not navigate, replace or close the panel.
   if (composing.value || event.isComposing || event.keyCode === 229) return;
 
   if (event.key === "Escape") {
@@ -147,9 +145,6 @@ function handleKeydown(event: KeyboardEvent) {
     return;
   }
 
-  // The window listener deliberately ignores text fields. The panel explicitly
-  // hands the three registered palette entries back to the app, and leaves
-  // dialogs, availability checks and other text-field protections untouched.
   const appCommand = matchCommand(
     event,
     props.platform,

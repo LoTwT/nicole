@@ -10,10 +10,6 @@ import (
 	"github.com/egoist/mygo/plugins/updater"
 )
 
-// TestMain gives every test its own user data directory. Some tests exercise
-// stores that resolve the user data directory, and MyGo's Path(PathUserData)
-// creates the directory under the real Application Support on first use. The
-// override keeps tests out of the installed app's data.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "nicole-test-user-data-")
 	if err != nil {
@@ -30,11 +26,9 @@ func TestMain(m *testing.M) {
 		os.RemoveAll(dir)
 		os.Exit(1)
 	}
-	// Menus take the app's language when they are built, as at startup; resolving
-	// it here keeps the label tests independent of the test machine's language.
-	// The user data path is set first: reading the locale may create it.
+
 	configureAppLanguage()
-	// The menu test builds the app menu, which holds the updater's item.
+
 	mygo.Use(updater.Plugin)
 	code := m.Run()
 	os.RemoveAll(dir)

@@ -20,7 +20,6 @@ interface ShortcutRow {
   windows: string;
 }
 
-/** Parses the one shortcut table under `## 快捷键` in ui.md. */
 function shortcutRows(markdown: string): ShortcutRow[] {
   const heading = markdown.indexOf("## 快捷键");
   if (heading < 0) throw new Error("ui.md has no shortcut section");
@@ -50,10 +49,6 @@ function shortcutRows(markdown: string): ShortcutRow[] {
   return rows;
 }
 
-/**
- * Maps ui.md rows to registry commands. The shortcut text itself is never
- * copied here; it is read from the document and from the registry.
- */
 const COMMAND_BY_ROW: Readonly<Record<string, string | readonly string[]>> = {
   "打开文件夹": "app.open-folder",
   "新建文件（当前文件所在的文件夹，否则根目录）": "app.new-file",
@@ -100,7 +95,6 @@ const COMMAND_BY_ROW: Readonly<Record<string, string | readonly string[]>> = {
   "粘贴为纯文本": "edit.paste-plain",
 };
 
-/** Rows whose commands are deliberately outside this registry PR. */
 const EXCLUDED_ROWS: Readonly<Record<string, string>> = {
   "链接": "PR12 登记链接命令",
   "撤销、重做": "CodeMirror 历史命令，不注册为应用命令",
@@ -117,7 +111,6 @@ function bindingTexts(
     .filter((text): text is string => text !== null);
 }
 
-/** Expands the document's `⌘1–⌘3` / `Ctrl+1–Ctrl+3` shorthand. */
 function expandRange(text: string): string[] {
   const match = /^(.*?)(\d)\s*[–-]\s*(.*?)(\d)$/.exec(text);
   if (!match) return [text];
@@ -131,7 +124,6 @@ function expandRange(text: string): string[] {
   );
 }
 
-/** Shortcut alternatives in one table cell (`、` and `或` separate them). */
 function cellShortcuts(cell: string): string[] {
   return cell
     .split(/\s*(?:、|或)\s*/)

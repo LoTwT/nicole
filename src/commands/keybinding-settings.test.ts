@@ -73,7 +73,6 @@ it("rejects collisions and system text operations while allowing scoped defaults
 });
 
 it("records live keyboard chords respecting layouts and rejecting dead Option/AltGr bindings", () => {
-  // macOS Cmd+Alt+B reports "∫" in event.key; physical KeyB fallback records Mod-Alt-b.
   expect(
     keyboardEventToKeybinding(
       new KeyboardEvent("keydown", {
@@ -85,7 +84,6 @@ it("records live keyboard chords respecting layouts and rejecting dead Option/Al
       "macos",
     ),
   ).toBe("Mod-Alt-b");
-  // Non-QWERTY layout (Dvorak Cmd+B has physical KeyN): must record layout key "b".
   expect(
     keyboardEventToKeybinding(
       new KeyboardEvent("keydown", {
@@ -115,7 +113,6 @@ it("records live keyboard chords respecting layouts and rejecting dead Option/Al
     ),
   ).toBe("F5");
 
-  // macOS Option-only and Windows/Linux Ctrl+Alt chords cannot match at runtime.
   expect(
     inspectKeybinding("format.bold", "Alt-b", {}, commandRegistry, "macos"),
   ).toMatchObject({ kind: "error" });
@@ -155,7 +152,6 @@ it("records live keyboard chords respecting layouts and rejecting dead Option/Al
     owners: [expect.objectContaining({ id: "tab.close" })],
   });
 
-  // Resetting italic while bold holds Mod-i must detect bold as conflicting.
   expect(
     findResetConflicts(
       "format.italic",

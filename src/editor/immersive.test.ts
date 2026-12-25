@@ -578,8 +578,6 @@ describe("immersive mode second-round regressions", () => {
 
     key(editor.view, "Enter");
 
-    // The custom command is skipped during composition; CodeMirror's default
-    // Enter remains available to the IME.
     expect(editor.view.state.doc.toString()).toBe("# \n标题文本\n");
     composition(editor.view, "compositionend");
   });

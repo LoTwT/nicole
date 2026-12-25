@@ -2,7 +2,6 @@ import type { EditorView } from "@codemirror/view";
 
 export interface ScrollAnchor { source: number; target: number }
 
-/** Interpolate between matching source lines; repeated container anchors are collapsed. */
 export function interpolateScroll(anchors: readonly ScrollAnchor[], source: number): number {
   if (!anchors.length) return 0;
   if (source <= anchors[0]!.source) return anchors[0]!.target;
@@ -36,7 +35,6 @@ export function synchronizeReadingScroll(view: EditorView, preview: HTMLElement,
     const byLine = new Map<number, number>();
     byLine.set(1, 0);
     for (const element of preview.querySelectorAll<HTMLElement>("[data-source-line]")) {
-      // Hidden details content has no position until the user unfolds it.
       if (!element.getClientRects().length) continue;
       const line = Number(element.dataset.sourceLine);
       if (!Number.isFinite(line) || line < 1 || byLine.has(line)) continue;

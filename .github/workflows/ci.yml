@@ -1,7 +1,3 @@
-# Lightweight checks for every pull request and push to main: OS-independent
-# frontend, license and formatting checks run once on Ubuntu, while Go vet and
-# tests run across all three target platforms. Packaging, signing, publishing
-# and auto-updates belong to separate workflows.
 name: CI
 
 on:
@@ -34,8 +30,6 @@ jobs:
       - name: Test frontend
         run: bun run test
       - name: Check generated third-party licenses
-        # Runs once: the generated file covers all release targets, and the
-        # same commit must produce the same bytes on every runner.
         run: |
           bun run licenses
           git diff --exit-code
@@ -56,7 +50,7 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - macos-latest # Apple Silicon (arm64)
+          - macos-latest
           - windows-latest
           - ubuntu-latest
     steps:

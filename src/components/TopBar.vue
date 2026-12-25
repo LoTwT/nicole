@@ -22,7 +22,6 @@ import KeyHint from "./KeyHint.vue";
 export interface TopBarTab {
   id: number;
   name: string;
-  /** Same-name disambiguation, e.g. the parent folder name. */
   suffix: string | null;
   title: string;
   problem: "danger" | "warning" | null;
@@ -175,10 +174,6 @@ function closeModeMenu() {
   modeMenuOpen.value = false;
 }
 
-/**
- * Escape owns both the menu close and the focus return. Programmatic closes
- * use closeModeMenu() instead, so a new owner can keep focus.
- */
 function closeModeMenuByEscape() {
   modeMenuOpen.value = false;
   modeDropdown.scheduleFocusRestore(() => {
@@ -194,7 +189,6 @@ function toggleModeMenu() {
     closeModeMenu();
     return;
   }
-  // Let the app dismiss another popover before this menu takes focus.
   emit("mode-menu-will-open");
   modeMenuOpen.value = true;
   void nextTick(() => focusFirstMenuItem(modeArea.value));

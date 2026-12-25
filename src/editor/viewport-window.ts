@@ -7,20 +7,12 @@ import {
 } from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
-/**
- * Documents at or below this length (UTF-16 code units) are decorated in full
- * without viewport windowing so small/medium notes and headless EditorState
- * tests incur zero extra window-sync transactions.
- */
 export const VIEWPORT_CLIP_THRESHOLD = 16_384;
 
-/** Overscan kept above and below `view.viewport` inside the decoration window. */
 export const VIEWPORT_OVERSCAN = 6_000;
 
-/** Maximum buffered window span kept across large insertions before recentering. */
 const VIEWPORT_MAX_SPAN = VIEWPORT_OVERSCAN * 2 + 4_000;
 
-/** Hysteresis margin before shifting the buffered decoration window on scroll. */
 const VIEWPORT_RECENTER_MARGIN = 1_500;
 
 export interface ViewportWindow {
@@ -53,12 +45,6 @@ function initialWindowForState(state: EditorState): ViewportWindow | null {
   );
 }
 
-/**
- * Buffered viewport range stored in EditorState so StateField-provided block
- * decorations (tables, math, diagrams, callouts) can stay viewport-bounded on
- * large documents instead of scanning the entire syntax tree on every parse or
- * mode switch.
- */
 export const viewportWindowField = StateField.define<ViewportWindow | null>({
   create: initialWindowForState,
   update(value, transaction) {
@@ -93,15 +79,10 @@ export const viewportWindowField = StateField.define<ViewportWindow | null>({
   },
 });
 
-/**
- * Returns the active decoration window for `state`, or `null` when the full
- * document should be scanned (small documents or states without the field).
- */
 export function getViewportWindow(state: EditorState): ViewportWindow | null {
   return state.field(viewportWindowField, false) ?? null;
 }
 
-/** True when `transaction` updated the active viewport decoration window. */
 export function viewportWindowChanged(transaction: Transaction): boolean {
   const prev = getViewportWindow(transaction.startState);
   const next = getViewportWindow(transaction.state);
@@ -202,7 +183,6 @@ const viewportWindowSync = ViewPlugin.fromClass(
   },
 );
 
-/** Installs viewport window tracking on an EditorView (outside modeCompartment). */
 export const viewportWindowExtension: Extension = [
   viewportWindowField,
   viewportWindowSync,

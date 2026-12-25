@@ -69,7 +69,6 @@ describe("keyboard matcher", () => {
         }),
       ),
     ).toBe("tab.previous");
-    // Non-US layouts report a different character for the same keyCode.
     expect(
       idFor(
         key("+", {
@@ -90,13 +89,9 @@ describe("keyboard matcher", () => {
   });
 
   it("does not derive letters from a physical key for ASCII input", () => {
-    // AZERTY: the key labeled Z is at the QWERTY W position.
     expect(idFor(key("z", { meta: true, code: "KeyW" }))).toBeNull();
-    // Dvorak: comma is at the QWERTY W position; the character itself still
-    // matches the registered Settings shortcut without a physical-key guess.
     expect(idFor(key(",", { meta: true, code: "KeyW" }))).toBe("app.settings");
     expect(idFor(key("b", { meta: true, code: "KeyN" }))).toBeNull();
-    // Dvorak: period is at the QWERTY E position.
     expect(
       idFor(key(".", { ctrl: true, shift: true, code: "KeyE" }), "windows"),
     ).toBeNull();
@@ -165,8 +160,6 @@ describe("keyboard matcher", () => {
   });
 
   it("does not borrow QWERTY punctuation labels for ASCII input", () => {
-    // Dvorak: + and ? sit on the QWERTY bracket keys, but their keyCodes
-    // follow the produced characters.
     expect(
       idFor(
         key("+", {
@@ -187,7 +180,6 @@ describe("keyboard matcher", () => {
         }),
       ),
     ).toBeNull();
-    // German: * may be Shift+8, not the US bracket key.
     expect(
       idFor(
         key("*", {
@@ -198,7 +190,6 @@ describe("keyboard matcher", () => {
         }),
       ),
     ).toBeNull();
-    // The real Dvorak "[" reports keyCode 219 and still opens the shortcut.
     expect(
       idFor(
         key("[", {

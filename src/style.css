@@ -8,36 +8,19 @@
 }
 
 :root {
-  /* The code-font preference belongs to inline and fenced code, not to the
-     interface's monospace glyph labels. */
   --reading-font-mono: var(--app-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  /* The editor only reads these variables, so switching `.dark` never rebuilds it. */
   --nicole-syntax-mark: var(--reading-syntax-mark, var(--text-muted));
-  /* 0.4.0 makes --accent-primary a fill surface (1.73:1 on Paper). A caret is
-     a standalone indicator, so fall back to --text-accent like checkboxes. */
   --nicole-caret: var(--reading-caret, var(--text-accent));
-  /* Paper needs lavender-200; Ink keeps the darker accent-soft. */
   --nicole-selection: var(--reading-selection, var(--color-lavender-200));
-  /* Paper's accent-soft is only 1.07:1 on the sidebar; selected rows keep a
-     stronger fill here without changing the global accent token. */
   --nicole-selected-row: var(--color-lavender-200);
-  /* Paper's default hover is only 1.04:1 on the sidebar; the file tree needs
-     its own hover fill, while other components keep --surface-subtle. */
   --nicole-file-tree-hover: var(--surface-muted);
   --nicole-quote-border: var(--reading-quote-border, var(--border-default));
-  /* @ayingott/theme pairs each accent fill with its own content color. The
-     primary button keeps that pairing, but the dark theme overrides it below. */
   --nicole-primary-fill: var(--accent-primary);
   --nicole-primary-fill-hover: var(--accent-primary-hover);
   --nicole-primary-fill-active: var(--accent-primary-active);
   --nicole-primary-content: var(--accent-contrast);
   --nicole-primary-content-hover: var(--accent-contrast-hover);
   --nicole-primary-content-active: var(--accent-contrast-active);
-  /* Task boxes need 3:1 against the canvas in both Paper and Ink. The theme
-     package has no reading-checkbox layer yet, so each value keeps its
-     --reading-checkbox-* hook and falls back to a semantic variable.
-     --text-accent is the standalone indicator role; --accent-primary is a
-     fill surface that only carries --accent-contrast content. */
   --nicole-checkbox-border: var(--reading-checkbox-border, var(--text-muted));
   --nicole-checkbox-bg: var(--reading-checkbox-bg, transparent);
   --nicole-checkbox-checked-border: var(--reading-checkbox-checked-border, var(--text-accent));
@@ -47,18 +30,9 @@
 }
 
 .dark {
-  /* Ink's accent-soft is nearly the code-block background (1.01:1). Lavender-900
-     keeps selections visible on both the canvas and code blocks. */
   --nicole-selection: var(--reading-selection, var(--color-lavender-900));
-  /* Ink's hover fill is only 1.01:1 off accent-soft, so selected rows need a
-     stronger surface than the theme's accent token. Ink's default hover is
-     already distinct enough for the file tree. */
   --nicole-selected-row: var(--color-lavender-900);
   --nicole-file-tree-hover: var(--surface-subtle);
-  /* Ink's accent fill is lavender-700 (2.98:1 against the canvas) and its
-     hover is darker still (2.2:1). A light fill is more visible on the dark
-     canvas and keeps lavender-900 content at 6.19:1; hover and pressed states
-     only get lighter. Readability beats keeping the theme's dim pairing. */
   --nicole-primary-fill: var(--color-lavender-300);
   --nicole-primary-fill-hover: var(--color-lavender-200);
   --nicole-primary-fill-active: var(--color-lavender-100);
@@ -77,8 +51,6 @@ body {
   overflow: hidden;
 }
 
-/* The page draws the title bar under the window controls. The bar stays 40px
-   tall in full screen, where MyGo's inset variables are 0px. */
 .app-drag {
   --app-region: drag;
 }
@@ -87,8 +59,6 @@ body {
   --app-region: no-drag;
 }
 
-/* The shell draws its own 40px title bar. The sidebar's top row leaves the
-   macOS traffic lights alone; full screen sets the inset to 0px. */
 .sidebar-top {
   padding-left: calc(0.5rem + var(--mygo-titlebar-inset-left, 0px));
 }
@@ -101,9 +71,6 @@ body {
   padding-left: calc(0.5rem + var(--mygo-titlebar-inset-left, 0px));
 }
 
-/* Keep this before .sidebar--overlay. Both are single-class selectors, so a
-   later base rule would win the cascade and put the floating sidebar back in
-   the layout. */
 .sidebar {
   position: relative;
 }
@@ -111,9 +78,6 @@ body {
 .sidebar--overlay {
   position: absolute;
   inset: 0 auto 0 0;
-  /* App chrome, not a transient popover: it must stay below the command
-     palette scrim (--z-overlay) and dialogs (--z-modal). The sidebar is closed
-     before a dialog or palette opens; this is only a safety net. */
   z-index: var(--z-header);
   box-shadow: var(--shadow-lg);
 }
@@ -136,7 +100,6 @@ body {
   position: relative;
 }
 
-/* A 6px hit area around the sidebar's right edge; the divider itself is 1px. */
 .sidebar-resizer {
   position: absolute;
   top: 0;
@@ -153,12 +116,6 @@ body {
   box-shadow: var(--focus-ring-shadow);
 }
 
-/*
- * Primary action fill. The theme pairs each surface token with its own
- * content token, so hover and pressed states must switch both to keep the
- * accent readable. Defined once here instead of repeating the pair in every
- * component that renders a primary button.
- */
 .button-primary {
   border-color: var(--nicole-primary-fill);
   background-color: var(--nicole-primary-fill);
@@ -177,18 +134,11 @@ body {
   color: var(--nicole-primary-content-active);
 }
 
-/* The theme's default ring matches --nicole-primary-fill in Ink. Overriding
-   the ring tokens here keeps the outline distinct while the focus-ring
-   utility still owns the high-contrast and forced-colors fallbacks. */
 .button-primary:focus-visible {
   --focus-ring-color: var(--focus-ring-on-accent-color);
   --focus-ring-shadow: var(--focus-ring-on-accent-shadow);
 }
 
-/*
- * Neutral action fill shared by secondary buttons. Components keep their own
- * border width, radius, padding and icon color.
- */
 .button-secondary {
   border-color: var(--border-default);
   background-color: var(--surface-subtle);

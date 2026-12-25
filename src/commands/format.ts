@@ -23,11 +23,8 @@ interface InlineFormat {
 
 type SyntaxTree = ReturnType<typeof syntaxTree>;
 
-/** The formats highlighted by the fixed toolbar at the current selection. */
 export interface FormatToolbarState {
-  /** Command ids whose format applies at the selection or caret. */
   readonly active: ReadonlySet<string>;
-  /** Command id shown by the paragraph-type dropdown. */
   readonly paragraph: string;
 }
 
@@ -57,11 +54,6 @@ const INLINE_FORMATS = {
   code: { node: "InlineCode", mark: "CodeMark", marker: "`" },
 } satisfies Record<string, InlineFormat>;
 
-/**
- * Formatting is one isolated undo step, even when it follows typing closely.
- * The slash menu captures this transaction and merges it with the trigger
- * deletion into a single step of its own.
- */
 function dispatchFormat(target: CommandTarget, spec: TransactionSpec) {
   let annotations: TransactionSpec["annotations"] = isolateHistory.of("full");
   if (spec.annotations) {
@@ -88,10 +80,6 @@ function findAncestorIn(tree: SyntaxTree, pos: number, name: string) {
   return node.name === name ? node : null;
 }
 
-/**
- * Reads every format shown by the fixed toolbar in one syntax-tree pass. The
- * toolbar calls this only after the selection changes, never while rendering.
- */
 export function formatToolbarStateFor(state: EditorState): FormatToolbarState {
   const range = state.selection.main;
   const probe = range.empty ? range.head : range.from;
@@ -289,7 +277,6 @@ function toggleHeading(view: CommandTarget, level: number) {
   });
 }
 
-/** Turns headings into body text without disturbing lists or quotes. */
 function makeParagraph(view: CommandTarget) {
   return replaceLines(view, (_line, prefix) =>
     prefix.kind === "heading" ? withPrefix(prefix, "") : withPrefix(prefix, prefix.marker),
@@ -327,8 +314,6 @@ function fenceLineChange(
   if (line.to < state.doc.length) {
     return { from: line.from, to: line.to + 1, insert: "" };
   }
-  // The last line has no trailing newline, so remove the line break before it
-  // instead. This keeps surrounding lines from being joined.
   return { from: Math.max(0, line.from - 1), to: line.to, insert: "" };
 }
 
@@ -371,7 +356,6 @@ function toggleCodeBlock(view: CommandTarget) {
       const content = "```\n\n```";
       dispatchFormat(view, {
         changes: { from: line.from, to: line.to, insert: content },
-        // After the opening fence: type a language name, then move into the body.
         selection: { anchor: line.from + 3 },
       });
       return true;
@@ -404,7 +388,6 @@ type TemplateMode = "inline" | "block";
 
 interface TemplateOptions {
   mode?: TemplateMode;
-  /** Offsets relative to the inserted template. */
   select?: { anchor: number; head?: number };
 }
 
@@ -430,7 +413,6 @@ function insertTemplate(
       });
       return;
     }
-    // A block command after text starts on a new line instead of splitting it.
     from = line.to;
     to = line.to;
     base = line.to;

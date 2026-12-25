@@ -45,15 +45,9 @@ export interface Banner {
     | "switch-source"
     | "dismiss-large-warning"
   )[];
-  /** Raw backend detail; shown as a tooltip, not as the banner text. */
   detail?: string;
 }
 
-/**
- * Turns a backend save error into a short interface message. The raw error is
- * kept separately for the tooltip; common filesystem failures must not expose
- * English Go text in the banner.
- */
 export function saveFailureMessage(error: string): string {
   const text = error.toLowerCase();
   if (
@@ -114,11 +108,6 @@ function largeDocumentReasonLabel(info: LargeDocumentBannerInfo): string {
   return `文档较大（约 ${formatMegabytes(info.utf8Bytes)}）`;
 }
 
-/**
- * At most one banner is shown per document. The order follows ui.md: external
- * deletion, external modification, save failure, recovery, mixed line
- * endings, large-document guardrail, then a file outside the workspace.
- */
 export function selectBanner(input: BannerInput): Banner | null {
   if (input.deleted) {
     return {
@@ -218,7 +207,6 @@ export function saveStatusPresentation(
   return null;
 }
 
-/** The tab's dot, shown only for states the user has to resolve. */
 export function tabProblem(
   deleted: boolean,
   mixed: boolean,
