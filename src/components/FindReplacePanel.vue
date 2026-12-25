@@ -196,7 +196,7 @@ function handleKeydown(event: KeyboardEvent) {
         ref="findInput"
         type="text"
         :value="state.query"
-        class="focus-ring h-[26px] min-w-0 flex-1 rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 text-[13px] text-[var(--text-primary)]"
+        class="focus-ring h-[26px] min-w-0 flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 text-[13px] text-[var(--text-primary)]"
         aria-label="查找"
         placeholder="查找"
         autocomplete="off"
@@ -209,7 +209,7 @@ function handleKeydown(event: KeyboardEvent) {
       />
       <button
         type="button"
-        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-control)] text-[12px] font-medium"
+        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[12px] font-medium"
         :class="
           state.caseSensitive
             ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
@@ -224,7 +224,7 @@ function handleKeydown(event: KeyboardEvent) {
       </button>
       <button
         type="button"
-        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-control)] font-mono text-[12px]"
+        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] font-mono text-[12px]"
         :class="
           state.regexp
             ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
@@ -249,7 +249,7 @@ function handleKeydown(event: KeyboardEvent) {
       >{{ statusLabel }}</p>
       <button
         type="button"
-        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
         :aria-label="`上一个匹配 ${previousShortcut}`"
         :title="`上一个匹配 ${previousShortcut}`"
         :disabled="state.total === 0"
@@ -259,7 +259,7 @@ function handleKeydown(event: KeyboardEvent) {
       </button>
       <button
         type="button"
-        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
         :aria-label="`下一个匹配 ${nextShortcut}`"
         :title="`下一个匹配 ${nextShortcut}`"
         :disabled="state.total === 0"
@@ -269,7 +269,7 @@ function handleKeydown(event: KeyboardEvent) {
       </button>
       <button
         type="button"
-        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
         aria-label="关闭"
         title="关闭"
         @click="controller.close()"
@@ -286,7 +286,7 @@ function handleKeydown(event: KeyboardEvent) {
         ref="replaceInput"
         type="text"
         :value="state.replacement"
-        class="focus-ring h-[26px] min-w-0 flex-1 rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 text-[13px] text-[var(--text-primary)]"
+        class="focus-ring h-[26px] min-w-0 flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 text-[13px] text-[var(--text-primary)]"
         aria-label="替换为"
         placeholder="替换为"
         autocomplete="off"
@@ -299,7 +299,7 @@ function handleKeydown(event: KeyboardEvent) {
       />
       <button
         type="button"
-        class="button-secondary focus-ring h-[26px] shrink-0 rounded-[var(--radius-control)] border px-2 text-[12px] disabled:cursor-default disabled:opacity-40"
+        class="button-secondary focus-ring h-[26px] shrink-0 rounded-[var(--radius-sm)] border px-2 text-[12px] disabled:cursor-default disabled:opacity-40"
         :disabled="replaceDisabled"
         @click="controller.replace()"
       >
@@ -307,7 +307,7 @@ function handleKeydown(event: KeyboardEvent) {
       </button>
       <button
         type="button"
-        class="button-secondary focus-ring h-[26px] shrink-0 rounded-[var(--radius-control)] border px-2 text-[12px] disabled:cursor-default disabled:opacity-40"
+        class="button-secondary focus-ring h-[26px] shrink-0 rounded-[var(--radius-sm)] border px-2 text-[12px] disabled:cursor-default disabled:opacity-40"
         :disabled="replaceDisabled"
         @click="controller.replaceAll()"
       >

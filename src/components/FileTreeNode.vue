@@ -46,7 +46,7 @@ const renameRange = computed<[number, number]>(() =>
   props.editing ? editSelectionRange(props.editing) : [0, 0],
 );
 
-const paddingLeft = computed(() => `${8 + props.depth * 14}px`);
+const paddingLeft = computed(() => `${4 + props.depth * 14}px`);
 
 function activate() {
   if (props.node.isDir) {
@@ -125,7 +125,7 @@ function activate() {
       <div
         v-if="editing?.kind !== undefined && editing.kind !== 'rename' && editing.target === node.path"
         class="flex h-[26px] items-center gap-1.5 pr-1"
-        :style="{ paddingLeft: `${8 + (depth + 1) * 14}px` }"
+        :style="{ paddingLeft: `${4 + (depth + 1) * 14}px` }"
       >
         <span class="w-3 shrink-0"></span>
         <AppIcon

@@ -352,7 +352,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
         <button
           v-if="tab.problem"
           type="button"
-          class="focus-ring grid size-4 shrink-0 place-items-center rounded-[3px]"
+          class="focus-ring grid size-4 shrink-0 place-items-center rounded-[var(--radius-sm)]"
           :class="tabControlHoverClass(tab.id)"
           :title="tab.problemLabel"
           :aria-label="`关闭 ${tab.name}：${tab.problemLabel}`"
@@ -372,7 +372,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
         <button
           v-else
           type="button"
-          class="focus-ring grid size-4 shrink-0 place-items-center rounded-[3px] text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
+          class="focus-ring grid size-4 shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
           :class="[
             tab.id === activeTabId ? 'opacity-100' : 'opacity-0',
             tabControlHoverClass(tab.id),
@@ -411,7 +411,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
           <button
             ref="modeToggle"
             type="button"
-            class="focus-ring grid size-6 place-items-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+            class="focus-ring grid size-6 place-items-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
             :aria-label="`编辑模式：${activeMode.full}`"
             :title="modeTitle(activeMode.id)"
             :aria-expanded="modeMenuOpen"
@@ -423,7 +423,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
           <div
             v-if="modeMenuOpen"
             role="menu"
-            class="absolute right-0 top-[calc(100%+6px)] z-[var(--z-popover)] w-44 rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 text-[13px] shadow-[var(--shadow-lg)]"
+            class="absolute right-0 top-[calc(100%+4px)] z-[var(--z-popover)] w-44 rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 text-[13px] shadow-[var(--shadow-lg)]"
           >
             <button
               v-for="item in modes"
@@ -448,7 +448,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
             v-for="item in modes"
             :key="item.id"
             type="button"
-            class="focus-ring rounded-[4px] px-2 py-0.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-[var(--text-muted)]"
+            class="focus-ring rounded-[var(--radius-sm)] px-2 py-0.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-[var(--text-muted)]"
             :class="{ 'bg-[var(--surface-subtle)] text-[var(--text-primary)]': mode === item.id }"
             :aria-pressed="mode === item.id"
             :disabled="isModeDisabled(item.id)"

@@ -43,7 +43,7 @@ const sizeLabel = computed(() => {
       <p class="m-0 text-[13px] text-[var(--text-secondary)]">
         无法预览此类型的文件
       </p>
-      <p class="mt-1 mb-4 truncate text-[12px] text-[var(--text-muted)]" :title="folder">
+      <p class="mt-1 mb-4 truncate text-[12px] tabular-nums text-[var(--text-muted)]" :title="folder">
         {{ name }} · {{ sizeLabel }} · {{ folder }}
       </p>
       <div class="flex justify-center gap-2">

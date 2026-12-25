@@ -118,7 +118,7 @@ const numericFields = [
       {{ field.label }}
       <input
         type="number"
-        class="focus-ring w-24 rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1"
+        class="focus-ring w-24 rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1 tabular-nums"
         :min="field.min"
         :max="field.max"
         :step="field.step"
@@ -144,7 +144,7 @@ const numericFields = [
       </span>
     </div>
     <details
-      class="group rounded-[var(--radius-control)] border border-[var(--border-default)] p-3"
+      class="group rounded-[var(--radius-card)] border border-[var(--border-default)] p-4"
     >
       <summary
         class="focus-ring flex cursor-pointer list-none items-center gap-1.5 rounded-[var(--radius-control)] font-semibold [&::-webkit-details-marker]:hidden"

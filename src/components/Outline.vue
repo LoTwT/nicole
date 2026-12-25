@@ -324,10 +324,10 @@ onBeforeUnmount(() => {
     >
       大纲
     </h2>
-    <div class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
+    <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
       <p
         v-if="hasLoaded && headings.length === 0"
-        class="m-0 px-1.5 text-[12px] text-[var(--text-muted)]"
+        class="m-0 px-1 text-[12px] text-[var(--text-muted)]"
       >
         {{
           complete ? "没有标题" : "文档较大，部分标题尚未解析"
@@ -361,7 +361,7 @@ onBeforeUnmount(() => {
       </ul>
       <p
         v-if="!complete && headings.length > 0"
-        class="mb-0 mt-2 px-1.5 text-[12px] text-[var(--text-muted)]"
+        class="mb-0 mt-2 px-1 text-[12px] text-[var(--text-muted)]"
       >
         文档较大，部分标题尚未解析
       </p>
