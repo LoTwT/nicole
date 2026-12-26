@@ -367,7 +367,7 @@ defineExpose({ focusEntry });
     >
       <div
         v-if="!isCompactNav"
-        class="mb-2.5 px-2.5 text-[11px] font-semibold text-[var(--text-muted)]"
+        class="mb-2.5 px-2.5 text-[12px] font-semibold text-[var(--text-muted)]"
       >
         设置
       </div>
@@ -421,6 +421,7 @@ defineExpose({ focusEntry });
           role="tabpanel"
           aria-labelledby="settings-tab-appearance"
           data-settings-group="appearance"
+          class="motion-enter-settings-pane"
         >
           <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
             <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
@@ -475,7 +476,7 @@ defineExpose({ focusEntry });
               <p
                 v-if="backgroundThemeHint"
                 data-background-theme-hint
-                class="mb-0 mt-1.5 text-[12px] text-[var(--text-muted)]"
+                class="mb-0 mt-2 text-[12px] text-[var(--text-muted)]"
               >
                 {{ backgroundThemeHint }}
               </p>
@@ -538,7 +539,7 @@ defineExpose({ focusEntry });
               </div>
             </div>
 
-            <template v-if="hasBackgroundImage">
+            <div v-if="hasBackgroundImage" class="motion-enter-fade space-y-4">
               <div>
                 <div class="flex items-center justify-between gap-4">
                   <label
@@ -573,7 +574,7 @@ defineExpose({ focusEntry });
                   min="5"
                   max="100"
                   step="1"
-                  class="focus-ring mt-1.5 w-full accent-[var(--text-accent)]"
+                  class="focus-ring mt-2 w-full accent-[var(--text-accent)]"
                   :value="backgroundOpacityPercent"
                   @input="updateBackgroundOpacity"
                 />
@@ -588,7 +589,7 @@ defineExpose({ focusEntry });
                 </label>
                 <select
                   id="settings-background-fit"
-                  class="focus-ring rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+                  class="field-control focus-ring bg-[var(--surface-subtle)] px-2 py-1 text-[13px]"
                   :value="resolvedBackground.fit"
                   @change="updateBackgroundFit"
                 >
@@ -611,7 +612,7 @@ defineExpose({ focusEntry });
                 </label>
                 <select
                   id="settings-background-position"
-                  class="focus-ring rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+                  class="field-control focus-ring bg-[var(--surface-subtle)] px-2 py-1 text-[13px]"
                   :value="resolvedBackground.position"
                   @change="updateBackgroundPosition"
                 >
@@ -624,7 +625,7 @@ defineExpose({ focusEntry });
                   </option>
                 </select>
               </div>
-            </template>
+            </div>
           </div>
 
           <div class="mt-5 space-y-4 border-t border-[var(--border-subtle)] pt-5">
@@ -652,7 +653,7 @@ defineExpose({ focusEntry });
               <input
                 id="settings-ui-font"
                 type="text"
-                class="focus-ring mt-1 w-full rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+                class="field-control focus-ring mt-1 w-full bg-[var(--surface-subtle)] px-2 py-1 text-[13px]"
                 placeholder="系统默认"
                 :value="uiFont"
                 @input="emit('update:font', 'ui', inputValue($event))"
@@ -682,7 +683,7 @@ defineExpose({ focusEntry });
               <input
                 id="settings-reading-font"
                 type="text"
-                class="focus-ring mt-1 w-full rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+                class="field-control focus-ring mt-1 w-full bg-[var(--surface-subtle)] px-2 py-1 text-[13px]"
                 placeholder="系统默认"
                 :value="readingFont"
                 @input="emit('update:font', 'reading', inputValue($event))"
@@ -715,7 +716,7 @@ defineExpose({ focusEntry });
               <input
                 id="settings-code-font"
                 type="text"
-                class="focus-ring mt-1 w-full rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+                class="field-control focus-ring mt-1 w-full bg-[var(--surface-subtle)] px-2 py-1 text-[13px]"
                 placeholder="系统默认"
                 :value="codeFont"
                 @input="emit('update:font', 'code', inputValue($event))"
@@ -736,6 +737,7 @@ defineExpose({ focusEntry });
           role="tabpanel"
           aria-labelledby="settings-tab-file-tree"
           data-settings-group="file-tree"
+          class="motion-enter-settings-pane"
         >
           <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
             <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
@@ -800,6 +802,7 @@ defineExpose({ focusEntry });
           role="tabpanel"
           aria-labelledby="settings-tab-editing"
           data-settings-group="editing"
+          class="motion-enter-settings-pane"
         >
           <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
             <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
@@ -869,6 +872,7 @@ defineExpose({ focusEntry });
           role="tabpanel"
           aria-labelledby="settings-tab-shortcuts"
           data-settings-group="shortcuts"
+          class="motion-enter-settings-pane"
         >
           <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
             <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
@@ -894,6 +898,7 @@ defineExpose({ focusEntry });
           role="tabpanel"
           aria-labelledby="settings-tab-about"
           data-settings-group="about"
+          class="motion-enter-settings-pane"
         >
           <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
             <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
@@ -904,7 +909,7 @@ defineExpose({ focusEntry });
             </p>
           </header>
 
-          <div class="flex items-center gap-3.5 py-2">
+          <div class="flex items-center gap-4 py-2">
             <img
               :src="brandMark"
               alt=""

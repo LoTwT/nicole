@@ -25,6 +25,7 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
+import { flashJumpLine } from "./jump-highlight";
 
 import type { CommandTarget } from "../commands/types";
 
@@ -507,8 +508,8 @@ export function createFindReplaceController(
       else focus();
       return true;
     }
-    if (direction === 1) findNext(view);
-    else findPrevious(view);
+    const moved = direction === 1 ? findNext(view) : findPrevious(view);
+    if (moved) flashJumpLine(view, view.state.selection.main.from);
     if (open) refresh();
     return true;
   }

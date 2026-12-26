@@ -187,7 +187,7 @@ function handleKeydown(event: KeyboardEvent) {
     data-find-replace
     role="search"
     aria-label="查找替换"
-    class="absolute z-[var(--z-popover)] flex flex-col gap-2 rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] p-2 text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-lg)]"
+    class="surface-popover motion-enter-popover absolute z-[var(--z-popover)] flex flex-col gap-2 p-2"
     :style="{ top: '8px', right: '14px', width: 'min(380px, calc(100% - 22px))' }"
     @keydown="handleKeydown"
   >
@@ -196,7 +196,7 @@ function handleKeydown(event: KeyboardEvent) {
         ref="findInput"
         type="text"
         :value="state.query"
-        class="focus-ring h-[26px] min-w-0 flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 text-[13px] text-[var(--text-primary)]"
+        class="field-control focus-ring h-[26px] min-w-0 flex-1 rounded-[var(--radius-sm)] px-2 text-[13px]"
         aria-label="查找"
         placeholder="查找"
         autocomplete="off"
@@ -249,7 +249,7 @@ function handleKeydown(event: KeyboardEvent) {
       >{{ statusLabel }}</p>
       <button
         type="button"
-        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+        class="icon-button focus-ring size-[24px] shrink-0 [--icon-button-hover-bg:var(--surface-muted)]"
         :aria-label="`上一个匹配 ${previousShortcut}`"
         :title="`上一个匹配 ${previousShortcut}`"
         :disabled="state.total === 0"
@@ -259,7 +259,7 @@ function handleKeydown(event: KeyboardEvent) {
       </button>
       <button
         type="button"
-        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+        class="icon-button focus-ring size-[24px] shrink-0 [--icon-button-hover-bg:var(--surface-muted)]"
         :aria-label="`下一个匹配 ${nextShortcut}`"
         :title="`下一个匹配 ${nextShortcut}`"
         :disabled="state.total === 0"
@@ -269,7 +269,7 @@ function handleKeydown(event: KeyboardEvent) {
       </button>
       <button
         type="button"
-        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+        class="icon-button focus-ring size-[24px] shrink-0 [--icon-button-hover-bg:var(--surface-muted)]"
         aria-label="关闭"
         title="关闭"
         @click="controller.close()"
@@ -286,7 +286,7 @@ function handleKeydown(event: KeyboardEvent) {
         ref="replaceInput"
         type="text"
         :value="state.replacement"
-        class="focus-ring h-[26px] min-w-0 flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 text-[13px] text-[var(--text-primary)]"
+        class="field-control focus-ring h-[26px] min-w-0 flex-1 rounded-[var(--radius-sm)] px-2 text-[13px]"
         aria-label="替换为"
         placeholder="替换为"
         autocomplete="off"

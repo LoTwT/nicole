@@ -154,6 +154,7 @@ import {
   type HeadingExtraction,
 } from "./editor/headings";
 import { assessDocumentSize } from "./editor/large-document";
+import { flashJumpLine } from "./editor/jump-highlight";
 import {
   createSlashMenu,
   type SlashMenuController,
@@ -1319,10 +1320,169 @@ const shortcuts = useGlobalShortcuts({
   closeWorkspaceSearch: () => closeWorkspaceSearch(),
 });
 
+function prefersReducedMotion(): boolean {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+}
+
+function motionDurationMs(varName: string): number {
+  if (prefersReducedMotion()) {
+    return 0;
+  }
+  const raw = getComputedStyle(document.documentElement)
+    .getPropertyValue(varName)
+    .trim();
+  if (!raw) return 0;
+  if (raw.endsWith("ms")) return Math.max(0, Number.parseFloat(raw) || 0);
+  if (raw.endsWith("s")) {
+    return Math.max(0, (Number.parseFloat(raw) || 0) * 1000);
+  }
+  return 0;
+}
+
 const outlineDisplayed = computed(
   () =>
     isMarkdownOpen.value &&
     (outlineWide.value ? outlineVisible.value : outlineOverlayOpen.value),
+);
+type OutlineMotionPhase =
+  | "idle"
+  | "entering-fixed"
+  | "entering-floating"
+  | "leaving-floating";
+const outlinePhase = ref<OutlineMotionPhase>("idle");
+let outlineLeaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearOutlineMotion() {
+  if (outlineLeaveTimer !== null) {
+    clearTimeout(outlineLeaveTimer);
+    outlineLeaveTimer = null;
+  }
+  outlinePhase.value = "idle";
+}
+
+const outlineLeaving = computed(
+  () => outlinePhase.value === "leaving-floating",
+);
+const outlineEntering = computed(
+  () =>
+    outlinePhase.value === "entering-fixed" ||
+    outlinePhase.value === "entering-floating",
+);
+const outlinePanelFixed = computed(() => {
+  if (outlinePhase.value === "leaving-floating") return false;
+  return outlineWide.value;
+});
+
+watch(
+  [outlineDisplayed, isMarkdownOpen, outlineWide],
+  ([open, mdOpen, wide], [prevOpen, prevMdOpen, prevWide]) => {
+    if (!mdOpen || mdOpen !== prevMdOpen || wide !== prevWide) {
+      clearOutlineMotion();
+      return;
+    }
+    if (open && !prevOpen) {
+      clearOutlineMotion();
+      if (!prefersReducedMotion()) {
+        outlinePhase.value = wide ? "entering-fixed" : "entering-floating";
+      }
+    } else if (!open && prevOpen) {
+      clearOutlineMotion();
+      if (!wide) {
+        const duration = motionDurationMs("--motion-duration-exit");
+        if (duration > 0) {
+          outlinePhase.value = "leaving-floating";
+          outlineLeaveTimer = setTimeout(clearOutlineMotion, duration + 60);
+        }
+      }
+    }
+  },
+  { flush: "sync" },
+);
+
+watch(
+  outlineLeaving,
+  (leaving) => {
+    if (
+      leaving &&
+      rightPanelAside.value?.contains(document.activeElement) &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      document.activeElement.blur();
+    }
+  },
+  { flush: "post" },
+);
+
+type SidebarMotionPhase =
+  | "idle"
+  | "entering-pinned"
+  | "entering-overlay"
+  | "leaving-overlay";
+const sidebarPhase = ref<SidebarMotionPhase>("idle");
+let sidebarLeaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearSidebarMotion() {
+  if (sidebarLeaveTimer !== null) {
+    clearTimeout(sidebarLeaveTimer);
+    sidebarLeaveTimer = null;
+  }
+  sidebarPhase.value = "idle";
+}
+
+const sidebarLeaving = computed(
+  () => sidebarPhase.value === "leaving-overlay",
+);
+const sidebarEntering = computed(
+  () =>
+    sidebarPhase.value === "entering-pinned" ||
+    sidebarPhase.value === "entering-overlay",
+);
+const sidebarRenderMode = computed<"pinned" | "overlay">(() => {
+  if (sidebarPhase.value === "leaving-overlay") return "overlay";
+  return isWide.value ? "pinned" : "overlay";
+});
+
+watch(
+  [sidebarShown, hasWorkspace, isWide],
+  ([shown, hasWs, wide], [prevShown, prevHasWs, prevWide]) => {
+    if (!hasWs || hasWs !== prevHasWs || wide !== prevWide) {
+      clearSidebarMotion();
+      return;
+    }
+    if (shown && !prevShown) {
+      clearSidebarMotion();
+      if (!prefersReducedMotion()) {
+        sidebarPhase.value = wide ? "entering-pinned" : "entering-overlay";
+      }
+    } else if (!shown && prevShown) {
+      clearSidebarMotion();
+      if (!wide) {
+        const duration = motionDurationMs("--motion-duration-enter");
+        if (duration > 0) {
+          sidebarPhase.value = "leaving-overlay";
+          sidebarLeaveTimer = setTimeout(clearSidebarMotion, duration + 60);
+        }
+      }
+    }
+  },
+  { flush: "sync" },
+);
+const comparisonEntering = ref(false);
+watch(
+  comparisonDisplayed,
+  (open, prev) => {
+    comparisonEntering.value = open && !prev && !prefersReducedMotion();
+  },
+  { flush: "sync" },
+);
+const formatToolbarEntering = ref(false);
+watch(
+  formatToolbarVisible,
+  (open, prev) => {
+    formatToolbarEntering.value =
+      open && !prev && isMarkdownOpen.value && !prefersReducedMotion();
+  },
+  { flush: "sync" },
 );
 const isBacklinksVisible = computed(
   () => outlineDisplayed.value && rightPanelTab.value === "backlinks",
@@ -1578,6 +1738,7 @@ async function openBacklinkMatch(match: BacklinkMatch) {
     selection: { anchor: lineInfo.from },
     effects: EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
   });
+  flashJumpLine(activation.view, lineInfo.from);
   activation.view.focus();
   if (!outlineWide.value) {
     handleOutlineNavigate();
@@ -1742,6 +1903,35 @@ const banner = computed(() => {
     largeDocumentWarn,
   });
 });
+
+function syncEditorGeometryNow() {
+  const view = activeEditorView.value;
+  if (!view || !isMarkdownOpen.value || !view.dom.isConnected) {
+    return;
+  }
+  view.requestMeasure();
+  view.lineBlockAtHeight(0);
+}
+
+watch(
+  [
+    () => (isWide.value ? sidebarShown.value : false),
+    () => (isWide.value && sidebarShown.value ? sidebarWidth.value : 0),
+    () => (outlineWide.value ? outlineDisplayed.value : false),
+    comparisonDisplayed,
+    viewportWidth,
+    isMarkdownOpen,
+    formatToolbarVisible,
+    () => banner.value !== null,
+    () => writingPreference.value.fontSize,
+    () => writingPreference.value.lineHeight,
+    () => writingPreference.value.contentWidth,
+  ],
+  () => {
+    syncEditorGeometryNow();
+  },
+  { flush: "post" },
+);
 
 const topBarTabs = computed<TopBarTab[]>(() => {
   const documents = tabs.value.filter(isDocumentTab);
@@ -4337,6 +4527,7 @@ async function jumpToHeading(
     selection: { anchor: heading.position },
     effects: EditorView.scrollIntoView(heading.position, { y: "start" }),
   });
+  flashJumpLine(view, heading.position);
   view.focus();
   return "found";
 }
@@ -4638,6 +4829,7 @@ async function openSearchResult(target: SearchOpenTarget): Promise<boolean> {
     selection: EditorSelection.single(located.from, located.to),
     effects: EditorView.scrollIntoView(located.from, { y: "center" }),
   });
+  flashJumpLine(activation.view, located.from);
   activation.view.focus();
   return true;
 }
@@ -4803,6 +4995,7 @@ async function jumpToPaletteHeading(position: number) {
     selection: { anchor: at },
     effects: EditorView.scrollIntoView(at, { y: "start" }),
   });
+  flashJumpLine(view, at);
   view.focus();
 }
 
@@ -5380,6 +5573,8 @@ onBeforeUnmount(() => {
     clearTimeout(noticeTimer);
     noticeTimer = null;
   }
+  clearSidebarMotion();
+  clearOutlineMotion();
   void saveAllTabs();
   void persistTabsNow();
   clearSnippetCommands();
@@ -5413,10 +5608,12 @@ defineExpose({
       :style="backgroundStyle"
     ></div>
     <AppSidebar
-      v-if="sidebarShown && workspace"
+      v-if="(sidebarShown || sidebarLeaving) && workspace"
       ref="sidebar"
       :width="sidebarWidth"
-      :mode="isWide ? 'pinned' : 'overlay'"
+      :mode="sidebarRenderMode"
+      :entering="sidebarEntering"
+      :leaving="sidebarLeaving"
       :platform="platform"
       :root-name="rootName"
       :root-path="workspace.root"
@@ -5429,6 +5626,7 @@ defineExpose({
       :search-active="searchOpen"
       :show-all-files="showAllFiles"
       :hide-markdown-extension="effectiveHideMarkdownExtension"
+      @motion-done="clearSidebarMotion"
       @hide-sidebar="toggleSidebar"
       @open-folder="chooseFolder"
       @toggle-theme="toggleTheme"
@@ -5487,9 +5685,12 @@ defineExpose({
           <FormatToolbar
             v-if="formatToolbarVisible && isMarkdownOpen"
             ref="formatToolbar"
+            :class="{ 'motion-enter-fade': formatToolbarEntering }"
+            :data-entering="formatToolbarEntering ? '' : undefined"
             :platform="platform"
             :active="formatToolbarState"
             :disabled="editorComposing"
+            @animationend.self="formatToolbarEntering = false"
             @run="runToolbarCommand"
             @menus-will-open="handleFormatToolbarMenuWillOpen"
             @focus-editor="editor?.focus()"
@@ -5579,38 +5780,57 @@ defineExpose({
         </main>
         <ComparisonPane
           v-if="comparisonDisplayed && comparisonDocument"
+          :class="{ 'motion-enter-fade': comparisonEntering }"
+          :data-entering="comparisonEntering ? '' : undefined"
           :documents="comparisonDocuments"
           :selected-id="comparisonDocument.id"
           :resolve-image="resolveComparisonImage"
           :editor-view="activeEditorView"
           :active-document-id="currentMarkdown?.id"
           :cjk-typography="writingPreference.cjkTypography"
+          @animationend.self="comparisonEntering = false"
           @select="comparisonTabId = $event"
           @close="closeComparison"
           @open-link="openComparisonLink"
         />
         <aside
-          v-if="outlineDisplayed && activeEditorView && currentMarkdown"
+          v-if="(outlineDisplayed || outlineLeaving) && activeEditorView && currentMarkdown"
           id="outline-panel"
           ref="rightPanelAside"
-          data-outline-panel
-          :data-placement="outlineWide ? 'fixed' : 'floating'"
+          :data-outline-panel="outlineLeaving ? undefined : ''"
+          :data-placement="outlinePanelFixed ? 'fixed' : 'floating'"
+          :data-entering="outlineEntering ? '' : undefined"
+          :data-leaving="outlineLeaving ? '' : undefined"
           :data-right-panel-tab="rightPanelTab"
+          :inert="outlineLeaving"
+          :aria-hidden="outlineLeaving ? 'true' : undefined"
           :style="{ width: `${OUTLINE_PANEL_WIDTH}px` }"
           tabindex="-1"
           role="navigation"
           :aria-label="rightPanelTab === 'backlinks' ? '反向链接' : '大纲'"
           class="focus-ring flex min-h-0 flex-col overflow-hidden"
-          :class="
-            outlineWide
-              ? 'h-full shrink-0 bg-[var(--nicole-editor-bg)]'
+          :class="[
+            outlineLeaving ? 'pointer-events-none' : '',
+            outlinePanelFixed
+              ? [
+                  'h-full shrink-0 bg-[var(--nicole-editor-bg)]',
+                  outlinePhase === 'entering-fixed'
+                    ? 'motion-enter-outline-fixed'
+                    : '',
+                ]
               : [
-                  'absolute right-2 z-[var(--z-popover)] rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[13px] shadow-[var(--shadow-lg)]',
+                  'surface-popover absolute right-2 z-[var(--z-popover)]',
+                  outlinePhase === 'entering-floating'
+                    ? 'motion-enter-popover'
+                    : outlinePhase === 'leaving-floating'
+                      ? 'motion-leave-popover'
+                      : '',
                   formatToolbarVisible
                     ? 'top-[44px] max-h-[calc(100%-3.25rem)]'
                     : 'top-2 max-h-[calc(100%-1rem)]',
-                ]
-          "
+                ],
+          ]"
+          @animationend.self="clearOutlineMotion"
         >
           <div
             class="flex shrink-0 items-center gap-1 px-2 pb-2 pt-3"
@@ -5672,7 +5892,7 @@ defineExpose({
             id="right-panel-body-outline"
             role="tabpanel"
             aria-labelledby="right-panel-tab-outline"
-            class="flex min-h-0 flex-1 flex-col overflow-hidden"
+            class="motion-enter-fade flex min-h-0 flex-1 flex-col overflow-hidden"
           >
             <Outline
               :key="outlinePanelKey"
@@ -5689,7 +5909,7 @@ defineExpose({
             id="right-panel-body-backlinks"
             role="tabpanel"
             aria-labelledby="right-panel-tab-backlinks"
-            class="flex min-h-0 flex-1 flex-col overflow-hidden"
+            class="motion-enter-fade flex min-h-0 flex-1 flex-col overflow-hidden"
           >
             <BacklinksPanel
               ref="backlinksPanel"

@@ -468,4 +468,39 @@ describe("UnusedImagesDialog", () => {
       globalThis.IntersectionObserver = originalIO;
     }
   });
+
+  it("omits trailing ellipsis from the trashing button label", async () => {
+    const Comp = defineComponent({
+      setup() {
+        return () =>
+          h(UnusedImagesDialog, {
+            open: true,
+            loading: false,
+            trashing: true,
+            error: null,
+            trashLabel: "移到废纸篓",
+            report: {
+              unused: [
+                {
+                  path: "assets/a.png",
+                  name: "a.png",
+                  size: 1024,
+                  modifiedAt: "2026-12-01T00:00:00Z",
+                },
+              ],
+              totalAssets: 1,
+              scannedMarkdown: 1,
+            },
+          });
+      },
+    });
+    app = createApp(Comp);
+    app.mount(host);
+    await settle();
+    expect(
+      document.body
+        .querySelector<HTMLButtonElement>("[data-unused-images-confirm]")
+        ?.textContent?.trim(),
+    ).toBe("正在移除");
+  });
 });

@@ -123,23 +123,35 @@ onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
       <label for="comparison-document" class="shrink-0 text-[12px] text-[var(--text-muted)]">只读对照</label>
       <select
         id="comparison-document"
-        class="focus-ring min-w-0 flex-1 rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 py-1 text-[12px]"
+        class="field-control focus-ring min-w-0 flex-1 px-2 py-1 text-[12px]"
         :value="selectedId"
         @change="emit('select', Number(($event.target as HTMLSelectElement).value))"
       >
         <option v-for="doc in documents" :key="doc.id" :value="doc.id">{{ doc.name }}</option>
       </select>
-      <button type="button" class="focus-ring shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12px] hover:bg-[var(--surface-subtle)] disabled:opacity-50" :aria-pressed="synchronized" :disabled="!editorView || previewBlocked" title="同一文档按源码位置同步，不同文档按滚动比例同步" @click="synchronized = !synchronized">同步滚动</button>
-      <button type="button" class="focus-ring shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)]" aria-label="关闭文档对照" @click="emit('close')">关闭</button>
+      <button
+        type="button"
+        class="focus-ring shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12px] transition-colors disabled:opacity-50"
+        :class="
+          synchronized
+            ? 'bg-[var(--surface-subtle)] font-medium text-[var(--text-primary)]'
+            : 'text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]'
+        "
+        :aria-pressed="synchronized"
+        :disabled="!editorView || previewBlocked"
+        title="同一文档按源码位置同步，不同文档按滚动比例同步"
+        @click="synchronized = !synchronized"
+      >同步滚动</button>
+      <button type="button" class="focus-ring shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]" aria-label="关闭文档对照" @click="emit('close')">关闭</button>
     </div>
     <div ref="readingHost" data-nicole-reading class="min-h-0 flex-1 overflow-auto px-5 py-5" tabindex="0" aria-label="对照文档正文" :aria-busy="pending">
       <p v-if="previewBlocked" role="status" class="text-[13px] text-[var(--text-muted)]">文档过大或包含超长单行，暂不支持只读对照预览。</p>
-      <p v-else-if="pending && !html" role="status" class="text-[13px] text-[var(--text-muted)]">正在生成预览…</p>
+      <p v-else-if="pending && !html" role="status" class="text-[13px] text-[var(--text-muted)]">正在生成预览</p>
       <template v-else-if="failed">
         <p role="status" class="text-[13px] text-[var(--text-muted)]">暂时无法预览，以下显示 Markdown 原文。</p>
         <pre class="whitespace-pre-wrap break-words text-[13px]">{{ selected?.text }}</pre>
       </template>
-      <div v-else class="nicole-reading-preview" :data-nicole-cjk-typography="cjkTypography ? 'true' : undefined" @click="handleLink" @auxclick="handleLink" v-html="html"></div>
+      <div v-else class="nicole-reading-preview motion-enter-fade" :data-nicole-cjk-typography="cjkTypography ? 'true' : undefined" @click="handleLink" @auxclick="handleLink" v-html="html"></div>
     </div>
   </aside>
 </template>

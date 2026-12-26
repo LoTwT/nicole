@@ -135,6 +135,7 @@ import {
 import { createCommandKeymap } from "./keymap";
 import { resolveSmartPaste } from "./paste";
 import { editorTheme, highlightStyle } from "./theme";
+import { jumpHighlightExtension } from "./jump-highlight";
 import { writingExtensions } from "./writing";
 import { viewportWindowExtension } from "./viewport-window";
 import { workspaceLinkCompletion } from "./link-completion";
@@ -1268,6 +1269,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     codeBlockBackground,
     selectionLayerClip,
     editorTheme,
+    jumpHighlightExtension(),
     keymapCompartment.of(createCommandKeymap(enabledCommands, platform)),
     writingCompartment.of(writingExtensions(options.writingPreferences)),
     imageHandlers(onPasteImage, createTicketAt),

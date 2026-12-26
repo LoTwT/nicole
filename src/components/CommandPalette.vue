@@ -423,7 +423,7 @@ watch(mode, (next) => {
     >
       <section
         ref="panel"
-        class="absolute left-1/2 flex max-h-[min(70vh,480px)] w-[min(560px,calc(100%-48px))] -translate-x-1/2 flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-lg)]"
+        class="surface-popover motion-enter-popover absolute left-1/2 flex max-h-[min(70vh,480px)] w-[min(560px,calc(100%-48px))] -translate-x-1/2 flex-col overflow-hidden"
         :style="{ top: '72px' }"
         role="dialog"
         aria-modal="true"

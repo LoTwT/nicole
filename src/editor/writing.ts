@@ -181,10 +181,18 @@ const plugin = ViewPlugin.fromClass(
 );
 
 const writingTheme = EditorView.theme({
-  ".cm-nicole-unfocused": { opacity: "0.38" },
+  ".cm-nicole-unfocused": {
+    opacity: "0.38",
+    transition: "opacity var(--motion-duration-enter) var(--ease-out-soft)",
+  },
   "&.cm-nicole-typewriter .cm-content": {
     paddingTop: "min(35vh, 300px)",
     paddingBottom: "min(35vh, 300px)",
+  },
+  "@media (prefers-reduced-motion: reduce)": {
+    ".cm-nicole-unfocused": {
+      transition: "none",
+    },
   },
 });
 

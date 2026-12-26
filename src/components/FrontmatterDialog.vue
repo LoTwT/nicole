@@ -52,14 +52,14 @@ function handleKeydown(event: KeyboardEvent) {
             <input
               v-model="field.key"
               :aria-label="`字段 ${index + 1} 名称`"
-              class="focus-ring mt-1 w-full rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+              class="field-control focus-ring mt-1 w-full px-2 py-1 text-[13px]"
             />
           </label>
           <label class="text-[12px]">类型
             <select
               v-model="field.kind"
               :aria-label="`字段 ${index + 1} 类型`"
-              class="focus-ring mt-1 block rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+              class="field-control focus-ring mt-1 block px-2 py-1 text-[13px]"
             >
               <option value="text">文字</option><option value="number">数字</option><option value="boolean">布尔值</option><option value="yaml">YAML</option>
             </select>
@@ -75,14 +75,14 @@ function handleKeydown(event: KeyboardEvent) {
               v-if="field.kind === 'boolean'"
               v-model="field.value"
               :aria-label="`字段 ${index + 1} 值`"
-              class="focus-ring mt-1 block rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+              class="field-control focus-ring mt-1 block px-2 py-1 text-[13px]"
             ><option value="true">true</option><option value="false">false</option></select>
             <textarea
               v-else
               v-model="field.value"
               :aria-label="`字段 ${index + 1} 值`"
               :rows="field.kind === 'yaml' || field.value.includes('\n') ? 3 : 1"
-              class="focus-ring mt-1 block w-full rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
+              class="field-control focus-ring mt-1 block w-full px-2 py-1 text-[13px]"
               :class="field.kind === 'yaml' && 'font-mono'"
               spellcheck="false"
             ></textarea>
@@ -95,7 +95,7 @@ function handleKeydown(event: KeyboardEvent) {
         :disabled="fields.length >= 200"
         @click="addField"
       >添加字段</button>
-      <p v-if="error" role="alert" class="mb-0 mt-2 text-[12px] text-[var(--status-danger-fg)]">{{ error }}</p>
+      <p v-if="error" role="alert" class="motion-enter-popover mb-0 mt-2 text-[12px] text-[var(--status-danger-fg)]">{{ error }}</p>
     </div>
     <template #actions>
       <button type="button" class="button-secondary focus-ring rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]" @click="emit('cancel')">取消</button>

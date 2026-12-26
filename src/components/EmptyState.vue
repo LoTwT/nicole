@@ -334,11 +334,11 @@ defineExpose({
                 </div>
                 <button
                   type="button"
-                  class="group/remove focus-ring absolute -right-2 -top-2 z-10 grid size-6 place-items-center rounded-full bg-transparent"
+                  class="group/remove focus-ring absolute -right-2 -top-2 z-10 grid size-6 place-items-center rounded-full bg-transparent transition-[opacity,transform]"
                   :class="
                     item.missing
-                      ? 'opacity-100'
-                      : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100'
+                      ? 'scale-100 opacity-100'
+                      : 'scale-90 opacity-0 group-hover:scale-100 group-hover:opacity-100 focus-visible:scale-100 focus-visible:opacity-100 group-focus-within:scale-100 group-focus-within:opacity-100'
                   "
                   :aria-label="removeRecentLabel(item)"
                   :title="removeRecentLabel(item)"
@@ -360,7 +360,7 @@ defineExpose({
     <div
       v-if="dropActive"
       data-drop-hint
-      class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-[var(--radius-card)] border-2 border-dashed border-[var(--nicole-primary-fill)] bg-[var(--surface-canvas)]"
+      class="motion-enter-fade pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-[var(--radius-card)] border-2 border-dashed border-[var(--nicole-primary-fill)] bg-[var(--surface-canvas)]"
     >
       <div
         data-drop-hint-tint

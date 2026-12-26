@@ -64,7 +64,7 @@ const numericFields = [
     class="mt-5 border-t border-[var(--border-subtle)] pt-5 text-[13px] text-[var(--text-primary)]"
     data-writing-settings
   >
-    <div class="space-y-3.5">
+    <div class="space-y-4">
       <h2 class="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
         长文写作
       </h2>
@@ -115,7 +115,7 @@ const numericFields = [
       </div>
     </div>
 
-    <div class="mt-5 space-y-3.5 border-t border-[var(--border-subtle)] pt-5">
+    <div class="mt-5 space-y-4 border-t border-[var(--border-subtle)] pt-5">
       <h2 class="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
         阅读排版
       </h2>
@@ -127,7 +127,7 @@ const numericFields = [
         <span>{{ field.label }}</span>
         <input
           type="number"
-          class="focus-ring w-24 rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] px-2 py-1 tabular-nums"
+          class="field-control focus-ring w-24 bg-[var(--surface-subtle)] px-2 py-1 tabular-nums"
           :min="field.min"
           :max="field.max"
           :step="field.step"
@@ -181,13 +181,13 @@ const numericFields = [
           aria-label="自定义阅读 CSS"
           spellcheck="false"
           rows="7"
-          class="focus-ring w-full rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] p-2 font-mono"
+          class="field-control focus-ring w-full bg-[var(--surface-subtle)] p-2 font-mono"
           placeholder=".cm-content { color: #544b48; }"
         />
         <p
           v-if="cssError"
           role="alert"
-          class="mb-0 mt-2 text-[12px] text-[var(--status-danger-fg)]"
+          class="motion-enter-popover mb-0 mt-2 text-[12px] text-[var(--status-danger-fg)]"
         >
           {{ cssError }}
         </p>

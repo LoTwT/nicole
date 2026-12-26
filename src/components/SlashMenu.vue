@@ -81,7 +81,7 @@ watch(
   <Teleport to="body">
     <div
       ref="menu"
-      class="fixed w-[260px] overflow-hidden rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-lg)]"
+      class="surface-popover motion-enter-fade fixed w-[260px] overflow-hidden"
       :style="{
         left: `${position.left}px`,
         top: `${position.top}px`,

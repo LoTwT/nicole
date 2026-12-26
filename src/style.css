@@ -5,9 +5,16 @@
   --font-sans: var(--app-font-sans, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-reading: var(--app-font-reading, Georgia, "Songti SC", serif);
+  --default-transition-duration: var(--motion-duration-feedback);
+  --default-transition-timing-function: var(--ease-standard);
 }
 
 :root {
+  --motion-duration-feedback: var(--duration-fast);
+  --motion-duration-exit: var(--duration-fast);
+  --motion-duration-surface: var(--duration-fast);
+  --motion-duration-enter: var(--duration-normal);
+  --motion-duration-layout: var(--duration-slow);
   --reading-font-mono: var(--app-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   --nicole-syntax-mark: var(--reading-syntax-mark, var(--text-muted));
   --nicole-caret: var(--reading-caret, var(--text-accent));
@@ -31,6 +38,7 @@
   --nicole-sidebar-bg: var(--surface-panel);
   --nicole-toolbar-bg: var(--surface-canvas);
   --nicole-settings-nav-bg: transparent;
+  --nicole-field-border: color-mix(in srgb, var(--border-strong) 90%, var(--surface-canvas));
 }
 
 .dark {
@@ -43,6 +51,7 @@
   --nicole-primary-content: var(--color-lavender-900);
   --nicole-primary-content-hover: var(--color-lavender-900);
   --nicole-primary-content-active: var(--color-lavender-900);
+  --nicole-field-border: var(--border-strong);
 }
 
 html,
@@ -69,6 +78,14 @@ body {
 
 .topbar {
   padding-right: calc(0.5rem + var(--mygo-titlebar-inset-right, 0px));
+}
+
+.topbar::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-bottom: 1px solid var(--border-subtle);
+  pointer-events: none;
 }
 
 .topbar--inset-left {
@@ -101,6 +118,7 @@ body {
   inset: 0;
   background: var(--surface-canvas);
   opacity: 0.55;
+  animation: nicole-scrim-in var(--motion-duration-feedback) var(--ease-standard);
 }
 
 .command-palette-scrim::before {
@@ -110,6 +128,191 @@ body {
 .app-modal-scrim > *,
 .command-palette-scrim > * {
   position: relative;
+}
+
+main:has([data-nicole-table-dialog]),
+[data-editor-host]:has([data-nicole-table-dialog]) {
+  z-index: var(--z-modal);
+}
+
+@keyframes nicole-scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes nicole-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+}
+
+@keyframes nicole-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--nicole-enter-y, -4px));
+  }
+}
+
+@keyframes nicole-popover-out {
+  to {
+    opacity: 0;
+    transform: translateY(var(--nicole-enter-y, -4px));
+  }
+}
+
+@keyframes nicole-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes nicole-drawer-out {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes nicole-sidebar-content-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+
+@keyframes nicole-outline-content-in {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+}
+
+@keyframes nicole-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes nicole-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+
+@keyframes nicole-settings-pane-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@layer components {
+  .field-control {
+    border: 1px solid var(--nicole-field-border);
+    border-radius: var(--radius-control);
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
+    transition: var(--transition-interactive);
+  }
+
+  .field-control:hover:not(:disabled) {
+    border-color: var(--border-strong);
+  }
+
+  .field-control:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  .field-group {
+    border: 1px solid var(--nicole-field-border);
+    transition: var(--transition-interactive);
+  }
+
+  .field-group:hover {
+    border-color: var(--border-strong);
+  }
+
+  .surface-popover {
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-card);
+    background-color: var(--surface-elevated);
+    color: var(--text-primary);
+    font-size: 13px;
+    box-shadow: var(--shadow-lg);
+  }
+
+  .icon-button {
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-sm);
+    color: var(--icon-button-fg, var(--text-muted));
+    transition: var(--transition-interactive);
+  }
+
+  .icon-button:hover:not(:disabled) {
+    background-color: var(--icon-button-hover-bg, var(--surface-subtle));
+    color: var(--text-primary);
+  }
+
+  .icon-button:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+
+  .icon-button:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  .motion-enter-dialog {
+    animation: nicole-dialog-in var(--motion-duration-enter) var(--ease-emphasized);
+  }
+
+  .motion-enter-popover {
+    animation: nicole-popover-in var(--motion-duration-feedback) var(--ease-standard);
+  }
+
+  .motion-leave-popover {
+    animation: nicole-popover-out var(--motion-duration-exit) var(--ease-standard) forwards;
+  }
+
+  .motion-enter-popover[data-placement="above"] {
+    --nicole-enter-y: 4px;
+  }
+
+  .motion-enter-drawer {
+    animation: nicole-drawer-in var(--motion-duration-layout) var(--ease-standard);
+  }
+
+  .motion-leave-drawer {
+    animation: nicole-drawer-out var(--motion-duration-enter) var(--ease-standard) forwards;
+  }
+
+  .motion-enter-sidebar-content {
+    animation: nicole-sidebar-content-in var(--motion-duration-enter) var(--ease-standard);
+  }
+
+  .motion-enter-outline-fixed {
+    animation: nicole-outline-content-in var(--motion-duration-enter) var(--ease-standard);
+  }
+
+  .motion-enter-fade {
+    animation: nicole-fade-in var(--motion-duration-feedback) var(--ease-standard);
+  }
+
+  .motion-enter-notice {
+    animation: nicole-notice-in var(--motion-duration-feedback) var(--ease-out-soft);
+  }
+
+  .motion-enter-tree-group {
+    animation: nicole-popover-in var(--motion-duration-feedback) var(--ease-out-soft);
+  }
+
+  .motion-enter-settings-pane {
+    animation: nicole-settings-pane-in var(--motion-duration-feedback) var(--ease-out-soft);
+  }
 }
 
 .sidebar-resizer {
@@ -132,6 +335,7 @@ body {
   border-color: var(--nicole-primary-fill);
   background-color: var(--nicole-primary-fill);
   color: var(--nicole-primary-content);
+  transition: var(--transition-interactive);
 }
 
 .button-primary:hover:not(:disabled) {
@@ -144,6 +348,7 @@ body {
   border-color: var(--nicole-primary-fill-active);
   background-color: var(--nicole-primary-fill-active);
   color: var(--nicole-primary-content-active);
+  transform: scale(0.98);
 }
 
 .button-primary:focus-visible {
@@ -155,13 +360,19 @@ body {
   border-color: var(--border-default);
   background-color: var(--surface-subtle);
   color: var(--text-primary);
+  transition: var(--transition-interactive);
 }
 
 .button-secondary:hover:not(:disabled) {
   background-color: var(--surface-muted);
 }
 
-.segmented-option:has(input:focus-visible) {
+.button-secondary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.segmented-option:has(input:focus-visible),
+.field-group:has(input:focus-visible) {
   z-index: 1;
   outline: 2px solid var(--focus-ring-color);
   outline-offset: 1px;
@@ -169,15 +380,67 @@ body {
 }
 
 @media (prefers-contrast: more) {
-  .segmented-option:has(input:focus-visible) {
+  .segmented-option:has(input:focus-visible),
+  .field-group:has(input:focus-visible) {
     outline-width: 3px;
-    box-shadow: var(--focus-ring-contrast-shadow, none);
+    box-shadow: none;
   }
 }
 
 @media (forced-colors: active) {
-  .segmented-option:has(input:focus-visible) {
+  .segmented-option:has(input:focus-visible),
+  .field-group:has(input:focus-visible) {
     outline-color: Highlight;
     box-shadow: none;
+  }
+}
+
+:root[data-theme-switching] {
+  --motion-duration-feedback: var(--duration-instant);
+  --motion-duration-surface: var(--duration-instant);
+  --default-transition-duration: var(--duration-instant);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-feedback: var(--duration-instant);
+    --motion-duration-exit: var(--duration-instant);
+    --motion-duration-surface: var(--duration-instant);
+    --motion-duration-enter: var(--duration-instant);
+    --motion-duration-layout: var(--duration-instant);
+    --default-transition-duration: var(--duration-instant);
+  }
+
+  .app-modal-scrim::before,
+  .command-palette-scrim::before,
+  .motion-enter-dialog,
+  .motion-enter-popover,
+  .motion-leave-popover,
+  .motion-enter-drawer,
+  .motion-leave-drawer,
+  .motion-enter-sidebar-content,
+  .motion-enter-outline-fixed,
+  .motion-enter-fade,
+  .motion-enter-notice,
+  .motion-enter-tree-group,
+  .motion-enter-settings-pane {
+    animation: none;
+  }
+
+  .button-primary,
+  .button-secondary,
+  .field-control,
+  .field-group,
+  .icon-button {
+    transition: none;
+  }
+
+  .button-primary:active,
+  .button-primary:active:not(:disabled),
+  .button-secondary:active,
+  .button-secondary:active:not(:disabled),
+  .icon-button:active,
+  .icon-button:active:not(:disabled) {
+    transform: none;
   }
 }

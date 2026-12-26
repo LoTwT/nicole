@@ -255,7 +255,7 @@ function submit() {
     <div v-else class="space-y-3" data-unused-images-list>
       <p
         v-if="error"
-        class="m-0 rounded-[var(--radius-control)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-2.5 py-1.5 text-[12px] text-[var(--status-danger-fg)]"
+        class="motion-enter-popover m-0 rounded-[var(--radius-control)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-2.5 py-1.5 text-[12px] text-[var(--status-danger-fg)]"
         role="alert"
         data-unused-images-error
       >
@@ -355,7 +355,7 @@ function submit() {
         :disabled="trashing || selectedCount === 0"
         @click="submit"
       >
-        {{ trashing ? "正在移除…" : trashLabel }}
+        {{ trashing ? "正在移除" : trashLabel }}
       </button>
     </template>
   </AppDialog>

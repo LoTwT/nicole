@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 
 import {
   editSelectionRange,
@@ -47,6 +47,23 @@ const renameRange = computed<[number, number]>(() =>
 );
 
 const paddingLeft = computed(() => `${4 + props.depth * 14}px`);
+const groupEntering = ref(false);
+
+watch(
+  () => props.node.expanded,
+  (expanded, previous) => {
+    if (
+      expanded &&
+      !previous &&
+      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      groupEntering.value = true;
+    } else if (!expanded) {
+      groupEntering.value = false;
+    }
+  },
+  { flush: "sync" },
+);
 
 function activate() {
   if (props.node.isDir) {
@@ -95,7 +112,7 @@ function activate() {
       :class="[
         isSelected
           ? 'bg-[var(--nicole-selected-row)] text-[var(--text-primary)]'
-          : 'hover:bg-[var(--nicole-file-tree-hover)]',
+          : 'transition-colors hover:bg-[var(--nicole-file-tree-hover)]',
         isMuted && !isSelected ? 'text-[var(--text-muted)]' : 'text-[var(--text-secondary)]',
       ]"
       :style="{ paddingLeft }"
@@ -105,9 +122,10 @@ function activate() {
     >
       <AppIcon
         v-if="node.isDir"
-        :name="node.expanded ? 'chevron-down' : 'chevron-right'"
+        name="chevron-right"
         :size="12"
-        class="shrink-0 text-[var(--text-muted)]"
+        class="shrink-0 text-[var(--text-muted)] transition-transform"
+        :class="{ 'rotate-90': node.expanded }"
       />
       <span v-else class="w-3 shrink-0"></span>
       <AppIcon
@@ -121,7 +139,13 @@ function activate() {
       <span v-if="node.loading" class="text-[11px] text-[var(--text-muted)]">读取中</span>
     </div>
 
-    <div v-if="node.isDir && node.expanded" role="group">
+    <div
+      v-if="node.isDir && node.expanded"
+      role="group"
+      :class="{ 'motion-enter-tree-group': groupEntering }"
+      :data-entering="groupEntering ? '' : undefined"
+      @animationend.self="groupEntering = false"
+    >
       <div
         v-if="editing?.kind !== undefined && editing.kind !== 'rename' && editing.target === node.path"
         class="flex h-[26px] items-center gap-1.5 pr-1"

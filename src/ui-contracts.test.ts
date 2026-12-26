@@ -15,6 +15,20 @@ const cssSources = import.meta.glob<string>("./**/*.css", {
   eager: true,
 });
 
+const editorStyleSources = import.meta.glob<string>(
+  [
+    "./editor/theme.ts",
+    "./editor/tables/index.ts",
+    "./editor/writing.ts",
+    "./editor/jump-highlight.ts",
+  ],
+  {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  },
+);
+
 function stripCssComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, "");
 }
@@ -167,10 +181,22 @@ describe("UI spec static contracts (docs/specs/ui.md)", () => {
         checkCss(file, style);
       }
     }
+    for (const [file, source] of Object.entries(editorStyleSources)) {
+      const cleaned = stripCssComments(source);
+      if (/backdropFilter|backdrop-filter/i.test(cleaned)) {
+        violations.push(`${file}: backdrop-filter`);
+      }
+      if (/willChange|will-change/i.test(cleaned)) {
+        violations.push(`${file}: will-change`);
+      }
+      if (/\banimation(?:IterationCount|-iteration-count)?\s*[:=][^;\n]*\binfinite\b/i.test(cleaned)) {
+        violations.push(`${file}: infinite animation`);
+      }
+    }
     expect(violations).toEqual([]);
   });
 
-  it("P-2: Vue UI components do not hardcode color literals in templates or styles", () => {
+  it("P-2: Vue UI components and editor themes do not hardcode color literals in templates or styles", () => {
     const violations: string[] = [];
     const arbitraryColorClass =
       /\b(?:bg|text|border|ring|outline|fill|stroke|from|to|via)-\[(?:#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i;
@@ -193,6 +219,15 @@ describe("UI spec static contracts (docs/specs/ui.md)", () => {
         const cleanedStyle = stripCssComments(style);
         if (cssColorLiteral.test(cleanedStyle)) {
           violations.push(`${file} <style>: hardcoded color literal`);
+        }
+      }
+    }
+    for (const [file, source] of Object.entries(editorStyleSources)) {
+      const themeStart = source.search(/EditorView\.(?:base)?theme\s*\(/i);
+      if (themeStart !== -1) {
+        const themeSlice = stripCssComments(source.slice(themeStart));
+        if (cssColorLiteral.test(themeSlice)) {
+          violations.push(`${file}: hardcoded color literal in EditorView theme`);
         }
       }
     }

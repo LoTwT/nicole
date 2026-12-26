@@ -466,7 +466,7 @@ defineExpose({ closeMenus });
         <button
           v-if="item.kind === 'command'"
           type="button"
-          class="focus-ring grid size-7 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40"
+          class="icon-button focus-ring size-7 shrink-0 rounded-[var(--radius-control)] [--icon-button-fg:var(--text-secondary)]"
           :class="{
             'bg-[var(--accent-soft)] text-[var(--text-primary)]': isActive(
               item.command.id,
@@ -518,7 +518,7 @@ defineExpose({ closeMenus });
             data-format-menu="paragraph"
             role="menu"
             aria-label="段落类型"
-            class="absolute left-0 top-[calc(100%+4px)] z-[var(--z-popover)] w-48 rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 text-[13px] shadow-[var(--shadow-lg)]"
+            class="surface-popover motion-enter-popover absolute left-0 top-[calc(100%+4px)] z-[var(--z-popover)] w-48 p-1"
           >
             <button
               v-for="command in paragraphCommands"
@@ -550,7 +550,7 @@ defineExpose({ closeMenus });
           ref="moreTrigger"
           type="button"
           data-format-more
-          class="focus-ring grid size-7 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40"
+          class="icon-button focus-ring size-7 shrink-0 rounded-[var(--radius-control)] [--icon-button-fg:var(--text-secondary)]"
           :aria-expanded="moreOpen"
           aria-haspopup="menu"
           aria-label="更多"
@@ -568,7 +568,7 @@ defineExpose({ closeMenus });
           data-format-menu="more"
           role="menu"
           aria-label="更多格式"
-          class="absolute right-0 top-[calc(100%+4px)] z-[var(--z-popover)] max-h-[min(70vh,420px)] w-56 overflow-y-auto rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 text-[13px] shadow-[var(--shadow-lg)]"
+          class="surface-popover motion-enter-popover absolute right-0 top-[calc(100%+4px)] z-[var(--z-popover)] max-h-[min(70vh,420px)] w-56 overflow-y-auto p-1"
         >
           <template v-for="entry in moreEntries" :key="entry.key">
             <div
