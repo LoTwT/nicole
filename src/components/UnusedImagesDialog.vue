@@ -252,7 +252,7 @@ function submit() {
     <p v-else-if="items.length === 0" class="m-0" data-unused-images-empty>
       assets 文件夹中没有未引用的图片。
     </p>
-    <div v-else class="space-y-3" data-unused-images-list>
+    <div v-else class="flex flex-col gap-3" data-unused-images-list>
       <p
         v-if="error"
         class="motion-enter-popover m-0 rounded-[var(--radius-control)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-2.5 py-1.5 text-[12px] text-[var(--status-danger-fg)]"

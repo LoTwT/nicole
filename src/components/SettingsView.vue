@@ -432,8 +432,8 @@ defineExpose({ focusEntry });
             </p>
           </header>
 
-          <div class="space-y-4">
-            <h2 class="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
+          <div>
+            <h2 class="m-0 mb-3 text-[14px] font-semibold text-[var(--text-primary)]">
               主题
             </h2>
             <div>
@@ -484,14 +484,15 @@ defineExpose({ focusEntry });
           </div>
 
           <div
-            class="mt-5 space-y-4 border-t border-[var(--border-subtle)] pt-5"
+            class="mt-6 border-t border-[var(--border-subtle)] pt-6"
             data-settings-background
           >
-            <h2 class="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
+            <h2 class="m-0 mb-3 text-[14px] font-semibold text-[var(--text-primary)]">
               背景图片
             </h2>
 
-            <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-col gap-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex min-w-0 items-center gap-3">
                 <div
                   v-if="hasBackgroundImage"
@@ -539,7 +540,7 @@ defineExpose({ focusEntry });
               </div>
             </div>
 
-            <div v-if="hasBackgroundImage" class="motion-enter-fade space-y-4">
+            <div v-if="hasBackgroundImage" class="motion-enter-fade flex flex-col gap-4">
               <div>
                 <div class="flex items-center justify-between gap-4">
                   <label
@@ -626,14 +627,16 @@ defineExpose({ focusEntry });
                 </select>
               </div>
             </div>
+            </div>
           </div>
 
-          <div class="mt-5 space-y-4 border-t border-[var(--border-subtle)] pt-5">
-            <h2 class="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
+          <div class="mt-6 border-t border-[var(--border-subtle)] pt-6">
+            <h2 class="m-0 mb-3 text-[14px] font-semibold text-[var(--text-primary)]">
               字体
             </h2>
 
-            <div>
+            <div class="flex flex-col gap-4">
+              <div>
               <div class="flex items-center justify-between gap-4">
                 <label
                   for="settings-ui-font"
@@ -728,6 +731,7 @@ defineExpose({ focusEntry });
                 const note = "代码字体预览";
               </p>
             </div>
+            </div>
           </div>
         </section>
 
@@ -748,50 +752,52 @@ defineExpose({ focusEntry });
             </p>
           </header>
 
-          <div class="space-y-4">
-            <h2 class="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
+          <div>
+            <h2 class="m-0 mb-3 text-[14px] font-semibold text-[var(--text-primary)]">
               显示规则
             </h2>
-            <div>
-              <label class="flex items-center gap-2 text-[13px] text-[var(--text-primary)]">
-                <input
-                  type="checkbox"
-                  class="focus-ring size-4"
-                  :checked="showAllFiles"
-                  @change="emit('update:show-all-files', checkedValue($event))"
-                />
-                显示所有文件
-              </label>
-              <p class="mb-0 mt-1 pl-6 text-[12px] text-[var(--text-muted)]">
-                关闭后仅显示 Markdown 文档与文件夹，已打开的非 Markdown 标签页不受影响
-              </p>
-            </div>
-            <div>
-              <label
-                class="flex items-center gap-2 text-[13px]"
-                :class="
-                  showAllFiles
-                    ? 'text-[var(--text-muted)]'
-                    : 'text-[var(--text-primary)]'
-                "
-              >
-                <input
-                  type="checkbox"
-                  class="focus-ring size-4"
-                  :checked="hideMarkdownExtension"
-                  :disabled="showAllFiles"
-                  @change="
-                    emit(
-                      'update:hide-markdown-extension',
-                      checkedValue($event),
-                    )
+            <div class="flex flex-col gap-4">
+              <div>
+                <label class="flex items-center gap-2 text-[13px] text-[var(--text-primary)]">
+                  <input
+                    type="checkbox"
+                    class="focus-ring size-4 shrink-0"
+                    :checked="showAllFiles"
+                    @change="emit('update:show-all-files', checkedValue($event))"
+                  />
+                  显示所有文件
+                </label>
+                <p class="mb-0 mt-1 pl-6 text-[12px] text-[var(--text-muted)]">
+                  关闭后仅显示 Markdown 文档与文件夹，已打开的非 Markdown 标签页不受影响
+                </p>
+              </div>
+              <div>
+                <label
+                  class="flex items-center gap-2 text-[13px]"
+                  :class="
+                    showAllFiles
+                      ? 'text-[var(--text-muted)]'
+                      : 'text-[var(--text-primary)]'
                   "
-                />
-                隐藏 .md 后缀
-              </label>
-              <p class="mb-0 mt-1 pl-6 text-[12px] text-[var(--text-muted)]">
-                仅在取消“显示所有文件”后可用并生效，同时作用于文件树与标签页名称，不改变真实路径
-              </p>
+                >
+                  <input
+                    type="checkbox"
+                    class="focus-ring size-4 shrink-0"
+                    :checked="hideMarkdownExtension"
+                    :disabled="showAllFiles"
+                    @change="
+                      emit(
+                        'update:hide-markdown-extension',
+                        checkedValue($event),
+                      )
+                    "
+                  />
+                  隐藏 .md 后缀
+                </label>
+                <p class="mb-0 mt-1 pl-6 text-[12px] text-[var(--text-muted)]">
+                  仅在取消“显示所有文件”后可用并生效，同时作用于文件树与标签页名称，不改变真实路径
+                </p>
+              </div>
             </div>
           </div>
         </section>
@@ -813,51 +819,53 @@ defineExpose({ focusEntry });
             </p>
           </header>
 
-          <div class="space-y-4">
-            <h2 class="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
+          <div>
+            <h2 class="m-0 mb-3 text-[14px] font-semibold text-[var(--text-primary)]">
               工具栏与命令
             </h2>
-            <label class="flex items-center gap-2 text-[13px] text-[var(--text-primary)]">
-              <input
-                type="checkbox"
-                class="focus-ring size-4"
-                :checked="formatToolbarVisible"
-                @change="
-                  emit(
-                    'update:format-toolbar-visible',
-                    checkedValue($event),
-                  )
-                "
-              />
-              显示格式工具栏
-            </label>
-            <fieldset class="m-0 border-0 p-0">
-              <legend class="p-0 text-[13px] text-[var(--text-primary)]">
-                slash 命令
-              </legend>
-              <div class="mt-2 flex flex-wrap gap-x-5 gap-y-2 pl-1">
-                <label
-                  v-for="slashMode in slashModes"
-                  :key="slashMode.id"
-                  class="flex items-center gap-2 text-[13px] text-[var(--text-primary)]"
-                >
-                  <input
-                    type="checkbox"
-                    class="focus-ring size-4"
-                    :checked="slashEnabled[slashMode.id]"
-                    :data-slash-mode="slashMode.id"
-                    @change="
-                      emit(
-                        'update:slash-enabled',
-                        slashMode.id,
-                        checkedValue($event),
-                      )
-                    "
-                  />
-                  {{ slashMode.label }}
-                </label>
-              </div>
-            </fieldset>
+            <div class="flex flex-col gap-4">
+              <label class="flex items-center gap-2 text-[13px] text-[var(--text-primary)]">
+                <input
+                  type="checkbox"
+                  class="focus-ring size-4 shrink-0"
+                  :checked="formatToolbarVisible"
+                  @change="
+                    emit(
+                      'update:format-toolbar-visible',
+                      checkedValue($event),
+                    )
+                  "
+                />
+                显示格式工具栏
+              </label>
+              <fieldset class="m-0 border-0 p-0">
+                <legend class="p-0 text-[13px] text-[var(--text-primary)]">
+                  slash 命令
+                </legend>
+                <div class="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+                  <label
+                    v-for="slashMode in slashModes"
+                    :key="slashMode.id"
+                    class="flex items-center gap-2 text-[13px] text-[var(--text-primary)]"
+                  >
+                    <input
+                      type="checkbox"
+                      class="focus-ring size-4 shrink-0"
+                      :checked="slashEnabled[slashMode.id]"
+                      :data-slash-mode="slashMode.id"
+                      @change="
+                        emit(
+                          'update:slash-enabled',
+                          slashMode.id,
+                          checkedValue($event),
+                        )
+                      "
+                    />
+                    {{ slashMode.label }}
+                  </label>
+                </div>
+              </fieldset>
+            </div>
           </div>
 
           <WritingSettings
@@ -932,7 +940,7 @@ defineExpose({ focusEntry });
             </div>
           </div>
 
-          <div class="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-subtle)] pt-5">
+          <div class="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-subtle)] pt-6">
             <div>
               <div class="text-[13px] text-[var(--text-primary)]">应用更新</div>
               <p class="mb-0 mt-0.5 text-[12px] text-[var(--text-muted)]">
