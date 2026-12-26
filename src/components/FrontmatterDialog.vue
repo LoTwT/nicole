@@ -42,7 +42,7 @@ function handleKeydown(event: KeyboardEvent) {
   <AppDialog :open="true" title="编辑 Frontmatter" :width="700" :composition-active="composing" @cancel="!composing && emit('cancel')">
     <div data-frontmatter-dialog @compositionstart="composing = true" @compositionend="composing = false" @keydown.stop="handleKeydown">
       <p class="mt-0 text-[12px]">编辑文档开头的 YAML 字段。应用后只更新元数据块，可一次撤销；复杂值可选择 YAML。</p>
-      <div class="-mx-1.5 max-h-[55vh] space-y-4 overflow-auto px-1.5 py-1">
+      <div class="scrollbar-thin -mx-1.5 max-h-[55vh] space-y-4 overflow-auto px-1.5 py-1">
         <div
           v-for="(field, index) in fields"
           :key="field.id"

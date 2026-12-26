@@ -73,7 +73,7 @@ defineExpose({ focusFirstMatch });
     ref="container"
     data-backlinks-panel
     tabindex="-1"
-    class="focus-ring min-h-0 flex-1 overflow-y-auto px-2 pb-3"
+    class="focus-ring scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3"
   >
     <p
       v-if="isSingleFile"

@@ -568,7 +568,7 @@ defineExpose({ closeMenus });
           data-format-menu="more"
           role="menu"
           aria-label="更多格式"
-          class="surface-popover motion-enter-popover absolute right-0 top-[calc(100%+4px)] z-[var(--z-popover)] max-h-[min(70vh,420px)] w-56 overflow-y-auto p-1"
+          class="surface-popover motion-enter-popover scrollbar-thin absolute right-0 top-[calc(100%+4px)] z-[var(--z-popover)] max-h-[min(70vh,420px)] w-56 overflow-y-auto p-1"
         >
           <template v-for="entry in moreEntries" :key="entry.key">
             <div

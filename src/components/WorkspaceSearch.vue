@@ -254,7 +254,7 @@ defineExpose({ focusInput });
       {{ statusText }}
     </div>
 
-    <div class="min-h-0 flex-1 overflow-y-auto pb-2" role="region" aria-label="搜索结果">
+    <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto pb-2" role="region" aria-label="搜索结果">
       <div
         v-for="group in groups"
         :key="group.path"

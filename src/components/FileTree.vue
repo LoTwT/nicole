@@ -806,7 +806,7 @@ defineExpose({
   <div class="flex min-h-0 flex-1 flex-col">
     <div
       ref="tree"
-      class="min-h-0 flex-1 overflow-auto px-2"
+      class="scrollbar-thin min-h-0 flex-1 overflow-auto px-2"
       role="tree"
       aria-label="文件"
       @keydown="handleTreeKeydown"

@@ -144,7 +144,7 @@ onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
       >同步滚动</button>
       <button type="button" class="focus-ring shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]" aria-label="关闭文档对照" @click="emit('close')">关闭</button>
     </div>
-    <div ref="readingHost" data-nicole-reading class="min-h-0 flex-1 overflow-auto px-5 py-5" tabindex="0" aria-label="对照文档正文" :aria-busy="pending">
+    <div ref="readingHost" data-nicole-reading class="scrollbar-thin min-h-0 flex-1 overflow-auto px-5 py-5" tabindex="0" aria-label="对照文档正文" :aria-busy="pending">
       <p v-if="previewBlocked" role="status" class="text-[13px] text-[var(--text-muted)]">文档过大或包含超长单行，暂不支持只读对照预览。</p>
       <p v-else-if="pending && !html" role="status" class="text-[13px] text-[var(--text-muted)]">正在生成预览</p>
       <template v-else-if="failed">

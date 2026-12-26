@@ -25,7 +25,7 @@ const quickOpenKey = computed(() =>
 <template>
   <div class="relative h-full">
     <div
-      class="flex h-full items-center justify-center overflow-auto px-6 py-10"
+      class="scrollbar-thin flex h-full items-center justify-center overflow-auto px-6 py-10"
     >
       <div class="text-center">
         <p class="m-0 text-[13px] text-[var(--text-secondary)]">

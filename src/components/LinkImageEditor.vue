@@ -223,7 +223,7 @@ defineExpose({ focusFirstField });
     >
       <div class="flex min-h-0 flex-col gap-2">
         <div
-          class="max-h-[min(50vh,320px)] min-h-0 space-y-3 overflow-y-auto pr-1"
+          class="scrollbar-thin max-h-[min(50vh,320px)] min-h-0 space-y-3 overflow-y-auto pr-1"
           data-link-image-fields
         >
           <fieldset
