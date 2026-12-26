@@ -61,100 +61,104 @@ const numericFields = [
 
 <template>
   <div
-    class="mt-5 border-t border-[var(--border-subtle)] pt-5 text-[13px] text-[var(--text-primary)]"
+    class="mt-6 border-t border-[var(--border-subtle)] pt-6 text-[13px] text-[var(--text-primary)]"
     data-writing-settings
   >
-    <div class="space-y-4">
-      <h2 class="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
+    <div>
+      <h2 class="m-0 mb-3 text-[14px] font-semibold text-[var(--text-primary)]">
         长文写作
       </h2>
-      <label class="flex items-center gap-2">
-        <input
-          type="checkbox"
-          class="focus-ring size-4"
-          :checked="value.focusMode"
-          @change="
-            emit('update', {
-              focusMode: ($event.target as HTMLInputElement).checked,
-            })
-          "
-        />
-        专注模式：突出当前段落
-      </label>
-      <label class="flex items-center gap-2">
-        <input
-          type="checkbox"
-          class="focus-ring size-4"
-          :checked="value.typewriterMode"
-          @change="
-            emit('update', {
-              typewriterMode: ($event.target as HTMLInputElement).checked,
-            })
-          "
-        />
-        打字机模式：输入位置保持居中
-      </label>
-      <div>
+      <div class="flex flex-col gap-3">
         <label class="flex items-center gap-2">
           <input
             type="checkbox"
-            class="focus-ring size-4"
-            data-cjk-typography
-            :checked="value.cjkTypography"
+            class="focus-ring size-4 shrink-0"
+            :checked="value.focusMode"
             @change="
               emit('update', {
-                cjkTypography: ($event.target as HTMLInputElement).checked,
+                focusMode: ($event.target as HTMLInputElement).checked,
               })
             "
           />
-          中文排版优化
+          专注模式：突出当前段落
         </label>
-        <p class="mb-0 mt-1 pl-6 text-[12px] text-[var(--text-muted)]">
-          在只读对照预览和导出 HTML/PDF 中启用中英文视觉间距与上下文标点挤压，不改写 Markdown 源码
-        </p>
+        <label class="flex items-center gap-2">
+          <input
+            type="checkbox"
+            class="focus-ring size-4 shrink-0"
+            :checked="value.typewriterMode"
+            @change="
+              emit('update', {
+                typewriterMode: ($event.target as HTMLInputElement).checked,
+              })
+            "
+          />
+          打字机模式：输入位置保持居中
+        </label>
+        <div>
+          <label class="flex items-center gap-2">
+            <input
+              type="checkbox"
+              class="focus-ring size-4 shrink-0"
+              data-cjk-typography
+              :checked="value.cjkTypography"
+              @change="
+                emit('update', {
+                  cjkTypography: ($event.target as HTMLInputElement).checked,
+                })
+              "
+            />
+            中文排版优化
+          </label>
+          <p class="mb-0 mt-1 pl-6 text-[12px] text-[var(--text-muted)]">
+            在只读对照预览和导出 HTML/PDF 中启用中英文视觉间距与上下文标点挤压，不改写 Markdown 源码
+          </p>
+        </div>
       </div>
     </div>
 
-    <div class="mt-5 space-y-4 border-t border-[var(--border-subtle)] pt-5">
-      <h2 class="m-0 text-[14px] font-semibold text-[var(--text-primary)]">
+    <div class="mt-6 border-t border-[var(--border-subtle)] pt-6">
+      <h2 class="m-0 mb-3 text-[14px] font-semibold text-[var(--text-primary)]">
         阅读排版
       </h2>
-      <label
-        v-for="field in numericFields"
-        :key="field.key"
-        class="flex flex-wrap items-center justify-between gap-3"
-      >
-        <span>{{ field.label }}</span>
-        <input
-          type="number"
-          class="field-control focus-ring w-24 bg-[var(--surface-subtle)] px-2 py-1 tabular-nums"
-          :min="field.min"
-          :max="field.max"
-          :step="field.step"
-          :value="value[field.key]"
-          @change="
-            emit('update', {
-              [field.key]: Number(($event.target as HTMLInputElement).value),
-            })
-          "
-        />
-      </label>
-      <div class="flex flex-wrap items-center gap-3 pt-1">
-        <button
-          type="button"
-          class="button-secondary focus-ring shrink-0 whitespace-nowrap rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]"
-          data-reset-writing-typography
-          @click="emit('update', defaultWritingTypographyPreferences())"
+      <div class="flex flex-col gap-4">
+        <label
+          v-for="field in numericFields"
+          :key="field.key"
+          class="flex flex-wrap items-center justify-between gap-3"
         >
-          恢复写作排版默认值
-        </button>
-        <span class="text-[12px] text-[var(--text-muted)]">
-          仅重置以上 6 项写作与排版参数，不清空自定义快捷键或 CSS
-        </span>
+          <span>{{ field.label }}</span>
+          <input
+            type="number"
+            class="field-control focus-ring w-24 bg-[var(--surface-subtle)] px-2 py-1 tabular-nums"
+            :min="field.min"
+            :max="field.max"
+            :step="field.step"
+            :value="value[field.key]"
+            @change="
+              emit('update', {
+                [field.key]: Number(($event.target as HTMLInputElement).value),
+              })
+            "
+          />
+        </label>
+        <div class="flex flex-wrap items-center gap-3 pt-1">
+          <button
+            type="button"
+            class="button-secondary focus-ring shrink-0 whitespace-nowrap rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]"
+            data-reset-writing-typography
+            @click="emit('update', defaultWritingTypographyPreferences())"
+          >
+            恢复写作排版默认值
+          </button>
+          <span class="text-[12px] text-[var(--text-muted)]">
+            仅重置以上 6 项写作与排版参数，不清空自定义快捷键或 CSS
+          </span>
+        </div>
       </div>
     </div>
 
-    <div class="mt-5 border-t border-[var(--border-subtle)] pt-5">
+    <div class="mt-6 border-t border-[var(--border-subtle)] pt-6">
       <h2 class="m-0 mb-3 text-[14px] font-semibold text-[var(--text-primary)]">
         自定义阅读 CSS
       </h2>
