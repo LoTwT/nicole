@@ -509,7 +509,7 @@ function resetAllKeys() {
           data-shortcut-search
           aria-label="搜索快捷键"
           placeholder="搜索命令或快捷键"
-          class="focus-ring w-full rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-subtle)] py-1.5 pl-8 pr-7 text-[13px] text-[var(--text-primary)]"
+          class="field-control focus-ring w-full bg-[var(--surface-subtle)] py-1.5 pl-8 pr-7 text-[13px]"
           @keydown="handleSearchKeydown"
         />
         <button
@@ -517,7 +517,7 @@ function resetAllKeys() {
           type="button"
           data-shortcut-search-clear
           aria-label="清空快捷键搜索"
-          class="focus-ring absolute right-1.5 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+          class="icon-button focus-ring absolute right-1.5 top-1/2 size-5 -translate-y-1/2 [--icon-button-hover-bg:var(--surface-muted)]"
           @click="clearSearch"
         >
           <AppIcon name="close" :size="12" />
@@ -553,7 +553,7 @@ function resetAllKeys() {
         <h2 class="m-0 text-[13px] font-semibold text-[var(--text-muted)]">
           {{ section.label }}
         </h2>
-        <div class="mt-2 space-y-1.5">
+        <div class="mt-2 space-y-2">
           <div
             v-for="entry in section.entries"
             :key="entry.id"
@@ -578,7 +578,7 @@ function resetAllKeys() {
                   :data-shortcut-recording="
                     recordingId === entry.id ? 'true' : undefined
                   "
-                  class="focus-ring min-w-[120px] shrink-0 whitespace-nowrap rounded-[var(--radius-control)] border px-2.5 py-1 text-center text-[12px] tabular-nums"
+                  class="focus-ring min-w-[120px] shrink-0 whitespace-nowrap rounded-[var(--radius-control)] border px-2.5 py-1 text-center text-[12px] tabular-nums transition-colors"
                   :class="
                     recordingId === entry.id
                       ? 'border-[var(--text-accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
@@ -625,7 +625,7 @@ function resetAllKeys() {
             <p
               v-if="keyError?.commandId === entry.id"
               role="alert"
-              class="m-0 text-[12px] text-[var(--status-danger-fg)]"
+              class="motion-enter-popover m-0 text-[12px] text-[var(--status-danger-fg)]"
               data-shortcut-error
             >
               {{ keyError.message }}
@@ -634,7 +634,7 @@ function resetAllKeys() {
               v-if="pendingConflict?.commandId === entry.id"
               role="alert"
               data-shortcut-conflict
-              class="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)]"
+              class="motion-enter-popover flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)]"
             >
               <span>
                 <template v-if="pendingConflict.chord !== null">

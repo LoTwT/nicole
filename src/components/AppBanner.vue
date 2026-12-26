@@ -37,7 +37,7 @@ const labels: Record<Banner["actions"][number], string> = {
 
 <template>
   <div
-    class="flex min-h-8 shrink-0 flex-wrap items-center gap-3 border-b px-4 py-1.5 text-[12px]"
+    class="motion-enter-fade flex min-h-8 shrink-0 flex-wrap items-center gap-3 border-b px-4 py-1.5 text-[12px]"
     :class="toneClass"
     role="status"
   >

@@ -57,7 +57,7 @@ export const editorTheme = EditorView.theme({
     outlineWidth: "1px",
     outlineStyle: "solid",
     outlineColor: "var(--status-warning-border)",
-    borderRadius: "2px",
+    borderRadius: "var(--radius-xs)",
   },
   "&.cm-editor .cm-content .cm-searchMatch.cm-searchMatch-selected": {
     backgroundColor: "var(--accent-soft)",
@@ -145,6 +145,7 @@ export const editorTheme = EditorView.theme({
     borderRadius: "3px",
     backgroundColor: "var(--nicole-checkbox-bg, var(--surface-panel))",
     cursor: "pointer",
+    transition: "var(--transition-interactive)",
   },
   ".cm-nicole-checkbox-checked": {
     borderColor: "var(--nicole-checkbox-checked-border, var(--text-accent))",
@@ -181,6 +182,7 @@ export const editorTheme = EditorView.theme({
   },
   ".cm-nicole-checkbox-checked .cm-nicole-checkbox-mark": {
     display: "block",
+    animation: "nicole-checkbox-mark-in var(--motion-duration-feedback) var(--ease-standard)",
   },
   ".cm-nicole-image": {
     display: "inline-block",
@@ -192,5 +194,56 @@ export const editorTheme = EditorView.theme({
     width: "100%",
     borderTop: "1px solid var(--reading-rule)",
     verticalAlign: "middle",
+  },
+  ".cm-tooltip": {
+    border: "1px solid var(--border-default)",
+    borderRadius: "var(--radius-card)",
+    backgroundColor: "var(--surface-elevated)",
+    color: "var(--text-primary)",
+    boxShadow: "var(--shadow-lg)",
+    fontFamily: "var(--font-sans)",
+    fontSize: "13px",
+    overflow: "hidden",
+    animation: "nicole-tooltip-in var(--motion-duration-feedback) var(--ease-standard)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": {
+    fontFamily: "var(--font-sans)",
+    padding: "4px",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {
+    padding: "4px 8px",
+    borderRadius: "var(--radius-control)",
+    color: "var(--text-primary)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li:hover": {
+    backgroundColor: "var(--surface-subtle)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": {
+    backgroundColor: "var(--nicole-selected-row)",
+    color: "var(--text-primary)",
+  },
+  ".cm-completionDetail": {
+    color: "var(--text-muted)",
+    fontStyle: "normal",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionDetail": {
+    color: "var(--text-secondary)",
+  },
+  "@keyframes nicole-checkbox-mark-in": {
+    from: {
+      opacity: "0",
+      transform: "translateY(-0.08em) rotate(45deg) scale(0.8)",
+    },
+  },
+  "@keyframes nicole-tooltip-in": {
+    from: { opacity: "0" },
+  },
+  "@media (prefers-reduced-motion: reduce)": {
+    ".cm-tooltip, .cm-nicole-checkbox-checked .cm-nicole-checkbox-mark": {
+      animation: "none",
+    },
+    ".cm-nicole-checkbox": {
+      transition: "none",
+    },
   },
 });

@@ -15,6 +15,7 @@ import {
   pendingHeadingScanner,
 } from "../editor/headings";
 import type { DocumentHeading } from "../editor/headings";
+import { flashJumpLine } from "../editor/jump-highlight";
 import { visibleTopHeight } from "../editor/scroll";
 
 const INITIAL_PARSE_BUDGET_MS = 25;
@@ -221,6 +222,7 @@ function jumpToHeading(index: number) {
       yMargin: OUTLINE_JUMP_MARGIN,
     }),
   });
+  flashJumpLine(view, heading.position);
   activeIndex.value = index;
   view.focus();
   emit("navigate");
@@ -315,7 +317,7 @@ onBeforeUnmount(() => {
         ? ''
         : fixed
           ? 'h-full shrink-0 bg-[var(--nicole-editor-bg)]'
-          : 'absolute right-2 top-2 z-[var(--z-popover)] max-h-[calc(100%-1rem)] rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] text-[13px] shadow-[var(--shadow-lg)]'
+          : 'surface-popover motion-enter-popover absolute right-2 top-2 z-[var(--z-popover)] max-h-[calc(100%-1rem)]'
     "
   >
     <h2

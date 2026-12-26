@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createEditor } from "./index";
+import { flashJumpLine } from "./jump-highlight";
 import { setCommandKeybindings } from "../commands/keybinding-settings";
 vi.hoisted(() => {
   Object.defineProperty(navigator, "platform", {
@@ -104,4 +105,45 @@ it("keeps typewriter mode still on pointer clicks and double-clicks, then resume
   dispatchSpy.mockClear();
   vi.runAllTimers();
   expect(dispatchSpy).toHaveBeenCalledTimes(1);
+});
+
+it("briefly flashes a jumped target line and clears it safely across edits and IME composition", async () => {
+  vi.useFakeTimers();
+  const editor = mount();
+  const view = editor.view;
+
+  flashJumpLine(view, view.state.doc.length);
+  const firstLine = view.dom.querySelector<HTMLElement>(".cm-nicole-jump-flash")!;
+  expect(firstLine).not.toBeNull();
+  const firstVariant = firstLine.classList.contains("cm-nicole-jump-flash-a")
+    ? "a"
+    : "b";
+
+  flashJumpLine(view, view.state.doc.length);
+  const secondLine = view.dom.querySelector<HTMLElement>(".cm-nicole-jump-flash")!;
+  expect(secondLine.classList.contains(firstVariant === "a" ? "cm-nicole-jump-flash-b" : "cm-nicole-jump-flash-a")).toBe(true);
+
+  vi.advanceTimersByTime(650);
+  expect(view.dom.querySelector(".cm-nicole-jump-flash")).toBeNull();
+
+  flashJumpLine(view, 0);
+  expect(view.dom.querySelector(".cm-nicole-jump-flash")).not.toBeNull();
+  view.dispatch({ changes: { from: 0, insert: "#" } });
+  expect(view.dom.querySelector(".cm-nicole-jump-flash")).toBeNull();
+
+  const dispatchSpy = vi.spyOn(view, "dispatch");
+  vi.advanceTimersByTime(650);
+  expect(dispatchSpy).not.toHaveBeenCalled();
+
+  flashJumpLine(view, 0);
+  view.contentDOM.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+  dispatchSpy.mockClear();
+  vi.advanceTimersByTime(650);
+  expect(dispatchSpy).not.toHaveBeenCalled();
+  expect(view.dom.querySelector(".cm-nicole-jump-flash")).not.toBeNull();
+
+  view.contentDOM.dispatchEvent(new Event("compositionend", { bubbles: true }));
+  await Promise.resolve();
+  expect(view.dom.querySelector(".cm-nicole-jump-flash")).toBeNull();
+  dispatchSpy.mockRestore();
 });

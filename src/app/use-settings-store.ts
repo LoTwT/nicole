@@ -463,8 +463,22 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     source: createSlashModeField("source"),
   };
 
+  let themeSwitchFrame: number | null = null;
+
   function applyTheme(dark = isDark.value) {
-    document.documentElement.classList.toggle("dark", dark);
+    const root = document.documentElement;
+    const changed = root.classList.contains("dark") !== dark;
+    if (changed && typeof requestAnimationFrame === "function") {
+      root.setAttribute("data-theme-switching", "");
+      if (themeSwitchFrame !== null) {
+        cancelAnimationFrame(themeSwitchFrame);
+      }
+      themeSwitchFrame = requestAnimationFrame(() => {
+        themeSwitchFrame = null;
+        root.removeAttribute("data-theme-switching");
+      });
+    }
+    root.classList.toggle("dark", dark);
     const favicon = document.querySelector<HTMLLinkElement>("#app-favicon");
     if (favicon !== null) {
       favicon.href = dark ? icons.dark : icons.light;
@@ -932,6 +946,11 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     void flushScheduledBackground();
     stopThemeWatch();
     stopReadingWatch();
+    if (themeSwitchFrame !== null) {
+      cancelAnimationFrame(themeSwitchFrame);
+      themeSwitchFrame = null;
+      document.documentElement.removeAttribute("data-theme-switching");
+    }
     readingStyle?.remove();
     readingStyle = null;
     for (const variable of READING_STYLE_VARIABLES) {

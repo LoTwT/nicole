@@ -75,6 +75,33 @@ const modeMenuOpen = ref(false);
 const modeArea = ref<HTMLElement | null>(null);
 const modeToggle = ref<HTMLButtonElement | null>(null);
 const tablist = ref<HTMLElement | null>(null);
+const enteringTabIds = ref<Set<number>>(new Set());
+let seenTabIds = new Set<number>(props.tabs.map((tab) => tab.id));
+
+watch(
+  () => props.tabs.map((tab) => tab.id),
+  (nextIds) => {
+    const added = nextIds.filter((id) => !seenTabIds.has(id));
+    if (
+      added.length === 1 &&
+      seenTabIds.size > 0 &&
+      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      const nextEntering = new Set(enteringTabIds.value);
+      nextEntering.add(added[0]!);
+      enteringTabIds.value = nextEntering;
+    }
+    seenTabIds = new Set(nextIds);
+  },
+  { flush: "sync" },
+);
+
+function clearTabEntering(tabId: number) {
+  if (!enteringTabIds.value.has(tabId)) return;
+  const nextEntering = new Set(enteringTabIds.value);
+  nextEntering.delete(tabId);
+  enteringTabIds.value = nextEntering;
+}
 const comparisonToggle = ref<HTMLButtonElement | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 const draggingTab = ref<number | null>(null);
@@ -281,7 +308,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
 
 <template>
   <header
-    class="app-drag topbar relative flex h-10 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] pl-2"
+    class="app-drag topbar relative flex h-10 shrink-0 items-center gap-2 pl-2"
     :class="{ 'topbar--inset-left': !sidebarShown }"
     @keydown="modeDropdown.handleKeydown"
   >
@@ -322,15 +349,18 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
         :data-tab-id="tab.id"
         :tabindex="tab.id === activeTabId ? 0 : -1"
         draggable="true"
-        class="group relative flex h-7 min-w-24 max-w-50 shrink-0 select-none items-center gap-1.5 rounded-[var(--radius-control)] pl-3 pr-1.5"
+        class="group relative flex h-7 min-w-24 max-w-50 shrink-0 select-none items-center gap-1.5 rounded-[var(--radius-control)] pl-3 pr-1.5 transition-colors"
         :class="[
           tab.id === activeTabId
             ? 'bg-[var(--surface-muted)] text-[var(--text-primary)]'
             : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)]',
           { 'opacity-50': draggingTab === tab.id },
+          { 'motion-enter-fade': enteringTabIds.has(tab.id) },
         ]"
+        :data-entering="enteringTabIds.has(tab.id) ? '' : undefined"
         :data-drop-position="dropTarget?.id === tab.id ? (dropTarget.after ? 'after' : 'before') : undefined"
         :title="tab.title"
+        @animationend.self="clearTabEntering(tab.id)"
         @click="activateClickedTab(tab.id)"
         @dragstart="startTabDrag($event, tab.id)"
         @dragover="dragOverTab($event, tab.id)"
@@ -372,7 +402,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
         <button
           v-else
           type="button"
-          class="focus-ring grid size-4 shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
+          class="focus-ring grid size-4 shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] transition-[opacity,background-color,color] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
           :class="[
             tab.id === activeTabId ? 'opacity-100' : 'opacity-0',
             tabControlHoverClass(tab.id),
@@ -391,7 +421,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
         ref="comparisonToggle"
         type="button"
         data-comparison-toggle
-        class="focus-ring h-7 shrink-0 rounded-[var(--radius-control)] px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+        class="focus-ring h-7 shrink-0 rounded-[var(--radius-control)] px-2 text-[12px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-subtle)]"
         :class="{ 'bg-[var(--surface-subtle)]': comparisonOn }"
         :aria-pressed="comparisonOn === true"
         aria-controls="comparison-pane"
@@ -411,7 +441,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
           <button
             ref="modeToggle"
             type="button"
-            class="focus-ring grid size-6 place-items-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+            class="icon-button focus-ring size-6 [--icon-button-fg:var(--text-secondary)]"
             :aria-label="`编辑模式：${activeMode.full}`"
             :title="modeTitle(activeMode.id)"
             :aria-expanded="modeMenuOpen"
@@ -423,7 +453,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
           <div
             v-if="modeMenuOpen"
             role="menu"
-            class="absolute right-0 top-[calc(100%+4px)] z-[var(--z-popover)] w-44 rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] p-1 text-[13px] shadow-[var(--shadow-lg)]"
+            class="surface-popover motion-enter-popover absolute right-0 top-[calc(100%+4px)] z-[var(--z-popover)] w-44 p-1"
           >
             <button
               v-for="item in modes"
@@ -448,7 +478,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
             v-for="item in modes"
             :key="item.id"
             type="button"
-            class="focus-ring rounded-[var(--radius-sm)] px-2 py-0.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-[var(--text-muted)]"
+            class="focus-ring rounded-[var(--radius-sm)] px-2 py-0.5 text-[12px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-[var(--text-muted)]"
             :class="{ 'bg-[var(--surface-subtle)] text-[var(--text-primary)]': mode === item.id }"
             :aria-pressed="mode === item.id"
             :disabled="isModeDisabled(item.id)"
@@ -464,7 +494,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
         v-if="showOutline"
         type="button"
         data-outline-toggle
-        class="focus-ring grid size-7 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] disabled:cursor-default disabled:opacity-40"
+        class="icon-button focus-ring size-7 shrink-0 rounded-[var(--radius-control)]"
         :class="{ 'bg-[var(--surface-subtle)] text-[var(--text-primary)]': outlineOn }"
         :disabled="!outlineEnabled"
         :aria-label="`显示或隐藏大纲 ${commandShortcut('nav.toggle-outline', platform)}`"

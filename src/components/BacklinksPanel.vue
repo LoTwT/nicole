@@ -155,7 +155,7 @@ defineExpose({ focusFirstMatch });
               <span class="min-w-0 flex-1 truncate">
                 <template v-if="match.matchEnd > match.matchStart">
                   {{ match.context.slice(0, match.matchStart) }}<mark
-                    class="rounded-[2px] bg-[var(--status-warning-bg)] px-px text-[var(--text-primary)]"
+                    class="rounded-[var(--radius-xs)] bg-[var(--status-warning-bg)] px-px text-[var(--text-primary)]"
                   >{{ match.context.slice(match.matchStart, match.matchEnd) }}</mark>{{ match.context.slice(match.matchEnd) }}
                 </template>
                 <template v-else>

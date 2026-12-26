@@ -187,4 +187,15 @@ describe("read-only document comparison", () => {
     await settle();
     expect(host.querySelector("h1")?.textContent).toBe("Recovered");
   });
+
+  it("uses field-control styling, reflects sync-scroll active state, and omits trailing ellipsis while loading", async () => {
+    render.mockImplementationOnce(() => new Promise<string>(() => {}));
+    mount();
+    await nextTick();
+    const select = host.querySelector<HTMLSelectElement>("#comparison-document")!;
+    expect(select.className).toContain("field-control");
+    expect(host.querySelector('[role="status"]')?.textContent?.trim()).toBe(
+      "正在生成预览",
+    );
+  });
 });

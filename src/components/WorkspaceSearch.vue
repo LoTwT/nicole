@@ -200,16 +200,16 @@ defineExpose({ focusInput });
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col" data-search-panel>
+  <div class="motion-enter-popover flex min-h-0 flex-1 flex-col" data-search-panel>
     <div class="shrink-0 px-2 pb-2">
       <div
-        class="flex h-7 items-center gap-1 rounded-[var(--radius-control)] bg-[var(--surface-subtle)] px-1"
+        class="field-group flex h-7 items-center gap-1 rounded-[var(--radius-control)] bg-[var(--surface-subtle)] px-1"
       >
         <input
           ref="input"
           type="text"
           data-search-input
-          class="focus-ring h-5 min-w-0 flex-1 rounded-[var(--radius-sm)] bg-transparent px-1 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          class="h-5 min-w-0 flex-1 bg-transparent px-1 text-[12px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
           aria-label="搜索工作区"
           placeholder="搜索工作区"
           autocomplete="off"
@@ -302,7 +302,7 @@ defineExpose({ focusInput });
             <template v-for="(segment, index) in line.segments" :key="index">
               <mark
                 v-if="segment.highlighted && !segment.zeroWidth"
-                class="rounded-[2px] bg-[var(--status-warning-bg)] px-px text-[var(--text-primary)]"
+                class="rounded-[var(--radius-xs)] bg-[var(--status-warning-bg)] px-px text-[var(--text-primary)]"
                 :data-search-match="segment.matchIndex ?? undefined"
               >{{ segment.text }}</mark>
               <mark

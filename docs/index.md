@@ -20,7 +20,7 @@
 | [specs/performance.md](specs/performance.md) | 查阅性能预算、CI 与发版前门禁、热路径控制手段和测量方法时。 |
 | [references/mygo.md](references/mygo.md) | 使用 MyGo 的绑定、IPC、插件、分发或自动更新，或核对版本状态时。 |
 | [references/memory-baseline.md](references/memory-baseline.md) | 查看历史内存测量、构建环境、合并后空载记录、打包体积和口径说明时。 |
-| [references/ayingott-theme.md](references/ayingott-theme.md) | 确认 `@ayingott/theme` 0.5.0 的能力、限制、与 0.4.0 / 0.3.0 的差异或字体文件问题时。 |
+| [references/ayingott-theme.md](references/ayingott-theme.md) | 确认 `@ayingott/theme` 0.6.0 的能力、限制、与 0.5.0 / 0.4.0 / 0.3.0 的差异或字体文件问题时。 |
 
 ## 目录约定
 

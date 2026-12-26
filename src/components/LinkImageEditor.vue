@@ -206,7 +206,7 @@ defineExpose({ focusFirstField });
     <div
       ref="popover"
       v-show="positioned"
-      class="fixed flex w-[340px] flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--surface-elevated)] p-3 text-[13px] text-[var(--text-primary)] shadow-[var(--shadow-lg)]"
+      class="surface-popover motion-enter-popover fixed flex w-[340px] flex-col overflow-hidden p-3"
       :style="{
         left: `${position.left}px`,
         top: `${position.top}px`,
@@ -245,7 +245,7 @@ defineExpose({ focusFirstField });
                 <input
                   v-model="field.text"
                   type="text"
-                  class="focus-ring h-[26px] w-full rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 text-[13px] text-[var(--text-primary)]"
+                  class="field-control focus-ring h-[26px] w-full px-2 text-[13px]"
                   :aria-label="labelFor(textLabel, index)"
                   autocomplete="off"
                   autocapitalize="off"
@@ -262,7 +262,7 @@ defineExpose({ focusFirstField });
                 <input
                   v-model="field.url"
                   type="text"
-                  class="focus-ring h-[26px] w-full rounded-[var(--radius-control)] border border-[var(--border-default)] bg-[var(--surface-canvas)] px-2 text-[13px] text-[var(--text-primary)]"
+                  class="field-control focus-ring h-[26px] w-full px-2 text-[13px]"
                   :aria-label="labelFor(urlLabel, index)"
                   autocomplete="off"
                   autocapitalize="off"
@@ -275,7 +275,7 @@ defineExpose({ focusFirstField });
             </div>
           </fieldset>
         </div>
-        <div class="mt-1 flex shrink-0 flex-wrap justify-end gap-1.5">
+        <div class="mt-1 flex shrink-0 flex-wrap justify-end gap-2">
           <button
             v-if="session.kind === 'image'"
             type="button"

@@ -131,6 +131,7 @@ src/
     frontmatter.ts        纯字符串与按行文档的前置元数据边界扫描
     headings.ts           Lezer 语法树的 ATX/Setext 标题提取，供命令面板与大纲复用
     immersive-guard.ts    沉浸模式块首边界、选区保护、分片解析与按键行为
+    jump-highlight.ts     大纲跳转与查找定位后的单次目标行 600ms 轻高亮装饰
     keymap.ts             从命令注册表构建 Prec.highest 编辑器键位表
     link-editor.ts        链接/图片目标、纯 UI 草稿会话、宿主边界与共用弹框定位
     link-completion.ts    工作区文件候选与标准链接补全

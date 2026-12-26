@@ -1,22 +1,28 @@
 # `@ayingott/theme` 参考
 
-概要：记录 `@ayingott/theme` 0.5.0 提供的内容、与 0.4.0 / 0.3.0 的差异和字体文件体积问题，供[主题与字体](../specs/theming.md)引用。
+概要：记录 `@ayingott/theme` 0.6.0 提供的内容、与 0.5.0 / 0.4.0 / 0.3.0 的差异和字体文件体积问题，供[主题与字体](../specs/theming.md)引用。
 
 - 包名：`@ayingott/theme`
-- 版本：0.5.0
+- 版本：0.6.0
 - 仓库：`LoTwT/design-system`
-- 主题包事实核对日期：2026-12-25
-- Nicole 接入说明更新：2026-12-25
+- 主题包事实核对日期：2026-12-26
+- Nicole 接入说明更新：2026-12-26
 
 ## 提供的内容
 
-0.5.0 是一个纯 CSS 的 Tailwind v4 主题包，没有 JS 运行时。它提供：
+0.6.0 是一个纯 CSS 的 Tailwind v4 主题包，没有 JS 运行时。它提供：
 
 - 语义颜色变量：`--surface-*`、`--text-*`、`--accent-*` 等。
 - Paper（亮色）和 Ink（`.dark`，暗色）主题。
-- 可选的 Brutal 风格：`brutal.css` 加 `.brutal`。
 - 长文阅读层 `--reading-*`：65ch 行宽、1.7 行高、标题字号、链接色、代码背景色。
 - 焦点和无障碍工具类（`focus-ring`、`focus-ring-inset`、`focus-ring-on-accent`）。
+- 6 档物理动效时长与 5 个 `:root` 语义时长角色（`--motion-duration-feedback/exit/surface/enter/layout`）。
+
+## 0.5.0 → 0.6.0 的变化
+
+- **移除 Neo-Brutalism**：删除 `./brutal.css` 导出、`src/semantic/brutal.css` 与 `src/utilities/pressable.css`；`focus-ring` 移除 `--focus-ring-contrast-shadow`、`focus-ring-inset` 移除 `--focus-ring-inset-offset`/`-shadow`/`-contrast-offset`/`-contrast-shadow`，在 `prefers-contrast: more` 下统一直接使用 `box-shadow: none`。
+- **动效时长语义化**：新增 `--duration-relaxed: 340ms` 与 5 个 `:root` 语义时长变量（`--motion-duration-feedback` `120ms`、`--motion-duration-exit` `120ms`、`--motion-duration-surface` `260ms`、`--motion-duration-enter` `340ms`、`--motion-duration-layout` `420ms`）；`--transition-interactive` 引用 `feedback`，`--transition-surface` 引用 `surface`，`--transition-motion` 拆分为透明度走 `surface`、位移走 `enter`，`--animate-pop-in` 改为引用 `enter`。默认入口不注入全局 `prefers-reduced-motion` 策略，由消费方在组件或应用层处理。
+- **Paper/Ink 色板、圆角、阴影与阅读层不变**：所有对比度与圆角阶梯沿用 0.5.0。
 
 ## 0.4.0 → 0.5.0 的变化
 
@@ -40,7 +46,10 @@
 | 变化 | Nicole 的处理 |
 |---|---|
 | 圆角阶梯升级（`--radius-card` 12px、`--radius-control` 8px） | 界面按三层圆角分工：容器/浮层用 `--radius-card`（12px），常规控件用 `--radius-control`（8px），≤24px 紧凑图标按钮、小徽标及 8px 内边距浮层内的紧贴控件用 `--radius-sm`（4px）以保持同心，行内代码与搜索高亮用 `--radius-xs`（2px）。 |
-| `--accent-primary` 变成填充面（0.5.0 Ink 仍为 `lavender-700`） | Nicole 的主按钮颜色继续由 `--nicole-primary-*` 承载：Paper 沿用 `--accent-primary-*` / `--accent-contrast-*`，Ink 因对画布对比度（2.98:1）继续使用 `lavender-300` 填充配 `lavender-900` 文字。焦点环沿用外部 `focus-ring` 覆盖 `--focus-ring-color`/`--focus-ring-shadow` 为 on-accent token（Paper 读取 `--color-lavender-950`，Ink 读取 `#ffffff` 对画布高对比），不切换为内缩的 `focus-ring-on-accent`（否则 Ink 下白色内描边会落在浅色 `lavender-300` 填充上）。 |
+| `--accent-primary` 变成填充面（0.6.0 Ink 仍为 `lavender-700`） | Nicole 的主按钮颜色继续由 `--nicole-primary-*` 承载：Paper 沿用 `--accent-primary-*` / `--accent-contrast-*`，Ink 因对画布对比度（2.98:1，对 `--surface-panel` 为 2.81:1）继续使用 `lavender-300` 填充配 `lavender-900` 文字（含编辑器内的表格弹窗应用按钮）。焦点环沿用外部 `focus-ring` 覆盖 `--focus-ring-color`/`--focus-ring-shadow` 为 on-accent token（Paper 读取 `--color-lavender-950`，Ink 读取 `#ffffff` 对画布高对比），不切换为内缩的 `focus-ring-on-accent`（否则 Ink 下白色内描边会落在浅色 `lavender-300` 填充上）。 |
+| 移除 `brutal.css` 与 `--focus-ring-contrast-shadow` | Nicole 从未引入 `brutal.css` 或 `pressable`；`src/style.css` 分段控件的 `prefers-contrast: more` 同步简化为 `box-shadow: none`。 |
+| 0.6.0 语义动效时长角色（不注入全局 reduced-motion） | Nicole 在 `src/style.css` 的 `:root` 将语义时长收紧为桌面写作工具节奏（`feedback`/`surface`/`exit` 为 `var(--duration-fast)` 120ms，`enter` 为 `var(--duration-normal)` 180ms 用于模态弹窗、宽屏边栏纯 GPU 轻入场与窄窗抽屉收起，`layout` 为 `var(--duration-slow)` 260ms 用于窄窗浮出侧栏抽屉展开；其余浮层与宽屏固定边栏关闭保持瞬时），并将 `@theme` 的 `--default-transition-duration` 映射到 `var(--motion-duration-feedback)`；`@media (prefers-reduced-motion: reduce)` 下将 5 个角色及默认过渡归零并取消所有动效类动画/过渡。 |
+| `--border-strong` 作为控件边界角色（≥ 3:1） | Nicole 通过 `@layer components` 的 `.field-control` / `.field-group` 将全站可编辑 `<input>`/`<select>`/`<textarea>`、`WorkspaceSearch` 复合搜索槽与表格编辑器输入框/下拉框统一绑定到 `--nicole-field-border`：Paper 以 `color-mix(in srgb, var(--border-strong) 90%, var(--surface-canvas))` 校准至 3.17:1（对 `--surface-subtle`）以贴合纸面细线感，Ink 沿用 `--border-strong`，悬停时平滑加深到 `--border-strong`；次要按钮和设置页四段式单选控件作为靠填充区分的已批准例外保留 `--border-default`。 |
 | 默认选区对比度不足 | `src/style.css` 的 `--nicole-selection` 保留 `--reading-selection` 覆盖钩子，Paper 回退到 `--color-lavender-200`（`#ded4ff`），Ink 回退到 `--color-lavender-900`（`#3d345d`）；Ink 的 `--accent-soft` 与代码背景太接近。具体层叠与对比度见[编辑器主题](../specs/theming.md#编辑器主题)。 |
 | Paper 的选中行和文件树悬停对侧栏太淡 | Nicole 用 `--nicole-selected-row`：Paper 为 `lavender-200`，Ink 为 `lavender-900`，文件树、命令面板和 slash 菜单共用；文件树悬停另用 `--nicole-file-tree-hover`：Paper `--surface-muted`，Ink `--surface-subtle`。两者都不改变全局 token。取值见[界面与交互](../specs/ui.md#视觉与动效)。 |
 | 任务框的独立指示色 | `--nicole-checkbox-checked-*` 和勾选标记继续回退到 `--text-accent` / `--surface-canvas`，不随 `--accent-primary` 变浅。 |
@@ -48,7 +57,7 @@
 | `--opacity-*` 改为百分比 | Nicole 只用 Tailwind 的 `opacity-0`、`opacity-40`、`opacity-50`、`opacity-100`，不引用主题包的 `--opacity-*` token。 |
 | 移除 `--container-xs` 到 `--container-2xl` | Nicole 使用 `max-w-[420px]` 和 Tailwind 默认的 `max-w-50`，不依赖这些 token。 |
 | `--ease-emphasized`、`--shadow-2xs/2xl`、运行时 `--shadow-card/panel/focus` | Nicole 只直接使用 `--shadow-lg` 与 `focus-ring`，不受影响。 |
-| 更新亮暗 `--color-syntax-*` | 编辑器与只读预览共用 `src/editor/rendering/rendering.css` 的 token 样式，读取主题包 0.5.0 代码高亮变量，回退色同步更新。 |
+| 更新亮暗 `--color-syntax-*` | 编辑器与只读预览共用 `src/editor/rendering/rendering.css` 的 token 样式，读取主题包 0.6.0 代码高亮变量，回退色同步更新。 |
 
 ## 限制
 

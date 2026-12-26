@@ -14,7 +14,7 @@ const action = computed(() =>
 <template>
   <button
     type="button"
-    class="focus-ring grid size-6 shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+    class="icon-button focus-ring size-6 shrink-0"
     :aria-label="action"
     :title="action"
     @click="emit('toggle')"

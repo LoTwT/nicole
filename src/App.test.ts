@@ -14540,4 +14540,123 @@ describe("about version and manual update check", () => {
       host.querySelector("#settings-tab-shortcuts"),
     );
   });
+
+  it("animates sidebars cleanly while preserving L-5, A-4, rapid re-open, and V-3", async () => {
+    document.documentElement.style.setProperty("--motion-duration-enter", "180ms");
+    document.documentElement.style.setProperty("--motion-duration-exit", "120ms");
+    try {
+      await mountAppWithApi();
+      await openFile();
+      await settle();
+
+      const initialAside = host.querySelector<HTMLElement>('aside[aria-label="侧栏"]')!;
+      expect(initialAside.hasAttribute("data-entering")).toBe(false);
+
+      const view = editorView();
+      const measureSpy = vi.spyOn(view, "requestMeasure");
+      const readSpy = vi.spyOn(view, "lineBlockAtHeight");
+
+      themeToggle("sidebar").focus();
+      pressSidebarShortcut();
+      await settle();
+      expect(host.querySelector('aside[aria-label="侧栏"]')).toBeNull();
+      expect(measureSpy).toHaveBeenCalled();
+      expect(readSpy).toHaveBeenCalledWith(0);
+      measureSpy.mockClear();
+      readSpy.mockClear();
+
+      await withViewportWidth(1160, async () => {
+        expect(measureSpy).toHaveBeenCalled();
+        expect(readSpy).toHaveBeenCalledWith(0);
+      });
+      measureSpy.mockRestore();
+      readSpy.mockRestore();
+      expect(host.querySelectorAll("[data-theme-toggle]")).toHaveLength(1);
+      expect(host.querySelectorAll("[data-settings-button]")).toHaveLength(1);
+      expect(document.activeElement).toBe(themeToggle("status"));
+
+      pressSidebarShortcut();
+      await settle();
+      const reopenedAside = host.querySelector<HTMLElement>('aside[aria-label="侧栏"]')!;
+      expect(reopenedAside.hasAttribute("data-entering")).toBe(true);
+      const animatedBody = reopenedAside.querySelector<HTMLElement>(".motion-enter-sidebar-content")!;
+      expect(animatedBody).not.toBeNull();
+      const contentBody = reopenedAside.querySelector<HTMLElement>("div.motion-enter-sidebar-content")!;
+      contentBody.dispatchEvent(new Event("animationend"));
+      await settle();
+      expect(reopenedAside.hasAttribute("data-entering")).toBe(false);
+
+      await withViewportWidth(800, async () => {
+        pressSidebarShortcut();
+        await settle();
+        const overlayAside = host.querySelector<HTMLElement>('aside[aria-label="侧栏"]')!;
+        expect(overlayAside.classList.contains("motion-enter-drawer")).toBe(true);
+        overlayAside.dispatchEvent(new Event("animationend"));
+        await settle();
+
+        themeToggle("sidebar").focus();
+        pressSidebarShortcut();
+        await settle();
+        const leavingOverlay = host.querySelector<HTMLElement>('aside[aria-label="侧栏"]')!;
+        expect(leavingOverlay.hasAttribute("data-leaving")).toBe(true);
+        expect(leavingOverlay.classList.contains("motion-leave-drawer")).toBe(true);
+        expect(leavingOverlay.getAttribute("aria-hidden")).toBe("true");
+        expect(host.querySelectorAll("[data-theme-toggle]")).toHaveLength(1);
+        expect(host.querySelectorAll("[data-settings-button]")).toHaveLength(1);
+        expect(document.activeElement).toBe(themeToggle("status"));
+
+        pressSidebarShortcut();
+        await settle();
+        expect(leavingOverlay.hasAttribute("data-entering")).toBe(true);
+        expect(leavingOverlay.hasAttribute("data-leaving")).toBe(false);
+
+        pressSidebarShortcut();
+        await settle();
+        leavingOverlay.dispatchEvent(new Event("animationend"));
+        await settle();
+        expect(host.querySelector('aside[aria-label="侧栏"]')).toBeNull();
+      });
+
+      host.querySelector<HTMLButtonElement>("[data-outline-toggle]")!.click();
+      await settle();
+      const floatingOutline = host.querySelector<HTMLElement>("#outline-panel")!;
+      expect(floatingOutline).not.toBeNull();
+      expect(floatingOutline.hasAttribute("data-entering")).toBe(true);
+      expect(floatingOutline.classList.contains("motion-enter-popover")).toBe(true);
+      floatingOutline.dispatchEvent(new Event("animationend"));
+      await settle();
+
+      host.querySelector<HTMLButtonElement>("[data-outline-toggle]")!.click();
+      await settle();
+      const leavingFloating = host.querySelector<HTMLElement>("#outline-panel")!;
+      expect(leavingFloating.hasAttribute("data-leaving")).toBe(true);
+      expect(leavingFloating.classList.contains("motion-leave-popover")).toBe(true);
+      leavingFloating.dispatchEvent(new Event("animationend"));
+      await settle();
+      expect(host.querySelector("#outline-panel")).toBeNull();
+
+      await withViewportWidth(1200, async () => {
+        host.querySelector<HTMLButtonElement>("[data-outline-toggle]")!.click();
+        await settle();
+        const enteringOutline = host.querySelector<HTMLElement>("#outline-panel")!;
+        expect(enteringOutline).not.toBeNull();
+        expect(enteringOutline.hasAttribute("data-entering")).toBe(true);
+        expect(enteringOutline.classList.contains("motion-enter-outline-fixed")).toBe(true);
+        enteringOutline.dispatchEvent(new Event("animationend"));
+        await settle();
+        expect(enteringOutline.hasAttribute("data-entering")).toBe(false);
+
+        enteringOutline.focus();
+        host.querySelector<HTMLButtonElement>("[data-outline-toggle]")!.click();
+        await settle();
+        expect(host.querySelector("#outline-panel")).toBeNull();
+        expect(document.activeElement).toBe(
+          host.querySelector<HTMLButtonElement>("[data-outline-toggle]"),
+        );
+      });
+    } finally {
+      document.documentElement.style.removeProperty("--motion-duration-enter");
+      document.documentElement.style.removeProperty("--motion-duration-exit");
+    }
+  });
 });

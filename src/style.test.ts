@@ -304,4 +304,121 @@ describe("primary button contract", () => {
     expect(braceDepthAt(hover)).toBe(0);
     expect(braceDepthAt(active)).toBe(0);
   });
+
+  it("places shared UI primitives inside @layer components and calibrates --nicole-field-border above 3.1:1", () => {
+    const layerStart = css.indexOf("@layer components {");
+    expect(layerStart).toBeGreaterThan(-1);
+    for (const selector of [
+      ".field-control {",
+      ".field-group {",
+      ".surface-popover {",
+      ".icon-button {",
+    ]) {
+      const position = css.indexOf(selector);
+      expect(position).toBeGreaterThan(layerStart);
+      expect(braceDepthAt(position)).toBe(1);
+    }
+    expect(rule(".field-control")).toMatch(
+      /border:\s*1px solid var\(--nicole-field-border\);/,
+    );
+    expect(rule(".field-control:hover:not(:disabled)")).toMatch(
+      /border-color:\s*var\(--border-strong\);/,
+    );
+    expect(rule(".field-group")).toMatch(
+      /border:\s*1px solid var\(--nicole-field-border\);/,
+    );
+    const root = rule(":root");
+    const dark = rule(".dark");
+    expect(declaration(root, "--nicole-field-border")).toBe(
+      "color-mix(in srgb, var(--border-strong) 90%, var(--surface-canvas))",
+    );
+    expect(declaration(dark, "--nicole-field-border")).toBe(
+      "var(--border-strong)",
+    );
+
+    const parseHex = (hex: string): [number, number, number] => [
+      Number.parseInt(hex.slice(1, 3), 16),
+      Number.parseInt(hex.slice(3, 5), 16),
+      Number.parseInt(hex.slice(5, 7), 16),
+    ];
+    const strong = parseHex(cssVariable(themeLightCss, "--border-strong"));
+    const canvas = parseHex(cssVariable(themeColorsCss, "--color-surface-0"));
+    const mixedHex =
+      "#" +
+      [0, 1, 2]
+        .map((i) =>
+          Math.round(strong[i]! * 0.9 + canvas[i]! * 0.1)
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("");
+    const subtle = cssVariable(themeColorsCss, "--color-surface-3");
+    const panel = cssVariable(themeColorsCss, "--color-surface-1");
+    expect(contrast(mixedHex, subtle)).toBeGreaterThanOrEqual(3.1);
+    expect(contrast(mixedHex, panel)).toBeGreaterThanOrEqual(3.2);
+    expect(css).not.toContain("--focus-ring-contrast-shadow");
+  });
+
+  it("calibrates 0.6.0 motion duration roles, suppresses transitions during theme switch, and zeroes motion under V-3", () => {
+    const root = rule(":root");
+    expect(declaration(root, "--motion-duration-feedback")).toBe(
+      "var(--duration-fast)",
+    );
+    expect(declaration(root, "--motion-duration-exit")).toBe(
+      "var(--duration-fast)",
+    );
+    expect(declaration(root, "--motion-duration-surface")).toBe(
+      "var(--duration-fast)",
+    );
+    expect(declaration(root, "--motion-duration-enter")).toBe(
+      "var(--duration-normal)",
+    );
+    expect(declaration(root, "--motion-duration-layout")).toBe(
+      "var(--duration-slow)",
+    );
+    expect(css).toMatch(
+      /--default-transition-duration:\s*var\(--motion-duration-feedback\);/,
+    );
+    expect(rule(":root[data-theme-switching]")).toMatch(
+      /--motion-duration-feedback:\s*var\(--duration-instant\);/,
+    );
+    expect(css).toMatch(
+      /\[data-editor-host\]:has\(\[data-nicole-table-dialog\]\)\s*\{\s*z-index:\s*var\(--z-modal\);/,
+    );
+    expect(css).toMatch(
+      /\.topbar::after\s*\{[^}]*border-bottom:\s*1px solid var\(--border-subtle\);/s,
+    );
+    const reducedIndex = css.indexOf("@media (prefers-reduced-motion: reduce)");
+    expect(reducedIndex).toBeGreaterThan(-1);
+    const reducedBlock = css.slice(reducedIndex);
+    expect(reducedBlock).toMatch(
+      /--motion-duration-enter:\s*var\(--duration-instant\);/,
+    );
+    expect(reducedBlock).toMatch(
+      /--default-transition-duration:\s*var\(--duration-instant\);/,
+    );
+    for (const cls of [
+      ".motion-enter-dialog",
+      ".motion-enter-popover",
+      ".motion-leave-popover",
+      ".motion-enter-drawer",
+      ".motion-leave-drawer",
+      ".motion-enter-sidebar-content",
+      ".motion-enter-outline-fixed",
+      ".motion-enter-fade",
+      ".motion-enter-notice",
+      ".motion-enter-tree-group",
+      ".motion-enter-settings-pane",
+    ]) {
+      expect(reducedBlock).toContain(cls);
+    }
+    expect(rule(".icon-button")).toMatch(
+      /color:\s*var\(--icon-button-fg,\s*var\(--text-muted\)\);/,
+    );
+    expect(reducedBlock).toMatch(/\.button-primary:active:not\(:disabled\)/);
+    expect(reducedBlock).toMatch(/\.button-secondary:active:not\(:disabled\)/);
+    expect(reducedBlock).toMatch(/animation:\s*none;/);
+    expect(reducedBlock).toMatch(/transition:\s*none;/);
+    expect(reducedBlock).toMatch(/transform:\s*none;/);
+  });
 });

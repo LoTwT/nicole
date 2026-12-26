@@ -58,11 +58,11 @@ const dotClass = computed(() => {
       <button
         type="button"
         data-settings-button="status"
-        class="focus-ring grid size-6 shrink-0 place-items-center rounded-[var(--radius-sm)]"
+        class="icon-button focus-ring size-6 shrink-0"
         :class="
           settingsActive
             ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
-            : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]'
+            : ''
         "
         :aria-label="settingsLabel"
         :aria-current="settingsActive ? 'page' : undefined"
@@ -82,21 +82,26 @@ const dotClass = computed(() => {
     </span>
     <span class="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1.5">
       <template v-if="notice">
-        <span class="size-[7px] shrink-0 rounded-full" :class="dotClass"></span>
         <span
-          class="min-w-0 truncate"
-          :title="noticeDetail"
-          :class="{
-            'text-[var(--status-danger-fg)]': noticeTone === 'danger',
-            'text-[var(--text-muted)]': noticeTone === 'muted',
-            'text-[var(--status-success-fg)]': noticeTone !== 'danger' && noticeTone !== 'muted',
-          }"
+          :key="notice"
+          class="motion-enter-notice flex min-w-0 items-center justify-end gap-1.5"
         >
-          {{ notice }}
+          <span class="size-[7px] shrink-0 rounded-full transition-colors" :class="dotClass"></span>
+          <span
+            class="min-w-0 truncate"
+            :title="noticeDetail"
+            :class="{
+              'text-[var(--status-danger-fg)]': noticeTone === 'danger',
+              'text-[var(--text-muted)]': noticeTone === 'muted',
+              'text-[var(--status-success-fg)]': noticeTone !== 'danger' && noticeTone !== 'muted',
+            }"
+          >
+            {{ notice }}
+          </span>
         </span>
       </template>
       <template v-else-if="saveStatus">
-        <span class="size-[7px] shrink-0 rounded-full" :class="dotClass"></span>
+        <span class="size-[7px] shrink-0 rounded-full transition-colors" :class="dotClass"></span>
         <span
           class="min-w-0 truncate"
           :class="{

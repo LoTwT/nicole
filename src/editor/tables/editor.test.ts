@@ -443,4 +443,18 @@ describe("table display and editing", () => {
       );
     });
   });
+
+  it("mounts theme styles using semantic tokens, on-accent focus ring, and top-level reduced-motion media rules", () => {
+    mount();
+    click("编辑表格");
+    expect(dialog().hasAttribute("data-nicole-table-dialog")).toBe(true);
+    const styles = [...document.querySelectorAll("style")]
+      .map((node) => node.textContent ?? "")
+      .join("\n");
+    expect(styles).toContain("--nicole-primary-fill");
+    expect(styles).toContain("--focus-ring-on-accent-color");
+    expect(styles).toContain("--nicole-field-border");
+    expect(styles).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(styles).toContain(":active:not(:disabled)");
+  });
 });

@@ -875,7 +875,7 @@ defineExpose({
           <button
             ref="rootEmptyButton"
             type="button"
-            class="focus-ring mt-2 rounded-[var(--radius-control)] border border-[var(--border-default)] px-2 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+            class="button-secondary focus-ring mt-2 rounded-[var(--radius-control)] border px-2 py-1 text-[12px]"
             @click="startCreate('create-file', '.')"
           >
             新建文件
