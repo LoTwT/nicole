@@ -269,7 +269,7 @@ function submit() {
         </span>
         <button
           type="button"
-          class="focus-ring rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[var(--text-accent)] hover:bg-[var(--surface-subtle)]"
+          class="focus-ring rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[var(--text-accent)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-accent-hover)]"
           @click="toggleAll"
         >
           {{ allSelected ? "取消全选" : "全选" }}
@@ -277,7 +277,7 @@ function submit() {
       </div>
       <ul
         ref="listEl"
-        class="m-0 max-h-64 list-none space-y-1 overflow-y-auto rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2"
+        class="scrollbar-thin m-0 max-h-64 list-none space-y-1 overflow-y-auto rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2"
       >
         <li
           v-for="item in items"

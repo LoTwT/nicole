@@ -116,13 +116,8 @@ body {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--surface-canvas);
-  opacity: 0.55;
+  background: var(--scrim);
   animation: nicole-scrim-in var(--motion-duration-feedback) var(--ease-standard);
-}
-
-.command-palette-scrim::before {
-  opacity: 0.45;
 }
 
 .app-modal-scrim > *,
@@ -264,6 +259,13 @@ main:has([data-nicole-table-dialog]),
   .icon-button:disabled {
     cursor: default;
     opacity: 0.4;
+  }
+
+  .cm-scroller,
+  .cm-tooltip-autocomplete > ul,
+  .cm-nicole-table-editor,
+  .cm-nicole-table-scroll {
+    @apply scrollbar-thin;
   }
 
   .motion-enter-dialog {

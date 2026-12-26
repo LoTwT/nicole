@@ -243,7 +243,7 @@ defineExpose({
 <template>
   <div class="relative h-full">
     <div
-      class="flex h-full items-center justify-center overflow-auto px-6 py-10"
+      class="scrollbar-thin flex h-full items-center justify-center overflow-auto px-6 py-10"
     >
       <div class="my-auto w-full max-w-[420px] text-center">
         <img

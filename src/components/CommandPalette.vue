@@ -477,7 +477,7 @@ watch(mode, (next) => {
 
         <div
           :id="listId"
-          class="min-h-0 flex-1 overflow-y-auto p-1"
+          class="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-1"
           role="listbox"
           :aria-label="`${paletteModeLabel(mode)}列表`"
           @mousedown.prevent

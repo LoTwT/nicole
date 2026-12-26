@@ -337,7 +337,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
 
     <div
       ref="tablist"
-      class="app-no-drag flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overflow-y-hidden"
+      class="app-no-drag scrollbar-none flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overflow-y-hidden"
       role="tablist"
       aria-label="打开的标签页"
     >

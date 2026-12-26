@@ -597,7 +597,7 @@ function resetAllKeys() {
                 <button
                   v-if="isCustomized(entry.id)"
                   type="button"
-                  class="focus-ring w-10 shrink-0 whitespace-nowrap rounded-[var(--radius-control)] px-1.5 py-1 text-center text-[12px] text-[var(--text-accent)] hover:bg-[var(--surface-subtle)]"
+                  class="focus-ring w-10 shrink-0 whitespace-nowrap rounded-[var(--radius-control)] px-1.5 py-1 text-center text-[12px] text-[var(--text-accent)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-accent-hover)]"
                   :aria-label="`恢复${entry.label}默认快捷键`"
                   :data-shortcut-reset="entry.id"
                   @click="resetKey(entry.id)"

@@ -386,6 +386,10 @@ describe("primary button contract", () => {
       /\[data-editor-host\]:has\(\[data-nicole-table-dialog\]\)\s*\{\s*z-index:\s*var\(--z-modal\);/,
     );
     expect(css).toMatch(
+      /\.app-modal-scrim::before,\s*\.command-palette-scrim::before\s*\{[^}]*background:\s*var\(--scrim\);/s,
+    );
+    expect(css).toContain("@apply scrollbar-thin;");
+    expect(css).toMatch(
       /\.topbar::after\s*\{[^}]*border-bottom:\s*1px solid var\(--border-subtle\);/s,
     );
     const reducedIndex = css.indexOf("@media (prefers-reduced-motion: reduce)");

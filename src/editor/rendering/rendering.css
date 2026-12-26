@@ -35,6 +35,7 @@
 .nicole-reading-preview ul { list-style: disc; padding-left: 1.6em; }
 .nicole-reading-preview ol { list-style: decimal; padding-left: 1.6em; }
 .nicole-reading-preview a { color: var(--reading-link, var(--text-accent)); text-decoration: underline; }
+.nicole-reading-preview a:hover { color: var(--reading-link-hover, var(--text-accent-hover, var(--reading-link, var(--text-accent)))); }
 .nicole-reading-preview blockquote { margin: 1em 0; padding: .2em 1em; border-left: 3px solid var(--reading-quote-border, var(--border-strong)); }
 .nicole-reading-preview hr { border: 0; border-top: 1px solid var(--border-default); margin: 1.4em 0; }
 .nicole-reading-preview img { max-width: 100%; height: auto; }

@@ -454,6 +454,7 @@ describe("table display and editing", () => {
     expect(styles).toContain("--nicole-primary-fill");
     expect(styles).toContain("--focus-ring-on-accent-color");
     expect(styles).toContain("--nicole-field-border");
+    expect(styles).toContain("var(--scrim)");
     expect(styles).toContain("@media (prefers-reduced-motion: reduce)");
     expect(styles).toContain(":active:not(:disabled)");
   });

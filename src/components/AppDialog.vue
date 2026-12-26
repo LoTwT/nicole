@@ -126,7 +126,7 @@ onBeforeUnmount(() => {
         role="dialog"
         aria-modal="true"
         :aria-labelledby="titleId"
-        class="surface-popover motion-enter-dialog max-h-[calc(100vh-2rem)] overflow-auto p-5"
+        class="surface-popover motion-enter-dialog scrollbar-thin max-h-[calc(100vh-2rem)] overflow-auto p-5"
         :style="{ width: `min(${width ?? 440}px, calc(100vw - 2rem))` }"
       >
         <h2

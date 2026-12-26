@@ -7,7 +7,7 @@ is included in the frontend bundle and the Go binary.
 
 ## Frontend bundle
 
-### @ayingott/theme - 0.6.0 (MIT)
+### @ayingott/theme - 0.7.0 (MIT)
 
 ```text
 MIT License

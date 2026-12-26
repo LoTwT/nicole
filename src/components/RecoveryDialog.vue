@@ -28,7 +28,7 @@ const actionClass =
       Nicole 上次没有正常退出，以下文件有比磁盘更新的内容。
     </p>
     <ul
-      class="mt-3 mb-0 max-h-[50vh] list-none overflow-auto rounded-[var(--radius-control)] border border-[var(--border-subtle)] p-0"
+      class="scrollbar-thin mt-3 mb-0 max-h-[50vh] list-none overflow-auto rounded-[var(--radius-control)] border border-[var(--border-subtle)] p-0"
     >
       <li
         v-for="item in items"

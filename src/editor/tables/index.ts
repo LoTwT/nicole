@@ -511,7 +511,7 @@ const tableTheme = EditorView.baseTheme({
   ".cm-nicole-table th": { background: "var(--reading-table-header-bg, var(--surface-subtle))", fontWeight: "600" },
   ".cm-nicole-table td p, .cm-nicole-table th p": { margin: "0" },
   ".cm-nicole-table-source-toolbar": { marginBottom: "4px" },
-  ".cm-nicole-table-overlay": { position: "fixed", inset: "0", padding: "16px", zIndex: "var(--z-modal)", display: "flex", alignItems: "center", justifyContent: "center", background: "color-mix(in srgb, var(--surface-canvas) 55%, transparent)", fontFamily: "var(--font-sans)", whiteSpace: "normal", animation: "nicole-table-scrim-in var(--motion-duration-feedback) var(--ease-standard)" },
+  ".cm-nicole-table-overlay": { position: "fixed", inset: "0", padding: "16px", zIndex: "var(--z-modal)", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--scrim)", fontFamily: "var(--font-sans)", whiteSpace: "normal", animation: "nicole-table-scrim-in var(--motion-duration-feedback) var(--ease-standard)" },
   ".cm-nicole-table-editor": { width: "min(760px, 100%)", maxHeight: "100%", overflow: "auto", boxSizing: "border-box", border: "1px solid var(--border-default)", borderRadius: "var(--radius-card)", padding: "20px", background: "var(--surface-elevated)", color: "var(--text-primary)", boxShadow: "var(--shadow-lg)", fontSize: "13px", animation: "nicole-table-dialog-in var(--motion-duration-enter) var(--ease-emphasized)" },
   ".cm-nicole-table-editor h2": { margin: "0", fontSize: "16px", fontWeight: "600" },
   ".cm-nicole-table-editor p": { margin: "8px 0 16px", color: "var(--text-secondary)", lineHeight: "1.5" },

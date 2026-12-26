@@ -310,7 +310,7 @@ A 红绿灯（macOS）　B 隐藏侧栏　C 标签页　D 模式切换与大纲�
 | 勾选标记 | `--nicole-checkbox-mark` | `var(--surface-canvas)` | 5.84:1（对勾选背景） | 10.09:1 |
 | 键盘焦点 | `--nicole-checkbox-focus` | `var(--reading-focus)` | — | — |
 
-以上数值按 `@ayingott/theme` 0.6.0 复核（2026-12-26）。
+以上数值按 `@ayingott/theme` 0.7.0 复核（2026-12-26）。
 
 - 已完成任务的文字不加删除线，保持正文颜色，避免改变用户对原文的观感。
 - 任务框的尺寸、圆角、外框宽度和勾选标记的形状沿用 #6 的实现：1em 见方，圆角 3px，外框 1.5px。
@@ -335,7 +335,7 @@ A 红绿灯（macOS）　B 隐藏侧栏　C 标签页　D 模式切换与大纲�
 - **E-14** ⌘/Ctrl 加点击完整 HTTP(S) 链接时在系统浏览器打开；工作区 Markdown 相对/根相对链接在应用内复用或打开目标标签并可定位 `#标题`；仅 `#标题` 在当前文档定位。编辑器里的选区数量不变；⌘/Ctrl 加点击普通文字时，增加一个选区；空地址、恶意 scheme、越界路径和缺失锚点有明确提示且不误打开。
 - **E-15** 沉浸模式下选中文字后输入 `[` 打开链接弹框，直接按 Esc：文字恢复原样，没有 `[文字]()`。
 - **E-16** 在三种模式下分别在没有选区时按 ⌘K 新建链接，再按 Esc：文档恢复到按 ⌘K 之前的样子。
-- **E-17** 任务框在 Paper 和 Ink 下，未勾选外框和勾选背景对 `--surface-canvas` 的对比度都不低于 3:1，勾选标记对勾选背景不低于 3:1。0.6.0 实测最低值是 Paper 的未勾选外框 5.65:1，Ink 同项 7.42:1；勾选后的外框、背景和标记为 5.84:1 / 10.09:1。
+- **E-17** 任务框在 Paper 和 Ink 下，未勾选外框和勾选背景对 `--surface-canvas` 的对比度都不低于 3:1，勾选标记对勾选背景不低于 3:1。0.7.0 实测最低值是 Paper 的未勾选外框 5.65:1，Ink 同项 7.42:1；勾选后的外框、背景和标记为 5.84:1 / 10.09:1。
 - **E-18** 正文中右键时，不出现应用自己添加的菜单项。
 
 ## 状态栏
@@ -514,7 +514,7 @@ A 红绿灯（macOS）　B 隐藏侧栏　C 标签页　D 模式切换与大纲�
 规则：
 
 - 同一时间只显示一个 `--z-popover` 层级的浮层，只有查找替换可以和 slash 菜单、链接弹框同时存在。打开命令面板时，先关闭所有 `--z-popover` 浮层和窄窗口浮出的侧栏；打开对话框时关闭 slash 菜单、模式菜单和临时大纲，浮出侧栏保持打开并留在对话框下方，以便关闭对话框后焦点回到发起操作的控件。Nicole 依赖这条“先关闭”规则，不依赖 z-index 顺序。
-- `@ayingott/theme` 0.6.0 的 z-index 数值顺序仍是 `--z-popover`（1000）高于 `--z-modal`（900）和 `--z-overlay`（800），与“后打开的界面在上”不一致。浮出侧栏使用 `--z-header`（200），低于 overlay 和 modal，作为漏关时的兜底，不作为 popover 层使用。`src/style.css` 中 `.sidebar` 必须声明在 `.sidebar--overlay` 之前（两者均为单类选择器，后者靠层叠顺序覆盖定位，避免浮出侧栏退回布局流）。
+- `@ayingott/theme` 0.7.0 的 z-index 数值顺序仍是 `--z-popover`（1000）高于 `--z-modal`（900）和 `--z-overlay`（800），与“后打开的界面在上”不一致。浮出侧栏使用 `--z-header`（200），低于 overlay 和 modal，作为漏关时的兜底，不作为 popover 层使用。`src/style.css` 中 `.sidebar` 必须声明在 `.sidebar--overlay` 之前（两者均为单类选择器，后者靠层叠顺序覆盖定位，避免浮出侧栏退回布局流）。
 - 编辑器宿主建立独立的层叠上下文（`isolation: isolate`），把 CodeMirror 的 panel 和 tooltip 的 z-index 限制在编辑区内。PR9 起 CodeMirror 内置查找面板不再显示，`.cm-panels` 也不参与布局，因此不会再盖住 `--z-header` 的浮出侧栏。表格编辑模态框挂载在编辑器 DOM 内，打开期间通过 `src/style.css` 的 `:has([data-nicole-table-dialog])` 将宿主层叠上下文临时提升至 `--z-modal`，保证其位于浮出侧栏与对照区之上。
 - Esc 只关闭最上层的浮层或临时界面，处理顺序（不是 z-index 顺序）从上到下为：对话框、命令面板、`--z-popover` 浮层、临时浮出的大纲、窄窗口下浮出的侧栏、全文搜索视图。都没有时，Nicole 不处理 Esc，交给编辑器（例如折叠多选区、取消输入法组合）。窗口级 `keydown` 由 `useGlobalShortcuts` 按固定阶段与顺序注册四段监听：`noteSlashEscape`（capture，先于 CodeMirror 消费并清空 `slashState` 前记录本键归属，防止一次 Esc 连关两层）→ `handleLinkImageCapture`（capture，沉浸弹框 Esc/Tab 接管）→ `handleGlobalKeydown`（bubble，导出取消、IME 兜底探测、命令面板与 Esc 级联）→ `handleAppShortcutCapture`（capture，注册表应用快捷键优先于 CodeMirror）。侧栏搜索输入框有意不自带 Esc 处理，以便即使查找面板打开时也参与统一浮层 Esc 顺序（行内重命名等输入框则自行消费 Esc）。
 - 所有浮层在窗口边缘内保留 8px 间距，不超出窗口；链接与图片弹框还受编辑器宿主边界约束，不覆盖固定大纲等宿主外区域。
@@ -712,15 +712,15 @@ A 红绿灯（macOS）　B 隐藏侧栏　C 标签页　D 模式切换与大纲�
 ## 视觉与动效
 
 - **界面文字与数字**：`--font-sans`，13px；次要文字 12px；工具行的工作区名称与快捷键提示 11px。动态计数与列对齐数字（状态栏字数与阅读时间、查找计数、搜索与反向链接行号/数量、恢复副本时间与字数差、未引用图片统计、版本号）使用 `tabular-nums`。正文只使用 `reading-*` 变量。
-- **圆角与间距阶梯**：沿用 `@ayingott/theme` 0.6.0 的 4px 栅格圆角：容器与浮层用 `--radius-card`（12px），常规控件用 `--radius-control`（8px），≤24px 的紧凑图标按钮、小徽标以及 8px 内边距浮层内的紧贴控件用 `--radius-sm`（4px）以保持同心，行内代码与搜索高亮用 `--radius-xs`（2px）。区块之间的 `margin` 和 `gap` 按 4px 栅格对齐；按钮与紧凑控件的内边距、紧凑高度和光学对齐允许 2px 半步（6/10/14/26/30px）。
-- **表面**：侧栏使用 `--surface-panel`；顶栏、编辑区和状态栏使用 `--surface-canvas` / `--reading-bg`；分隔线使用 `--border-subtle`。
+- **圆角与间距阶梯**：沿用 `@ayingott/theme` 0.7.0 的 4px 栅格圆角：容器与浮层用 `--radius-card`（12px），常规控件用 `--radius-control`（8px），≤24px 的紧凑图标按钮、小徽标以及 8px 内边距浮层内的紧贴控件用 `--radius-sm`（4px）以保持同心，行内代码与搜索高亮用 `--radius-xs`（2px）。区块之间的 `margin` 和 `gap` 按 4px 栅格对齐；按钮与紧凑控件的内边距、紧凑高度和光学对齐允许 2px 半步（6/10/14/26/30px）。
+- **表面与滚动条**：侧栏使用 `--surface-panel`；顶栏、编辑区和状态栏使用 `--surface-canvas` / `--reading-bg`；分隔线使用 `--border-subtle`；对话框、命令面板与表格编辑弹窗统一使用主题包的 `--scrim` 遮罩（不加 `backdrop-filter`）；只读预览链接悬停使用 `--reading-link-hover`，强调色文字操作按钮悬停使用 `--text-accent-hover`；列表、设置、对照、对话框与编辑器滚动区按需使用主题包 0.7.0 的 `scrollbar-thin`，横向标签栏与设置紧凑导航栏使用 `scrollbar-none`（保留 macOS 浮层滚动条与高对比度/强制颜色回退）。
 - **交互态**：悬停默认使用 `--surface-subtle`；文件树行悬停使用 `--nicole-file-tree-hover`，Paper 为 `--surface-muted`（`#e2e1e0`，对侧栏 1.17:1），Ink 保持 `--surface-subtle`（1.23:1），其他组件不跟着改。文件树、命令面板和 slash 菜单的选中行使用 `--nicole-selected-row`，选中行不显示悬停色。键盘焦点使用主题包的 `focus-ring` 工具类。主按钮统一使用 `button-primary` 类，颜色从 `--nicole-primary-*` 读取：静止时背景和边框 `--nicole-primary-fill`、文字 `--nicole-primary-content`，悬停时用对应的 `-hover`，按下时用对应的 `-active`。Paper 沿用主题的 `--accent-primary-*` / `--accent-contrast-*` 成对 token；Ink 的主题填充 `lavender-700` 对画布只有 2.98:1（对 `--surface-panel` 为 2.81:1），因此项目继续覆盖为 `lavender-300` 填充配 `lavender-900` 文字（6.19:1），悬停 `lavender-200`、按下 `lavender-100`，文字保持 `lavender-900`，默认、悬停和按下都不低于 4.5:1。填充面与内容色必须成对切换；开始写作页的“打开文件夹”、对话框的主按钮、恢复对话框的“全部恢复”和表格编辑模态框的“应用修改”共用同一套主按钮配色与 on-accent 焦点环。主按钮的 `:focus-visible` 使用主题包的 on-accent 焦点环 token，避免 Ink 下焦点环与新填充同色；高对比度和强制颜色回退仍由 `focus-ring` 负责。
 - **可编辑控件与图标按钮原语**：在 `src/style.css` 的 `@layer components` 定义 `.field-control`、`.field-group` 与 `.icon-button`（高于 base、低于 utilities，可被局部圆角/底色/尺寸工具类安全覆写）。全站可编辑 `<input>`/`<select>`/`<textarea>`（以及 `WorkspaceSearch` 复合搜索槽、表格编辑器输入框与下拉框）统一使用 `--nicole-field-border`：Paper 为 `color-mix(in srgb, var(--border-strong) 90%, var(--surface-canvas))`（约 `#878581`，对 `--surface-subtle` 3.17:1、对画布 3.47:1，保持纸面细铅笔线感且满足 3:1 底线），Ink 沿用 `--border-strong`，悬停时平滑加深至 `--border-strong`、聚焦走 `focus-ring`。命令面板输入框（无边框无焦点环）、行内重命名框（焦点色边框）、原生 `checkbox`/`radio`/`range` 与快捷键录制按钮有意排除在 `.field-control` 之外。
 - **次要按钮**：中性描边按钮统一使用 `button-secondary` 类：背景 `--surface-subtle`、边框 `--border-default`、文字 `--text-primary`，悬停背景 `--surface-muted`。空状态的“新建文件”“快速打开”、文件树空文件夹的“新建文件”、非 Markdown 占位页的两个按钮、对话框的“取消”和恢复对话框的“逐个查看”共用这一处定义；危险变体仍使用 `--status-danger-*`，图标颜色由各组件决定。
 - **选中行**：Paper 的 `--accent-soft`（`lavender-100`）对侧栏只有 1.07:1，改用 `lavender-200`（1.25:1）；Ink 的 `--accent-soft` 与悬停 `--surface-subtle` 只有 1.01:1，改用 `lavender-900`（对侧栏 1.54:1、对悬停 1.25:1，`--text-primary` 在其上 9.24:1）。这个覆盖作用于文件树、命令面板和 slash 菜单，不改变全局 `--accent-soft`，格式工具栏等其他使用 `--accent-soft` 的地方不变。选中行上的 `KeyHint` 和次要文字使用 `--text-secondary`，其余快捷键提示仍为 `--text-muted`。
 - **操作图标**：内联 SVG，取自 Lucide 1.66.0，统一 24×24 网格、`stroke-width="1.75"`、16px 显示尺寸，颜色为 `currentColor`；不引入图标字体或运行时图标库。品牌图标使用独立 PNG，见[空状态](#空状态)。ISC 许可与 Feather 来源的 MIT 许可见根目录 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md)，开发说明见[开发](../development.md#第三方声明)。
 - **禁用的效果**：不使用 `backdrop-filter`、窗口 `Vibrancy` 或 `Transparent`，因为它们会增加 GPU 和合成层的开销；不使用常驻的 `will-change`。
-- **动效**：基于 `@ayingott/theme` 0.6.0 的语义时长角色与缓动曲线，在 `src/style.css` `:root` 收紧为桌面写作工具节奏（`--motion-duration-feedback`/`surface`/`exit` 为 `var(--duration-fast)` 120ms，`--motion-duration-enter` 为 `var(--duration-normal)` 180ms，`--motion-duration-layout` 为 `var(--duration-slow)` 260ms；Tailwind `--default-transition-duration` 映射到 `--motion-duration-feedback`）。动效按三档克制分层，浮层关闭默认瞬时，仅左右边栏支持双向展开/收起；面板动效通过一次性 `data-entering` / `data-leaving`（`animationend` 清除）限定只由用户主动开关触发，窗口跨断点拖拽、文件监听刷新、标签切换与会话恢复不重播：
+- **动效**：基于 `@ayingott/theme` 0.7.0 的语义时长角色与缓动曲线，在 `src/style.css` `:root` 收紧为桌面写作工具节奏（`--motion-duration-feedback`/`surface`/`exit` 为 `var(--duration-fast)` 120ms，`--motion-duration-enter` 为 `var(--duration-normal)` 180ms，`--motion-duration-layout` 为 `var(--duration-slow)` 260ms；Tailwind `--default-transition-duration` 映射到 `--motion-duration-feedback`）。动效按三档克制分层，浮层关闭默认瞬时，仅左右边栏支持双向展开/收起；面板动效通过一次性 `data-entering` / `data-leaving`（`animationend` 清除）限定只由用户主动开关触发，窗口跨断点拖拽、文件监听刷新、标签切换与会话恢复不重播：
   - **左右边栏动效**：宽屏固定左侧栏（`≥ 960px`）与宽屏固定右侧大纲/反向链接面板采用镜像一致的纯 GPU 轻动效——展开时布局一步到位并同步刷新编辑器选区/代码块背景坐标（消除 1–2 帧背景错位），仅对新显露内容做 `180ms`（`--motion-duration-enter`、`--ease-standard`）纯 GPU `opacity + translateX(∓6px)` 轻入场（左栏外框、右边框与左下角设置/主题入口原地直出不动），收起 `0ms` 瞬时撤除并同步刷新编辑器坐标；不触碰编辑区宽度的窄窗覆盖层保留完整纯 GPU 双向动效——窄窗浮出左侧栏（`< 960px`）以 `translateX(-100%)` 双向抽屉滑入/滑出（展开 `260ms` / 收起 `180ms` `--ease-standard`），窄窗浮动大纲以 `translateY(-4px)` + 透明度双向淡入/淡出（`120ms` `--ease-standard`）。退场态仅在对应时长角色 `> 0` 且未开启减弱动态效果时运行，退场瞬间标记 `inert`、`aria-hidden="true"`、`pointer-events: none` 并移除浮出侧栏底栏重复入口与 `data-sidebar-hide`，保证 L-5 单实例与 A-4 焦点立即移交；退场期间再次打开或跨越窗口断点立即取消退场态。
   - **覆盖型浮层**：模态对话框与表格编辑弹窗使用遮罩 `120ms` 淡入 + 面板 `translateY(4px) scale(0.985)` `180ms`（`--ease-emphasized`）；命令面板（无 `scale`）、下拉菜单、查找替换与链接/图片弹框（向上翻转自动反转为 `+4px`）使用 `120ms` 透明度与 `4px` 位移；slash 菜单、CodeMirror 补全浮层与拖放遮罩使用 `120ms` 纯透明度。
   - **占位型面板**：只读对照面板（含初次预览生成）、固定格式工具栏、顶部横幅与设置页背景图控制项均使用 `120ms` 纯透明度（不加位移，避免与正文重排脱节）；侧栏切入全文搜索使用 `120ms` `-4px` 淡入（返回文件树瞬时）。
@@ -730,7 +730,7 @@ A 红绿灯（macOS）　B 隐藏侧栏　C 标签页　D 模式切换与大纲�
 
 验收：
 
-- **V-1** Paper 和 Ink 下，所有界面文字对其背景的对比度不低于 4.5:1，图标、状态圆点和控件边框不低于 3:1。0.6.0 实测真正的最低值：`--text-muted` 在 `--accent-soft` 上 Paper 5.04:1、Ink 5.73:1；在 `--surface-subtle` 上 Paper 5.17:1、Ink 5.70:1。可编辑控件统一使用 `--nicole-field-border`：Paper 为 `color-mix(in srgb, var(--border-strong) 90%, var(--surface-canvas))`（对 `--surface-subtle` 3.17:1、对 `--surface-panel` 3.29:1、对画布 3.47:1），Ink 沿用 `--border-strong`（对 `--surface-panel` 4.95:1、对 `--surface-muted` 3.40:1）；设置页开启背景图时背景不确定性导致的边框对比度变化为已知限制。次要按钮与设置页四段式单选控件轨道是已批准的例外：边框 `--border-default` 低于 3:1，靠 `--surface-subtle` 填充与 `--text-primary` / `--nicole-selected-row` 区分；其他控件边框仍遵守 3:1。
+- **V-1** Paper 和 Ink 下，所有界面文字对其背景的对比度不低于 4.5:1，图标、状态圆点和控件边框不低于 3:1。0.7.0 实测真正的最低值：`--text-muted` 在 `--accent-soft` 上 Paper 5.04:1、Ink 5.73:1；在 `--surface-subtle` 上 Paper 5.17:1、Ink 5.70:1。可编辑控件统一使用 `--nicole-field-border`：Paper 为 `color-mix(in srgb, var(--border-strong) 90%, var(--surface-canvas))`（对 `--surface-subtle` 3.17:1、对 `--surface-panel` 3.29:1、对画布 3.47:1），Ink 沿用 `--border-strong`（对 `--surface-panel` 4.95:1、对 `--surface-muted` 3.40:1）；设置页开启背景图时背景不确定性导致的边框对比度变化为已知限制。次要按钮与设置页四段式单选控件轨道是已批准的例外：边框 `--border-default` 低于 3:1，靠 `--surface-subtle` 填充与 `--text-primary` / `--nicole-selected-row` 区分；其他控件边框仍遵守 3:1。
 - **V-2** 界面 CSS（含编辑器表格与补全主题样式）中没有 `backdrop-filter`、无限循环的 `animation`，也没有常驻的 `will-change`。
 - **V-3** 开启“减弱动态效果”后，浮层入场与控件交互反馈都没有过渡或动画。
 

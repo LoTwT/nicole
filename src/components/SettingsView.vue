@@ -360,7 +360,7 @@ defineExpose({ focusEntry });
       class="shrink-0 bg-[var(--nicole-settings-nav-bg)]"
       :class="
         isCompactNav
-          ? 'overflow-x-auto border-b border-[var(--border-subtle)] px-6 py-2'
+          ? 'scrollbar-none overflow-x-auto border-b border-[var(--border-subtle)] px-6 py-2'
           : 'w-[176px] border-r border-[var(--border-subtle)] px-2.5 py-5'
       "
       @keydown="handleTablistKeydown"
@@ -411,7 +411,7 @@ defineExpose({ focusEntry });
 
     <div
       ref="paneScroller"
-      class="min-h-0 min-w-0 flex-1 overflow-y-auto"
+      class="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto"
       :class="isCompactNav ? 'px-6 py-4' : 'px-8 py-7'"
     >
       <div class="mx-auto w-full max-w-[660px]">
