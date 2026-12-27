@@ -279,7 +279,8 @@ function buildRichDecorations(
     window === null ? 1 : state.doc.lineAt(window.from).number;
   const windowEndLine =
     window === null ? state.doc.lines : state.doc.lineAt(window.to).number;
-  syntaxTree(state).iterate({
+  const tree = syntaxTree(state);
+  tree.iterate({
     from: window?.from,
     to: window?.to,
     enter(node) {
@@ -342,14 +343,26 @@ function buildRichDecorations(
           ? recordSensitive(first.to + 1, node.to)
           : false;
       const folded = !expanded && !bodySelected && first.to < node.to;
-      const last = state.doc.lineAt(node.to).number;
+      const last = state.doc.lineAt(Math.max(node.from, node.to - 1)).number;
+      const treeComplete = tree.length >= state.doc.length;
+      const blockEndsHere = node.to < tree.length || treeComplete;
       const lineStart = Math.max(first.number, windowStartLine);
       const lineEnd = folded
         ? Math.min(first.number, windowEndLine)
         : Math.min(last, windowEndLine);
       for (let number = lineStart; number <= lineEnd; number++) {
+        const classes = [
+          "cm-nicole-callout",
+          "cm-nicole-callout-" + heading.type,
+        ];
+        if (number === first.number) {
+          classes.push("cm-nicole-callout-start");
+        }
+        if (folded || (number === last && blockEndsHere)) {
+          classes.push("cm-nicole-callout-end");
+        }
         ranges.push(Decoration.line({
-          class: "cm-nicole-callout cm-nicole-callout-" + heading.type,
+          class: classes.join(" "),
         }).range(state.doc.line(number).from));
       }
       const headerInWindow =

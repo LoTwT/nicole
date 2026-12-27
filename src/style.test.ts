@@ -416,9 +416,23 @@ describe("primary button contract", () => {
     ]) {
       expect(reducedBlock).toContain(cls);
     }
+    expect(declaration(root, "--reading-scale-h1")).toBe("1.667em");
+    expect(declaration(root, "--reading-scale-h2")).toBe("1.333em");
+    expect(declaration(root, "--reading-scale-h3")).toBe("1.111em");
+    expect(declaration(root, "--reading-scale-h4")).toBe("1em");
+    expect(css).toMatch(
+      /input\[type="checkbox"\],\s*input\[type="radio"\],\s*input\[type="range"\]\s*\{[^}]*accent-color:\s*var\(--text-accent\);/s,
+    );
+    expect(css).toMatch(
+      /\.sidebar-resizer::after\s*\{[^}]*width:\s*2px;/s,
+    );
+    expect(css).toMatch(
+      /:root\[data-sidebar-resizing\],\s*:root\[data-sidebar-resizing\]\s*\*\s*\{[^}]*cursor:\s*col-resize;/s,
+    );
     expect(rule(".icon-button")).toMatch(
       /color:\s*var\(--icon-button-fg,\s*var\(--text-muted\)\);/,
     );
+    expect(reducedBlock).toContain(".sidebar-resizer::after");
     expect(reducedBlock).toMatch(/\.button-primary:active:not\(:disabled\)/);
     expect(reducedBlock).toMatch(/\.button-secondary:active:not\(:disabled\)/);
     expect(reducedBlock).toMatch(/animation:\s*none;/);

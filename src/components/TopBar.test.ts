@@ -361,4 +361,38 @@ describe("TopBar tabs", () => {
     modeButtons[2]!.click();
     expect(setModes).toEqual(["source"]);
   });
+
+  it("tracks tablist overflow mask state and preserves focus-ring clearance", async () => {
+    mount(tabs(8), 1);
+    await settle();
+    const list = host.querySelector<HTMLElement>('[role="tablist"]')!;
+    expect(list.className).toContain("scroll-px-4");
+    expect(list.className).toContain("py-1");
+    expect(list.className).toContain("-my-1");
+
+    let scrollLeft = 0;
+    Object.defineProperty(list, "clientWidth", { configurable: true, get: () => 200 });
+    Object.defineProperty(list, "scrollWidth", { configurable: true, get: () => 500 });
+    Object.defineProperty(list, "scrollLeft", {
+      configurable: true,
+      get: () => scrollLeft,
+      set: (value: number) => {
+        scrollLeft = value;
+      },
+    });
+
+    list.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(list.dataset.overflow).toBe("right");
+
+    scrollLeft = 100;
+    list.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(list.dataset.overflow).toBe("both");
+
+    scrollLeft = 300;
+    list.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(list.dataset.overflow).toBe("left");
+  });
 });

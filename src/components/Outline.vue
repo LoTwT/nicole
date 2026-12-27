@@ -39,6 +39,15 @@ const complete = ref(true);
 const hasLoaded = ref(false);
 const activeIndex = ref<number | null>(null);
 const panel = ref<HTMLElement | null>(null);
+const scrollContainer = ref<HTMLElement | null>(null);
+const panelScrolled = ref(false);
+
+function handlePanelScroll() {
+  const next = (scrollContainer.value?.scrollTop ?? 0) > 0;
+  if (panelScrolled.value !== next) {
+    panelScrolled.value = next;
+  }
+}
 
 const minLevel = computed(() => {
   let min = 3;
@@ -307,6 +316,13 @@ function focusActiveHeading() {
 defineExpose({ focusActiveHeading });
 
 watch(
+  () => headings.value.length,
+  () => {
+    handlePanelScroll();
+  },
+);
+
+watch(
   () => props.text,
   () => {
     scheduleUpdate();
@@ -387,7 +403,15 @@ onBeforeUnmount(() => {
     >
       大纲
     </h2>
-    <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-1">
+    <div
+      ref="scrollContainer"
+      :data-scrolled="panelScrolled ? 'true' : undefined"
+      class="scrollbar-thin min-h-0 flex-1 overflow-y-auto border-t px-2 pb-3 pt-1 transition-colors"
+      :class="
+        panelScrolled ? 'border-[var(--border-subtle)]' : 'border-transparent'
+      "
+      @scroll.passive="handlePanelScroll"
+    >
       <p
         v-if="hasLoaded && headings.length === 0"
         class="m-0 px-2 text-[12px] text-[var(--text-muted)]"

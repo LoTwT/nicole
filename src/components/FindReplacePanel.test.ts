@@ -308,4 +308,21 @@ describe("FindReplacePanel", () => {
       window.removeEventListener("keydown", onWindow);
     }
   });
+
+  it("uses high-contrast selected-row surface for active case/regexp toggles", async () => {
+    const instance = mount();
+    instance.search.open(false);
+    await settle();
+
+    const caseBtn = iconButton("区分大小写");
+    const regexBtn = iconButton("使用正则表达式");
+    caseBtn.click();
+    regexBtn.click();
+    await settle();
+
+    expect(caseBtn.classList.contains("bg-[var(--nicole-selected-row)]")).toBe(true);
+    expect(regexBtn.classList.contains("bg-[var(--nicole-selected-row)]")).toBe(true);
+    expect(caseBtn.classList.contains("bg-[var(--accent-soft)]")).toBe(false);
+    expect(regexBtn.classList.contains("bg-[var(--accent-soft)]")).toBe(false);
+  });
 });

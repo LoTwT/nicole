@@ -404,4 +404,28 @@ describe("rich content in the editor", () => {
     await settleUntil(() => parent.querySelector(".tok-keyword") !== null);
     expect(parent.querySelector(".tok-keyword")?.textContent).toBe("const");
   });
+
+  it("marks callout start/end lines for expanded and folded callouts", async () => {
+    const doc = [
+      "> [!NOTE] Expanded",
+      "> line two",
+      "> line three",
+      "",
+      "> [!TIP]- Folded",
+      "> hidden body",
+    ].join("\n");
+    const { parent } = mount(doc);
+    await settleUntil(() => parent.querySelectorAll(".cm-nicole-callout").length === 4);
+
+    const lines = [...parent.querySelectorAll<HTMLElement>(".cm-nicole-callout")];
+    expect(lines[0]!.classList.contains("cm-nicole-callout-start")).toBe(true);
+    expect(lines[0]!.classList.contains("cm-nicole-callout-end")).toBe(false);
+    expect(lines[1]!.classList.contains("cm-nicole-callout-start")).toBe(false);
+    expect(lines[1]!.classList.contains("cm-nicole-callout-end")).toBe(false);
+    expect(lines[2]!.classList.contains("cm-nicole-callout-start")).toBe(false);
+    expect(lines[2]!.classList.contains("cm-nicole-callout-end")).toBe(true);
+
+    expect(lines[3]!.classList.contains("cm-nicole-callout-start")).toBe(true);
+    expect(lines[3]!.classList.contains("cm-nicole-callout-end")).toBe(true);
+  });
 });

@@ -152,11 +152,13 @@ function startResize(event: PointerEvent) {
   }
   event.preventDefault();
   resizing.value = true;
+  document.documentElement.setAttribute("data-sidebar-resizing", "");
   dragStartX = event.clientX;
   dragStartWidth = props.width;
   lastWidth = props.width;
   window.addEventListener("pointermove", moveResize);
   window.addEventListener("pointerup", endResize, { once: true });
+  window.addEventListener("pointercancel", endResize, { once: true });
 }
 
 function moveResize(event: PointerEvent) {
@@ -176,7 +178,10 @@ function endResize() {
     return;
   }
   resizing.value = false;
+  document.documentElement.removeAttribute("data-sidebar-resizing");
   window.removeEventListener("pointermove", moveResize);
+  window.removeEventListener("pointerup", endResize);
+  window.removeEventListener("pointercancel", endResize);
   emit("width-commit", lastWidth);
 }
 
@@ -196,7 +201,10 @@ function resizeWithKeyboard(event: KeyboardEvent) {
 }
 
 onBeforeUnmount(() => {
+  document.documentElement.removeAttribute("data-sidebar-resizing");
   window.removeEventListener("pointermove", moveResize);
+  window.removeEventListener("pointerup", endResize);
+  window.removeEventListener("pointercancel", endResize);
 });
 
 defineExpose({
@@ -255,7 +263,7 @@ defineExpose({
       <button
         type="button"
         :data-sidebar-hide="leaving ? undefined : ''"
-        class="app-no-drag focus-ring grid size-7 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        class="app-no-drag icon-button focus-ring size-7 rounded-[var(--radius-control)]"
         :class="{ 'motion-enter-sidebar-content': mode === 'pinned' && entering }"
         :aria-label="`隐藏侧栏 ${sidebarShortcut}`"
         :title="`隐藏侧栏 ${sidebarShortcut}`"
@@ -299,7 +307,7 @@ defineExpose({
           <button
             ref="newFileButton"
             type="button"
-            class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+            class="icon-button focus-ring size-[22px] shrink-0 [--icon-button-hover-bg:var(--surface-muted)]"
             :aria-label="newFileHint"
             :title="newFileHint"
             @click="startRootCreate('create-file', newFileButton)"
@@ -309,7 +317,7 @@ defineExpose({
           <button
             ref="newFolderButton"
             type="button"
-            class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+            class="icon-button focus-ring size-[22px] shrink-0 [--icon-button-hover-bg:var(--surface-muted)]"
             :aria-label="newFolderHint"
             :title="newFolderHint"
             @click="startRootCreate('create-folder', newFolderButton)"
@@ -318,7 +326,7 @@ defineExpose({
           </button>
           <button
             type="button"
-            class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+            class="icon-button focus-ring size-[22px] shrink-0 [--icon-button-hover-bg:var(--surface-muted)]"
             :aria-label="collapseHint"
             :title="collapseHint"
             @click="collapseAll"
@@ -328,7 +336,7 @@ defineExpose({
           <button
             ref="moreButton"
             type="button"
-            class="focus-ring grid size-[22px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]"
+            class="icon-button focus-ring size-[22px] shrink-0 [--icon-button-hover-bg:var(--surface-muted)]"
             :aria-label="moreHint"
             :title="moreHint"
             aria-haspopup="menu"
@@ -423,6 +431,7 @@ defineExpose({
       aria-valuemin="200"
       aria-valuemax="400"
       aria-label="调整侧栏宽度"
+      :data-resizing="resizing ? 'true' : undefined"
       tabindex="0"
       @pointerdown="startResize"
       @dblclick="resetWidth"

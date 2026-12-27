@@ -15,6 +15,10 @@
   --motion-duration-surface: var(--duration-fast);
   --motion-duration-enter: var(--duration-normal);
   --motion-duration-layout: var(--duration-slow);
+  --reading-scale-h1: 1.667em;
+  --reading-scale-h2: 1.333em;
+  --reading-scale-h3: 1.111em;
+  --reading-scale-h4: 1em;
   --reading-font-mono: var(--app-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   --nicole-syntax-mark: var(--reading-syntax-mark, var(--text-muted));
   --nicole-caret: var(--reading-caret, var(--text-accent));
@@ -52,6 +56,14 @@
   --nicole-primary-content-hover: var(--color-lavender-900);
   --nicole-primary-content-active: var(--color-lavender-900);
   --nicole-field-border: var(--border-strong);
+}
+
+@layer base {
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="range"] {
+    accent-color: var(--text-accent);
+  }
 }
 
 html,
@@ -327,10 +339,38 @@ main:has([data-nicole-table-dialog]),
   touch-action: none;
 }
 
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background-color: transparent;
+  transition: background-color var(--motion-duration-feedback) var(--ease-standard) 0ms;
+}
+
+.sidebar-resizer:hover::after {
+  background-color: var(--border-strong);
+  transition-delay: 120ms;
+}
+
+.sidebar-resizer[data-resizing="true"]::after,
+.sidebar-resizer:focus-visible::after {
+  background-color: var(--text-accent);
+  transition-delay: 0ms;
+}
+
 .sidebar-resizer:focus-visible {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: -1px;
   box-shadow: var(--focus-ring-shadow);
+}
+
+:root[data-sidebar-resizing],
+:root[data-sidebar-resizing] * {
+  cursor: col-resize;
+  user-select: none;
 }
 
 .button-primary {
@@ -433,7 +473,8 @@ main:has([data-nicole-table-dialog]),
   .button-secondary,
   .field-control,
   .field-group,
-  .icon-button {
+  .icon-button,
+  .sidebar-resizer::after {
     transition: none;
   }
 

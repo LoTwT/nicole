@@ -375,4 +375,24 @@ describe("collapse all", () => {
     expect(folder.getAttribute("aria-expanded")).toBe("false");
     expect(log.expandedChanges.at(-1)).toEqual([]);
   });
+
+  it("exposes resizer active state and locks root resize cursor until pointerup or pointercancel", async () => {
+    mount();
+    await settle();
+    const handle = host.querySelector<HTMLElement>('[role="separator"]')!;
+    expect(handle.dataset.resizing).toBeUndefined();
+    expect(document.documentElement.hasAttribute("data-sidebar-resizing")).toBe(false);
+
+    handle.dispatchEvent(
+      new MouseEvent("pointerdown", { bubbles: true, clientX: 252, button: 0 }),
+    );
+    await settle();
+    expect(handle.dataset.resizing).toBe("true");
+    expect(document.documentElement.hasAttribute("data-sidebar-resizing")).toBe(true);
+
+    window.dispatchEvent(new Event("pointercancel"));
+    await settle();
+    expect(handle.dataset.resizing).toBeUndefined();
+    expect(document.documentElement.hasAttribute("data-sidebar-resizing")).toBe(false);
+  });
 });

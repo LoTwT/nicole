@@ -179,12 +179,23 @@ function focusInput() {
   input.value?.focus();
 }
 
+const resultsContainer = ref<HTMLElement | null>(null);
+const resultsScrolled = ref(false);
+
+function handleResultsScroll() {
+  const next = (resultsContainer.value?.scrollTop ?? 0) > 0;
+  if (resultsScrolled.value !== next) {
+    resultsScrolled.value = next;
+  }
+}
+
 watch(
   () => props.generation,
   () => {
     cancelSearch();
     resetResults();
     status.value = "idle";
+    resultsScrolled.value = false;
   },
 );
 
@@ -254,7 +265,17 @@ defineExpose({ focusInput });
       {{ statusText }}
     </div>
 
-    <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto pb-2" role="region" aria-label="搜索结果">
+    <div
+      ref="resultsContainer"
+      :data-scrolled="resultsScrolled ? 'true' : undefined"
+      class="scrollbar-thin min-h-0 flex-1 overflow-y-auto border-t pb-2 transition-colors"
+      :class="
+        resultsScrolled ? 'border-[var(--border-subtle)]' : 'border-transparent'
+      "
+      role="region"
+      aria-label="搜索结果"
+      @scroll.passive="handleResultsScroll"
+    >
       <div
         v-for="group in groups"
         :key="group.path"
