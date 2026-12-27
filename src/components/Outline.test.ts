@@ -142,7 +142,7 @@ afterEach(() => {
 });
 
 describe("Outline", () => {
-  it("lists H1–H3, omits the article title and indents by level", async () => {
+  it("lists H1–H3, omits the article title and indents relative to minimum level without guide lines", async () => {
     mount(
       [
         "# 文章标题",
@@ -157,12 +157,68 @@ describe("Outline", () => {
     );
     await settle();
 
+    const list = host.querySelector<HTMLElement>("[data-outline-list]");
+    expect(list?.className).not.toContain("border-l");
     expect(headingTexts()).toEqual(["第一节", "细节"]);
     expect(headingButtons()[0]?.getAttribute("style")).toContain(
+      "padding-left: 8px",
+    );
+    expect(headingButtons()[0]?.className).toContain("text-[13px]");
+    expect(headingButtons()[0]?.className).toContain(
+      "text-[var(--text-secondary)]",
+    );
+    expect(headingButtons()[0]?.className).not.toContain("border-l-2");
+    expect(headingButtons()[1]?.getAttribute("style")).toContain(
       "padding-left: 20px",
     );
+    expect(headingButtons()[1]?.className).toContain("text-[12px]");
+    expect(headingButtons()[1]?.className).toContain(
+      "text-[var(--text-muted)]",
+    );
+  });
+
+  it("distinguishes three visible heading levels cleanly and adds section breathing space after nested items", async () => {
+    mount(
+      [
+        "# 第一篇",
+        "",
+        "## 第一章",
+        "",
+        "### 小节",
+        "",
+        "# 第二篇",
+        "",
+        "# 第三篇",
+        "",
+      ].join("\n"),
+    );
+    await settle();
+
+    expect(headingTexts()).toEqual([
+      "第一篇",
+      "第一章",
+      "小节",
+      "第二篇",
+      "第三篇",
+    ]);
+    const items = Array.from(host.querySelectorAll<HTMLLIElement>("li"));
+    expect(items[0]?.className).not.toContain("mt-1.5");
+    expect(items[3]?.className).toContain("mt-1.5");
+    expect(items[4]?.className).not.toContain("mt-1.5");
+    expect(headingButtons()[0]?.getAttribute("style")).toContain(
+      "padding-left: 8px",
+    );
+    expect(headingButtons()[0]?.className).toContain("font-medium");
     expect(headingButtons()[1]?.getAttribute("style")).toContain(
+      "padding-left: 20px",
+    );
+    expect(headingButtons()[1]?.className).toContain("text-[13px]");
+    expect(headingButtons()[2]?.getAttribute("style")).toContain(
       "padding-left: 32px",
+    );
+    expect(headingButtons()[2]?.className).toContain("text-[12px]");
+    expect(headingButtons()[2]?.className).toContain(
+      "text-[var(--text-muted)]",
     );
   });
 
@@ -228,12 +284,16 @@ describe("Outline", () => {
     const active = headingButtons()[1]!;
     expect(active.getAttribute("data-active")).toBe("true");
     expect(active.getAttribute("aria-current")).toBe("location");
-    expect(active.className).toContain("border-[var(--text-accent)]");
-    expect(active.className).not.toContain("border-transparent");
-    expect(headingButtons()[0]!.className).toContain("border-transparent");
-    expect(headingButtons()[0]!.className).not.toContain(
-      "border-[var(--text-accent)]",
-    );
+    expect(active.classList.contains("text-[var(--text-accent)]")).toBe(true);
+    expect(active.classList.contains("font-medium")).toBe(true);
+    expect(active.classList.contains("border-l-2")).toBe(false);
+    expect(active.classList.contains("bg-[var(--surface-subtle)]")).toBe(false);
+    expect(
+      headingButtons()[0]!.classList.contains("text-[var(--text-secondary)]"),
+    ).toBe(true);
+    expect(
+      headingButtons()[0]!.classList.contains("text-[var(--text-accent)]"),
+    ).toBe(false);
   });
 
   it("updates 300ms after the last document change", async () => {

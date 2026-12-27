@@ -14639,10 +14639,14 @@ describe("about version and manual update check", () => {
         host.querySelector<HTMLButtonElement>("[data-outline-toggle]")!.click();
         await settle();
         const enteringOutline = host.querySelector<HTMLElement>("#outline-panel")!;
+        const enteringContent = enteringOutline.querySelector<HTMLElement>(
+          "[data-outline-content]",
+        )!;
         expect(enteringOutline).not.toBeNull();
+        expect(enteringOutline.classList.contains("border-l")).toBe(true);
         expect(enteringOutline.hasAttribute("data-entering")).toBe(true);
-        expect(enteringOutline.classList.contains("motion-enter-outline-fixed")).toBe(true);
-        enteringOutline.dispatchEvent(new Event("animationend"));
+        expect(enteringContent.classList.contains("motion-enter-outline-fixed")).toBe(true);
+        enteringContent.dispatchEvent(new Event("animationend"));
         await settle();
         expect(enteringOutline.hasAttribute("data-entering")).toBe(false);
 

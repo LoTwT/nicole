@@ -5812,12 +5812,7 @@ defineExpose({
           :class="[
             outlineLeaving ? 'pointer-events-none' : '',
             outlinePanelFixed
-              ? [
-                  'h-full shrink-0 bg-[var(--nicole-editor-bg)]',
-                  outlinePhase === 'entering-fixed'
-                    ? 'motion-enter-outline-fixed'
-                    : '',
-                ]
+              ? 'h-full shrink-0 border-l border-[var(--border-subtle)] bg-[var(--nicole-editor-bg)]'
               : [
                   'surface-popover absolute right-2 z-[var(--z-popover)]',
                   outlinePhase === 'entering-floating'
@@ -5830,98 +5825,113 @@ defineExpose({
                     : 'top-2 max-h-[calc(100%-1rem)]',
                 ],
           ]"
-          @animationend.self="clearOutlineMotion"
+          @animationend.self="!outlinePanelFixed && clearOutlineMotion()"
         >
           <div
-            class="flex shrink-0 items-center gap-1 px-2 pb-2 pt-3"
-            role="tablist"
-            aria-label="右侧面板"
-            @keydown="handleRightPanelTabKeydown"
+            data-outline-content
+            class="flex min-h-0 flex-1 flex-col overflow-hidden"
+            :class="
+              outlinePanelFixed && outlinePhase === 'entering-fixed'
+                ? 'motion-enter-outline-fixed'
+                : ''
+            "
+            @animationend.self="
+              outlinePanelFixed &&
+                outlinePhase === 'entering-fixed' &&
+                clearOutlineMotion()
+            "
           >
-            <button
-              id="right-panel-tab-outline"
-              type="button"
-              role="tab"
-              data-right-panel-tab-button="outline"
-              :aria-selected="rightPanelTab === 'outline'"
-              aria-controls="right-panel-body-outline"
-              :tabindex="rightPanelTab === 'outline' ? 0 : -1"
-              class="focus-ring rounded-[var(--radius-control)] px-2 py-1 text-[12px] font-semibold transition-colors"
-              :class="
-                rightPanelTab === 'outline'
-                  ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]'
-              "
-              @click="selectRightPanelTab('outline')"
+            <div
+              class="flex shrink-0 items-center gap-1 px-2 pb-2.5 pt-3"
+              role="tablist"
+              aria-label="右侧面板"
+              @keydown="handleRightPanelTabKeydown"
             >
-              大纲
-            </button>
-            <button
-              id="right-panel-tab-backlinks"
-              type="button"
-              role="tab"
-              data-right-panel-tab-button="backlinks"
-              :aria-selected="rightPanelTab === 'backlinks'"
-              aria-controls="right-panel-body-backlinks"
-              :tabindex="rightPanelTab === 'backlinks' ? 0 : -1"
-              class="focus-ring flex items-center gap-1 rounded-[var(--radius-control)] px-2 py-1 text-[12px] font-semibold transition-colors"
-              :class="
-                rightPanelTab === 'backlinks'
-                  ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]'
-              "
-              @click="selectRightPanelTab('backlinks')"
-            >
-              <span>反向链接</span>
-              <span
-                v-if="
-                  rightPanelTab === 'backlinks' &&
-                  backlinksLoaded &&
-                  backlinksError === null &&
-                  currentMarkdown.kind === 'workspace'
+              <button
+                id="right-panel-tab-outline"
+                type="button"
+                role="tab"
+                data-right-panel-tab-button="outline"
+                :aria-selected="rightPanelTab === 'outline'"
+                aria-controls="right-panel-body-outline"
+                :tabindex="rightPanelTab === 'outline' ? 0 : -1"
+                class="focus-ring rounded-[var(--radius-control)] px-2 py-1 text-[12px] font-semibold transition-colors"
+                :class="
+                  rightPanelTab === 'outline'
+                    ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]'
                 "
-                data-backlinks-count
-                class="text-[11px] font-normal tabular-nums text-[var(--text-muted)]"
+                @click="selectRightPanelTab('outline')"
               >
-                {{ backlinksTotalCount }}
-              </span>
-            </button>
-          </div>
-          <div
-            v-if="rightPanelTab === 'outline'"
-            id="right-panel-body-outline"
-            role="tabpanel"
-            aria-labelledby="right-panel-tab-outline"
-            class="motion-enter-fade flex min-h-0 flex-1 flex-col overflow-hidden"
-          >
-            <Outline
-              :key="outlinePanelKey"
-              ref="outlinePanel"
-              :view="activeEditorView"
-              :text="currentMarkdown.text"
-              :fixed="outlineWide"
-              embedded
-              @navigate="handleOutlineNavigate"
-            />
-          </div>
-          <div
-            v-else
-            id="right-panel-body-backlinks"
-            role="tabpanel"
-            aria-labelledby="right-panel-tab-backlinks"
-            class="motion-enter-fade flex min-h-0 flex-1 flex-col overflow-hidden"
-          >
-            <BacklinksPanel
-              ref="backlinksPanel"
-              :is-single-file="currentMarkdown.kind === 'single'"
-              :loading="backlinksLoading"
-              :error="backlinksError"
-              :groups="backlinksGroups"
-              :skipped-count="backlinksSkippedCount"
-              :truncated="backlinksTruncated"
-              :hide-markdown-extension="hideMarkdownExtension"
-              @navigate="openBacklinkMatch"
-            />
+                大纲
+              </button>
+              <button
+                id="right-panel-tab-backlinks"
+                type="button"
+                role="tab"
+                data-right-panel-tab-button="backlinks"
+                :aria-selected="rightPanelTab === 'backlinks'"
+                aria-controls="right-panel-body-backlinks"
+                :tabindex="rightPanelTab === 'backlinks' ? 0 : -1"
+                class="focus-ring flex items-center gap-1 rounded-[var(--radius-control)] px-2 py-1 text-[12px] font-semibold transition-colors"
+                :class="
+                  rightPanelTab === 'backlinks'
+                    ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]'
+                "
+                @click="selectRightPanelTab('backlinks')"
+              >
+                <span>反向链接</span>
+                <span
+                  v-if="
+                    rightPanelTab === 'backlinks' &&
+                    backlinksLoaded &&
+                    backlinksError === null &&
+                    currentMarkdown.kind === 'workspace'
+                  "
+                  data-backlinks-count
+                  class="text-[11px] font-normal tabular-nums text-[var(--text-muted)]"
+                >
+                  {{ backlinksTotalCount }}
+                </span>
+              </button>
+            </div>
+            <div
+              v-if="rightPanelTab === 'outline'"
+              id="right-panel-body-outline"
+              role="tabpanel"
+              aria-labelledby="right-panel-tab-outline"
+              class="motion-enter-fade flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
+              <Outline
+                :key="outlinePanelKey"
+                ref="outlinePanel"
+                :view="activeEditorView"
+                :text="currentMarkdown.text"
+                :fixed="outlineWide"
+                embedded
+                @navigate="handleOutlineNavigate"
+              />
+            </div>
+            <div
+              v-else
+              id="right-panel-body-backlinks"
+              role="tabpanel"
+              aria-labelledby="right-panel-tab-backlinks"
+              class="motion-enter-fade flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
+              <BacklinksPanel
+                ref="backlinksPanel"
+                :is-single-file="currentMarkdown.kind === 'single'"
+                :loading="backlinksLoading"
+                :error="backlinksError"
+                :groups="backlinksGroups"
+                :skipped-count="backlinksSkippedCount"
+                :truncated="backlinksTruncated"
+                :hide-markdown-extension="hideMarkdownExtension"
+                @navigate="openBacklinkMatch"
+              />
+            </div>
           </div>
         </aside>
       </div>
