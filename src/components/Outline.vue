@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 import {
   activeOutlineHeadingIndex,
@@ -39,6 +39,67 @@ const complete = ref(true);
 const hasLoaded = ref(false);
 const activeIndex = ref<number | null>(null);
 const panel = ref<HTMLElement | null>(null);
+
+const minLevel = computed(() => {
+  let min = 3;
+  for (const heading of headings.value) {
+    if (heading.level < min) {
+      min = heading.level;
+    }
+  }
+  return min;
+});
+
+const maxDepth = computed(() => {
+  let max = 0;
+  for (const heading of headings.value) {
+    const depth = Math.max(0, heading.level - minLevel.value);
+    if (depth > max) {
+      max = depth;
+    }
+  }
+  return max;
+});
+
+function headingDepth(level: number): number {
+  return Math.max(0, level - minLevel.value);
+}
+
+function startsNewSection(index: number): boolean {
+  if (index === 0) {
+    return false;
+  }
+  const current = headings.value[index];
+  const previous = headings.value[index - 1];
+  if (current === undefined || previous === undefined) {
+    return false;
+  }
+  return (
+    headingDepth(current.level) === 0 && headingDepth(previous.level) > 0
+  );
+}
+
+function headingButtonClasses(level: number, active: boolean): string[] {
+  const depth = headingDepth(level);
+  const isDeepestNested = depth > 0 && depth === maxDepth.value;
+  const sizeClass = isDeepestNested ? "text-[12px]" : "text-[13px]";
+  if (active) {
+    return [
+      sizeClass,
+      "font-medium",
+      "text-[var(--text-accent)]",
+      "hover:text-[var(--text-accent-hover)]",
+    ];
+  }
+  return [
+    sizeClass,
+    depth === 0 && maxDepth.value >= 2 ? "font-medium" : "",
+    isDeepestNested
+      ? "text-[var(--text-muted)]"
+      : "text-[var(--text-secondary)]",
+    "hover:text-[var(--text-primary)]",
+  ];
+}
 
 let updateTimer: ReturnType<typeof setTimeout> | null = null;
 let followUpTimer: ReturnType<typeof setTimeout> | null = null;
@@ -316,40 +377,44 @@ onBeforeUnmount(() => {
       embedded
         ? ''
         : fixed
-          ? 'h-full shrink-0 bg-[var(--nicole-editor-bg)]'
+          ? 'h-full shrink-0 border-l border-[var(--border-subtle)] bg-[var(--nicole-editor-bg)]'
           : 'surface-popover motion-enter-popover absolute right-2 top-2 z-[var(--z-popover)] max-h-[calc(100%-1rem)]'
     "
   >
     <h2
       v-if="!embedded"
-      class="shrink-0 px-3 pb-2 pt-3 text-[12px] font-semibold text-[var(--text-primary)]"
+      class="m-0 shrink-0 px-4 pb-2 pt-3 text-[12px] font-semibold text-[var(--text-primary)]"
     >
       大纲
     </h2>
-    <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+    <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-1">
       <p
         v-if="hasLoaded && headings.length === 0"
-        class="m-0 px-1 text-[12px] text-[var(--text-muted)]"
+        class="m-0 px-2 text-[12px] text-[var(--text-muted)]"
       >
         {{
           complete ? "没有标题" : "文档较大，部分标题尚未解析"
         }}
       </p>
-      <ul v-else class="m-0 flex list-none flex-col gap-0.5 p-0">
-        <li v-for="(heading, index) in headings" :key="`${heading.position}`">
+      <ul
+        v-else
+        data-outline-list
+        class="m-0 flex list-none flex-col gap-0.5 p-0"
+      >
+        <li
+          v-for="(heading, index) in headings"
+          :key="`${heading.position}`"
+          :class="{ 'mt-1.5': startsNewSection(index) }"
+        >
           <button
             type="button"
             data-outline-heading
             :data-active="activeIndex === index ? 'true' : undefined"
             :aria-current="activeIndex === index ? 'location' : undefined"
             :title="heading.text || '空标题'"
-            class="focus-ring flex w-full items-start rounded-[var(--radius-control)] border-l-2 py-1 pr-2 text-left text-[13px] leading-snug hover:bg-[var(--surface-subtle)]"
-            :class="
-              activeIndex === index
-                ? 'border-[var(--text-accent)] bg-[var(--surface-subtle)] text-[var(--text-primary)]'
-                : 'border-transparent text-[var(--text-secondary)]'
-            "
-            :style="{ paddingLeft: `${8 + (heading.level - 1) * 12}px` }"
+            class="focus-ring flex w-full items-start rounded-[var(--radius-control)] py-1 pr-2 text-left leading-snug transition-colors hover:bg-[var(--surface-subtle)]"
+            :class="headingButtonClasses(heading.level, activeIndex === index)"
+            :style="{ paddingLeft: `${8 + headingDepth(heading.level) * 12}px` }"
             @click="jumpToHeading(index)"
           >
             <span

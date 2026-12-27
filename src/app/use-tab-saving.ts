@@ -56,7 +56,6 @@ export interface TabSavingOptions {
   onFlushAuxiliary?: () => void;
   onBeforeExitSave?: () => void;
   onAfterExitSave?: () => void;
-  onWorkspaceTabSaved?: (path: string, generation: number) => void;
   windowTarget?: Pick<Window, "addEventListener" | "removeEventListener">;
   documentTarget?: Pick<
     Document,
@@ -426,9 +425,6 @@ export function useTabSaving(options: TabSavingOptions): TabSavingController {
         return false;
       }
       endWrite(tabId);
-      if (edit.kind === "workspace") {
-        options.onWorkspaceTabSaved?.(edit.path, edit.generation);
-      }
       mustWrite = false;
       const current = options.findTab(tabId);
       if (current === null || !isDocumentTab(current)) {

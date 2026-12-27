@@ -223,18 +223,6 @@ export interface UnusedImagesReport {
   blockedReason?: string;
 }
 
-export interface WorkspaceBacklinkCandidate {
-  path: string;
-  content: string;
-}
-
-export interface WorkspaceBacklinkSnapshot {
-  candidates: WorkspaceBacklinkCandidate[];
-  allMarkdownPaths: string[];
-  skippedCount: number;
-  truncated: boolean;
-}
-
 export interface WorkspaceFileEvent {
   op: string;
   path: string;
@@ -321,7 +309,6 @@ export const Workspace = {
   openFolder: bind<[string], WorkspaceFolder>("Workspace.OpenFolder", (path: string) => [path]),
   openWithDefaultApp: bind<[string, number], void>("Workspace.OpenWithDefaultApp", (rel: string, generation: number) => [rel, generation]),
   pickFolder: bind<[], FolderPick>("Workspace.PickFolder", () => []),
-  readBacklinkCandidates: bind<[number], WorkspaceBacklinkSnapshot>("Workspace.ReadBacklinkCandidates", (generation: number) => [generation]),
   readFile: bind<[string], string>("Workspace.ReadFile", (rel: string) => [rel]),
   readReferenceSnapshot: bind<[number], WorkspaceReferenceSnapshot>("Workspace.ReadReferenceSnapshot", (generation: number) => [generation]),
   renameEntry: bind<[string, string, number], string>("Workspace.RenameEntry", (rel: string, name: string, generation: number) => [rel, name, generation]),
