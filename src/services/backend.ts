@@ -36,8 +36,6 @@ import {
   type TrashUnusedResult,
   type UnusedImageEntry,
   type UnusedImagesReport,
-  type WorkspaceBacklinkCandidate,
-  type WorkspaceBacklinkSnapshot,
   type WorkspaceFolder,
   type WorkspaceSnippet,
   type WorkspaceSnippets,
@@ -67,8 +65,6 @@ export type {
   TrashUnusedResult,
   UnusedImageEntry,
   UnusedImagesReport,
-  WorkspaceBacklinkCandidate,
-  WorkspaceBacklinkSnapshot,
   WorkspaceFolder,
   WorkspaceSnippet,
   WorkspaceSnippets,
@@ -279,12 +275,6 @@ export function revealEntry(path: string, generation: number): Promise<void> {
 
 export function revealImage(path: string, generation: number): Promise<void> {
   return Workspace.revealImage(path, generation);
-}
-
-export function readBacklinkCandidates(
-  generation: number,
-): Promise<WorkspaceBacklinkSnapshot> {
-  return Workspace.readBacklinkCandidates(generation);
 }
 
 export function readReferenceSnapshot(

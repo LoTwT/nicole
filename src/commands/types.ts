@@ -28,7 +28,6 @@ export interface AppCommandActions {
   saveCurrent(): void | Promise<void>;
   toggleSidebar(): void | Promise<void>;
   toggleOutline(): void | Promise<void>;
-  toggleBacklinks?(): void | Promise<void>;
   toggleComparison?(): void | Promise<void>;
   toggleFocusMode?(): void | Promise<void>;
   toggleTypewriterMode?(): void | Promise<void>;

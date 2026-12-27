@@ -383,7 +383,7 @@ onBeforeUnmount(() => {
   >
     <h2
       v-if="!embedded"
-      class="shrink-0 px-3 pb-2 pt-3 text-[12px] font-semibold text-[var(--text-primary)]"
+      class="m-0 shrink-0 px-4 pb-2 pt-3 text-[12px] font-semibold text-[var(--text-primary)]"
     >
       大纲
     </h2>

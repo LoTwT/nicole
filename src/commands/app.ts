@@ -334,19 +334,6 @@ export const appCommands: readonly CommandDefinition[] = [
     },
   },
   {
-    id: "app.toggle-backlinks",
-    label: "反向链接",
-    pinyin: "fanxianglianjie backlinks links yinyong",
-    group: "app",
-    scope: "app",
-    requiresActiveMarkdown: true,
-    run: ({ app }) => {
-      if (!app?.toggleBacklinks) return false;
-      void app.toggleBacklinks();
-      return true;
-    },
-  },
-  {
     id: "nav.toggle-comparison",
     label: "显示或隐藏只读对照",
     pinyin: "zhidu duizhao wendangduizhao compare split preview readonly",
