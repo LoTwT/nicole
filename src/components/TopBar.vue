@@ -227,11 +227,32 @@ function tabElements(): HTMLElement[] {
   ];
 }
 
+type TabOverflowState = "none" | "left" | "right" | "both";
+const tabOverflow = ref<TabOverflowState>("none");
+
+function updateTabOverflow() {
+  const el = tablist.value;
+  if (!el) {
+    if (tabOverflow.value !== "none") {
+      tabOverflow.value = "none";
+    }
+    return;
+  }
+  const left = el.scrollLeft > 1;
+  const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+  const next: TabOverflowState =
+    left && right ? "both" : left ? "left" : right ? "right" : "none";
+  if (tabOverflow.value !== next) {
+    tabOverflow.value = next;
+  }
+}
+
 function scrollActiveTabIntoView() {
   const active = tabElements().find(
     (element) => element.dataset.tabId === String(props.activeTabId),
   );
   active?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  updateTabOverflow();
 }
 
 function focusTab(index: number) {
@@ -278,7 +299,10 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
 }
 
 watch(
-  () => [props.activeTabId, props.tabs.length] as const,
+  () => [
+    props.activeTabId,
+    props.tabs.map((tab) => `${tab.id}:${tab.name}:${tab.suffix ?? ""}`).join("|"),
+  ] as const,
   async () => {
     await nextTick();
     scrollActiveTabIntoView();
@@ -316,7 +340,7 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
       v-if="showSidebarToggle"
       type="button"
       data-sidebar-toggle
-      class="app-no-drag focus-ring grid size-7 shrink-0 place-items-center rounded-[var(--radius-control)] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+      class="app-no-drag icon-button focus-ring size-7 shrink-0 rounded-[var(--radius-control)]"
       :aria-label="`显示侧栏 ${commandShortcut('nav.toggle-sidebar', platform)}`"
       :title="`显示侧栏 ${commandShortcut('nav.toggle-sidebar', platform)}`"
       @mousedown.prevent
@@ -337,9 +361,11 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
 
     <div
       ref="tablist"
-      class="app-no-drag scrollbar-none flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overflow-y-hidden"
+      :data-overflow="tabOverflow === 'none' ? undefined : tabOverflow"
+      class="app-no-drag scrollbar-none -mx-1 -my-1 flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overflow-y-hidden px-1 py-1 scroll-px-4"
       role="tablist"
       aria-label="打开的标签页"
+      @scroll.passive="updateTabOverflow"
     >
       <div
         v-for="(tab, index) in tabs"
@@ -421,8 +447,12 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
         ref="comparisonToggle"
         type="button"
         data-comparison-toggle
-        class="focus-ring h-7 shrink-0 rounded-[var(--radius-control)] px-2 text-[12px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-subtle)]"
-        :class="{ 'bg-[var(--surface-subtle)]': comparisonOn }"
+        class="focus-ring h-7 shrink-0 rounded-[var(--radius-control)] px-2 text-[12px] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+        :class="
+          comparisonOn
+            ? 'bg-[var(--surface-subtle)] text-[var(--text-primary)]'
+            : 'text-[var(--text-secondary)]'
+        "
         :aria-pressed="comparisonOn === true"
         aria-controls="comparison-pane"
         title="显示或隐藏只读文档对照"
@@ -511,6 +541,18 @@ defineExpose({ closeModeMenu, focusComparisonToggle });
 </template>
 
 <style scoped>
+[data-overflow="left"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, black 16px, black 100%);
+  mask-image: linear-gradient(to right, transparent 0, black 16px, black 100%);
+}
+[data-overflow="right"] {
+  -webkit-mask-image: linear-gradient(to right, black 0, black calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, black 0, black calc(100% - 16px), transparent 100%);
+}
+[data-overflow="both"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, black 16px, black calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, black 16px, black calc(100% - 16px), transparent 100%);
+}
 [data-drop-position]::after {
   content: "";
   position: absolute;

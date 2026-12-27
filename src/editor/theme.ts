@@ -12,15 +12,21 @@ export const highlightStyle = HighlightStyle.define([
   },
   {
     tag: tags.link,
+    class: "cm-nicole-link",
     color: "var(--reading-link)",
     textDecoration: "underline",
+    textDecorationThickness: "1px",
+    textUnderlineOffset: "0.18em",
+    textDecorationColor: "color-mix(in srgb, currentColor 50%, transparent)",
   },
   { tag: tags.url, color: "var(--nicole-syntax-mark)" },
   {
     tag: tags.monospace,
     fontFamily: "var(--reading-font-mono)",
+    fontSize: "var(--reading-code-font-size, 0.9375em)",
     backgroundColor: "var(--reading-code-bg)",
     borderRadius: "var(--radius-xs)",
+    padding: "0.05em 0.25em",
   },
   { tag: tags.processingInstruction, color: "var(--nicole-syntax-mark)" },
   { tag: tags.heading, fontWeight: "700" },
@@ -48,7 +54,14 @@ export const editorTheme = EditorView.theme({
   },
   "&.cm-focused": { outline: "none" },
   ".cm-line": { padding: "0" },
-  ".cm-nicole-code-line": { fontFamily: "var(--reading-font-mono)" },
+  ".cm-nicole-code-line": {
+    fontFamily: "var(--reading-font-mono)",
+    fontSize: "var(--reading-code-font-size, 0.9375em)",
+  },
+  ".cm-nicole-code-line span": {
+    fontSize: "inherit",
+    padding: "0",
+  },
   ".cm-nicole-code-line span:not(.cm-searchMatch):not(.cm-searchMatch-selected):not(.cm-selectionMatch):not(.cm-matchingBracket):not(.cm-nonmatchingBracket)":
     { backgroundColor: "transparent" },
   ".cm-panels": { display: "none" },
@@ -237,6 +250,12 @@ export const editorTheme = EditorView.theme({
   },
   "@keyframes nicole-tooltip-in": {
     from: { opacity: "0" },
+  },
+  "@media (prefers-contrast: more)": {
+    ".cm-nicole-link": {
+      textDecorationColor: "currentColor",
+      textDecorationThickness: "0.12em",
+    },
   },
   "@media (prefers-reduced-motion: reduce)": {
     ".cm-tooltip, .cm-nicole-checkbox-checked .cm-nicole-checkbox-mark": {

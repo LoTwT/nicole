@@ -209,11 +209,11 @@ function handleKeydown(event: KeyboardEvent) {
       />
       <button
         type="button"
-        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[12px] font-medium"
+        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] text-[12px] font-medium transition-colors"
         :class="
           state.caseSensitive
-            ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
-            : 'text-[var(--text-muted)] hover:bg-[var(--surface-muted)]'
+            ? 'bg-[var(--nicole-selected-row)] text-[var(--text-primary)]'
+            : 'text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]'
         "
         aria-label="区分大小写"
         title="区分大小写"
@@ -224,11 +224,11 @@ function handleKeydown(event: KeyboardEvent) {
       </button>
       <button
         type="button"
-        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] font-mono text-[12px]"
+        class="focus-ring grid size-[24px] shrink-0 place-items-center rounded-[var(--radius-sm)] font-mono text-[12px] transition-colors"
         :class="
           state.regexp
-            ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
-            : 'text-[var(--text-muted)] hover:bg-[var(--surface-muted)]'
+            ? 'bg-[var(--nicole-selected-row)] text-[var(--text-primary)]'
+            : 'text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text-primary)]'
         "
         aria-label="使用正则表达式"
         title="使用正则表达式"

@@ -783,6 +783,22 @@ watch(
   },
 );
 
+const treeScrolled = ref(false);
+
+function handleTreeScroll() {
+  const next = (tree.value?.scrollTop ?? 0) > 0;
+  if (treeScrolled.value !== next) {
+    treeScrolled.value = next;
+  }
+}
+
+watch(
+  () => [props.rootPath, props.generation] as const,
+  () => {
+    void nextTick(handleTreeScroll);
+  },
+);
+
 watch(
   () => props.selectedPath,
   (path) => {
@@ -806,9 +822,14 @@ defineExpose({
   <div class="flex min-h-0 flex-1 flex-col">
     <div
       ref="tree"
-      class="scrollbar-thin min-h-0 flex-1 overflow-auto px-2"
+      :data-scrolled="treeScrolled ? 'true' : undefined"
+      class="scrollbar-thin min-h-0 flex-1 overflow-auto border-t px-2 transition-colors"
+      :class="
+        treeScrolled ? 'border-[var(--border-subtle)]' : 'border-transparent'
+      "
       role="tree"
       aria-label="文件"
+      @scroll.passive="handleTreeScroll"
       @keydown="handleTreeKeydown"
       @contextmenu.prevent="handleTreeMenu"
     >
