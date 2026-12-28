@@ -67,9 +67,23 @@ describe("classifyLinkDestination", () => {
       path: "assets/a b.md",
       fragment: "标题",
     });
-    expect(classifyLinkDestination("/a/./b.md", workspace)).toEqual({
+    expect(
+      classifyLinkDestination("/a/./b.md", workspace),
+    ).toEqual({
       kind: "workspace",
       path: "a/b.md",
+      fragment: null,
+    });
+    expect(
+      classifyLinkDestination("../docs/spec.pdf#page=2", workspace),
+    ).toEqual({
+      kind: "workspace-file",
+      path: "docs/spec.pdf",
+      fragment: "page=2",
+    });
+    expect(classifyLinkDestination("a.txt", workspace)).toEqual({
+      kind: "workspace-file",
+      path: "notes/a.txt",
       fragment: null,
     });
   });
@@ -89,7 +103,16 @@ describe("classifyLinkDestination", () => {
       "a:b.md",
       "a?query.md",
       "../../outside.md",
-      "a.txt",
+      "../.vscode/tasks.json",
+      "../node_modules/pkg/index.js",
+      "../Node_Modules/pkg/index.js",
+      "../.git/config",
+      "../.GIT/config",
+      "../.DS_Store",
+      "../.ds_store",
+      "../thumbs.db",
+      "../DESKTOP.INI",
+      "../.nicole-0123456789abcdef.tmp",
       "a%ZZ.md",
     ]) {
       expect(classifyLinkDestination(address, workspace).kind).toBe(

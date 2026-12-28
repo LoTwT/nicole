@@ -1,3 +1,22 @@
+import { classHighlighter, tagHighlighter, tags } from "@lezer/highlight";
+
+export const MAX_HIGHLIGHT_CHARS = 200_000;
+export const MAX_HIGHLIGHT_SPANS = 25_000;
+
+export const extraCodeHighlighter = tagHighlighter([
+  { tag: tags.tagName, class: "tok-tagName" },
+  {
+    tag: [
+      tags.function(tags.variableName),
+      tags.function(tags.propertyName),
+      tags.definition(tags.propertyName),
+    ],
+    class: "tok-function",
+  },
+]);
+
+export const codeHighlighters = [extraCodeHighlighter, classHighlighter];
+
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;",

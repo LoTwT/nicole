@@ -77,6 +77,9 @@ func TestCloseWorkspaceClearsRootAndDependentServices(t *testing.T) {
 		"OpenWithDefaultApp": func() error { return workspace.OpenWithDefaultApp(context.Background(), "a.md", oldGeneration) },
 		"RevealEntry":        func() error { return workspace.RevealEntry("a.md", oldGeneration) },
 		"RevealImage":        func() error { return workspace.RevealImage("a.png", oldGeneration) },
+		"InspectVisibleFile": func() error { _, err := workspace.InspectVisibleFile("a.txt", oldGeneration); return err },
+		"InspectTreeFile":    func() error { _, err := workspace.InspectTreeFile("a.txt", oldGeneration); return err },
+		"ReadPreviewText":    func() error { _, err := workspace.ReadPreviewText("a.txt", oldGeneration); return err },
 		"Watch":              func() error { return workspace.Watch(context.Background(), oldGeneration, nil) },
 	} {
 		if err := call(); !errors.Is(err, errNoWorkspace) {

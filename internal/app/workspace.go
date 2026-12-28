@@ -446,7 +446,7 @@ func listMarkdownFiles(root *os.Root) ([]string, error) {
 }
 
 func ignoredFolder(name string) bool {
-	return strings.HasPrefix(name, ".") || name == "node_modules"
+	return strings.HasPrefix(name, ".") || strings.EqualFold(name, "node_modules")
 }
 
 func isMarkdownName(name string) bool {
@@ -454,10 +454,11 @@ func isMarkdownName(name string) bool {
 }
 
 func isWorkspaceTempName(name string) bool {
-	if !strings.HasPrefix(name, tempFilePrefix) || !strings.HasSuffix(name, tempFileSuffix) {
+	lower := strings.ToLower(name)
+	if !strings.HasPrefix(lower, tempFilePrefix) || !strings.HasSuffix(lower, tempFileSuffix) {
 		return false
 	}
-	id := strings.TrimSuffix(strings.TrimPrefix(name, tempFilePrefix), tempFileSuffix)
+	id := strings.TrimSuffix(strings.TrimPrefix(lower, tempFilePrefix), tempFileSuffix)
 	if len(id) != 16 {
 		return false
 	}

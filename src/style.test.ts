@@ -2,7 +2,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import { CODE_THEME_OPTIONS } from "./app/code-themes";
+
 const styleCss = readFileSync("src/style.css", "utf8");
+const codeThemesCss = readFileSync("src/styles/code-themes.css", "utf8");
 const zIndexCss = readFileSync(
   "node_modules/@ayingott/theme/src/layers/z-index.css",
   "utf8",
@@ -438,5 +441,103 @@ describe("primary button contract", () => {
     expect(reducedBlock).toMatch(/animation:\s*none;/);
     expect(reducedBlock).toMatch(/transition:\s*none;/);
     expect(reducedBlock).toMatch(/transform:\s*none;/);
+  });
+
+  it("defines paired light/dark code highlight palettes with >= 4.5:1 WCAG contrast on both canvas and code surfaces", () => {
+    const lightSurfaces = [
+      cssVariable(themeColorsCss, "--color-surface-0"),
+      cssVariable(themeColorsCss, "--color-surface-3"),
+    ];
+    const darkSurfaces = [
+      cssVariable(themeDarkCss, "--surface-canvas"),
+      cssVariable(themeDarkCss, "--surface-subtle"),
+    ];
+    const requiredTokens = [
+      "--color-syntax-keyword",
+      "--color-syntax-tag",
+      "--color-syntax-string",
+      "--color-syntax-number",
+      "--color-syntax-function",
+      "--color-syntax-type",
+      "--color-syntax-property",
+      "--color-syntax-comment",
+      "--color-syntax-operator",
+    ];
+    const failures: string[] = [];
+
+    const defaultLightTokens: Record<string, string> = {
+      "--color-syntax-keyword": cssVariable(themeColorsCss, "--color-syntax-keyword"),
+      "--color-syntax-string": cssVariable(themeColorsCss, "--color-syntax-string"),
+      "--color-syntax-function": cssVariable(themeColorsCss, "--color-syntax-function"),
+      "--color-syntax-number": cssVariable(themeColorsCss, "--color-syntax-number"),
+      "--color-syntax-comment": cssVariable(themeColorsCss, "--color-syntax-comment"),
+      "--color-syntax-operator": cssVariable(themeColorsCss, "--color-syntax-operator"),
+      "--color-syntax-type": cssVariable(themeColorsCss, "--color-mint-700"),
+    };
+    const defaultDarkTokens: Record<string, string> = {
+      "--color-syntax-keyword": cssVariable(themeDarkCss, "--color-syntax-keyword"),
+      "--color-syntax-string": cssVariable(themeDarkCss, "--color-syntax-string"),
+      "--color-syntax-function": cssVariable(themeDarkCss, "--color-syntax-function"),
+      "--color-syntax-number": cssVariable(themeDarkCss, "--color-syntax-number"),
+      "--color-syntax-comment": cssVariable(themeDarkCss, "--color-syntax-comment"),
+      "--color-syntax-operator": cssVariable(themeDarkCss, "--color-syntax-operator"),
+      "--color-syntax-type": cssVariable(themeColorsCss, "--color-sky-300"),
+    };
+    for (const [token, hex] of Object.entries(defaultLightTokens)) {
+      for (const bg of lightSurfaces) {
+        const ratio = contrast(hex, bg);
+        if (ratio < 4.5) {
+          failures.push(`default(light) ${token} ${hex} on ${bg}: ${ratio.toFixed(2)}:1 < 4.5:1`);
+        }
+      }
+    }
+    for (const [token, hex] of Object.entries(defaultDarkTokens)) {
+      for (const bg of darkSurfaces) {
+        const ratio = contrast(hex, bg);
+        if (ratio < 4.5) {
+          failures.push(`default(dark) ${token} ${hex} on ${bg}: ${ratio.toFixed(2)}:1 < 4.5:1`);
+        }
+      }
+    }
+
+    for (const option of CODE_THEME_OPTIONS) {
+      if (option.id === "default") continue;
+      for (const variant of ["light", "dark"] as const) {
+        const selector =
+          variant === "light"
+            ? `:root[data-code-theme="${option.id}"]`
+            : `:root.dark[data-code-theme="${option.id}"]`;
+        const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const blockMatch = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(
+          codeThemesCss,
+        );
+        if (!blockMatch) {
+          failures.push(`missing block ${selector}`);
+          continue;
+        }
+        const block = blockMatch[1]!;
+        const surfaces = variant === "light" ? lightSurfaces : darkSurfaces;
+        for (const token of requiredTokens) {
+          const tokenMatch = new RegExp(
+            `${token}\\s*:\\s*(#[0-9a-f]{6})\\b`,
+            "i",
+          ).exec(block);
+          if (!tokenMatch) {
+            failures.push(`${selector} missing ${token}`);
+            continue;
+          }
+          const hex = tokenMatch[1]!;
+          for (const bg of surfaces) {
+            const ratio = contrast(hex, bg);
+            if (ratio < 4.5) {
+              failures.push(
+                `${selector} ${token} ${hex} on ${bg}: ${ratio.toFixed(2)}:1 < 4.5:1`,
+              );
+            }
+          }
+        }
+      }
+    }
+    expect(failures).toEqual([]);
   });
 });

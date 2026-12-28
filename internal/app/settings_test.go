@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -1126,4 +1127,61 @@ func TestSettingsWritingPreferencesCJKTypography(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestSettingsCodeTheme(t *testing.T) {
+	store, dir := newTestSettings(t)
+	settings := NewSettings(store)
+	filePath := filepath.Join(dir, settingsFileName)
+
+	initial, err := settings.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initial.CodeTheme != codeThemeDefault {
+		t.Fatalf("default CodeTheme = %q, want %q", initial.CodeTheme, codeThemeDefault)
+	}
+
+	for _, id := range []string{
+		codeThemeVitesse,
+		codeThemeGitHub,
+		codeThemeOne,
+		codeThemeCatppuccin,
+		codeThemeRosePine,
+		codeThemeTokyoNight,
+		codeThemeMonochrome,
+		codeThemeDefault,
+	} {
+		if err := settings.SetCodeTheme(" " + strings.ToUpper(id) + " "); err != nil {
+			t.Fatalf("SetCodeTheme(%q) = %v", id, err)
+		}
+		loaded, err := store.get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.CodeTheme != id {
+			t.Errorf("CodeTheme after SetCodeTheme(%q) = %q", id, loaded.CodeTheme)
+		}
+	}
+
+	before, err := os.ReadFile(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.SetCodeTheme("invalid-theme"); !errors.Is(err, errInvalidCodeTheme) {
+		t.Errorf("SetCodeTheme(invalid) = %v, want %v", err, errInvalidCodeTheme)
+	}
+	assertSettingsFileUnchanged(t, filePath, before, "invalid codeTheme")
+
+	corrupt := []byte(`{"theme":"dark","codeTheme":"unknown-legacy"}` + "\n")
+	if err := os.WriteFile(filePath, corrupt, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.CodeTheme != codeThemeDefault {
+		t.Errorf("unknown codeTheme decoded as %q, want %q", loaded.CodeTheme, codeThemeDefault)
+	}
 }

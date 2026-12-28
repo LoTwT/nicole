@@ -1,7 +1,10 @@
-import { classHighlighter, highlightTree } from "@lezer/highlight";
+import { highlightTree } from "@lezer/highlight";
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import {
+  MAX_HIGHLIGHT_CHARS,
+  MAX_HIGHLIGHT_SPANS,
+  codeHighlighters,
   escapeHtml,
   normalizeCssForInspection,
   throwIfAborted,
@@ -117,7 +120,7 @@ export async function highlightCode(
 ): Promise<string> {
   throwIfAborted(signal);
   const name = info.trim().split(/\s+/)[0] ?? "";
-  if (!name || source.length > 200_000) return escapeHtml(source);
+  if (!name || source.length > MAX_HIGHLIGHT_CHARS) return escapeHtml(source);
   const description = LanguageDescription.matchLanguageName(languages, name, true);
   if (!description) return escapeHtml(source);
   try {
@@ -125,12 +128,21 @@ export async function highlightCode(
     throwIfAborted(signal);
     let result = "";
     let end = 0;
-    highlightTree(support.language.parser.parse(source), classHighlighter, (from, to, classes) => {
+    let spans = 0;
+    let exceeded = false;
+    highlightTree(support.language.parser.parse(source), codeHighlighters, (from, to, classes) => {
+      if (exceeded) return;
+      spans += 1;
+      if (spans > MAX_HIGHLIGHT_SPANS) {
+        exceeded = true;
+        return;
+      }
       result += escapeHtml(source.slice(end, from)) +
         '<span class="' + escapeHtml(classes) + '">' +
         escapeHtml(source.slice(from, to)) + "</span>";
       end = to;
     });
+    if (exceeded) return escapeHtml(source);
     return result + escapeHtml(source.slice(end));
   } catch {
     throwIfAborted(signal);

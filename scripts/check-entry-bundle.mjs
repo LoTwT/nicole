@@ -10,6 +10,8 @@ const LAZY_ONLY_SIGNATURES = [
   { name: "katex", pattern: /katex-mathml/ },
   { name: "mermaid", pattern: /mermaidAPI/ },
   { name: "headings-scanner", pattern: /long-line-scan/ },
+  { name: "file-preview", pattern: /data-table-preview-grid|data-text-preview-code/ },
+  { name: "code-lines", pattern: /gnumakefile|vagrantfile/ },
 ];
 const distDir = path.resolve("dist");
 const indexHtmlPath = path.join(distDir, "index.html");

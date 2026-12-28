@@ -127,10 +127,19 @@ describe("standalone document export", () => {
     document.documentElement.classList.add("dark");
     document.documentElement.style.setProperty("--reading-font-body", '"Songti SC", serif');
     document.documentElement.style.setProperty("--text-primary", "rgb(230, 230, 230)");
+    document.documentElement.style.setProperty("--color-syntax-tag", "#7ee787");
+    document.documentElement.style.setProperty("--color-syntax-keyword-weight", "600");
     const style = captureExportReadingStyle();
     expect(style.theme).toBe("dark");
     expect(style.fontFamily).toBe('"Songti SC", serif');
     expect(style.variables?.["--text-primary"]).toBe("rgb(230, 230, 230)");
+    expect(style.variables?.["--color-syntax-tag"]).toBe("#7ee787");
+    expect(style.variables?.["--color-syntax-keyword-weight"]).toBe("600");
+    const exported = await prepareDocumentExport({ source: "```tsx\n<article />\n```", title: "主题导出", style });
+    expect(exported.html).toMatch(/--color-syntax-tag:\s*#7ee787/);
+    expect(exported.html).toMatch(/--color-syntax-keyword-weight:\s*600/);
+    document.documentElement.style.removeProperty("--color-syntax-tag");
+    document.documentElement.style.removeProperty("--color-syntax-keyword-weight");
     await expect(prepareDocumentExport({ source: "正文", title: "CSS", style: { css: 'p{background:url(https://example.com)}' } }))
       .rejects.toThrow("不支持外部资源");
     expect(fetchResource).not.toHaveBeenCalled();

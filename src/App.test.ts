@@ -35,6 +35,9 @@ const mocks = vi.hoisted(() => ({
   onSaveBeforeClose: vi.fn(),
   finishClose: vi.fn(),
   listDirectory: vi.fn(),
+  inspectTreeFile: vi.fn(),
+  inspectVisibleFile: vi.fn(),
+  readPreviewText: vi.fn(),
   createFile: vi.fn(),
   createFolder: vi.fn(),
   renameEntry: vi.fn(),
@@ -55,6 +58,7 @@ const mocks = vi.hoisted(() => ({
   getSettings: vi.fn(),
   migrateLegacyTheme: vi.fn(),
   setTheme: vi.fn(),
+  setCodeTheme: vi.fn(),
   pickBackgroundImage: vi.fn(),
   clearBackgroundImage: vi.fn(),
   setBackground: vi.fn(),
@@ -115,6 +119,9 @@ vi.mock("./services/backend", () => ({
   onSaveBeforeClose: mocks.onSaveBeforeClose,
   finishClose: mocks.finishClose,
   listDirectory: mocks.listDirectory,
+  inspectTreeFile: mocks.inspectTreeFile,
+  inspectVisibleFile: mocks.inspectVisibleFile,
+  readPreviewText: mocks.readPreviewText,
   createFile: mocks.createFile,
   createFolder: mocks.createFolder,
   renameEntry: mocks.renameEntry,
@@ -136,6 +143,7 @@ vi.mock("./services/backend", () => ({
   getSettings: mocks.getSettings,
   migrateLegacyTheme: mocks.migrateLegacyTheme,
   setTheme: mocks.setTheme,
+  setCodeTheme: mocks.setCodeTheme,
   pickBackgroundImage: mocks.pickBackgroundImage,
   clearBackgroundImage: mocks.clearBackgroundImage,
   setBackground: mocks.setBackground,
@@ -810,6 +818,34 @@ async function openFile(name = "a.md", text = "# A\n") {
     path,
     entries: path === "." ? tree : [],
   }));
+  mocks.inspectTreeFile.mockImplementation(async (path: string) => {
+    const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".";
+    const listing = await mocks.listDirectory(parent);
+    const found = listing.entries.find(
+      (candidate: { path: string; isDir: boolean }) =>
+        candidate.path === path && !candidate.isDir,
+    );
+    if (!found) {
+      throw new Error(`lstat ${path}: no such file or directory`);
+    }
+    return {
+      path: found.path,
+      name: found.name,
+      size: found.size,
+      isMarkdown: found.isMarkdown,
+      previewKind: found.previewKind ?? "",
+      openPolicy: found.openPolicy ?? "direct",
+    };
+  });
+  mocks.inspectVisibleFile.mockImplementation(async (path: string, gen: number) =>
+    mocks.inspectTreeFile(path, gen),
+  );
+  mocks.readPreviewText.mockResolvedValue({
+    status: "ok",
+    size: 0,
+    openPolicy: "direct",
+    content: "",
+  });
   openFileText = text;
   mocks.readFile.mockResolvedValue(text);
   await openFolder();
@@ -832,6 +868,7 @@ function deferred<T>() {
 function defaultSettings(overrides: Record<string, unknown> = {}) {
   return {
     theme: "system",
+    codeTheme: "default",
     sidebarWidth: 252,
     recentFolders: [] as string[],
     expandedFolders: {} as Record<string, string[]>,
@@ -910,6 +947,34 @@ async function setupWorkspace(
     path,
     entries: path === "." ? tree : [],
   }));
+  mocks.inspectTreeFile.mockImplementation(async (path: string) => {
+    const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".";
+    const listing = await mocks.listDirectory(parent);
+    const found = listing.entries.find(
+      (candidate: { path: string; isDir: boolean }) =>
+        candidate.path === path && !candidate.isDir,
+    );
+    if (!found) {
+      throw new Error(`lstat ${path}: no such file or directory`);
+    }
+    return {
+      path: found.path,
+      name: found.name,
+      size: found.size,
+      isMarkdown: found.isMarkdown,
+      previewKind: found.previewKind ?? "",
+      openPolicy: found.openPolicy ?? "direct",
+    };
+  });
+  mocks.inspectVisibleFile.mockImplementation(async (path: string, gen: number) =>
+    mocks.inspectTreeFile(path, gen),
+  );
+  mocks.readPreviewText.mockResolvedValue({
+    status: "ok",
+    size: 0,
+    openPolicy: "direct",
+    content: "",
+  });
   await openFolder(root);
 }
 
@@ -1045,6 +1110,34 @@ beforeEach(() => {
     path,
     entries: path === "." ? tree : [],
   }));
+  mocks.inspectTreeFile.mockImplementation(async (path: string) => {
+    const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".";
+    const listing = await mocks.listDirectory(parent);
+    const found = listing.entries.find(
+      (candidate: { path: string; isDir: boolean }) =>
+        candidate.path === path && !candidate.isDir,
+    );
+    if (!found) {
+      throw new Error(`lstat ${path}: no such file or directory`);
+    }
+    return {
+      path: found.path,
+      name: found.name,
+      size: found.size,
+      isMarkdown: found.isMarkdown,
+      previewKind: found.previewKind ?? "",
+      openPolicy: found.openPolicy ?? "direct",
+    };
+  });
+  mocks.inspectVisibleFile.mockImplementation(async (path: string, gen: number) =>
+    mocks.inspectTreeFile(path, gen),
+  );
+  mocks.readPreviewText.mockResolvedValue({
+    status: "ok",
+    size: 0,
+    openPolicy: "direct",
+    content: "",
+  });
   mocks.createFile.mockResolvedValue("new.md");
   mocks.createFolder.mockResolvedValue("folder");
   mocks.renameEntry.mockImplementation(async (path: string, name: string) => {
@@ -1060,6 +1153,7 @@ beforeEach(() => {
   mocks.getSettings.mockResolvedValue(defaultSettings());
   mocks.migrateLegacyTheme.mockResolvedValue(defaultSettings());
   mocks.setTheme.mockResolvedValue(undefined);
+  mocks.setCodeTheme.mockResolvedValue(undefined);
   mocks.pickBackgroundImage.mockResolvedValue({
     canceled: true,
     background: {
@@ -1576,9 +1670,11 @@ describe("application shell", () => {
     host
       .querySelector<HTMLElement>('[data-tree-path="assets/manual.pdf"]')!
       .click();
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("无法预览此类型的文件");
+    });
     await settle();
 
-    expect(host.textContent).toContain("无法预览此类型的文件");
     expect(host.textContent).toContain("manual.pdf · 2.0 KB");
     expect(host.querySelector('[role="tab"]')?.textContent).toContain("manual.pdf");
     expect(button("用默认应用打开").className).toContain("button-secondary");
@@ -1593,6 +1689,187 @@ describe("application shell", () => {
     buttons("显示")[0]!.click();
     await settle();
     expect(mocks.revealEntry).toHaveBeenCalledWith("assets/manual.pdf", 1);
+  });
+
+  it("previews text and csv files, honors blocked openPolicy, routes workspace links, and promotes .txt renamed to .md", async () => {
+    await mountApp();
+    let txtContent = "const answer = 42;\n";
+    mocks.readFile.mockImplementation(async (path: string) => {
+      if (path === "notes/doc.md") {
+        return "[代码](../src/app.ts) [表格](../data/stats.csv) [手册](../docs/manual.pdf#page=2) [缺失](../docs/missing.pdf) [隐藏](../.vscode/tasks.json)\n";
+      }
+      if (path === "notes/draft.md") {
+        return "# Upgraded\n";
+      }
+      return openFileText;
+    });
+    mocks.listDirectory.mockImplementation(async (path: string) => {
+      if (path === ".") {
+        return {
+          path,
+          entries: [
+            entry("notes", "notes", { isDir: true }),
+            entry("src", "src", { isDir: true }),
+            entry("data", "data", { isDir: true }),
+            entry("docs", "docs", { isDir: true }),
+          ],
+        };
+      }
+      if (path === "notes") {
+        return {
+          path,
+          entries: [
+            entry("doc.md", "notes/doc.md"),
+            {
+              ...entry("draft.txt", "notes/draft.txt", { isMarkdown: false, size: 12 }),
+              previewKind: "text",
+              openPolicy: "direct",
+            },
+          ],
+        };
+      }
+      if (path === "src") {
+        return {
+          path,
+          entries: [
+            {
+              ...entry("app.ts", "src/app.ts", { isMarkdown: false, size: 20 }),
+              previewKind: "text",
+              openPolicy: "confirm",
+            },
+            {
+              ...entry("cli.js", "src/cli.js", { isMarkdown: false, size: 20 }),
+              previewKind: "text",
+              openPolicy: "blocked",
+            },
+          ],
+        };
+      }
+      if (path === "data") {
+        return {
+          path,
+          entries: [
+            {
+              ...entry("stats.csv", "data/stats.csv", { isMarkdown: false, size: 30 }),
+              previewKind: "table",
+              openPolicy: "direct",
+            },
+          ],
+        };
+      }
+      if (path === "docs") {
+        return {
+          path,
+          entries: [
+            {
+              ...entry("manual.pdf", "docs/manual.pdf", { isMarkdown: false, size: 1024 }),
+              previewKind: "none",
+              openPolicy: "direct",
+            },
+          ],
+        };
+      }
+      return { path, entries: [] };
+    });
+    mocks.readPreviewText.mockImplementation(async (path: string) => {
+      if (path === "src/app.ts") {
+        return { status: "ok", size: txtContent.length, openPolicy: "confirm", content: txtContent };
+      }
+      if (path === "src/cli.js") {
+        return { status: "ok", size: 16, openPolicy: "blocked", content: "console.log(1);\n" };
+      }
+      if (path === "data/stats.csv") {
+        return { status: "ok", size: 22, openPolicy: "direct", content: "k,v\na,1\n" };
+      }
+      if (path === "notes/draft.txt") {
+        return { status: "ok", size: 12, openPolicy: "direct", content: "draft body\n" };
+      }
+      return { status: "unsupported", size: 0, openPolicy: "direct", content: "" };
+    });
+
+    await openFolder();
+    host.querySelector<HTMLElement>('[data-tree-path="src"]')!.click();
+    await settle();
+    host.querySelector<HTMLElement>('[data-tree-path="src/cli.js"]')!.click();
+    await vi.waitFor(() => {
+      expect(host.querySelector("[data-text-preview-code]")).not.toBeNull();
+    });
+    await settle();
+    expect(
+      host.querySelector("[data-preview-open-default]")?.getAttribute("aria-disabled"),
+    ).toBe("true");
+
+    host.querySelector<HTMLElement>('[data-tree-path="notes"]')!.click();
+    await settle();
+    host.querySelector<HTMLElement>('[data-tree-path="notes/doc.md"]')!.click();
+    await settle();
+
+    const clickLink = (text: string) => {
+      const pos = editorView().state.doc.toString().indexOf(text);
+      expect(pos).toBeGreaterThanOrEqual(0);
+      clickEditorAt(pos, { metaKey: true });
+    };
+
+    clickLink("表格");
+    await vi.waitFor(() => {
+      expect(host.querySelector("[data-table-preview-grid]")).not.toBeNull();
+    });
+    expect(host.textContent).toContain("2 行 × 2 列");
+
+    tabNamed("doc.md")!.click();
+    await settle();
+    clickLink("手册");
+    await vi.waitFor(() => {
+      expect(host.querySelector("[data-non-markdown-placeholder]")).not.toBeNull();
+    });
+    expect(host.textContent).toContain("manual.pdf");
+
+    tabNamed("doc.md")!.click();
+    await settle();
+    const tabsBeforeMissing = host.querySelectorAll('[role="tab"]').length;
+    clickLink("缺失");
+    await settle();
+    expect(host.querySelectorAll('[role="tab"]').length).toBe(tabsBeforeMissing);
+    expect(host.querySelector("footer")?.textContent).toContain("文件不存在");
+
+    clickLink("隐藏");
+    await settle();
+    expect(host.querySelectorAll('[role="tab"]').length).toBe(tabsBeforeMissing);
+    expect(host.querySelector("footer")?.textContent).toContain("只支持工作区可见目录内的文件链接");
+
+    host.querySelector<HTMLElement>('[data-tree-path="notes/draft.txt"]')!.click();
+    await vi.waitFor(() => {
+      expect(host.querySelector("[data-text-preview-plain]")).not.toBeNull();
+    });
+    watchEvents?.([
+      { op: "rename", oldPath: "notes/draft.txt", path: "notes/draft.md", isDir: false },
+    ]);
+    await vi.waitFor(() => {
+      expect(host.querySelector(".cm-editor")).not.toBeNull();
+    });
+    expect(editorView().state.doc.toString()).toBe("# Upgraded\n");
+
+    mocks.readFile.mockImplementation(async (path: string) => {
+      if (path === "notes/doc.md") {
+        return "# Overwritten By Txt\n";
+      }
+      return openFileText;
+    });
+    host.querySelector<HTMLElement>('[data-tree-path="src/cli.js"]')!.click();
+    await vi.waitFor(() => {
+      expect(host.querySelector("[data-text-preview-code]")).not.toBeNull();
+    });
+    watchEvents?.([
+      { op: "rename", oldPath: "src/cli.js", path: "notes/doc.md", isDir: false },
+    ]);
+    await vi.waitFor(() => {
+      expect(host.querySelector(".cm-editor")).not.toBeNull();
+      expect(editorView().state.doc.toString()).toBe("# Overwritten By Txt\n");
+    });
+    const docTabs = [...host.querySelectorAll('[role="tab"]')].filter((el) =>
+      el.textContent?.includes("doc.md"),
+    );
+    expect(docTabs).toHaveLength(1);
   });
 
   it("previews visible workspace images in-app, tracks external changes, and keeps hidden/node_modules images on placeholder", async () => {
@@ -14578,5 +14855,39 @@ describe("about version and manual update check", () => {
       document.documentElement.style.removeProperty("--motion-duration-enter");
       document.documentElement.style.removeProperty("--motion-duration-exit");
     }
+  });
+
+  it("switches code highlight theme from Settings, updates root attribute, and persists without losing editor state", async () => {
+    await mountAppWithApi();
+    mocks.readSingleFile.mockResolvedValue("```ts\nconst n = 1;\n```\n");
+    await exposedApp!.value.openSingleFile("/tmp/code-theme.md", "code-theme.md");
+    await settle();
+    const viewBefore = editorView();
+    viewBefore.dispatch({ selection: { anchor: 10 } });
+
+    await openSettingsFromShortcut();
+    const select = host.querySelector<HTMLSelectElement>(
+      "[data-settings-code-theme]",
+    )!;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe("default");
+    expect(document.documentElement.hasAttribute("data-code-theme")).toBe(false);
+
+    select.value = "catppuccin";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    expect(document.documentElement.getAttribute("data-code-theme")).toBe(
+      "catppuccin",
+    );
+    expect(mocks.setCodeTheme).toHaveBeenCalledWith("catppuccin");
+
+    tabNamed("code-theme.md")!.click();
+    await settle();
+    const viewAfter = editorView();
+    expect(viewAfter.state.doc.toString()).toBe("```ts\nconst n = 1;\n```\n");
+    expect(viewAfter.state.selection.main.head).toBe(10);
+    expect(document.documentElement.getAttribute("data-code-theme")).toBe(
+      "catppuccin",
+    );
   });
 });

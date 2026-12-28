@@ -9,6 +9,7 @@ import {
   migrateLegacyTheme,
   pickBackgroundImage,
   setBackground,
+  setCodeTheme,
   setEditorMode,
   setFonts,
   setFormatToolbarVisible as persistFormatToolbarVisible,
@@ -21,8 +22,10 @@ import {
   type AppSettings,
   type BackgroundPickResult,
   type BackgroundSettings,
+  type CodeThemeSetting,
   type ThemeSetting,
 } from "../services/backend";
+import { normalizeCodeTheme } from "./code-themes";
 import {
   backgroundImageUrl as resolveBackgroundImageUrl,
   backgroundLayerStyle,
@@ -60,6 +63,7 @@ export interface SettingsBackend {
   getSettings: () => Promise<AppSettings>;
   migrateLegacyTheme: (legacy: string) => Promise<AppSettings>;
   setTheme: (theme: ThemeSetting) => Promise<void>;
+  setCodeTheme: (theme: CodeThemeSetting) => Promise<void>;
   pickBackgroundImage: () => Promise<BackgroundPickResult>;
   clearBackgroundImage: () => Promise<BackgroundSettings>;
   setBackground: (
@@ -95,6 +99,7 @@ export interface SettingsStoreOptions {
 
 export interface SettingsStore {
   theme: Ref<ThemeSetting>;
+  codeTheme: Ref<CodeThemeSetting>;
   background: Ref<NormalizedBackgroundSettings>;
   backgroundImageUrl: ComputedRef<string | null>;
   backgroundStyle: ComputedRef<Record<string, string> | null>;
@@ -113,12 +118,14 @@ export interface SettingsStore {
   slashEnabled: Ref<Record<SlashMode, boolean>>;
   writingPreference: Ref<WritingPreferences>;
   applyTheme: (dark?: boolean) => void;
+  applyCodeTheme: (next?: CodeThemeSetting) => void;
   applyFontPreferences: () => void;
   applyReadingStyle: () => void;
   applySettings: (loaded: AppSettings, options?: { startup?: boolean }) => void;
   loadSettings: () => Promise<void>;
   retrySettingsBaseline: () => Promise<boolean> | null;
   chooseTheme: (next: ThemeSetting, reportFailure?: boolean) => void;
+  chooseCodeTheme: (next: CodeThemeSetting) => void;
   toggleTheme: () => void;
   pickBackgroundImage: () => Promise<void>;
   clearBackgroundImage: () => Promise<void>;
@@ -175,6 +182,7 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     getSettings,
     migrateLegacyTheme,
     setTheme,
+    setCodeTheme,
     pickBackgroundImage,
     clearBackgroundImage,
     setBackground,
@@ -195,6 +203,7 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
   );
 
   const theme = ref<ThemeSetting>("system");
+  const codeTheme = ref<CodeThemeSetting>("default");
   const background = ref<NormalizedBackgroundSettings>(
     defaultBackgroundSettings(),
   );
@@ -379,6 +388,16 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     rollbackOnError: true,
   });
 
+  const codeThemeField = createPreferenceField<CodeThemeSetting>({
+    initialBaseline: "default",
+    get: () => codeTheme.value,
+    set: (value) => {
+      codeTheme.value = value;
+    },
+    persist: (value) => api.setCodeTheme(value),
+    rollbackOnError: true,
+  });
+
   const editorModeField = createPreferenceField<EditorMode>({
     initialBaseline: "live",
     get: () => mode.value,
@@ -490,6 +509,20 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     flush: "sync",
   });
 
+  function applyCodeTheme(next = codeTheme.value) {
+    const root = document.documentElement;
+    if (next === "default") {
+      root.removeAttribute("data-code-theme");
+    } else {
+      root.setAttribute("data-code-theme", next);
+    }
+  }
+
+  const stopCodeThemeWatch = watch(codeTheme, applyCodeTheme, {
+    immediate: true,
+    flush: "sync",
+  });
+
   function applyFontPreferences() {
     const root = document.documentElement;
     const fonts: [string, string, string][] = [
@@ -556,6 +589,7 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
   ) {
     writing.hydrate(loaded.writingPreferences);
     themeField.hydrate(normalizeTheme(loaded.theme));
+    codeThemeField.hydrate(normalizeCodeTheme(loaded.codeTheme));
     const loadedBackground = normalizeBackgroundSettings(loaded.background);
     background.value = {
       imageFile: backgroundImageChosen
@@ -673,6 +707,10 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
 
   function chooseTheme(next: ThemeSetting, reportFailure = true) {
     themeField.set(next, { reportFailure, forceWrite: true });
+  }
+
+  function chooseCodeTheme(next: CodeThemeSetting) {
+    codeThemeField.set(normalizeCodeTheme(next));
   }
 
   function toggleTheme() {
@@ -945,7 +983,9 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     flushScheduledFonts();
     void flushScheduledBackground();
     stopThemeWatch();
+    stopCodeThemeWatch();
     stopReadingWatch();
+    document.documentElement.removeAttribute("data-code-theme");
     if (themeSwitchFrame !== null) {
       cancelAnimationFrame(themeSwitchFrame);
       themeSwitchFrame = null;
@@ -964,6 +1004,7 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
 
   return {
     theme,
+    codeTheme,
     background,
     backgroundImageUrl,
     backgroundStyle,
@@ -982,12 +1023,14 @@ export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
     slashEnabled,
     writingPreference,
     applyTheme,
+    applyCodeTheme,
     applyFontPreferences,
     applyReadingStyle,
     applySettings,
     loadSettings,
     retrySettingsBaseline,
     chooseTheme,
+    chooseCodeTheme,
     toggleTheme,
     pickBackgroundImage: pickBackgroundImageAction,
     clearBackgroundImage: clearBackgroundImageAction,

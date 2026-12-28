@@ -82,11 +82,13 @@ var confirmRiskyOpen = func(win *mygo.Window, name string, executable bool) (boo
 }
 
 type FileEntry struct {
-	Name       string `json:"name"`
-	Path       string `json:"path"`
-	IsDir      bool   `json:"isDir"`
-	IsMarkdown bool   `json:"isMarkdown"`
-	Size       int64  `json:"size"`
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	IsDir       bool   `json:"isDir"`
+	IsMarkdown  bool   `json:"isMarkdown"`
+	Size        int64  `json:"size"`
+	PreviewKind string `json:"previewKind,omitempty"`
+	OpenPolicy  string `json:"openPolicy,omitempty"`
 }
 
 type DirectoryListing struct {
@@ -147,13 +149,19 @@ func (w *Workspace) ListDirectory(rel string) (DirectoryListing, error) {
 		if dir != "." {
 			relative = path.Join(dir, name)
 		}
-		entries = append(entries, FileEntry{
+		isMarkdown := !isDir && isMarkdownName(name)
+		entry := FileEntry{
 			Name:       name,
 			Path:       relative,
 			IsDir:      isDir,
-			IsMarkdown: !isDir && isMarkdownName(name),
+			IsMarkdown: isMarkdown,
 			Size:       info.Size(),
-		})
+		}
+		if !isDir && !isMarkdown {
+			entry.PreviewKind = classifyWorkspacePreviewKind(relative)
+			entry.OpenPolicy = openPolicyFor(name, info)
+		}
+		entries = append(entries, entry)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
 	return DirectoryListing{Path: dir, Entries: entries}, nil
@@ -514,8 +522,8 @@ func validateTreeName(name string) error {
 }
 
 func excludedTreeEntry(name string) bool {
-	switch name {
-	case ".git", ".DS_Store", "Thumbs.db", "desktop.ini":
+	switch strings.ToLower(name) {
+	case ".git", ".ds_store", "thumbs.db", "desktop.ini":
 		return true
 	}
 	return isWorkspaceTempName(name)

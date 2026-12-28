@@ -1,3 +1,7 @@
+// @ts-expect-error
+import { readdirSync, readFileSync } from "node:fs";
+// @ts-expect-error
+import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { buildContextMenu } from "./app/context-menu";
@@ -9,11 +13,21 @@ const vueSources = import.meta.glob<string>("./**/*.vue", {
   eager: true,
 });
 
-const cssSources = import.meta.glob<string>("./**/*.css", {
-  query: "?raw",
-  import: "default",
-  eager: true,
-});
+function collectCssSources(dir: string, root: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      Object.assign(result, collectCssSources(full, root));
+    } else if (entry.isFile() && entry.name.endsWith(".css")) {
+      const key = `./${relative(root, full).replace(/\\/g, "/")}`;
+      result[key] = readFileSync(full, "utf8");
+    }
+  }
+  return result;
+}
+
+const cssSources = collectCssSources("src", "src");
 
 const editorStyleSources = import.meta.glob<string>(
   [
@@ -220,6 +234,17 @@ describe("UI spec static contracts (docs/specs/ui.md)", () => {
         if (cssColorLiteral.test(cleanedStyle)) {
           violations.push(`${file} <style>: hardcoded color literal`);
         }
+      }
+    }
+    const CODE_THEME_PALETTE_FILE = "./styles/code-themes.css";
+    expect(cssSources["./style.css"]?.length).toBeGreaterThan(0);
+    expect(cssSources["./editor/rendering/rendering.css"]?.length).toBeGreaterThan(0);
+    expect(cssSources[CODE_THEME_PALETTE_FILE]?.length).toBeGreaterThan(0);
+    for (const [file, css] of Object.entries(cssSources)) {
+      if (file === CODE_THEME_PALETTE_FILE) continue;
+      const cleanedCss = stripCssComments(css);
+      if (cssColorLiteral.test(cleanedCss)) {
+        violations.push(`${file}: hardcoded color literal`);
       }
     }
     for (const [file, source] of Object.entries(editorStyleSources)) {

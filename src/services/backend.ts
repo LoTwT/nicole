@@ -1,3 +1,4 @@
+import type { CodeThemeSetting } from "../app/code-themes";
 import type { ReferenceDocument } from "../app/link-references";
 import type { WritingPreferences } from "../app/writing-preferences";
 import {
@@ -25,6 +26,8 @@ import {
   type NativeMenuRequest,
   type OpeningRecord,
   type PendingOpenedFile,
+  type PreviewFileInfo,
+  type PreviewTextResult,
   type RecoveryCopy,
   type RecoveryItem,
   type RecoveryListing,
@@ -54,6 +57,8 @@ export type {
   NativeMenuRequest,
   OpeningRecord,
   PendingOpenedFile,
+  PreviewFileInfo,
+  PreviewTextResult,
   RecoveryCopy,
   RecoveryItem,
   RecoveryListing,
@@ -70,6 +75,7 @@ export type {
   WorkspaceSnippets,
 };
 
+export type { CodeThemeSetting };
 export type ThemeSetting = "system" | "light" | "dark" | "background";
 export type EditorModeSetting = "live" | "immersive" | "source";
 
@@ -234,6 +240,27 @@ export function listDirectory(path: string): Promise<DirectoryListing> {
   return Workspace.listDirectory(path);
 }
 
+export function inspectVisibleFile(
+  path: string,
+  generation: number,
+): Promise<PreviewFileInfo> {
+  return Workspace.inspectVisibleFile(path, generation);
+}
+
+export function inspectTreeFile(
+  path: string,
+  generation: number,
+): Promise<PreviewFileInfo> {
+  return Workspace.inspectTreeFile(path, generation);
+}
+
+export function readPreviewText(
+  path: string,
+  generation: number,
+): Promise<PreviewTextResult> {
+  return Workspace.readPreviewText(path, generation);
+}
+
 export function createFile(
   dir: string,
   name: string,
@@ -358,6 +385,10 @@ export function migrateLegacyTheme(legacy: string): Promise<AppSettings> {
 
 export function setTheme(theme: ThemeSetting): Promise<void> {
   return Settings.setTheme(theme);
+}
+
+export function setCodeTheme(theme: CodeThemeSetting): Promise<void> {
+  return Settings.setCodeTheme(theme);
 }
 
 export function pickBackgroundImage(): Promise<BackgroundPickResult> {

@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "@ayingott/theme";
+@import "./styles/code-themes.css";
 
 @theme {
   --font-sans: var(--app-font-sans, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
@@ -58,6 +59,15 @@
   --nicole-primary-content-hover: var(--color-lavender-900);
   --nicole-primary-content-active: var(--color-lavender-900);
   --nicole-field-border: var(--border-strong);
+}
+
+@layer theme {
+  :root {
+    --color-syntax-type: var(--color-mint-700);
+  }
+  .dark {
+    --color-syntax-type: var(--color-sky-300);
+  }
 }
 
 @layer base {
@@ -358,6 +368,20 @@ main:has([data-nicole-table-dialog]),
 
   .image-preview-img {
     -webkit-user-drag: none;
+  }
+
+  .text-preview-line {
+    display: grid;
+    grid-template-columns: var(--text-preview-gutter, 3.5rem) minmax(0, 1fr);
+    column-gap: 1rem;
+  }
+
+  .text-preview-line::before {
+    content: attr(data-line);
+    color: var(--text-muted);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
   }
 }
 

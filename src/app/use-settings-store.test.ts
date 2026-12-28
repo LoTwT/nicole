@@ -21,6 +21,7 @@ function deferred<T = void>() {
 function makeSettings(overrides: Partial<AppSettings> = {}): AppSettings {
   return {
     theme: "system",
+    codeTheme: "default",
     background: defaultBackgroundSettings(),
     editorMode: "live",
     outlineVisible: false,
@@ -91,6 +92,7 @@ function createMockBackend(
     getSettings: vi.fn().mockResolvedValue(makeSettings()),
     migrateLegacyTheme: vi.fn().mockResolvedValue(makeSettings()),
     setTheme: vi.fn().mockResolvedValue(undefined),
+    setCodeTheme: vi.fn().mockResolvedValue(undefined),
     pickBackgroundImage: vi.fn().mockResolvedValue({
       canceled: true,
       background: defaultBackgroundSettings(),
@@ -586,6 +588,37 @@ describe("useSettingsStore", () => {
     await flushMicrotasks();
     expect(store.theme.value).toBe("light");
     expect(backend.setTheme).toHaveBeenCalledWith("light");
+  });
+
+  it("hydrates, applies, persists, and rolls back code highlight themes", async () => {
+    const setCodeTheme = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("read-only"));
+    const { store, onError } = createStore({
+      backend: {
+        getSettings: vi.fn().mockResolvedValue(makeSettings({ codeTheme: "vitesse" })),
+        setCodeTheme,
+      },
+    });
+    await store.loadSettings();
+    expect(store.codeTheme.value).toBe("vitesse");
+    expect(document.documentElement.getAttribute("data-code-theme")).toBe("vitesse");
+
+    store.chooseCodeTheme("catppuccin");
+    await flushMicrotasks();
+    expect(store.codeTheme.value).toBe("catppuccin");
+    expect(document.documentElement.getAttribute("data-code-theme")).toBe("catppuccin");
+    expect(setCodeTheme).toHaveBeenCalledWith("catppuccin");
+
+    store.chooseCodeTheme("github");
+    await flushMicrotasks();
+    expect(store.codeTheme.value).toBe("catppuccin");
+    expect(document.documentElement.getAttribute("data-code-theme")).toBe("catppuccin");
+    expect(onError).toHaveBeenCalledWith("保存设置失败", "read-only");
+
+    store.dispose();
+    expect(document.documentElement.hasAttribute("data-code-theme")).toBe(false);
   });
 
   it("debounces background display updates and rolls back on persistence failure", async () => {

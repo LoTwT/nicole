@@ -28,6 +28,9 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/bac
 | `WriteFile(path, content, generation)` | 原子替换文件；`generation` 与当前工作区不一致时拒绝。保证见[写入保证](#写入保证)。 |
 | `FinishClose(token, saved)` | 回答一次关窗请求；`token` 标识该次请求。`saved` 为 `true` 时关窗，`false` 时 Go 弹出确认框，用户明确选择放弃后才关窗。过期请求的回答会被忽略。 |
 | `ListDirectory(path)` | 按需读取文件树的一层，见[文件树接口](#文件树接口)。 |
+| `InspectVisibleFile(path, generation)` | 校验工作区可见目录内的单个普通文件（拒绝隐藏目录、`node_modules` 与符号链接，不解引用），返回大小、`previewKind` 与 `openPolicy`，供正文非 Markdown 链接导航使用。 |
+| `InspectTreeFile(path, generation)` | 校验文件树范围内的单个普通文件（不解引用符号链接），供 `tabs.json` 恢复与外部监听以 $O(1)$ 刷新预览元数据。 |
+| `ReadPreviewText(path, generation)` | 只读读取工作区可见目录内的白名单文本/代码/CSV·TSV 文件（三段式凭据防泄露守卫、512 KiB 上限、UTF-16/NUL/UTF-8 校验，剥离 UTF-8 BOM 并归一化换行），不放宽 `ReadFile` 的 `.md` 限制。 |
 | `CreateFile(dir, name, generation)` | 在目录中新建 Markdown 文件；见[文件操作](#文件操作)。 |
 | `CreateFolder(dir, name, generation)` | 在目录中新建文件夹。 |
 | `RenameEntry(path, name, generation)` | 重命名文件或文件夹，返回新路径。 |
@@ -54,7 +57,7 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/bac
 | 服务 | 无根状态 |
 |---|---|
 | `ListFiles`、`ListSnippets`、`ReadFile`、`WriteFile` | 返回 `workspace: no folder is open`；写入不会再落到上一个根。 |
-| `ListDirectory`、`CreateFile`、`CreateFolder`、`RenameEntry`、`TrashEntry`、`OpenWithDefaultApp`、`RevealEntry` | 返回同一个“没有打开工作区”错误；没有任何路径能被解析。 |
+| `ListDirectory`、`InspectVisibleFile`、`InspectTreeFile`、`ReadPreviewText`、`CreateFile`、`CreateFolder`、`RenameEntry`、`TrashEntry`、`OpenWithDefaultApp`、`RevealEntry` | 返回同一个“没有打开工作区”错误；没有任何路径能被解析。 |
 | `Watch` | 返回“没有打开工作区”，不启动 watcher；旧 watcher 在下一批事件前结束。 |
 | `Search` | 返回“没有打开工作区”，不扫描磁盘。`generation` 与当前根不一致时返回“工作区已切换”。 |
 | 图片协议 | 根目录为空或 `generation` 不匹配时返回 404。 |
@@ -88,7 +91,7 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/bac
 
 ## 文件树接口
 
-`ListDirectory(path)` 每次只读一层，`path` 为 `.` 或相对工作区的目录路径。返回的 `FileEntry` 带 `name`、`path`（相对工作区、以 `/` 分隔）、`isDir`、`isMarkdown` 和 `size`。空文件夹返回空数组；文件树第一次展开时再读取下一层，所以打开含 `node_modules` 的工作区不需要遍历它。
+`ListDirectory(path)` 每次只读一层，`path` 为 `.` 或相对工作区的目录路径。返回的 `FileEntry` 带 `name`、`path`（相对工作区、以 `/` 分隔）、`isDir`、`isMarkdown`、`size`，非目录非 Markdown 条目还带只读分类 `previewKind`（`image`/`text`/`table`/`none`）和 `openPolicy`（`direct`/`confirm`/`blocked`）。空文件夹返回空数组；文件树第一次展开时再读取下一层，所以打开含 `node_modules` 的工作区不需要遍历它。
 
 - 显示文件和文件夹，包括空文件夹和非 `.md` 文件。
 - 不显示 `.git`、`.DS_Store`、`Thumbs.db`、`desktop.ini`，以及名字匹配 `.nicole-<16 位十六进制>.tmp` 的本应用临时文件。
@@ -187,6 +190,7 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/bac
 | `Get()` | 返回全部设置；文件不存在时返回默认值，不创建文件。 |
 | `MigrateLegacyTheme(legacy)` | 旧版存在 `localStorage` 的 `nicole-theme` 迁移到设置；文件已经有 `theme` 字段时不覆盖。调用方成功后删除旧值。 |
 | `SetTheme(theme)` | 保存 `system`、`light`、`dark` 或 `background`，并调用 `mygo.Theme.SetSource` 让原生菜单和对话框跟随（`background` 按当前背景图检测极性解析，无图时回退 `ThemeSystem`）。 |
+| `SetCodeTheme(theme)` | 保存代码高亮主题 `default`、`vitesse`、`github`、`one`、`catppuccin`、`rose-pine`、`tokyo-night` 或 `monochrome`；非法值返回错误且不改写文件。 |
 | `PickBackgroundImage()` | 打开原生图片选择器，校验并按需缩放后写入 `PathUserData/background-<hex>.<ext>`，计算明暗极性并更新 `settings.json`；主题为 `background` 时同步原生外观。 |
 | `ClearBackgroundImage()` | 清空 `settings.json` 中的背景图与检测极性，清理 `PathUserData/background-*` 文件；主题为 `background` 时同步原生外观回退系统。 |
 | `SetBackground(opacity, fit, position)` | 校验并保存背景图不透明度（`0.05–1.0`）、显示方式（`cover`/`contain`/`repeat`）和对齐位置，不改动背景图文件与检测极性。 |
@@ -202,7 +206,7 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/bac
 | `SetExpandedFolders(root, folders)` | 按根目录保存文件树展开状态；`folders` 是相对路径，只存显示状态，不用于访问文件。 |
 | `RemoveRecentFolder(folder)` | 只移除最近文件夹记录；最近列表由 `Workspace.open` 和 `Workspace.CloseWorkspace` 写入，页面只更新本地显示。 |
 
-`settings.json` 的字段为 `theme`、`background`、`editorMode`、`outlineVisible`、`formatToolbarVisible`、`showAllFiles`、`hideMarkdownExtension`、`uiFont`、`readingFont`、`codeFont`、`slashEnabled`、`sidebarWidth`、`recentFolders`、`expandedFolders`（根目录绝对路径 → 展开的相对路径数组）、`writingPreferences` 和 `workspaceClosed`。`background` 包含 `imageFile`（受限的 `background-<16hex>.<ext>` 文件名）、`detectedTheme`（`light`/`dark`/空）、`opacity`（默认 `0.18`，范围 `0.05–1.0`）、`fit`（默认 `cover`）和 `position`（默认 `center`），读取时每个子字段独立容错，无效文件名会同时清空 `detectedTheme`。`slashEnabled` 是包含 `live`、`immersive`、`source` 三个布尔值的对象。默认主题是 `system`，默认编辑模式是 `live`（实时预览），大纲和格式工具栏默认隐藏，`showAllFiles` 默认 `true`，`hideMarkdownExtension` 默认 `false`，三个字体字段默认为空字符串，`slashEnabled` 的三个子字段默认都为 `true`，默认宽度 252px，最近文件夹和展开状态为空，`workspaceClosed` 缺省为 `false`。`editorMode` 缺失或非法时按 `live` 读取，`outlineVisible`、`formatToolbarVisible`、`showAllFiles` 或 `hideMarkdownExtension` 缺失或类型不对时按各自默认值读取；字体字段不是字符串时按空字符串读取。`slashEnabled` 缺失或不是对象时三个模式都按开启读取；对象内每个子字段独立解析，缺失或类型不对的子字段按开启读取，合法的 `false` 不会被相邻坏值重置。这些项的容错只影响自己的值，不会把其他合法字段重置为默认值；显式保存的 `false` 照常写入并读回。读取时为缺失字段补默认值不会主动写盘。`workspaceClosed` 由 `Workspace.CloseWorkspace()` 写成 `true`，由任何一次成功打开文件夹（`OpenFolder`、`OpenDroppedFolder`）清除；页面只在启动时读取它来决定是否恢复上次的文件夹，没有单独写入它的接口。写入在目标目录创建临时文件后改名替换，一次只写一个完整文件；损坏的设置文件不会被部分覆盖。
+`settings.json` 的字段为 `theme`、`codeTheme`、`background`、`editorMode`、`outlineVisible`、`formatToolbarVisible`、`showAllFiles`、`hideMarkdownExtension`、`uiFont`、`readingFont`、`codeFont`、`slashEnabled`、`sidebarWidth`、`recentFolders`、`expandedFolders`（根目录绝对路径 → 展开的相对路径数组）、`writingPreferences` 和 `workspaceClosed`。`background` 包含 `imageFile`（受限的 `background-<16hex>.<ext>` 文件名）、`detectedTheme`（`light`/`dark`/空）、`opacity`（默认 `0.18`，范围 `0.05–1.0`）、`fit`（默认 `cover`）和 `position`（默认 `center`），读取时每个子字段独立容错，无效文件名会同时清空 `detectedTheme`。`slashEnabled` 是包含 `live`、`immersive`、`source` 三个布尔值的对象。默认主题是 `system`，默认代码高亮主题是 `default`，默认编辑模式是 `live`（实时预览），大纲和格式工具栏默认隐藏，`showAllFiles` 默认 `true`，`hideMarkdownExtension` 默认 `false`，三个字体字段默认为空字符串，`slashEnabled` 的三个子字段默认都为 `true`，默认宽度 252px，最近文件夹和展开状态为空，`workspaceClosed` 缺省为 `false`。`codeTheme` 缺失或非法时按 `default` 读取，`editorMode` 缺失或非法时按 `live` 读取，`outlineVisible`、`formatToolbarVisible`、`showAllFiles` 或 `hideMarkdownExtension` 缺失或类型不对时按各自默认值读取；字体字段不是字符串时按空字符串读取。`slashEnabled` 缺失或不是对象时三个模式都按开启读取；对象内每个子字段独立解析，缺失或类型不对的子字段按开启读取，合法的 `false` 不会被相邻坏值重置。这些项的容错只影响自己的值，不会把其他合法字段重置为默认值；显式保存的 `false` 照常写入并读回。读取时为缺失字段补默认值不会主动写盘。`workspaceClosed` 由 `Workspace.CloseWorkspace()` 写成 `true`，由任何一次成功打开文件夹（`OpenFolder`、`OpenDroppedFolder`）清除；页面只在启动时读取它来决定是否恢复上次的文件夹，没有单独写入它的接口。写入在目标目录创建临时文件后改名替换，一次只写一个完整文件；损坏的设置文件不会被部分覆盖。
 
 文件已存在但不是合法 JSON 时，读取会先把原文件重命名为 `settings.json.corrupt-<UTC 时间>`，再以默认值继续，后续设置可以正常保存；原文件保留下来供排查。备份重命名失败时返回错误，不覆盖损坏文件。启动时的主题读取也遵循这个行为，失败时保持系统外观。
 
@@ -364,7 +368,7 @@ Go 在 `PathUserData/recovery/` 保存未保存内容的副本；界面流程见
 - Mod/Ctrl 点击链接和链接弹框“打开”共用同一个只读分类入口。修饰键链接在 `mousedown` 阶段消费，避免 CodeMirror 先增加选区，点击再只触发一次打开；普通正文、图片、复选框和其他按键组合保持原行为。弹框使用当前未确认字段，不先完成或保存草稿；图片不参与链接导航。
 - 地址先按 Markdown destination 源语法处理：去掉外层尖括号，单遍解释合法反斜杠转义与已知字符引用；前端解码 HTML 字符引用时借助 HTML 属性上下文解析（而非文本节点解析）以保持完整命名引用约束，未知完整引用或无分号引用保留，不能按 HTML 旧式前缀兼容解码（例如 `&notit;` 不变成 `¬it;`），也不能先全局去反斜杠再解释实体。HTTP(S) 保留合法 URI 转义；本地路径和 fragment 各自恰好 URI 解码一次。
 - 完整 HTTP(S) URL 交给 `Application.OpenExternalURL`；Go 用标准 URL 解析复核 scheme、host 和控制字符，再调用 `mygo.Shell.OpenExternal`。其他 scheme、裸文件路径和控制字符不交给系统，失败走现有提示，不发起网络请求。
-- 无 scheme 的文件目标只接受当前工作区中的 `.md`。相对路径以来源工作区文档目录为基准，单个 `/` 开头按根目录；`./`、`../` 归一后不得越根。拒绝非法编码、NUL、反斜杠、盘符/冒号、encoded separator、UNC 和 local query，归一结果进入原有 `ReadFile` 的根、隐藏目录、`node_modules`、普通文件和符号链接守卫。单文件标签页不获得相对文件读取授权。
+- 无 scheme 的文件目标接受当前工作区可见目录内的 `.md` 与非 `.md` 文件（链接补全仍只列出 `.md` 文件）。相对路径以来源工作区文档目录为基准，单个 `/` 开头按根目录；`./`、`../` 归一后不得越根，词法层即拒绝隐藏目录、`node_modules`、系统忽略项与临时文件。拒绝非法编码、NUL、反斜杠、盘符/冒号、encoded separator、UNC 和 local query；`.md` 目标进入原有 `ReadFile` 守卫（已授权且与目标同物理路径的单文件标签复用内存），非 `.md` 目标经 `InspectVisibleFile` 逐级无符号链接校验后在应用内打开只读预览或占位页（不在正文直拉外部程序，不存在、目录或符号链接仅提示且不建空标签，安全忽略 `#fragment`）。单文件标签页不获得任何相对文件读取或打开授权。
 - `#fragment` 只定位当前文档；`other.md#fragment` 在目标文件打开后定位；`other.md#` 到目标文档开头。目标文件复用已有标签和内存文本，不重读覆盖脏标签；已授权且与目标同物理路径的单文件标签也按正常 `findOpenTabForWorkspacePathIn` 身份复用，不重复建标签或重新读取。找不到锚点不 clamp 到任意位置，跨文件时保留正常打开后的选区并提示。
 - 标题锚点使用现有 ATX/Setext 提取和位置，不解释 HTML id。自动 id 按 GitHub 规则从可见文本生成：去除 inline 格式标记、保留 inline code/链接 label、不计 URL；小写，只有普通空格变成 `-`，其他空白和其他标点直接移除，保留 Unicode 字母和数字以及 `-`、`_`，重复按文档顺序追加 `-1`、`-2` 并避开现有碰撞。fragment 先匹配自动 id，再以完全等于可见标题文本作为友好别名。
 - 标题提取 `complete=false` 不等于缺失：第一次沿用 250ms 预算，未完成时只做一次异步让出后的 250ms 补齐；前后核对导航所有权、根/generation、目标标签、视图和文档身份。仍不完整时提示“标题仍在解析，请稍后重试”；只在完整解析后命中或报告缺失。新导航、编辑、切换标签/根或发起新打开会丢弃旧补齐结果和提示。

@@ -110,9 +110,12 @@ src/
     RecoveryDialog.vue    崩溃恢复列表与三个选择
     UnusedImagesDialog.vue  未引用 assets 图片扫描清单与显式移入废纸篓对话框
     EmptyState.vue        开始写作页与最近文件夹
-    ImagePreview.vue      工作区可见图片的异步只读预览（缩放、平移、底色切换与外部刷新）
+    FilePreview.vue       非 Markdown 只读预览异步分发壳（按类型路由至图片/文本/表格/占位页）
+    ImagePreview.vue      工作区可见图片的只读预览（缩放、平移、底色切换与外部刷新）
+    TextPreview.vue       工作区可见文本与代码文件的只读语法高亮预览
+    TablePreview.vue      工作区可见 CSV/TSV 文件的只读表格与原文预览
     NoFilePlaceholder.vue 工作区已打开但无活动文件时的占位页
-    NonMarkdownPlaceholder.vue  不可预览的非 Markdown 文件占位页
+    NonMarkdownPlaceholder.vue  不可预览的非 Markdown 文件占位页（含缺失态与启动器禁用提示）
     SettingsView.vue      全局设置页（分类导航、响应式折叠、外观、文件树、编辑与写作、快捷键、关于）
     WritingSettings.vue   长文写作、阅读尺寸、快捷键覆盖与受限 CSS
     FrontmatterDialog.vue  元数据字段表单、显式应用与取消
@@ -262,7 +265,7 @@ Go（internal/app/，由根目录 main.go 启动）
 - 用 `mygo generate` 生成 TypeScript 客户端，输出路径由 `mygo.config.ts` 的 `bindings` 指定；本项目是 `src/services/mygo.ts`。
 - 前端只通过生成的客户端和 `services/` 调用 Go；Go 用 `mygo.Bind` 暴露服务，用 `*mygo.Channel[T]` 推送流，用 `mygo.NewEvent[T]` 发送事件。
 - 当前的最小服务是 `Application.Info()`，返回应用版本、操作系统、架构、Go 版本和主目录，用来验证前端与 Go 的调用链，并让界面把主目录写成 `~`。`Application.OpenExternalURL(target)` 只接受 Go 端复核为完整 HTTP(S)、有 host 且无控制字符的地址，再调用 MyGo 的系统外部打开；其他 scheme 和本地路径不经过这个入口。
-- `Workspace` 提供 `PickFolder`、`OpenFolder`、`OpenDroppedFolder`、`CloseWorkspace`、`ListFiles`、`ListSnippets`、`ReadFile`、`WriteFile` 和 `FinishClose`，以及文件树的 `ListDirectory`、`CreateFile`、`CreateFolder`、`RenameEntry`、`TrashEntry`、`OpenWithDefaultApp`、`RevealEntry`、`RevealImage`、`Watch`、`Search`、`ReadReferenceSnapshot` 和 `RenameEntryWithReferences`。`ListSnippets` 只接收 `generation`，读取当前根固定的 `.nicole/snippets/`，边界和读取安全见[用户模板目录](specs/workspace.md#用户模板目录)。`PickFolder` 只返回用户在原生对话框中选择的路径；`OpenFolder` 只接受该路径、Go 记录的最近文件夹或系统提供的文件的所在文件夹，页面不能凭任意字符串切换根目录。只有“系统提供文件的父目录”这一来源会拒绝根目录、盘符根目录和主目录；用户主动选择、当前根目录和最近列表不受限制。`OpenDroppedFolder` 只接受 Go 发放的文件夹 token，不接收页面路径；token 和启动状态字段的规则见[拖入文件夹](specs/workspace.md#拖入文件夹)与[设置存储](specs/workspace.md#设置存储)。写操作携带打开时返回的 `generation`，路径和文件类型的规则见[工作区与文件](specs/workspace.md#路径守卫)和[写入保证](specs/workspace.md#写入保证)。
+- `Workspace` 提供 `PickFolder`、`OpenFolder`、`OpenDroppedFolder`、`CloseWorkspace`、`ListFiles`、`ListSnippets`、`ReadFile`、`WriteFile` 和 `FinishClose`，以及文件树的 `ListDirectory`、`InspectVisibleFile`、`InspectTreeFile`、`ReadPreviewText`、`CreateFile`、`CreateFolder`、`RenameEntry`、`TrashEntry`、`OpenWithDefaultApp`、`RevealEntry`、`RevealImage`、`Watch`、`Search`、`ReadReferenceSnapshot` 和 `RenameEntryWithReferences`。`InspectVisibleFile` / `InspectTreeFile` / `ReadPreviewText` 使用逐级 `openVerifiedDir` + Unix `O_NONBLOCK` + `Lstat`/`os.SameFile` 校验，不经 `EvalSymlinks` 避免符号链接存在性探针，不放宽 `ReadFile` 的 Markdown 限制。`ListSnippets` 只接收 `generation`，读取当前根固定的 `.nicole/snippets/`，边界和读取安全见[用户模板目录](specs/workspace.md#用户模板目录)。`PickFolder` 只返回用户在原生对话框中选择的路径；`OpenFolder` 只接受该路径、Go 记录的最近文件夹或系统提供的文件的所在文件夹，页面不能凭任意字符串切换根目录。只有“系统提供文件的父目录”这一来源会拒绝根目录、盘符根目录和主目录；用户主动选择、当前根目录和最近列表不受限制。`OpenDroppedFolder` 只接受 Go 发放的文件夹 token，不接收页面路径；token 和启动状态字段的规则见[拖入文件夹](specs/workspace.md#拖入文件夹)与[设置存储](specs/workspace.md#设置存储)。写操作携带打开时返回的 `generation`，路径和文件类型的规则见[工作区与文件](specs/workspace.md#路径守卫)和[写入保证](specs/workspace.md#写入保证)。
 - 关窗时 Go 发出携带 `token` 的 `workspace:save-before-close` 事件并阻止关闭；前端保存后调用 `FinishClose(token, saved)`。保存失败时由 Go 弹出确认框，只有用户明确选择放弃才关窗；页面无响应时最多等待 5 秒。
 - `Workspace.Watch(generation)` 用 `*mygo.Channel[FileWatchPart]` 流式返回 `ready` 和事件批次；底层是 `mygo.WatchFiles`，在 Go 端过滤 Nicole 自己的写入（见[工作区与文件](specs/workspace.md#忽略-nicole-自己的写入)）。工作区状态本身是可替换的单例，图片协议 handler 在启动时注册、运行时读取同一个状态。
 - `SingleFileService` 提供 `AcceptSingleFile(path, offerID)`、`DismissOfferedFile(path, offerID)`、`ReadSingleFile`、`WriteSingleFile`、`RevealSingleFile` 和 `ReleaseSingleFile`；授权按解析后的绝对路径保存，只有 `App.OnOpenFile` 提供的同一 offer（或崩溃恢复复核）才能被接受。每次提供生成独立 offer ID，canonical/alias 共用当前 ID。打开系统文件的父目录是一次性授权：`OpenFolder` 成功后 Go 消耗对应提供项，取消时页面按 ID 调用 `DismissOfferedFile`。`ReleaseSingleFile` 只释放 grant，不消耗待确认的系统 offer。`OpenedFiles` 暂存系统传入的路径和 offer ID；`app:open-file` 只通知“有新文件”，页面收到信号后调用 `TakePendingOpenedFilesWithOffers` 一次取走队列，既覆盖启动时到达的文件，也不会重复交付同一个文件。`app:open-file` 与第二实例激活回调（MyGo 在主线程调用后再经 `OnOpenFile` 交付命令行文件）均定向到主窗口 `mygo.Windows()[0]` 而非当前聚焦窗口，以免失焦时丢失文件管理器传入的文件；该约束要求主窗口先于任何可选更新窗口创建。
@@ -291,7 +294,7 @@ Go（internal/app/，由根目录 main.go 启动）
 - 工作区外的文件采用按文件授权：`SingleFileService` 只保存通过 `App.OnOpenFile` 提供并在页面确认后的解析绝对路径（以及崩溃恢复复核通过的曾授权路径）。读写只接受完全相同的路径，列出目录、访问同目录其他文件、相对路径和目录本身都拒绝；授权不跨重启保存，关闭标签页时释放。见[单文件标签页](specs/workspace.md#单文件标签页)。
 - **单文件授权经崩溃恢复延续的代价**：`Recovery` 目录里可能出现用户上次已授权的单文件路径。恢复时 Go 先核对路径：必须仍是普通 `.md` 文件、没有变成符号链接、父路径未改变，文件不存在时仍允许授权以便原路径重建；通过后才授权一次。对话框选择由页面保证；Go 只保证副本 id 存在于 `recovery` 目录、路径曾被授权、每条只能恢复一次。`List` 会把曾授权路径的 `diskText` 返回给页面。因此副本最多让一条曾授权路径跨重启延续一次；如果攻击者已经能写 `recovery/` 目录或界面数据目录，本地文件的机密性和完整性已不受这层边界保护。见[崩溃恢复](specs/workspace.md#崩溃恢复)。
 - 文件树的“用默认应用打开”在 Go 端按白名单分类：图片、PDF、纯文本和常见办公文档可直接打开；已知启动器类型（PATHEXT、macOS 脚本/快捷方式、Linux `.desktop` 等）直接拒绝；其他类型和 Unix 可执行文件必须先经过 Go 弹出的原生确认框，页面无法绕过。详见[文件操作](specs/workspace.md#打开方式的安全规则)。
-- 链接打开先经过 `src/app/link-navigation.ts` 的只读分类，不把任意地址直接交给系统或文件接口。HTTP(S) 只走 `Application.OpenExternalURL` 的 Go URL 校验和 `Shell.OpenExternal`；工作区 Markdown 相对/根相对路径归一后进入原有 `ReadFile` 根、隐藏目录、`node_modules`、普通文件和符号链接守卫，已授权且同物理路径的单文件标签只复用内存、不重新授权；单文件标签页不获得相对文件读取授权。路径/fragment 各只做一次 URI 解码，Markdown 转义和字符引用在分类前单遍解释，且只有完整命名引用会解码；标题锚点未完整解析时不当作缺失。见[链接导航](specs/workspace.md#链接导航)。
+- 链接打开先经过 `src/app/link-navigation.ts` 的只读分类，不把任意地址直接交给系统或文件接口。HTTP(S) 只走 `Application.OpenExternalURL` 的 Go URL 校验和 `Shell.OpenExternal`；工作区 Markdown 相对/根相对路径归一后进入原有 `ReadFile` 根、隐藏目录、`node_modules`、普通文件和符号链接守卫，已授权且同物理路径的单文件标签只复用内存、不重新授权；工作区可见目录内的非 Markdown 本地文件经词法可见守卫与 `InspectVisibleFile` 校验后在应用内打开对应只读预览标签或占位页（不在正文直拉外部程序，不存在、目录或符号链接仅提示且不建空标签）；单文件标签页不获得任何相对文件读取或打开授权。路径/fragment 各只做一次 URI 解码，Markdown 转义和字符引用在分类前单遍解释，且只有完整命名引用会解码；标题锚点未完整解析时不当作缺失。见[链接导航](specs/workspace.md#链接导航)。
 - 系统“打开方式”传入的路径先记为带独立 offer ID 的“已提供”，不会自动授权；`AcceptSingleFile` 只接受路径和当前 offer ID 都匹配的提供项，页面不能凭任意字符串自行授权，旧确认也不能消费后来到达的新 offer。打开父目录是一次性授权，成功打开后由 Go 消耗，取消或失败后由页面按 ID 调用 `DismissOfferedFile` 消耗；当授权来源只是系统文件时，根目录、盘符根目录和主目录在前后端都拒绝。`app:open-file` 只是“有新文件”的信号，页面收到后调用 `TakePendingOpenedFilesWithOffers` 清空队列，避免事件与启动时读取重复交付。
 - 原生右键菜单只接收菜单项 ID、文字、快捷键、禁用状态和页面坐标，不接收命令或文件内容；菜单项由 Go 组装，选择结果只把 ID 返回页面。正文与图片预览的 WebView 右键菜单删除“重新载入”“后退”“前进”以及“在新窗口打开图像”“下载图像”“拷贝图像地址”（保留原生“拷贝图像”），非开发构建还删除“检查元素”。
 - 文件关联只让系统把 `.md` 路径交给 `App.OnOpenFile`；在用户于页面确认“只打开这个文件”之前，Go 不读写该文件。

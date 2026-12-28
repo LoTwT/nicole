@@ -15,6 +15,7 @@ export interface AppInfo {
 export interface AppSettings {
   writingPreferences?: WritingPreferences;
   theme: string;
+  codeTheme: string;
   background: BackgroundSettings;
   editorMode: string;
   outlineVisible: boolean;
@@ -67,6 +68,8 @@ export interface FileEntry {
   isDir: boolean;
   isMarkdown: boolean;
   size: number;
+  previewKind?: string;
+  openPolicy?: string;
 }
 
 export interface FileWatchPart {
@@ -102,6 +105,22 @@ export interface OpeningRecord {
 export interface PendingOpenedFile {
   path: string;
   offerId: string;
+}
+
+export interface PreviewFileInfo {
+  path: string;
+  name: string;
+  size: number;
+  isMarkdown: boolean;
+  previewKind: string;
+  openPolicy: string;
+}
+
+export interface PreviewTextResult {
+  status: string;
+  size: number;
+  openPolicy: string;
+  content: string;
 }
 
 export interface RecoveryCopy {
@@ -302,6 +321,8 @@ export const Workspace = {
   createFile: bind<[string, string, number], string>("Workspace.CreateFile", (dir: string, name: string, generation: number) => [dir, name, generation]),
   createFolder: bind<[string, string, number], string>("Workspace.CreateFolder", (dir: string, name: string, generation: number) => [dir, name, generation]),
   finishClose: bind<[number, boolean], void>("Workspace.FinishClose", (token: number, saved: boolean) => [token, saved]),
+  inspectTreeFile: bind<[string, number], PreviewFileInfo>("Workspace.InspectTreeFile", (rel: string, generation: number) => [rel, generation]),
+  inspectVisibleFile: bind<[string, number], PreviewFileInfo>("Workspace.InspectVisibleFile", (rel: string, generation: number) => [rel, generation]),
   listDirectory: bind<[string], DirectoryListing>("Workspace.ListDirectory", (rel: string) => [rel]),
   listFiles: bind<[], string[]>("Workspace.ListFiles", () => []),
   listSnippets: bind<[number], WorkspaceSnippets>("Workspace.ListSnippets", (generation: number) => [generation]),
@@ -310,6 +331,7 @@ export const Workspace = {
   openWithDefaultApp: bind<[string, number], void>("Workspace.OpenWithDefaultApp", (rel: string, generation: number) => [rel, generation]),
   pickFolder: bind<[], FolderPick>("Workspace.PickFolder", () => []),
   readFile: bind<[string], string>("Workspace.ReadFile", (rel: string) => [rel]),
+  readPreviewText: bind<[string, number], PreviewTextResult>("Workspace.ReadPreviewText", (rel: string, generation: number) => [rel, generation]),
   readReferenceSnapshot: bind<[number], WorkspaceReferenceSnapshot>("Workspace.ReadReferenceSnapshot", (generation: number) => [generation]),
   renameEntry: bind<[string, string, number], string>("Workspace.RenameEntry", (rel: string, name: string, generation: number) => [rel, name, generation]),
   renameEntryWithReferences: bind<[WorkspaceReferenceRenameRequest], WorkspaceReferenceRenameResult>("Workspace.RenameEntryWithReferences", (request: WorkspaceReferenceRenameRequest) => [request]),
@@ -336,6 +358,7 @@ export const Settings = {
   pickBackgroundImage: bind<[], BackgroundPickResult>("Settings.PickBackgroundImage", () => []),
   removeRecentFolder: bind<[string], void>("Settings.RemoveRecentFolder", (folder: string) => [folder]),
   setBackground: bind<[number, string, string], void>("Settings.SetBackground", (opacity: number, fit: string, position: string) => [opacity, fit, position]),
+  setCodeTheme: bind<[string], void>("Settings.SetCodeTheme", (theme: string) => [theme]),
   setEditorMode: bind<[string], void>("Settings.SetEditorMode", (mode: string) => [mode]),
   setExpandedFolders: bind<[string, string[]], void>("Settings.SetExpandedFolders", (root: string, folders: string[]) => [root, folders]),
   setFonts: bind<[string, string, string], void>("Settings.SetFonts", (uiFont: string, readingFont: string, codeFont: string) => [uiFont, readingFont, codeFont]),
