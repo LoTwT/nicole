@@ -179,6 +179,10 @@ export function workspaceImageUrl(
     .join("/")}`;
 }
 
+export function isWorkspacePreviewableImage(workspacePath: string): boolean {
+  return workspaceImageUrl(workspacePath, 1) !== null;
+}
+
 export function resolveImageUrl(
   src: string,
   docPath: string | null,

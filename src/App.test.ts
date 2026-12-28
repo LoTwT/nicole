@@ -1559,7 +1559,7 @@ describe("application shell", () => {
   it("opens a non-Markdown file as a placeholder with system actions", async () => {
     await mountApp();
     tree = [
-      entry("cover.png", "assets/cover.png", {
+      entry("manual.pdf", "assets/manual.pdf", {
         isMarkdown: false,
         size: 2048,
       }),
@@ -1574,15 +1574,105 @@ describe("application shell", () => {
       .click();
     await settle();
     host
-      .querySelector<HTMLElement>('[data-tree-path="assets/cover.png"]')!
+      .querySelector<HTMLElement>('[data-tree-path="assets/manual.pdf"]')!
       .click();
     await settle();
 
     expect(host.textContent).toContain("无法预览此类型的文件");
-    expect(host.textContent).toContain("cover.png · 2.0 KB");
-    expect(host.querySelector('[role="tab"]')?.textContent).toContain("cover.png");
+    expect(host.textContent).toContain("manual.pdf · 2.0 KB");
+    expect(host.querySelector('[role="tab"]')?.textContent).toContain("manual.pdf");
     expect(button("用默认应用打开").className).toContain("button-secondary");
     expect(buttons("显示")[0]!.className).toContain("button-secondary");
+
+    button("用默认应用打开").click();
+    await settle();
+    expect(mocks.openWithDefaultApp).toHaveBeenCalledWith(
+      "assets/manual.pdf",
+      1,
+    );
+    buttons("显示")[0]!.click();
+    await settle();
+    expect(mocks.revealEntry).toHaveBeenCalledWith("assets/manual.pdf", 1);
+  });
+
+  it("previews visible workspace images in-app, tracks external changes, and keeps hidden/node_modules images on placeholder", async () => {
+    await mountApp();
+    let assetSize = 2048;
+    mocks.listDirectory.mockImplementation(async (path: string) => {
+      if (path === ".") {
+        return {
+          path,
+          entries: [
+            entry("assets", "assets", { isDir: true }),
+            entry(".nicole", ".nicole", { isDir: true }),
+            entry("node_modules", "node_modules", { isDir: true }),
+          ],
+        };
+      }
+      if (path === "assets") {
+        return {
+          path,
+          entries: [
+            entry("cover.png", "assets/cover.png", {
+              isMarkdown: false,
+              size: assetSize,
+            }),
+          ],
+        };
+      }
+      if (path === ".nicole") {
+        return {
+          path,
+          entries: [
+            entry("hidden.png", ".nicole/hidden.png", {
+              isMarkdown: false,
+              size: 512,
+            }),
+          ],
+        };
+      }
+      if (path === "node_modules") {
+        return {
+          path,
+          entries: [
+            entry("logo.png", "node_modules/logo.png", {
+              isMarkdown: false,
+              size: 512,
+            }),
+          ],
+        };
+      }
+      return { path, entries: [] };
+    });
+    await openFolder();
+
+    host.querySelector<HTMLElement>('[data-tree-path="assets"]')!.click();
+    await settle();
+    host
+      .querySelector<HTMLElement>('[data-tree-path="assets/cover.png"]')!
+      .click();
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector<HTMLImageElement>("[data-image-preview] img"),
+      ).not.toBeNull();
+    });
+    await settle();
+
+    const img = host.querySelector<HTMLImageElement>(
+      "[data-image-preview] img",
+    );
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute("src")).toBe(
+      "nicole-image://localhost/1/assets/cover.png",
+    );
+    expect(mocks.beginOpeningGuard).toHaveBeenCalledWith(
+      "workspace",
+      "/notes",
+      "assets/cover.png",
+    );
+    expect(document.activeElement).toBe(
+      host.querySelector("[data-image-preview-canvas]"),
+    );
 
     button("用默认应用打开").click();
     await settle();
@@ -1593,6 +1683,247 @@ describe("application shell", () => {
     buttons("显示")[0]!.click();
     await settle();
     expect(mocks.revealEntry).toHaveBeenCalledWith("assets/cover.png", 1);
+
+    assetSize = 4096;
+    watchEvents?.([
+      { op: "rename", oldPath: "assets/tmp.png", path: "assets/cover.png", isDir: false },
+    ]);
+    await settle();
+    expect(
+      host
+        .querySelector<HTMLImageElement>("[data-image-preview] img")
+        ?.getAttribute("src"),
+    ).toBe("nicole-image://localhost/1/assets/cover.png?v=1");
+    expect(
+      host.querySelector("[data-image-size]")?.textContent?.trim(),
+    ).toBe("4.0 KB");
+
+    watchEvents?.([
+      { op: "remove", path: "assets/cover.png", isDir: false },
+    ]);
+    await settle();
+    expect(host.querySelector("[data-image-missing]")).not.toBeNull();
+
+    host.querySelector<HTMLElement>('[data-tree-path=".nicole"]')!.click();
+    await settle();
+    host
+      .querySelector<HTMLElement>('[data-tree-path=".nicole/hidden.png"]')!
+      .click();
+    await settle();
+    expect(host.textContent).toContain("无法预览此类型的文件");
+    expect(host.querySelector("[data-image-preview]")).toBeNull();
+
+    host.querySelector<HTMLElement>('[data-tree-path="node_modules"]')!.click();
+    await settle();
+    host
+      .querySelector<HTMLElement>('[data-tree-path="node_modules/logo.png"]')!
+      .click();
+    await settle();
+    expect(host.textContent).toContain("无法预览此类型的文件");
+    expect(host.querySelector("[data-image-preview]")).toBeNull();
+
+    tabNamed("cover.png")!.click();
+    await settle();
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="关闭 cover.png"]')!
+      .click();
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(
+      [...host.querySelectorAll('[role="tab"]')].some((el) =>
+        el.textContent?.includes("cover.png"),
+      ),
+    ).toBe(false);
+  });
+
+  it("handles pure external rename, 32 MiB overwrite gating, active tab merge, dir restore, and unused-image trash for image previews", async () => {
+    await mountApp();
+    let coverName = "cover.png";
+    let coverSize = 2048;
+    let subPresent = true;
+    let hasTmp = true;
+    mocks.listDirectory.mockImplementation(async (path: string) => {
+      if (path === ".") {
+        return {
+          path,
+          entries: [entry("assets", "assets", { isDir: true })],
+        };
+      }
+      if (path === "assets") {
+        const entries = [
+          entry(coverName, `assets/${coverName}`, {
+            isMarkdown: false,
+            size: coverSize,
+          }),
+        ];
+        if (hasTmp) {
+          entries.push(
+            entry("tmp.png", "assets/tmp.png", {
+              isMarkdown: false,
+              size: 1024,
+            }),
+          );
+        }
+        if (subPresent) {
+          entries.push(entry("sub", "assets/sub", { isDir: true }));
+        }
+        return { path, entries };
+      }
+      if (path === "assets/sub") {
+        return {
+          path,
+          entries: subPresent
+            ? [
+                entry("pic.png", "assets/sub/pic.png", {
+                  isMarkdown: false,
+                  size: 1024,
+                }),
+              ]
+            : [],
+        };
+      }
+      return { path, entries: [] };
+    });
+    await openFolder();
+    host.querySelector<HTMLElement>('[data-tree-path="assets"]')!.click();
+    await settle();
+    host
+      .querySelector<HTMLElement>('[data-tree-path="assets/cover.png"]')!
+      .click();
+    await vi.waitFor(() => {
+      expect(host.querySelector("[data-image-preview] img")).not.toBeNull();
+    });
+    await settle();
+
+    coverName = "hero.png";
+    watchEvents?.([
+      {
+        op: "rename",
+        oldPath: "assets/cover.png",
+        path: "assets/hero.png",
+        isDir: false,
+      },
+    ]);
+    await settle();
+    expect(
+      host
+        .querySelector<HTMLImageElement>("[data-image-preview] img")
+        ?.getAttribute("src"),
+    ).toBe("nicole-image://localhost/1/assets/hero.png");
+
+    coverSize = 40 * 1024 * 1024;
+    watchEvents?.([
+      { op: "write", path: "assets/hero.png", isDir: false },
+    ]);
+    await settle();
+    expect(host.querySelector("[data-image-large-deferred]")).not.toBeNull();
+    expect(host.querySelector("[data-image-preview] img")).toBeNull();
+
+    coverSize = 1024;
+    watchEvents?.([
+      { op: "write", path: "assets/hero.png", isDir: false },
+    ]);
+    await settle();
+    expect(host.querySelector("[data-image-large-deferred]")).toBeNull();
+    expect(
+      host
+        .querySelector<HTMLImageElement>("[data-image-preview] img")
+        ?.getAttribute("src"),
+    ).toBe("nicole-image://localhost/1/assets/hero.png?v=2");
+
+    host
+      .querySelector<HTMLElement>('[data-tree-path="assets/tmp.png"]')!
+      .click();
+    await settle();
+    expect(document.activeElement).toBe(
+      host.querySelector("[data-image-preview-canvas]"),
+    );
+
+    mocks.completeOpeningGuard.mockClear();
+    mocks.beginOpeningGuard.mockClear();
+    hasTmp = false;
+    watchEvents?.([
+      {
+        op: "rename",
+        oldPath: "assets/tmp.png",
+        path: "assets/hero.png",
+        isDir: false,
+      },
+    ]);
+    await settle();
+    expect(mocks.completeOpeningGuard).toHaveBeenCalled();
+    expect(mocks.beginOpeningGuard).toHaveBeenCalledWith(
+      "workspace",
+      "/notes",
+      "assets/hero.png",
+    );
+    expect(document.activeElement).toBe(
+      host.querySelector("[data-image-preview-canvas]"),
+    );
+    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(1);
+
+    host.querySelector<HTMLElement>('[data-tree-path="assets/sub"]')!.click();
+    await settle();
+    host
+      .querySelector<HTMLElement>('[data-tree-path="assets/sub/pic.png"]')!
+      .click();
+    await settle();
+
+    subPresent = false;
+    watchEvents?.([{ op: "remove", path: "assets/sub", isDir: true }]);
+    await settle();
+    expect(host.querySelector("[data-image-missing]")).not.toBeNull();
+
+    subPresent = true;
+    watchEvents?.([
+      {
+        op: "rename",
+        oldPath: "assets/backup_sub",
+        path: "assets/sub",
+        isDir: true,
+      },
+    ]);
+    await settle();
+    expect(host.querySelector("[data-image-missing]")).toBeNull();
+    expect(
+      host
+        .querySelector<HTMLImageElement>("[data-image-preview] img")
+        ?.getAttribute("src"),
+    ).toBe("nicole-image://localhost/1/assets/sub/pic.png?v=1");
+
+    mocks.scanUnusedImages.mockResolvedValue({
+      unused: [
+        {
+          path: "assets/hero.png",
+          name: "hero.png",
+          size: 1024,
+          modifiedAt: "2026-12-28T00:00:00Z",
+        },
+      ],
+      totalAssets: 2,
+      scannedMarkdownFiles: 0,
+    });
+    mocks.trashUnusedImages.mockResolvedValue({
+      trashed: ["assets/hero.png"],
+      failed: [],
+    });
+    pressAppShortcut("p", true);
+    await settle();
+    typePalette("清理未引用图片");
+    await settle();
+    paletteOptions()
+      .find((item) => item.textContent?.includes("清理未引用图片"))!
+      .click();
+    await settle();
+    document.body
+      .querySelector<HTMLButtonElement>("[data-unused-images-confirm]")!
+      .click();
+    await settle();
+    expect(
+      [...host.querySelectorAll('[role="tab"]')].some((el) =>
+        el.textContent?.includes("hero.png"),
+      ),
+    ).toBe(false);
   });
 
   it("does not open two folder pickers at once", async () => {
@@ -4014,10 +4345,10 @@ describe("theme and accessibility", () => {
   it("keeps the sidebar theme toggle on a non-Markdown placeholder", async () => {
     await mountApp();
     tree = [
-      entry("cover.png", "cover.png", { isMarkdown: false, size: 2048 }),
+      entry("manual.pdf", "manual.pdf", { isMarkdown: false, size: 2048 }),
     ];
     await openFolder();
-    host.querySelector<HTMLElement>('[data-tree-path="cover.png"]')!.click();
+    host.querySelector<HTMLElement>('[data-tree-path="manual.pdf"]')!.click();
     await settle();
     expect(host.textContent).toContain("无法预览此类型的文件");
     expect(
@@ -5928,8 +6259,10 @@ describe("outline panel", () => {
     await closePalette();
 
     await openPath("/notes/cover.png");
+    await vi.waitFor(() => {
+      expect(host.querySelector("[data-image-preview]")).not.toBeNull();
+    });
     await settle();
-    expect(host.textContent).toContain("无法预览此类型的文件");
     expect(outlineToggle()!.disabled).toBe(true);
     expect(outlinePanel()).toBeNull();
     pressPaletteShortcut("P");

@@ -7,6 +7,7 @@ import {
   type TreeNode,
 } from "../app/file-tree";
 import { fileDisplayName } from "../app/settings-display";
+import { isWorkspacePreviewableImage } from "../image-url";
 import AppIcon from "./AppIcon.vue";
 import InlineNameInput from "./InlineNameInput.vue";
 
@@ -47,6 +48,11 @@ const renameRange = computed<[number, number]>(() =>
 );
 
 const paddingLeft = computed(() => `${4 + props.depth * 14}px`);
+const nodeIconName = computed<"folder" | "file-text" | "image" | "file">(() => {
+  if (props.node.isDir) return "folder";
+  if (props.node.isMarkdown) return "file-text";
+  return isWorkspacePreviewableImage(props.node.path) ? "image" : "file";
+});
 const groupEntering = ref(false);
 
 watch(
@@ -86,7 +92,7 @@ function activate() {
     >
       <span class="w-3 shrink-0"></span>
       <AppIcon
-        :name="node.isDir ? 'folder' : node.isMarkdown ? 'file-text' : 'file'"
+        :name="nodeIconName"
         :size="14"
         class="shrink-0 text-[var(--text-muted)]"
       />
@@ -129,7 +135,7 @@ function activate() {
       />
       <span v-else class="w-3 shrink-0"></span>
       <AppIcon
-        :name="node.isDir ? 'folder' : node.isMarkdown ? 'file-text' : 'file'"
+        :name="nodeIconName"
         :size="14"
         class="shrink-0 text-[var(--text-muted)]"
       />

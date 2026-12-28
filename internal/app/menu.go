@@ -141,6 +141,9 @@ func trimPageContextMenu(event *mygo.ContextMenuEvent, dev bool) {
 		mygo.ContextMenuBack,
 		mygo.ContextMenuForward,
 		mygo.ContextMenuReload,
+		mygo.ContextMenuOpenImageInNewWindow,
+		mygo.ContextMenuDownloadImage,
+		mygo.ContextMenuCopyImageURL,
 	)
 	if !dev {
 		event.Menu.Remove(mygo.ContextMenuInspect)

@@ -43,6 +43,8 @@
   --nicole-toolbar-bg: var(--surface-canvas);
   --nicole-settings-nav-bg: transparent;
   --nicole-field-border: color-mix(in srgb, var(--border-strong) 90%, var(--surface-canvas));
+  --nicole-image-surface-light: var(--color-surface-2);
+  --nicole-image-surface-dark: var(--color-neutral-900);
 }
 
 .dark {
@@ -326,6 +328,36 @@ main:has([data-nicole-table-dialog]),
 
   .motion-enter-settings-pane {
     animation: nicole-settings-pane-in var(--motion-duration-feedback) var(--ease-out-soft);
+  }
+
+  .image-backdrop-checker {
+    background-color: var(--surface-canvas);
+    background-image:
+      linear-gradient(45deg, var(--surface-muted) 25%, transparent 25%, transparent 75%, var(--surface-muted) 75%),
+      linear-gradient(45deg, var(--surface-muted) 25%, transparent 25%, transparent 75%, var(--surface-muted) 75%);
+    background-position: 0 0, 8px 8px;
+    background-size: 16px 16px;
+  }
+
+  .image-backdrop-swatch--checker {
+    background-color: var(--surface-canvas);
+    background-image:
+      linear-gradient(45deg, var(--surface-muted) 25%, transparent 25%, transparent 75%, var(--surface-muted) 75%),
+      linear-gradient(45deg, var(--surface-muted) 25%, transparent 25%, transparent 75%, var(--surface-muted) 75%);
+    background-position: 0 0, 4px 4px;
+    background-size: 8px 8px;
+  }
+
+  .image-backdrop-light {
+    background-color: var(--nicole-image-surface-light);
+  }
+
+  .image-backdrop-dark {
+    background-color: var(--nicole-image-surface-dark);
+  }
+
+  .image-preview-img {
+    -webkit-user-drag: none;
   }
 }
 
