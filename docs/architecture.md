@@ -110,8 +110,9 @@ src/
     RecoveryDialog.vue    崩溃恢复列表与三个选择
     UnusedImagesDialog.vue  未引用 assets 图片扫描清单与显式移入废纸篓对话框
     EmptyState.vue        开始写作页与最近文件夹
+    ImagePreview.vue      工作区可见图片的异步只读预览（缩放、平移、底色切换与外部刷新）
     NoFilePlaceholder.vue 工作区已打开但无活动文件时的占位页
-    NonMarkdownPlaceholder.vue  非 Markdown 文件的占位页
+    NonMarkdownPlaceholder.vue  不可预览的非 Markdown 文件占位页
     SettingsView.vue      全局设置页（分类导航、响应式折叠、外观、文件树、编辑与写作、快捷键、关于）
     WritingSettings.vue   长文写作、阅读尺寸、快捷键覆盖与受限 CSS
     FrontmatterDialog.vue  元数据字段表单、显式应用与取消
@@ -292,7 +293,7 @@ Go（internal/app/，由根目录 main.go 启动）
 - 文件树的“用默认应用打开”在 Go 端按白名单分类：图片、PDF、纯文本和常见办公文档可直接打开；已知启动器类型（PATHEXT、macOS 脚本/快捷方式、Linux `.desktop` 等）直接拒绝；其他类型和 Unix 可执行文件必须先经过 Go 弹出的原生确认框，页面无法绕过。详见[文件操作](specs/workspace.md#打开方式的安全规则)。
 - 链接打开先经过 `src/app/link-navigation.ts` 的只读分类，不把任意地址直接交给系统或文件接口。HTTP(S) 只走 `Application.OpenExternalURL` 的 Go URL 校验和 `Shell.OpenExternal`；工作区 Markdown 相对/根相对路径归一后进入原有 `ReadFile` 根、隐藏目录、`node_modules`、普通文件和符号链接守卫，已授权且同物理路径的单文件标签只复用内存、不重新授权；单文件标签页不获得相对文件读取授权。路径/fragment 各只做一次 URI 解码，Markdown 转义和字符引用在分类前单遍解释，且只有完整命名引用会解码；标题锚点未完整解析时不当作缺失。见[链接导航](specs/workspace.md#链接导航)。
 - 系统“打开方式”传入的路径先记为带独立 offer ID 的“已提供”，不会自动授权；`AcceptSingleFile` 只接受路径和当前 offer ID 都匹配的提供项，页面不能凭任意字符串自行授权，旧确认也不能消费后来到达的新 offer。打开父目录是一次性授权，成功打开后由 Go 消耗，取消或失败后由页面按 ID 调用 `DismissOfferedFile` 消耗；当授权来源只是系统文件时，根目录、盘符根目录和主目录在前后端都拒绝。`app:open-file` 只是“有新文件”的信号，页面收到后调用 `TakePendingOpenedFilesWithOffers` 清空队列，避免事件与启动时读取重复交付。
-- 原生右键菜单只接收菜单项 ID、文字、快捷键、禁用状态和页面坐标，不接收命令或文件内容；菜单项由 Go 组装，选择结果只把 ID 返回页面。正文的 WebView 右键菜单删除“重新载入”“后退”“前进”，非开发构建还删除“检查元素”。
+- 原生右键菜单只接收菜单项 ID、文字、快捷键、禁用状态和页面坐标，不接收命令或文件内容；菜单项由 Go 组装，选择结果只把 ID 返回页面。正文与图片预览的 WebView 右键菜单删除“重新载入”“后退”“前进”以及“在新窗口打开图像”“下载图像”“拷贝图像地址”（保留原生“拷贝图像”），非开发构建还删除“检查元素”。
 - 文件关联只让系统把 `.md` 路径交给 `App.OnOpenFile`；在用户于页面确认“只打开这个文件”之前，Go 不读写该文件。
 - 设置存储、标签页布局、单文件授权和恢复副本都只使用 Go 的文件接口；测试和开发构建通过 `NICOLE_USER_DATA_DIR` 指向临时目录，避免修改用户正在使用的数据（见[开发](development.md#数据隔离)）。标签页布局只接受当前根目录，路径只用于显示和恢复，不能授权访问文件。应用启动时请求单实例锁；不同的 `NICOLE_USER_DATA_DIR` 使用独立的锁命名空间，因此隔离的测试/开发实例不会被误转交给安装版。
 - 图片协议只映射当前工作区，handler 在启动时注册，运行时读取可替换的工作区状态。

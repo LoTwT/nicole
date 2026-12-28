@@ -877,6 +877,74 @@ describe("file display preferences", () => {
     )!;
     expect(rename.value).toBe("a.md");
   });
+
+  it("uses the image icon in normal and rename states for visible images only", async () => {
+    mocks.listDirectory.mockImplementation(async (path: string) => {
+      if (path === ".") {
+        return {
+          path: ".",
+          entries: [
+            { name: "assets", path: "assets", isDir: true, isMarkdown: false, size: 0 },
+            { name: ".nicole", path: ".nicole", isDir: true, isMarkdown: false, size: 0 },
+            { name: "node_modules", path: "node_modules", isDir: true, isMarkdown: false, size: 0 },
+            { name: "manual.pdf", path: "manual.pdf", isDir: false, isMarkdown: false, size: 10 },
+          ],
+        };
+      }
+      if (path === "assets") {
+        return {
+          path: "assets",
+          entries: [
+            { name: "cover.png", path: "assets/cover.png", isDir: false, isMarkdown: false, size: 10 },
+          ],
+        };
+      }
+      if (path === ".nicole") {
+        return {
+          path: ".nicole",
+          entries: [
+            { name: "hidden.png", path: ".nicole/hidden.png", isDir: false, isMarkdown: false, size: 10 },
+          ],
+        };
+      }
+      if (path === "node_modules") {
+        return {
+          path: "node_modules",
+          entries: [
+            { name: "logo.png", path: "node_modules/logo.png", isDir: false, isMarkdown: false, size: 10 },
+          ],
+        };
+      }
+      return { path, entries: [] };
+    });
+    mountTree(["assets", ".nicole", "node_modules"]);
+    await settle();
+
+    const hasImageIcon = (selector: string) =>
+      host.querySelector(`${selector} svg circle[cx="9"][cy="9"]`) !== null;
+
+    expect(hasImageIcon('[data-tree-path="assets/cover.png"]')).toBe(true);
+    expect(hasImageIcon('[data-tree-path=".nicole/hidden.png"]')).toBe(false);
+    expect(hasImageIcon('[data-tree-path="node_modules/logo.png"]')).toBe(false);
+    expect(hasImageIcon('[data-tree-path="manual.pdf"]')).toBe(false);
+
+    mocks.popupNativeMenu.mockResolvedValue("rename");
+    host
+      .querySelector('[data-tree-path="assets/cover.png"]')!
+      .dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 4,
+          clientY: 4,
+        }),
+      );
+    await settle();
+    expect(
+      host.querySelector<HTMLInputElement>('input[aria-label="重命名"]')?.value,
+    ).toBe("cover.png");
+    expect(hasImageIcon('[data-tree-path="assets/cover.png"]')).toBe(true);
+  });
 });
 
 describe("workspace-level tree actions", () => {

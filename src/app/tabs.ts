@@ -30,6 +30,7 @@ export interface DocumentTabModel {
   recoveryId: string | null;
   previewSize?: number;
   previewFolder?: string;
+  previewMissing?: boolean;
   largeDocument?: LargeDocumentAssessment;
   largeWarningDismissed?: boolean;
   snapshot: EditorRestoreState | null;

@@ -50,6 +50,12 @@ describe("AppIcon", () => {
       "live",
       "immersive",
       "source",
+      "palette",
+      "sliders-horizontal",
+      "keyboard",
+      "info",
+      "minus",
+      "plus",
     ] as const;
     document.body.innerHTML = '<div id="app"></div>';
     app = createApp(

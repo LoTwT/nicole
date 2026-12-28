@@ -10,7 +10,7 @@
 
 `src/components/AppIcon.vue` 内联了 Lucide 1.66.0 的以下图标几何数据：
 
-`panel-left`、`search`、`settings`、`chevron-right`、`chevron-down`、`x`、`folder`、`folder-open`、`file-text`、`file`、`file-plus`、`folder-plus`、`chevrons-down-up`、`panel-right`、`sun`、`moon`、`ellipsis`、`eye`、`pen-line`、`code`、`bold`、`italic`、`strikethrough`、`link`、`pilcrow`、`heading-1`、`heading-2`、`heading-3`、`list`、`list-ordered`、`list-todo`、`quote`、`square-code`、`table`、`image`、`palette`、`sliders-horizontal`、`keyboard`、`info`。
+`panel-left`、`search`、`settings`、`chevron-right`、`chevron-down`、`x`、`folder`、`folder-open`、`file-text`、`file`、`file-plus`、`folder-plus`、`chevrons-down-up`、`panel-right`、`sun`、`moon`、`ellipsis`、`eye`、`pen-line`、`code`、`bold`、`italic`、`strikethrough`、`link`、`pilcrow`、`heading-1`、`heading-2`、`heading-3`、`list`、`list-ordered`、`list-todo`、`quote`、`square-code`、`table`、`image`、`palette`、`sliders-horizontal`、`keyboard`、`info`、`minus`、`plus`。
 
 项目不包含 Lucide 的运行时包或字体文件；图标以 24×24 viewBox 和 `stroke-width="1.75"` 内联在 Vue 组件中。
 
@@ -38,7 +38,7 @@ The following Lucide icons are derived from the Feather project. The
 icons used by Nicole that appear in this list are `panel-left` (Feather
 `sidebar`), `search`, `chevron-down`, `chevron-right`, `x`,
 `moon`, `ellipsis` (Feather `more-horizontal`), `code`, `italic`,
-`link`, and `info`.
+`link`, `info`, `minus`, and `plus`.
 
 `folder-open` is a Lucide icon and is not part of the Feather-derived
 list; it is covered by the ISC license above.

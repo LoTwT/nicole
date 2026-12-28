@@ -192,17 +192,32 @@ func TestTrimPageContextMenu(t *testing.T) {
 		{ID: mygo.ContextMenuReload, Label: "Reload"},
 		{ID: mygo.ContextMenuBack, Label: "Back"},
 		{ID: mygo.ContextMenuForward, Label: "Forward"},
+		{ID: mygo.ContextMenuOpenImageInNewWindow, Label: "Open Image"},
+		{ID: mygo.ContextMenuDownloadImage, Label: "Download Image"},
+		{ID: mygo.ContextMenuCopyImageURL, Label: "Copy Image URL"},
+		{ID: mygo.ContextMenuCopyImage, Label: "Copy Image"},
 		{ID: mygo.ContextMenuInspect, Label: "Inspect"},
 		{ID: mygo.ContextMenuUndo, Label: "Undo"},
 	})
 	trimPageContextMenu(&mygo.ContextMenuEvent{Menu: menu}, false)
-	for _, id := range []string{mygo.ContextMenuReload, mygo.ContextMenuBack, mygo.ContextMenuForward, mygo.ContextMenuInspect} {
+	for _, id := range []string{
+		mygo.ContextMenuReload,
+		mygo.ContextMenuBack,
+		mygo.ContextMenuForward,
+		mygo.ContextMenuOpenImageInNewWindow,
+		mygo.ContextMenuDownloadImage,
+		mygo.ContextMenuCopyImageURL,
+		mygo.ContextMenuInspect,
+	} {
 		if menu.ItemByID(id) != nil {
 			t.Errorf("release context menu still has %q", id)
 		}
 	}
 	if menu.ItemByID(mygo.ContextMenuUndo) == nil {
 		t.Error("context menu lost Undo")
+	}
+	if menu.ItemByID(mygo.ContextMenuCopyImage) == nil {
+		t.Error("context menu lost Copy Image")
 	}
 
 	devMenu := mygo.NewMenu([]*mygo.MenuItem{
