@@ -475,291 +475,93 @@ const CALLOUT_TEMPLATE = "> [!note]\n> ";
 const MATH_TEMPLATE = "$$\n\n$$";
 const MERMAID_TEMPLATE = "```mermaid\n\n```";
 
+type EditorCmdMeta = Omit<CommandDefinition, "id" | "label" | "group" | "scope" | "run">;
+
+function editorCmd(
+  id: string,
+  label: string,
+  group: CommandDefinition["group"],
+  run: (view: NonNullable<Parameters<CommandDefinition["run"]>[0]["view"]>) => boolean | void,
+  meta: EditorCmdMeta = {},
+): CommandDefinition {
+  return {
+    id,
+    label,
+    group,
+    scope: "editor",
+    ...meta,
+    run: ({ view }) => (view ? run(view) !== false : false),
+  };
+}
+
 export const formatCommands: readonly CommandDefinition[] = [
-  {
-    id: "format.bold",
-    label: "加粗",
-    pinyin: "jiacu bold",
-    icon: "bold",
-    group: "inline",
-    scope: "editor",
-    keys: [{ key: "Mod-b" }],
-    run: ({ view }) => (view ? toggleInline(view, INLINE_FORMATS.bold) : false),
-  },
-  {
-    id: "format.italic",
-    label: "斜体",
-    pinyin: "xieti italic",
-    icon: "italic",
-    group: "inline",
-    scope: "editor",
-    keys: [{ key: "Mod-i" }],
-    run: ({ view }) => (view ? toggleInline(view, INLINE_FORMATS.italic) : false),
-  },
-  {
-    id: "format.strikethrough",
-    label: "删除线",
-    pinyin: "shanchuxian strike strikethrough",
-    icon: "strikethrough",
-    group: "inline",
-    scope: "editor",
-    keys: [{ key: "Shift-Mod-x" }],
-    run: ({ view }) =>
-      view ? toggleInline(view, INLINE_FORMATS.strikethrough) : false,
-  },
-  {
-    id: "format.inline-code",
-    label: "行内代码",
-    pinyin: "hangneidaima code",
-    icon: "code",
-    group: "inline",
-    scope: "editor",
-    keys: [{ key: "Mod-e" }],
-    run: ({ view }) => (view ? toggleInline(view, INLINE_FORMATS.code) : false),
-  },
-  {
-    id: "format.paragraph",
-    label: "正文",
-    pinyin: "zhengwen body paragraph text",
-    icon: "pilcrow",
-    group: "paragraph",
-    scope: "editor",
-    run: ({ view }) => (view ? makeParagraph(view) : false),
-  },
-  {
-    id: "format.heading-1",
-    label: "标题 1",
-    pinyin: "biaoti heading h1",
-    icon: "heading-1",
-    glyph: "H1",
-    group: "paragraph",
-    scope: "editor",
-    keys: [{ key: "Mod-1" }],
-    inSlashMenu: true,
-    run: ({ view }) => (view ? toggleHeading(view, 1) : false),
-  },
-  {
-    id: "format.heading-2",
-    label: "标题 2",
-    pinyin: "biaoti heading h2",
-    icon: "heading-2",
-    glyph: "H2",
-    group: "paragraph",
-    scope: "editor",
-    keys: [{ key: "Mod-2" }],
-    inSlashMenu: true,
-    run: ({ view }) => (view ? toggleHeading(view, 2) : false),
-  },
-  {
-    id: "format.heading-3",
-    label: "标题 3",
-    pinyin: "biaoti heading h3",
-    icon: "heading-3",
-    glyph: "H3",
-    group: "paragraph",
-    scope: "editor",
-    keys: [{ key: "Mod-3" }],
-    inSlashMenu: true,
-    run: ({ view }) => (view ? toggleHeading(view, 3) : false),
-  },
-  {
-    id: "format.bullet-list",
-    label: "无序列表",
-    pinyin: "wuxuliebiao bullet list",
-    icon: "list",
-    glyph: "•",
-    group: "paragraph",
-    scope: "editor",
-    keys: [{ key: "Shift-Mod-8" }],
-    inSlashMenu: true,
-    run: ({ view }) => (view ? toggleList(view, "bullet") : false),
-  },
-  {
-    id: "format.ordered-list",
-    label: "有序列表",
-    pinyin: "youxuliebiao ordered list",
-    icon: "list-ordered",
-    glyph: "1.",
-    group: "paragraph",
-    scope: "editor",
-    keys: [{ key: "Shift-Mod-7" }],
-    inSlashMenu: true,
-    run: ({ view }) => (view ? toggleList(view, "ordered") : false),
-  },
-  {
-    id: "format.task-list",
-    label: "任务项",
-    pinyin: "renwuxiang task todo checkbox",
-    icon: "list-todo",
-    glyph: "☐",
-    group: "paragraph",
-    scope: "editor",
-    keys: [{ key: "Shift-Mod-9" }],
-    inSlashMenu: true,
-    run: ({ view }) => (view ? toggleList(view, "task") : false),
-  },
-  {
-    id: "format.quote",
-    label: "引用",
-    pinyin: "yinyong quote blockquote",
-    icon: "quote",
-    glyph: "❝",
-    group: "paragraph",
-    scope: "editor",
-    keys: [{ key: "Shift-Mod-." }],
-    inSlashMenu: true,
-    run: ({ view }) => (view ? toggleQuote(view) : false),
-  },
-  {
-    id: "format.code-block",
-    label: "代码块",
-    pinyin: "daimakuai code block",
-    icon: "square-code",
-    glyph: "```",
-    group: "paragraph",
-    scope: "editor",
-    keys: [{ key: "Shift-Mod-c" }],
-    inSlashMenu: true,
-    run: ({ view }) => (view ? toggleCodeBlock(view) : false),
-  },
-  {
-    id: "insert.horizontal-rule",
-    label: "分割线",
-    pinyin: "fengexian divider horizontal rule",
-    glyph: "—",
-    group: "block",
-    scope: "editor",
-    inSlashMenu: true,
-    run: ({ view }) => {
-      if (!view) return false;
-      insertBlock(view, "---");
-      return true;
-    },
-  },
-  {
-    id: "insert.table",
-    label: "表格",
-    pinyin: "biaoge table",
-    icon: "table",
-    glyph: "▦",
-    group: "block",
-    scope: "editor",
-    inSlashMenu: true,
-    run: ({ view }) => {
-      if (!view) return false;
-      insertBlock(view, TABLE_TEMPLATE, textRange(TABLE_TEMPLATE, "列 1"));
-      return true;
-    },
-  },
-  {
-    id: "format.edit-table",
-    label: "编辑表格",
-    pinyin: "bianji biaoge edit table",
-    icon: "table",
-    group: "block",
-    scope: "editor",
-    keys: [{ key: "Alt-Enter" }],
-    run: ({ view }) => view instanceof EditorView ? editTableAtCursor(view) : false,
-  },
-  {
-    id: "insert.callout",
-    label: "Callout",
-    pinyin: "callout biaozhu",
-    glyph: "!",
-    group: "block",
-    scope: "editor",
-    inSlashMenu: true,
-    run: ({ view }) => {
-      if (!view) return false;
-      insertBlock(view, CALLOUT_TEMPLATE);
-      return true;
-    },
-  },
-  {
-    id: "insert.math",
-    label: "公式",
-    pinyin: "gongshi math latex formula",
-    glyph: "∑",
-    group: "block",
-    scope: "editor",
-    inSlashMenu: true,
-    run: ({ view }) => {
-      if (!view) return false;
-      insertBlock(view, MATH_TEMPLATE, { anchor: 3 });
-      return true;
-    },
-  },
-  {
-    id: "insert.mermaid",
-    label: "Mermaid",
-    pinyin: "mermaid tu diagram",
-    glyph: "◇",
-    group: "block",
-    scope: "editor",
-    inSlashMenu: true,
-    run: ({ view }) => {
-      if (!view) return false;
-      insertBlock(view, MERMAID_TEMPLATE, { anchor: 11 });
-      return true;
-    },
-  },
-  {
-    id: "insert.image",
-    label: "图片",
-    pinyin: "tupian image picture",
-    icon: "image",
-    glyph: "▧",
-    group: "block",
-    scope: "editor",
-    inSlashMenu: true,
-    run: ({ view }) => {
-      if (!view) return false;
-      insertInline(view, "![](图片路径)", "图片路径");
-      return true;
-    },
-  },
-  {
-    id: "format.link",
-    label: "链接",
-    pinyin: "lianjie link",
-    icon: "link",
-    glyph: "↗",
-    group: "inline",
-    scope: "editor",
-    keys: [{ key: "Mod-k" }],
-    inSlashMenu: true,
-    run: ({ view }) => {
-      if (!view) return false;
-      view.dispatch({ effects: openLinkEditorEffect.of(null) });
-      return true;
-    },
-  },
-  {
-    id: "insert.date",
-    label: "日期",
-    pinyin: "riqi date today",
-    glyph: "日",
-    group: "insert",
-    scope: "editor",
-    inSlashMenu: true,
-    run: ({ view }) => {
-      if (!view) return false;
-      insertInline(view, localDateStamp(new Date()));
-      return true;
-    },
-  },
-  {
-    id: "insert.file-link",
-    label: "链接到文件",
-    pinyin: "lianjiedaowenjian link file",
-    glyph: "文件",
-    group: "block",
-    scope: "editor",
-    inSlashMenu: true,
-    run: ({ view }) => {
-      if (!view) return false;
-      insertInline(view, "[文件名](相对路径)", "文件名");
-      return true;
-    },
-  },
+  editorCmd("format.bold", "加粗", "inline", (view) => toggleInline(view, INLINE_FORMATS.bold), {
+    pinyin: "jiacu bold", icon: "bold", keys: [{ key: "Mod-b" }],
+  }),
+  editorCmd("format.italic", "斜体", "inline", (view) => toggleInline(view, INLINE_FORMATS.italic), {
+    pinyin: "xieti italic", icon: "italic", keys: [{ key: "Mod-i" }],
+  }),
+  editorCmd("format.strikethrough", "删除线", "inline", (view) => toggleInline(view, INLINE_FORMATS.strikethrough), {
+    pinyin: "shanchuxian strike strikethrough", icon: "strikethrough", keys: [{ key: "Shift-Mod-x" }],
+  }),
+  editorCmd("format.inline-code", "行内代码", "inline", (view) => toggleInline(view, INLINE_FORMATS.code), {
+    pinyin: "hangneidaima code", icon: "code", keys: [{ key: "Mod-e" }],
+  }),
+  editorCmd("format.paragraph", "正文", "paragraph", makeParagraph, {
+    pinyin: "zhengwen body paragraph text", icon: "pilcrow",
+  }),
+  ...([1, 2, 3] as const).map((level) =>
+    editorCmd(`format.heading-${level}`, `标题 ${level}`, "paragraph", (view) => toggleHeading(view, level), {
+      pinyin: `biaoti heading h${level}`,
+      icon: `heading-${level}`,
+      glyph: `H${level}`,
+      keys: [{ key: `Mod-${level}` }],
+      inSlashMenu: true,
+    }),
+  ),
+  editorCmd("format.bullet-list", "无序列表", "paragraph", (view) => toggleList(view, "bullet"), {
+    pinyin: "wuxuliebiao bullet list", icon: "list", glyph: "•", keys: [{ key: "Shift-Mod-8" }], inSlashMenu: true,
+  }),
+  editorCmd("format.ordered-list", "有序列表", "paragraph", (view) => toggleList(view, "ordered"), {
+    pinyin: "youxuliebiao ordered list", icon: "list-ordered", glyph: "1.", keys: [{ key: "Shift-Mod-7" }], inSlashMenu: true,
+  }),
+  editorCmd("format.task-list", "任务项", "paragraph", (view) => toggleList(view, "task"), {
+    pinyin: "renwuxiang task todo checkbox", icon: "list-todo", glyph: "☐", keys: [{ key: "Shift-Mod-9" }], inSlashMenu: true,
+  }),
+  editorCmd("format.quote", "引用", "paragraph", toggleQuote, {
+    pinyin: "yinyong quote blockquote", icon: "quote", glyph: "❝", keys: [{ key: "Shift-Mod-." }], inSlashMenu: true,
+  }),
+  editorCmd("format.code-block", "代码块", "paragraph", toggleCodeBlock, {
+    pinyin: "daimakuai code block", icon: "square-code", glyph: "```", keys: [{ key: "Shift-Mod-c" }], inSlashMenu: true,
+  }),
+  editorCmd("insert.horizontal-rule", "分割线", "block", (view) => insertBlock(view, "---"), {
+    pinyin: "fengexian divider horizontal rule", glyph: "—", inSlashMenu: true,
+  }),
+  editorCmd("insert.table", "表格", "block", (view) => insertBlock(view, TABLE_TEMPLATE, textRange(TABLE_TEMPLATE, "列 1")), {
+    pinyin: "biaoge table", icon: "table", glyph: "▦", inSlashMenu: true,
+  }),
+  editorCmd("format.edit-table", "编辑表格", "block", (view) => view instanceof EditorView ? editTableAtCursor(view) : false, {
+    pinyin: "bianji biaoge edit table", icon: "table", keys: [{ key: "Alt-Enter" }],
+  }),
+  editorCmd("insert.callout", "Callout", "block", (view) => insertBlock(view, CALLOUT_TEMPLATE), {
+    pinyin: "callout biaozhu", glyph: "!", inSlashMenu: true,
+  }),
+  editorCmd("insert.math", "公式", "block", (view) => insertBlock(view, MATH_TEMPLATE, { anchor: 3 }), {
+    pinyin: "gongshi math latex formula", glyph: "∑", inSlashMenu: true,
+  }),
+  editorCmd("insert.mermaid", "Mermaid", "block", (view) => insertBlock(view, MERMAID_TEMPLATE, { anchor: 11 }), {
+    pinyin: "mermaid tu diagram", glyph: "◇", inSlashMenu: true,
+  }),
+  editorCmd("insert.image", "图片", "block", (view) => insertInline(view, "![](图片路径)", "图片路径"), {
+    pinyin: "tupian image picture", icon: "image", glyph: "▧", inSlashMenu: true,
+  }),
+  editorCmd("format.link", "链接", "inline", (view) => { view.dispatch({ effects: openLinkEditorEffect.of(null) }); }, {
+    pinyin: "lianjie link", icon: "link", glyph: "↗", keys: [{ key: "Mod-k" }], inSlashMenu: true,
+  }),
+  editorCmd("insert.date", "日期", "insert", (view) => insertInline(view, localDateStamp(new Date())), {
+    pinyin: "riqi date today", glyph: "日", inSlashMenu: true,
+  }),
+  editorCmd("insert.file-link", "链接到文件", "block", (view) => insertInline(view, "[文件名](相对路径)", "文件名"), {
+    pinyin: "lianjiedaowenjian link file", glyph: "文件", inSlashMenu: true,
+  }),
 ];

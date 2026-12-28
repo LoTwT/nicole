@@ -385,16 +385,16 @@ func (s *settingsStore) readLocked() (AppSettings, bool, error) {
 	settings := AppSettings{
 		WritingPreferences:    decodeWritingPreferences(file.WritingPreferences),
 		Theme:                 themeSystem,
-		CodeTheme:             decodeString(file.CodeTheme),
+		CodeTheme:             decodeJSON(file.CodeTheme, ""),
 		Background:            decodeBackgroundSettings(file.Background),
-		EditorMode:            decodeEditorMode(file.EditorMode),
-		OutlineVisible:        decodeBoolWithDefault(file.OutlineVisible, false),
-		FormatToolbarVisible:  decodeBoolWithDefault(file.FormatToolbarVisible, false),
-		ShowAllFiles:          decodeBoolWithDefault(file.ShowAllFiles, true),
-		HideMarkdownExtension: decodeBoolWithDefault(file.HideMarkdownExtension, false),
-		UIFont:                decodeString(file.UIFont),
-		ReadingFont:           decodeString(file.ReadingFont),
-		CodeFont:              decodeString(file.CodeFont),
+		EditorMode:            decodeJSON(file.EditorMode, editorModeLive),
+		OutlineVisible:        decodeJSON(file.OutlineVisible, false),
+		FormatToolbarVisible:  decodeJSON(file.FormatToolbarVisible, false),
+		ShowAllFiles:          decodeJSON(file.ShowAllFiles, true),
+		HideMarkdownExtension: decodeJSON(file.HideMarkdownExtension, false),
+		UIFont:                decodeJSON(file.UIFont, ""),
+		ReadingFont:           decodeJSON(file.ReadingFont, ""),
+		CodeFont:              decodeJSON(file.CodeFont, ""),
 		SlashEnabled:          decodeSlashEnabled(file.SlashEnabled),
 		SidebarWidth:          file.SidebarWidth,
 		RecentFolders:         file.RecentFolders,
@@ -412,35 +412,13 @@ func (s *settingsStore) readLocked() (AppSettings, bool, error) {
 	return settings, themePresent, nil
 }
 
-func decodeEditorMode(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return editorModeLive
-	}
-	var mode string
-	if err := json.Unmarshal(raw, &mode); err != nil {
-		return editorModeLive
-	}
-	return mode
-}
-
-func decodeBoolWithDefault(raw json.RawMessage, fallback bool) bool {
+func decodeJSON[T any](raw json.RawMessage, fallback T) T {
 	if len(raw) == 0 || string(raw) == "null" {
 		return fallback
 	}
-	var value bool
+	var value T
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return fallback
-	}
-	return value
-}
-
-func decodeString(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return ""
 	}
 	return value
 }
@@ -458,9 +436,9 @@ func decodeSlashEnabled(raw json.RawMessage) SlashEnabledSettings {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return settings
 	}
-	settings.Live = decodeBoolWithDefault(file.Live, true)
-	settings.Immersive = decodeBoolWithDefault(file.Immersive, true)
-	settings.Source = decodeBoolWithDefault(file.Source, true)
+	settings.Live = decodeJSON(file.Live, true)
+	settings.Immersive = decodeJSON(file.Immersive, true)
+	settings.Source = decodeJSON(file.Source, true)
 	return settings
 }
 
@@ -518,20 +496,19 @@ func validTheme(theme string) bool {
 	return theme == themeSystem || theme == themeLight || theme == themeDark || theme == themeBackground
 }
 
+var validCodeThemes = []string{
+	codeThemeDefault,
+	codeThemeVitesse,
+	codeThemeGitHub,
+	codeThemeOne,
+	codeThemeCatppuccin,
+	codeThemeRosePine,
+	codeThemeTokyoNight,
+	codeThemeMonochrome,
+}
+
 func validCodeTheme(theme string) bool {
-	switch theme {
-	case codeThemeDefault,
-		codeThemeVitesse,
-		codeThemeGitHub,
-		codeThemeOne,
-		codeThemeCatppuccin,
-		codeThemeRosePine,
-		codeThemeTokyoNight,
-		codeThemeMonochrome:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(validCodeThemes, theme)
 }
 
 func resolvedTheme(settings AppSettings) string {

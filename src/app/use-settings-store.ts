@@ -97,62 +97,7 @@ export interface SettingsStoreOptions {
   icons?: { dark: string; light: string };
 }
 
-export interface SettingsStore {
-  theme: Ref<ThemeSetting>;
-  codeTheme: Ref<CodeThemeSetting>;
-  background: Ref<NormalizedBackgroundSettings>;
-  backgroundImageUrl: ComputedRef<string | null>;
-  backgroundStyle: ComputedRef<Record<string, string> | null>;
-  backgroundBusy: Ref<boolean>;
-  systemPrefersDark: Ref<boolean>;
-  isDark: ComputedRef<boolean>;
-  mode: Ref<EditorMode>;
-  outlineVisible: Ref<boolean>;
-  formatToolbarVisible: Ref<boolean>;
-  showAllFiles: Ref<boolean>;
-  hideMarkdownExtension: Ref<boolean>;
-  effectiveHideMarkdownExtension: ComputedRef<boolean>;
-  uiFont: Ref<string>;
-  readingFont: Ref<string>;
-  codeFont: Ref<string>;
-  slashEnabled: Ref<Record<SlashMode, boolean>>;
-  writingPreference: Ref<WritingPreferences>;
-  applyTheme: (dark?: boolean) => void;
-  applyCodeTheme: (next?: CodeThemeSetting) => void;
-  applyFontPreferences: () => void;
-  applyReadingStyle: () => void;
-  applySettings: (loaded: AppSettings, options?: { startup?: boolean }) => void;
-  loadSettings: () => Promise<void>;
-  retrySettingsBaseline: () => Promise<boolean> | null;
-  chooseTheme: (next: ThemeSetting, reportFailure?: boolean) => void;
-  chooseCodeTheme: (next: CodeThemeSetting) => void;
-  toggleTheme: () => void;
-  pickBackgroundImage: () => Promise<void>;
-  clearBackgroundImage: () => Promise<void>;
-  updateBackgroundDisplay: (
-    patch: Partial<{
-      opacity: number;
-      fit: BackgroundFit;
-      position: BackgroundPosition;
-    }>,
-  ) => void;
-  flushBackgroundPreferences: () => Promise<void>;
-  flushScheduledBackground: () => Promise<void>;
-  flushPendingWrites: () => Promise<void>;
-  setMode: (next: EditorMode) => void;
-  setOutlineVisiblePreference: (visible: boolean) => void;
-  setFormatToolbarVisible: (visible: boolean) => void;
-  setShowAllFilesPreference: (value: boolean) => void;
-  setHideMarkdownExtensionPreference: (value: boolean) => void;
-  setSlashEnabledPreference: (modeToChange: SlashMode, value: boolean) => void;
-  setFontPreference: (field: FontField, value: string) => void;
-  flushFontPreferences: () => void;
-  flushScheduledFonts: () => void;
-  flushWriting: () => Promise<void>;
-  updateWritingPreference: (patch: Partial<WritingPreferences>) => void;
-  mount: () => void;
-  dispose: () => void;
-}
+export type SettingsStore = ReturnType<typeof useSettingsStore>;
 
 interface PreferenceField<T> {
   isChosen: () => boolean;
@@ -177,7 +122,7 @@ function normalizeTheme(value: unknown): ThemeSetting {
     : "system";
 }
 
-export function useSettingsStore(options: SettingsStoreOptions): SettingsStore {
+export function useSettingsStore(options: SettingsStoreOptions) {
   const api: SettingsBackend = {
     getSettings,
     migrateLegacyTheme,

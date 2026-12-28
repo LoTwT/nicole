@@ -9,9 +9,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -130,28 +133,33 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 		return report, nil
 	}
 
-	used := make([]bool, len(candidates))
-	remaining := len(candidates)
+	matcher := newAssetReferenceMatcher(candidates)
+	used := make([]atomic.Bool, len(candidates))
+	var remaining atomic.Int32
+	remaining.Store(int32(len(candidates)))
 	totalBytes := 0
 	seenOverride := make(map[string]bool, len(unsavedOverrides))
 
-	scanText := func(text string) {
-		if remaining == 0 || text == "" {
-			return
-		}
-		views := buildAssetReferenceViews(text)
-		for i, candidate := range candidates {
-			if used[i] {
-				continue
-			}
-			if views.referencesAsset(candidate.Name) {
-				used[i] = true
-				remaining--
+	markUsed := func(indices []int) {
+		for _, idx := range indices {
+			if used[idx].CompareAndSwap(false, true) {
+				remaining.Add(-1)
 			}
 		}
 	}
 
-	for _, file := range mdFiles {
+	type diskFileTask struct {
+		file string
+		pos  int
+	}
+	type diskFileResult struct {
+		size          int
+		blockedReason string
+	}
+
+	diskTasks := make([]diskFileTask, 0, len(mdFiles))
+	diskResults := make([]diskFileResult, len(mdFiles))
+	for pos, file := range mdFiles {
 		if override, ok := unsavedOverrides[file]; ok {
 			seenOverride[file] = true
 			if len(override) > maxUnusedScanFileBytes {
@@ -164,31 +172,23 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 				return report, nil
 			}
 			report.ScannedMarkdown++
-			scanText(override)
+			if remaining.Load() > 0 && override != "" {
+				markUsed(matcher.findReferenced(override))
+			}
 			continue
 		}
-		data, err := readRegularFile(rootFS, file, maxUnusedScanFileBytes, func() bool { return false })
-		if err != nil {
-			report.BlockedReason = fmt.Sprintf("无法完整读取 %s，为避免误删已取消扫描", file)
-			return report, nil
-		}
-		if !utf8.Valid(data) {
-			report.BlockedReason = fmt.Sprintf("%s 不是有效的 UTF-8 文本，为避免误删已取消扫描", file)
-			return report, nil
-		}
-		totalBytes += len(data)
-		if totalBytes > maxUnusedScanTotalBytes {
-			report.BlockedReason = "工作区 Markdown 总大小超过扫描上限，为避免误删已取消扫描"
-			return report, nil
-		}
-		report.ScannedMarkdown++
-		scanText(string(data))
+		diskTasks = append(diskTasks, diskFileTask{file: file, pos: pos})
 	}
 
-	for key, override := range unsavedOverrides {
-		if seenOverride[key] {
-			continue
+	extraOverrideKeys := make([]string, 0, len(unsavedOverrides))
+	for key := range unsavedOverrides {
+		if !seenOverride[key] {
+			extraOverrideKeys = append(extraOverrideKeys, key)
 		}
+	}
+	sort.Strings(extraOverrideKeys)
+	for _, key := range extraOverrideKeys {
+		override := unsavedOverrides[key]
 		if len(override) > maxUnusedScanFileBytes {
 			report.BlockedReason = fmt.Sprintf("%s 的未保存内容超过扫描上限，为避免误删已取消扫描", key)
 			return report, nil
@@ -199,48 +199,200 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 			return report, nil
 		}
 		report.ScannedMarkdown++
-		scanText(override)
+		if remaining.Load() > 0 && override != "" {
+			markUsed(matcher.findReferenced(override))
+		}
+	}
+
+	if len(diskTasks) > 0 {
+		workers := runtime.GOMAXPROCS(0)
+		if workers > len(diskTasks) {
+			workers = len(diskTasks)
+		}
+		if workers < 1 {
+			workers = 1
+		}
+		var nextTask atomic.Int64
+		var scannedBytes atomic.Int64
+		scannedBytes.Store(int64(totalBytes))
+		var stopWorkers atomic.Bool
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for {
+					if stopWorkers.Load() {
+						return
+					}
+					idx := int(nextTask.Add(1) - 1)
+					if idx >= len(diskTasks) {
+						return
+					}
+					task := diskTasks[idx]
+					data, err := readRegularFile(rootFS, task.file, maxUnusedScanFileBytes, stopWorkers.Load)
+					if err != nil {
+						if stopWorkers.Load() {
+							return
+						}
+						diskResults[task.pos].blockedReason = fmt.Sprintf("无法完整读取 %s，为避免误删已取消扫描", task.file)
+						stopWorkers.Store(true)
+						return
+					}
+					if !utf8.Valid(data) {
+						diskResults[task.pos].blockedReason = fmt.Sprintf("%s 不是有效的 UTF-8 文本，为避免误删已取消扫描", task.file)
+						stopWorkers.Store(true)
+						return
+					}
+					diskResults[task.pos].size = len(data)
+					if scannedBytes.Add(int64(len(data))) > maxUnusedScanTotalBytes {
+						stopWorkers.Store(true)
+						return
+					}
+					if remaining.Load() > 0 && len(data) > 0 {
+						markUsed(matcher.findReferenced(string(data)))
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	for _, task := range diskTasks {
+		res := diskResults[task.pos]
+		if res.blockedReason != "" {
+			report.BlockedReason = res.blockedReason
+			return report, nil
+		}
+		totalBytes += res.size
+		if totalBytes > maxUnusedScanTotalBytes {
+			report.BlockedReason = "工作区 Markdown 总大小超过扫描上限，为避免误删已取消扫描"
+			return report, nil
+		}
+		report.ScannedMarkdown++
 	}
 
 	for i, candidate := range candidates {
-		if !used[i] {
+		if !used[i].Load() {
 			report.Unused = append(report.Unused, candidate)
 		}
 	}
 	return report, nil
 }
 
-type assetReferenceViews struct {
-	rawLower     string
-	decodedLower string
+type assetExtensionBucket struct {
+	ext      string
+	lengths  []int
+	byNeedle map[string][]int
 }
 
-func buildAssetReferenceViews(text string) assetReferenceViews {
+type assetReferenceMatcher struct {
+	rawBuckets     []assetExtensionBucket
+	decodedBuckets []assetExtensionBucket
+}
+
+func newAssetReferenceMatcher(candidates []UnusedImageEntry) *assetReferenceMatcher {
+	rawMap := make(map[string]map[string][]int)
+	decodedMap := make(map[string]map[string][]int)
+
+	add := func(target map[string]map[string][]int, ext, needle string, index int) {
+		if needle == "" || ext == "" {
+			return
+		}
+		byNeedle := target[ext]
+		if byNeedle == nil {
+			byNeedle = make(map[string][]int)
+			target[ext] = byNeedle
+		}
+		byNeedle[needle] = append(byNeedle[needle], index)
+	}
+
+	for i, candidate := range candidates {
+		lowerName := strings.ToLower(candidate.Name)
+		ext := strings.ToLower(path.Ext(lowerName))
+		add(rawMap, ext, lowerName, i)
+		add(decodedMap, ext, lowerName, i)
+		nicoleEncoded := strings.ToLower(encodePathSegmentLikeJS(candidate.Name))
+		if nicoleEncoded != lowerName {
+			add(rawMap, ext, nicoleEncoded, i)
+		}
+		goEncoded := strings.ToLower(url.PathEscape(candidate.Name))
+		if goEncoded != lowerName && goEncoded != nicoleEncoded {
+			add(rawMap, ext, goEncoded, i)
+		}
+	}
+
+	buildBuckets := func(source map[string]map[string][]int) []assetExtensionBucket {
+		buckets := make([]assetExtensionBucket, 0, len(source))
+		for ext, byNeedle := range source {
+			seenLen := make(map[int]struct{}, len(byNeedle))
+			lengths := make([]int, 0, len(byNeedle))
+			for needle := range byNeedle {
+				if _, ok := seenLen[len(needle)]; !ok {
+					seenLen[len(needle)] = struct{}{}
+					lengths = append(lengths, len(needle))
+				}
+			}
+			sort.Ints(lengths)
+			buckets = append(buckets, assetExtensionBucket{
+				ext:      ext,
+				lengths:  lengths,
+				byNeedle: byNeedle,
+			})
+		}
+		return buckets
+	}
+
+	return &assetReferenceMatcher{
+		rawBuckets:     buildBuckets(rawMap),
+		decodedBuckets: buildBuckets(decodedMap),
+	}
+}
+
+func scanAssetBuckets(haystack string, buckets []assetExtensionBucket, out []int) []int {
+	for i := range buckets {
+		bucket := &buckets[i]
+		ext := bucket.ext
+		extLen := len(ext)
+		offset := 0
+		for {
+			idx := strings.Index(haystack[offset:], ext)
+			if idx < 0 {
+				break
+			}
+			end := offset + idx + extLen
+			if end == len(haystack) || isAssetRightBoundary(haystack[end]) {
+				for _, needleLen := range bucket.lengths {
+					start := end - needleLen
+					if start < 0 {
+						break
+					}
+					if start == 0 || isAssetLeftBoundary(haystack[start-1]) {
+						if indices, ok := bucket.byNeedle[haystack[start:end]]; ok {
+							out = append(out, indices...)
+						}
+					}
+				}
+			}
+			offset = offset + idx + 1
+		}
+	}
+	return out
+}
+
+func (m *assetReferenceMatcher) findReferenced(text string) []int {
 	rawLower := strings.ToLower(text)
-	unescaped := html.UnescapeString(text)
-	unescaped = unescapeCommonMarkPunctuation(unescaped)
-	decoded := decodePercentTolerant(unescaped)
-	decodedLower := strings.ToLower(decoded)
-	return assetReferenceViews{
-		rawLower:     rawLower,
-		decodedLower: decodedLower,
+	matched := scanAssetBuckets(rawLower, m.rawBuckets, nil)
+	if strings.ContainsAny(text, "&\\%") {
+		unescaped := html.UnescapeString(text)
+		unescaped = unescapeCommonMarkPunctuation(unescaped)
+		decoded := decodePercentTolerant(unescaped)
+		decodedLower := strings.ToLower(decoded)
+		if decodedLower != rawLower {
+			matched = scanAssetBuckets(decodedLower, m.decodedBuckets, matched)
+		}
 	}
-}
-
-func (v assetReferenceViews) referencesAsset(name string) bool {
-	lowerName := strings.ToLower(name)
-	if containsBoundedToken(v.rawLower, lowerName) || containsBoundedToken(v.decodedLower, lowerName) {
-		return true
-	}
-	nicoleEncoded := strings.ToLower(encodePathSegmentLikeJS(name))
-	if nicoleEncoded != lowerName && containsBoundedToken(v.rawLower, nicoleEncoded) {
-		return true
-	}
-	goEncoded := strings.ToLower(url.PathEscape(name))
-	if goEncoded != lowerName && goEncoded != nicoleEncoded && containsBoundedToken(v.rawLower, goEncoded) {
-		return true
-	}
-	return false
+	return matched
 }
 
 func encodePathSegmentLikeJS(s string) string {
@@ -300,27 +452,6 @@ func decodePercentTolerant(s string) string {
 		out = append(out, s[i])
 	}
 	return string(out)
-}
-
-func containsBoundedToken(haystack, needle string) bool {
-	if needle == "" {
-		return false
-	}
-	offset := 0
-	for {
-		idx := strings.Index(haystack[offset:], needle)
-		if idx == -1 {
-			return false
-		}
-		start := offset + idx
-		end := start + len(needle)
-		leftOK := start == 0 || isAssetLeftBoundary(haystack[start-1])
-		rightOK := end == len(haystack) || isAssetRightBoundary(haystack[end])
-		if leftOK && rightOK {
-			return true
-		}
-		offset = start + 1
-	}
 }
 
 func isAssetLeftBoundary(b byte) bool {

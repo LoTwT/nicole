@@ -126,15 +126,29 @@ export function planLinkReferenceUpdates(
       newPath,
       isDir,
     );
+    const hasLinkSyntax =
+      document.content.includes("](") || document.content.includes("]:");
+    if (!hasLinkSyntax) {
+      if (movedSource !== document.path) {
+        updates.push({
+          ...document,
+          newPath: movedSource,
+          edits: [],
+          updatedContent: document.content,
+        });
+      }
+      continue;
+    }
     const edits: ReferenceTextEdit[] = [];
     const metadataEnd = frontmatterEnd(document.content);
     markdownLanguage.parser.parse(document.content.slice(metadataEnd)).iterate({
       enter(node) {
         if (node.name !== "URL") return;
+        const parentName = node.node.parent?.name;
         if (
-          !["Link", "Image", "LinkReference"].includes(
-            node.node.parent?.name ?? "",
-          )
+          parentName !== "Link" &&
+          parentName !== "Image" &&
+          parentName !== "LinkReference"
         )
           return;
         const from = node.from + metadataEnd;
@@ -154,11 +168,15 @@ export function planLinkReferenceUpdates(
     });
     if (!edits.length && movedSource === document.path) continue;
     let updatedContent = document.content;
-    for (const edit of [...edits].reverse()) {
-      updatedContent =
-        updatedContent.slice(0, edit.from) +
-        edit.after +
-        updatedContent.slice(edit.to);
+    if (edits.length > 0) {
+      const parts: string[] = [];
+      let cursor = 0;
+      for (const edit of edits) {
+        parts.push(document.content.slice(cursor, edit.from), edit.after);
+        cursor = edit.to;
+      }
+      parts.push(document.content.slice(cursor));
+      updatedContent = parts.join("");
     }
     updates.push({ ...document, newPath: movedSource, edits, updatedContent });
   }

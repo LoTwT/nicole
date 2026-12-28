@@ -29,6 +29,7 @@ import {
   watch,
   watchEffect,
   type Component,
+  type Ref,
   type ShallowRef,
 } from "vue";
 
@@ -1445,59 +1446,79 @@ const outlineDisplayed = computed(
     isMarkdownOpen.value &&
     (outlineWide.value ? outlineVisible.value : outlineOverlayOpen.value),
 );
-type OutlineMotionPhase =
-  | "idle"
-  | "entering-fixed"
-  | "entering-floating"
-  | "leaving-floating";
-const outlinePhase = ref<OutlineMotionPhase>("idle");
-let outlineLeaveTimer: ReturnType<typeof setTimeout> | null = null;
 
-function clearOutlineMotion() {
-  if (outlineLeaveTimer !== null) {
-    clearTimeout(outlineLeaveTimer);
-    outlineLeaveTimer = null;
-  }
-  outlinePhase.value = "idle";
-}
-
-const outlineLeaving = computed(
-  () => outlinePhase.value === "leaving-floating",
-);
-const outlineEntering = computed(
-  () =>
-    outlinePhase.value === "entering-fixed" ||
-    outlinePhase.value === "entering-floating",
-);
-const outlinePanelFixed = computed(() => {
-  if (outlinePhase.value === "leaving-floating") return false;
-  return outlineWide.value;
-});
-
-watch(
-  [outlineDisplayed, isMarkdownOpen, outlineWide],
-  ([open, mdOpen, wide], [prevOpen, prevMdOpen, prevWide]) => {
-    if (!mdOpen || mdOpen !== prevMdOpen || wide !== prevWide) {
-      clearOutlineMotion();
-      return;
+function createPanelMotion<
+  EnterWide extends string,
+  EnterNarrow extends string,
+  LeaveNarrow extends string,
+>(options: {
+  open: Ref<boolean>;
+  enabled: Ref<boolean>;
+  wide: Ref<boolean>;
+  enterWide: EnterWide;
+  enterNarrow: EnterNarrow;
+  leaveNarrow: LeaveNarrow;
+  leaveDurationToken: string;
+}) {
+  const phase = ref<"idle" | EnterWide | EnterNarrow | LeaveNarrow>("idle");
+  let leaveTimer: ReturnType<typeof setTimeout> | null = null;
+  const clear = () => {
+    if (leaveTimer !== null) {
+      clearTimeout(leaveTimer);
+      leaveTimer = null;
     }
-    if (open && !prevOpen) {
-      clearOutlineMotion();
-      if (!prefersReducedMotion()) {
-        outlinePhase.value = wide ? "entering-fixed" : "entering-floating";
+    phase.value = "idle";
+  };
+  const leaving = computed(() => phase.value === options.leaveNarrow);
+  const entering = computed(
+    () =>
+      phase.value === options.enterWide ||
+      phase.value === options.enterNarrow,
+  );
+  watch(
+    [options.open, options.enabled, options.wide],
+    ([open, enabled, wide], [prevOpen, prevEnabled, prevWide]) => {
+      if (!enabled || enabled !== prevEnabled || wide !== prevWide) {
+        clear();
+        return;
       }
-    } else if (!open && prevOpen) {
-      clearOutlineMotion();
-      if (!wide) {
-        const duration = motionDurationMs("--motion-duration-exit");
-        if (duration > 0) {
-          outlinePhase.value = "leaving-floating";
-          outlineLeaveTimer = setTimeout(clearOutlineMotion, duration + 60);
+      if (open && !prevOpen) {
+        clear();
+        if (!prefersReducedMotion()) {
+          phase.value = wide ? options.enterWide : options.enterNarrow;
+        }
+      } else if (!open && prevOpen) {
+        clear();
+        if (!wide) {
+          const duration = motionDurationMs(options.leaveDurationToken);
+          if (duration > 0) {
+            phase.value = options.leaveNarrow;
+            leaveTimer = setTimeout(clear, duration + 60);
+          }
         }
       }
-    }
-  },
-  { flush: "sync" },
+    },
+    { flush: "sync" },
+  );
+  return { phase, clear, leaving, entering };
+}
+
+const {
+  phase: outlinePhase,
+  clear: clearOutlineMotion,
+  leaving: outlineLeaving,
+  entering: outlineEntering,
+} = createPanelMotion({
+  open: outlineDisplayed,
+  enabled: isMarkdownOpen,
+  wide: outlineWide,
+  enterWide: "entering-fixed",
+  enterNarrow: "entering-floating",
+  leaveNarrow: "leaving-floating",
+  leaveDurationToken: "--motion-duration-exit",
+});
+const outlinePanelFixed = computed(() =>
+  outlineLeaving.value ? false : outlineWide.value,
 );
 
 watch(
@@ -1514,59 +1535,22 @@ watch(
   { flush: "post" },
 );
 
-type SidebarMotionPhase =
-  | "idle"
-  | "entering-pinned"
-  | "entering-overlay"
-  | "leaving-overlay";
-const sidebarPhase = ref<SidebarMotionPhase>("idle");
-let sidebarLeaveTimer: ReturnType<typeof setTimeout> | null = null;
-
-function clearSidebarMotion() {
-  if (sidebarLeaveTimer !== null) {
-    clearTimeout(sidebarLeaveTimer);
-    sidebarLeaveTimer = null;
-  }
-  sidebarPhase.value = "idle";
-}
-
-const sidebarLeaving = computed(
-  () => sidebarPhase.value === "leaving-overlay",
-);
-const sidebarEntering = computed(
-  () =>
-    sidebarPhase.value === "entering-pinned" ||
-    sidebarPhase.value === "entering-overlay",
-);
-const sidebarRenderMode = computed<"pinned" | "overlay">(() => {
-  if (sidebarPhase.value === "leaving-overlay") return "overlay";
-  return isWide.value ? "pinned" : "overlay";
+const {
+  phase: sidebarPhase,
+  clear: clearSidebarMotion,
+  leaving: sidebarLeaving,
+  entering: sidebarEntering,
+} = createPanelMotion({
+  open: sidebarShown,
+  enabled: hasWorkspace,
+  wide: isWide,
+  enterWide: "entering-pinned",
+  enterNarrow: "entering-overlay",
+  leaveNarrow: "leaving-overlay",
+  leaveDurationToken: "--motion-duration-enter",
 });
-
-watch(
-  [sidebarShown, hasWorkspace, isWide],
-  ([shown, hasWs, wide], [prevShown, prevHasWs, prevWide]) => {
-    if (!hasWs || hasWs !== prevHasWs || wide !== prevWide) {
-      clearSidebarMotion();
-      return;
-    }
-    if (shown && !prevShown) {
-      clearSidebarMotion();
-      if (!prefersReducedMotion()) {
-        sidebarPhase.value = wide ? "entering-pinned" : "entering-overlay";
-      }
-    } else if (!shown && prevShown) {
-      clearSidebarMotion();
-      if (!wide) {
-        const duration = motionDurationMs("--motion-duration-enter");
-        if (duration > 0) {
-          sidebarPhase.value = "leaving-overlay";
-          sidebarLeaveTimer = setTimeout(clearSidebarMotion, duration + 60);
-        }
-      }
-    }
-  },
-  { flush: "sync" },
+const sidebarRenderMode = computed<"pinned" | "overlay">(() =>
+  sidebarLeaving.value ? "overlay" : isWide.value ? "pinned" : "overlay",
 );
 const comparisonEntering = ref(false);
 watch(
@@ -4206,49 +4190,31 @@ async function closeTabsById(
   schedulePersistTabs();
 }
 
+async function confirmAndCloseTabs(targets: TabModel[]) {
+  if (targets.length === 0 || !(await confirmCloseTabs(targets))) return;
+  await closeTabsById(targets.map((tab) => tab.id));
+}
+
 async function closeTab(id: number) {
   const tab = findTab(id);
-  if (tab === null) {
-    return;
-  }
-  if (!(await confirmCloseTabs([tab]))) {
-    return;
-  }
-  await closeTabsById([id]);
+  if (tab !== null) await confirmAndCloseTabs([tab]);
 }
 
 async function closeActiveTab() {
-  if (activeTabId.value !== null) {
-    await closeTab(activeTabId.value);
-  }
+  if (activeTabId.value !== null) await closeTab(activeTabId.value);
 }
 
 async function closeOtherTabs(id: number) {
-  const targets = tabs.value.filter((tab) => tab.id !== id);
-  if (!(await confirmCloseTabs(targets))) {
-    return;
-  }
-  await closeTabsById(targets.map((tab) => tab.id));
+  await confirmAndCloseTabs(tabs.value.filter((tab) => tab.id !== id));
 }
 
 async function closeTabsRight(id: number) {
   const index = tabs.value.findIndex((tab) => tab.id === id);
-  if (index === -1) {
-    return;
-  }
-  const targets = tabs.value.slice(index + 1);
-  if (!(await confirmCloseTabs(targets))) {
-    return;
-  }
-  await closeTabsById(targets.map((tab) => tab.id));
+  if (index !== -1) await confirmAndCloseTabs(tabs.value.slice(index + 1));
 }
 
 async function closeAllTabs() {
-  const targets = [...tabs.value];
-  if (!(await confirmCloseTabs(targets))) {
-    return;
-  }
-  await closeTabsById(targets.map((tab) => tab.id));
+  await confirmAndCloseTabs([...tabs.value]);
 }
 
 async function reopenClosedTab() {
@@ -5695,6 +5661,27 @@ function handleEntryRenameFailed(oldPath: string) {
   }
 }
 
+function reconcileRenamedTabs(
+  renamed: ReturnType<typeof renameTabPaths>,
+  owner: { root: string; generation: number },
+) {
+  for (const tabId of renamed.promotedMarkdownIds) {
+    void promotePreviewTabToMarkdown(tabId, owner, false);
+  }
+  for (const { target, replacedActive } of renamed.mergedMarkdownTargets) {
+    if (replacedActive) void mountActive(false);
+    if (target.kind === "workspace") void handleExternalModification(target.id);
+  }
+  for (const tabId of renamed.remappedPreviewIds) {
+    if (!renamed.promotedMarkdownIds.has(tabId)) {
+      void refreshPreviewTabFromDisk(tabId, owner, {
+        reloadOnFound: false,
+        markMissingIfAbsent: false,
+      });
+    }
+  }
+}
+
 async function handleEntryRenamed(
   oldPath: string,
   newPath: string,
@@ -5706,27 +5693,7 @@ async function handleEntryRenamed(
   }
   const owner = currentWorkspaceContext();
   const renamed = renameTabPaths(oldPath, newPath, isDir);
-  if (owner !== null) {
-    for (const tabId of renamed.promotedMarkdownIds) {
-      void promotePreviewTabToMarkdown(tabId, owner, false);
-    }
-    for (const { target, replacedActive } of renamed.mergedMarkdownTargets) {
-      if (replacedActive) {
-        void mountActive(false);
-      }
-      if (target.kind === "workspace") {
-        void handleExternalModification(target.id);
-      }
-    }
-    for (const tabId of renamed.remappedPreviewIds) {
-      if (!renamed.promotedMarkdownIds.has(tabId)) {
-        void refreshPreviewTabFromDisk(tabId, owner, {
-          reloadOnFound: false,
-          markMissingIfAbsent: false,
-        });
-      }
-    }
-  }
+  if (owner !== null) reconcileRenamedTabs(renamed, owner);
   schedulePersistTabs();
 }
 
@@ -5787,26 +5754,7 @@ async function renameWithDocumentReferences(oldPath: string, name: string, isDir
     }));
     applyingExternal = true;
     try {
-      const renamed = renameTabPaths(oldPath, result.path, isDir);
-      for (const tabId of renamed.promotedMarkdownIds) {
-        void promotePreviewTabToMarkdown(tabId, owner, false);
-      }
-      for (const { target, replacedActive } of renamed.mergedMarkdownTargets) {
-        if (replacedActive) {
-          void mountActive(false);
-        }
-        if (target.kind === "workspace") {
-          void handleExternalModification(target.id);
-        }
-      }
-      for (const tabId of renamed.remappedPreviewIds) {
-        if (!renamed.promotedMarkdownIds.has(tabId)) {
-          void refreshPreviewTabFromDisk(tabId, owner, {
-            reloadOnFound: false,
-            markMissingIfAbsent: false,
-          });
-        }
-      }
+      reconcileRenamedTabs(renameTabPaths(oldPath, result.path, isDir), owner);
       for (const { tab, path } of captured) {
         if (!tabs.value.includes(tab) || tab.kind !== "workspace" || unexpected.has(tab)) continue;
         const overlay = overlays.find((plan) => plan.path === path);

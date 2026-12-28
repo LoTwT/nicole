@@ -107,27 +107,16 @@ func decodeBackgroundSettings(raw json.RawMessage) BackgroundSettings {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return settings
 	}
-	settings.ImageFile = decodeString(file.ImageFile)
-	settings.DetectedTheme = decodeString(file.DetectedTheme)
-	settings.Opacity = decodeFloatWithDefault(file.Opacity, defaultBackgroundOpacity)
-	if fit := decodeString(file.Fit); fit != "" {
+	settings.ImageFile = decodeJSON(file.ImageFile, "")
+	settings.DetectedTheme = decodeJSON(file.DetectedTheme, "")
+	settings.Opacity = decodeJSON(file.Opacity, defaultBackgroundOpacity)
+	if fit := decodeJSON(file.Fit, ""); fit != "" {
 		settings.Fit = fit
 	}
-	if position := decodeString(file.Position); position != "" {
+	if position := decodeJSON(file.Position, ""); position != "" {
 		settings.Position = position
 	}
 	return normalizeBackgroundSettings(settings)
-}
-
-func decodeFloatWithDefault(raw json.RawMessage, fallback float64) float64 {
-	if len(raw) == 0 || string(raw) == "null" {
-		return fallback
-	}
-	var value float64
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return fallback
-	}
-	return value
 }
 
 func normalizeBackgroundSettings(settings BackgroundSettings) BackgroundSettings {

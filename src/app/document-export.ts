@@ -14,6 +14,28 @@ const fontAssets = import.meta.glob<string>("../../node_modules/katex/dist/fonts
 });
 const MAX_RESOURCE_BYTES = 16 * 1024 * 1024;
 const MAX_DOCUMENT_BYTES = 48 * 1024 * 1024;
+
+const MIME_BY_EXT: Readonly<Record<string, string>> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+};
+
+const FONT_URL_BY_NAME = new Map<string, string>(
+  Object.entries(fontAssets).map(([path, url]) => [
+    path.slice(path.lastIndexOf("/") + 1),
+    url,
+  ]),
+);
+
+let cachedMathCSS: string | null = null;
+
+export function resetDocumentExportCache() {
+  cachedMathCSS = null;
+}
 const EXPORT_TIMEOUT_MS = 30_000;
 const VARIABLE = /^--(?:reading-|text-|surface-|border-|color-syntax-|status-|radius-)[a-z0-9-]+$/;
 
@@ -167,39 +189,56 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
     check();
     const fragment = document.createElement("template");
     fragment.innerHTML = rendered;
-    const images = new Map<string, string>();
-    for (const image of fragment.content.querySelectorAll("img")) {
+    const imageElements = [...fragment.content.querySelectorAll("img")];
+    const imageSpecs = new Map<string, string>();
+    for (const image of imageElements) {
       check();
       const url = image.getAttribute("src") ?? "";
       image.removeAttribute("loading");
       if (url.startsWith("data:")) continue;
       if (!/^nicole-image:\/\/localhost\/[1-9][0-9]*\//.test(url)) throw new Error("导出图片没有有效的本地授权");
-      try {
-        let embedded = images.get(url);
-        if (!embedded) {
-          const extension = new URL(url).pathname.split(".").at(-1)?.toLowerCase();
-          const mime = ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" } as Record<string, string>)[extension ?? ""];
-          if (!mime) throw new Error("不支持的图片类型");
-          embedded = await load(url, mime);
-          images.set(url, embedded);
-        }
-        image.setAttribute("src", embedded);
-      } catch (error) {
-        check();
-        throw new Error(`本地图片无法嵌入，导出未保存：${error instanceof Error ? error.message : String(error)}`);
+      if (!imageSpecs.has(url)) {
+        const extension = new URL(url).pathname.split(".").at(-1)?.toLowerCase();
+        const mime = MIME_BY_EXT[extension ?? ""];
+        if (!mime) throw new Error("本地图片无法嵌入，导出未保存：不支持的图片类型");
+        imageSpecs.set(url, mime);
+      }
+    }
+    if (imageSpecs.size > 0) {
+      const entries = [...imageSpecs.entries()];
+      const resolved = await Promise.all(
+        entries.map(([url, mime]) =>
+          load(url, mime).catch((error) => {
+            check();
+            throw new Error(`本地图片无法嵌入，导出未保存：${error instanceof Error ? error.message : String(error)}`);
+          }),
+        ),
+      );
+      const images = new Map(entries.map(([url], index) => [url, resolved[index]!]));
+      for (const image of imageElements) {
+        const url = image.getAttribute("src") ?? "";
+        const embedded = images.get(url);
+        if (embedded !== undefined) image.setAttribute("src", embedded);
       }
     }
     let mathCSS = "";
     if (fragment.content.querySelector(".katex")) {
-      const fonts = new Map<string, string>();
-      for (const match of katexCSS.matchAll(/src:\s*url\(fonts\/([^()]+\.woff2)\)[^;]*;/g)) {
-        const name = match[1]!;
-        const url = Object.entries(fontAssets).find(([path]) => path.endsWith("/" + name))?.[1];
-        if (!url) throw new Error("公式字体不完整，导出未保存");
-        fonts.set(name, await load(url, "font/woff2"));
+      if (cachedMathCSS !== null) {
+        mathCSS = cachedMathCSS;
+      } else {
+        const fontNames = [...new Set([...katexCSS.matchAll(/src:\s*url\(fonts\/([^()]+\.woff2)\)[^;]*;/g)].map((m) => m[1]!))];
+        const fontPairs = await Promise.all(
+          fontNames.map(async (name) => {
+            const url = FONT_URL_BY_NAME.get(name);
+            if (!url) throw new Error("公式字体不完整，导出未保存");
+            return [name, await load(url, "font/woff2")] as const;
+          }),
+        );
+        const fonts = new Map(fontPairs);
+        mathCSS = katexCSS.replace(/src:\s*url\(fonts\/([^()]+\.woff2)\)[^;]*;/g, (_match, name: string) => `src:url("${fonts.get(name)}") format("woff2");`);
+        if (/url\((?!["']?data:)/i.test(mathCSS)) throw new Error("公式样式包含未嵌入资源");
+        cachedMathCSS = mathCSS;
       }
-      mathCSS = katexCSS.replace(/src:\s*url\(fonts\/([^()]+\.woff2)\)[^;]*;/g, (_match, name: string) => `src:url("${fonts.get(name)}") format("woff2");`);
-      if (/url\((?!["']?data:)/i.test(mathCSS)) throw new Error("公式样式包含未嵌入资源");
     }
     check();
     if (options.expandCallouts) fragment.content.querySelectorAll("details").forEach((element) => { element.open = true; });
@@ -213,5 +252,6 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
   } finally {
     clearTimeout(timeout);
     options.signal?.removeEventListener("abort", abort);
+    controller.abort();
   }
 }

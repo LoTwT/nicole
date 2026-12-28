@@ -59,16 +59,16 @@ func decodeWritingPreferences(raw json.RawMessage) WritingPreferences {
 	if json.Unmarshal(raw, &fields) != nil {
 		return value
 	}
-	value.FocusMode = decodeBoolWithDefault(fields["focusMode"], false)
-	value.TypewriterMode = decodeBoolWithDefault(fields["typewriterMode"], false)
-	value.CJKTypography = decodeBoolWithDefault(fields["cjkTypography"], true)
+	value.FocusMode = decodeJSON(fields["focusMode"], false)
+	value.TypewriterMode = decodeJSON(fields["typewriterMode"], false)
+	value.CJKTypography = decodeJSON(fields["cjkTypography"], true)
 	for key, target := range map[string]*float64{"fontSize": &value.FontSize, "lineHeight": &value.LineHeight, "contentWidth": &value.ContentWidth} {
 		var number float64
 		if json.Unmarshal(fields[key], &number) == nil && number != 0 {
 			*target = number
 		}
 	}
-	value.CustomCSS = decodeString(fields["customCss"])
+	value.CustomCSS = decodeJSON(fields["customCss"], "")
 	var keys map[string]json.RawMessage
 	if json.Unmarshal(fields["keybindings"], &keys) == nil {
 		for id, rawKey := range keys {

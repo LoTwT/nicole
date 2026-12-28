@@ -631,24 +631,24 @@ func (s *recoveryStore) readLocked(id string) (storedRecovery, error) {
 	if err != nil {
 		return storedRecovery{}, err
 	}
+	quarantine := func(reason string, cause error) (storedRecovery, error) {
+		if backupErr := s.backupCorruptLocked(filePath); backupErr != nil {
+			if cause != nil {
+				return storedRecovery{}, fmt.Errorf("recovery: %s %s: %w (backup failed: %v)", reason, filePath, cause, backupErr)
+			}
+			return storedRecovery{}, fmt.Errorf("recovery: %s %s (backup failed: %v)", reason, filePath, backupErr)
+		}
+		return storedRecovery{}, fs.ErrNotExist
+	}
 	var entry storedRecovery
 	if err := json.Unmarshal(data, &entry); err != nil {
-		if backupErr := s.backupCorruptLocked(filePath); backupErr != nil {
-			return storedRecovery{}, fmt.Errorf("recovery: cannot read %s: %w (backup failed: %v)", filePath, err, backupErr)
-		}
-		return storedRecovery{}, fs.ErrNotExist
+		return quarantine("cannot read", err)
 	}
 	if err := validateRecoveryEntry(entry); err != nil {
-		if backupErr := s.backupCorruptLocked(filePath); backupErr != nil {
-			return storedRecovery{}, fmt.Errorf("recovery: cannot use %s: %w (backup failed: %v)", filePath, err, backupErr)
-		}
-		return storedRecovery{}, fs.ErrNotExist
+		return quarantine("cannot use", err)
 	}
 	if recoveryID(entry.Kind, entry.Root, entry.Path) != id {
-		if backupErr := s.backupCorruptLocked(filePath); backupErr != nil {
-			return storedRecovery{}, fmt.Errorf("recovery: copy %s has a mismatched id (backup failed: %v)", filePath, backupErr)
-		}
-		return storedRecovery{}, fs.ErrNotExist
+		return quarantine("mismatched id in", nil)
 	}
 	entry.Text = normalizeNewlines(entry.Text)
 	return entry, nil

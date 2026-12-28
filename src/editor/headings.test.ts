@@ -245,6 +245,9 @@ describe("extractHeadings", () => {
       "Intro\n|a|b|\n|-|\n===\n",
       "> para\n| a |\n|---|\n===\n",
       "# A\u2028B\n",
+      "\u3000章节\u3000\n===\n",
+      "\u3000第一行\u3000\n\u00a0第二行\u00a0\n---\n",
+      "# \u3000标题\u3000\n",
     ];
 
     const fullProdParser = (

@@ -83,48 +83,7 @@ export interface PopoversAndFocusOptions {
   documentTarget?: Document;
 }
 
-export interface PopoversAndFocusController {
-  sidebarOpen: Ref<boolean>;
-  overlaySidebar: Ref<boolean>;
-  sidebarShown: ComputedRef<boolean>;
-  showSidebarToggle: ComputedRef<boolean>;
-  outlineOverlayOpen: Ref<boolean>;
-  searchOpen: Ref<boolean>;
-  dialog: Ref<DialogState | null>;
-  paletteFocus: FocusReturnTracker;
-  searchFocus: FocusReturnTracker;
-  outlineFocus: FocusReturnTracker;
-  linkImageFocus: FocusReturnTracker;
-  overlaySidebarFocus: FocusReturnTracker;
-  isAppModalOpen: () => boolean;
-  isDocumentDialogOpen: () => boolean;
-  isAnyModalBlocking: (options?: ModalBlockingOptions) => boolean;
-  askDialog: (state: DialogState) => Promise<string>;
-  resolveDialog: (value: string) => void;
-  cancelOpenDialog: () => void;
-  closePopovers: (spec: ClosePopoversSpec) => void;
-  closePopoverMenus: () => void;
-  closePalettePopovers: () => void;
-  handleModeMenuWillOpen: () => void;
-  handleFormatToolbarMenuWillOpen: () => void;
-  handleFindOpened: () => void;
-  toggleSidebar: () => void;
-  closeOverlaySidebar: () => void;
-  dismissOverlaySidebar: () => void;
-  showSidebarForSearch: () => void;
-  handleContentPointerDown: (event: PointerEvent) => void;
-  cancelPendingOutlineFocusSettlement: () => void;
-  closeOutlineOverlay: (restoreFocus?: boolean) => void;
-  closeOutlineOverlayAfterPointer: () => void;
-  focusOutlineToggleIfInside: () => void;
-  toggleOutline: () => void;
-  handleOutlineNavigate: () => void;
-  handleOutlinePointerDown: (event: PointerEvent) => void;
-  openWorkspaceSearch: () => void;
-  closeWorkspaceSearch: (options?: { restoreFocus?: boolean }) => void;
-  mount: () => void;
-  dispose: () => void;
-}
+export type PopoversAndFocusController = ReturnType<typeof usePopoversAndFocus>;
 
 export function focusedControl(doc: Document = document): HTMLElement | null {
   const active = doc.activeElement;
@@ -234,9 +193,7 @@ export function createFocusReturnTracker(
   };
 }
 
-export function usePopoversAndFocus(
-  options: PopoversAndFocusOptions,
-): PopoversAndFocusController {
+export function usePopoversAndFocus(options: PopoversAndFocusOptions) {
   const doc = options.documentTarget ?? document;
 
   const sidebarOpen = ref(true);

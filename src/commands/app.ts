@@ -2,7 +2,12 @@ import { historyKeymap, redo, undo } from "@codemirror/commands";
 import type { EditorView } from "@codemirror/view";
 
 import { findControllerForTarget } from "../editor/find";
-import type { CommandDefinition } from "./types";
+import type {
+  AppCommandActions,
+  CommandDefinition,
+  CommandKeyBinding,
+  FileTreeCommandContext,
+} from "./types";
 
 function openFind(
   context: Parameters<CommandDefinition["run"]>[0],
@@ -69,452 +74,239 @@ function composing(view: unknown) {
   return editor.compositionStarted || editor.composing;
 }
 
-export const historyCommands: readonly CommandDefinition[] = [
-  {
-    id: "edit.undo",
-    label: "撤销",
-    scope: "editor",
+export const historyCommands: readonly CommandDefinition[] = (
+  [
+    ["edit.undo", "撤销", undo],
+    ["edit.redo", "重做", redo],
+  ] as const
+).map(([id, label, command]): CommandDefinition => ({
+  id,
+  label,
+  scope: "editor",
+  group: "app",
+  keys: historyKeymap.filter((binding) => binding.run === command),
+  run: ({ view }) =>
+    view === null || composing(view)
+      ? false
+      : command(view as Parameters<typeof command>[0]),
+}));
+
+type ZeroArgAppMethod = {
+  [K in keyof AppCommandActions]-?: NonNullable<AppCommandActions[K]> extends () => unknown
+    ? K
+    : never;
+}[keyof AppCommandActions];
+
+type AppCommandMeta = Omit<CommandDefinition, "id" | "label" | "group" | "scope" | "run">;
+
+function appCmd(
+  id: string,
+  label: string,
+  run: (app: AppCommandActions) => boolean | void,
+  meta: AppCommandMeta = {},
+): CommandDefinition {
+  return {
+    id,
+    label,
     group: "app",
-    keys: historyKeymap.filter((binding) => binding.run === undo),
-    run: ({ view }) =>
-      view === null || composing(view)
-        ? false
-        : undo(view as Parameters<typeof undo>[0]),
-  },
-  {
-    id: "edit.redo",
-    label: "重做",
-    scope: "editor",
+    scope: "app",
+    ...meta,
+    run: ({ app }) => {
+      if (!app) return false;
+      const result = run(app);
+      return result !== false;
+    },
+  };
+}
+
+function appMethodCmd(
+  id: string,
+  label: string,
+  method: ZeroArgAppMethod,
+  meta: AppCommandMeta = {},
+): CommandDefinition {
+  return appCmd(
+    id,
+    label,
+    (app) => {
+      const fn = app[method];
+      if (!fn) return false;
+      void fn();
+      return true;
+    },
+    meta,
+  );
+}
+
+function treeCmd(
+  id: string,
+  label: string,
+  keys: readonly CommandKeyBinding[],
+  action: "open" | "rename" | "trash",
+): CommandDefinition {
+  return {
+    id,
+    label,
     group: "app",
-    keys: historyKeymap.filter((binding) => binding.run === redo),
-    run: ({ view }) =>
-      view === null || composing(view)
-        ? false
-        : redo(view as Parameters<typeof redo>[0]),
-  },
-];
+    scope: "file-tree",
+    keys,
+    run: ({ fileTree }) => {
+      const node = fileTree?.focusedNode;
+      if (!fileTree || !node) return false;
+      void fileTree[action](node);
+      return true;
+    },
+  };
+}
 
 export const appCommands: readonly CommandDefinition[] = [
-  ...([
-    ["document.frontmatter", "编辑 Frontmatter", "editFrontmatter", "metadata yaml frontmatter"],
-    ["document.export-html", "导出 HTML", "exportHTML", "export html daochu"],
-    ["document.export-pdf", "导出 PDF", "exportPDF", "export pdf daochu"],
-    ["document.copy-rich-text", "复制为富文本", "copyRichText", "copy rich text fuwenben"],
-  ] as const).map(([id, label, action, pinyin]): CommandDefinition => ({
-    id, label, pinyin, group: "app", scope: "app", requiresActiveMarkdown: true,
-    run: ({ app }) => { if (!app?.[action]) return false; void app[action](); return true; },
-  })),
-  {
-    id: "edit.paste-plain",
-    label: "粘贴为纯文本",
+  appMethodCmd("document.frontmatter", "编辑 Frontmatter", "editFrontmatter", {
+    pinyin: "metadata yaml frontmatter",
+    requiresActiveMarkdown: true,
+  }),
+  appMethodCmd("document.export-html", "导出 HTML", "exportHTML", {
+    pinyin: "export html daochu",
+    requiresActiveMarkdown: true,
+  }),
+  appMethodCmd("document.export-pdf", "导出 PDF", "exportPDF", {
+    pinyin: "export pdf daochu",
+    requiresActiveMarkdown: true,
+  }),
+  appMethodCmd("document.copy-rich-text", "复制为富文本", "copyRichText", {
+    pinyin: "copy rich text fuwenben",
+    requiresActiveMarkdown: true,
+  }),
+  appMethodCmd("edit.paste-plain", "粘贴为纯文本", "pastePlainText", {
     pinyin: "paste plain text match style zhantie chunwenben",
-    group: "app",
-    scope: "app",
     keys: [{ mac: "Alt-Shift-Mod-v", win: "Shift-Mod-v", linux: "Shift-Mod-v" }],
     requiresActiveMarkdown: true,
-    run: ({ app }) => {
-      if (!app?.pastePlainText) return false;
-      void app.pastePlainText();
-      return true;
-    },
-  },
-  {
-    id: "workspace.cleanup-unused-images",
-    label: "清理未引用图片",
+  }),
+  appMethodCmd("workspace.cleanup-unused-images", "清理未引用图片", "cleanupUnusedImages", {
     pinyin: "cleanup unused images assets qingli weiyinyong tupian",
-    group: "app",
-    scope: "app",
     requiresWorkspace: true,
-    run: ({ app }) => {
-      if (!app?.cleanupUnusedImages) return false;
-      void app.cleanupUnusedImages();
-      return true;
-    },
-  },
-  {
-    id: "app.open-folder",
-    label: "打开文件夹",
-    group: "app",
-    scope: "app",
+  }),
+  appMethodCmd("app.open-folder", "打开文件夹", "chooseFolder", {
     keys: [{ key: "Mod-o" }],
-    run: ({ app }) => {
-      void app?.chooseFolder();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "app.new-file",
-    label: "新建文件",
-    group: "app",
-    scope: "app",
+  }),
+  appMethodCmd("app.new-file", "新建文件", "newFile", {
     keys: [{ key: "Mod-n" }],
     requiresWorkspace: true,
-    run: ({ app }) => {
-      void app?.newFile();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "app.save",
-    label: "立即保存",
-    group: "app",
-    scope: "app",
+  }),
+  appMethodCmd("app.save", "立即保存", "saveCurrent", {
     keys: [{ key: "Mod-s" }],
     requiresActiveMarkdown: true,
-    run: ({ app }) => {
-      void app?.saveCurrent();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "app.close-workspace",
-    label: "关闭工作区",
-    group: "app",
-    scope: "app",
+  }),
+  appMethodCmd("app.close-workspace", "关闭工作区", "closeWorkspace", {
     requiresWorkspace: true,
-    run: ({ app }) => {
-      void app?.closeWorkspace();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "app.collapse-folders",
-    label: "全部折叠",
-    group: "app",
-    scope: "app",
+  }),
+  appMethodCmd("app.collapse-folders", "全部折叠", "collapseAllFolders", {
     requiresWorkspace: true,
-    run: ({ app }) => {
-      void app?.collapseAllFolders();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "app.reveal-workspace",
-    label: "显示工作区文件夹",
+  }),
+  appMethodCmd("app.reveal-workspace", "显示工作区文件夹", "revealWorkspace", {
     pinyin: "reveal workspace finder explorer",
-    group: "app",
-    scope: "app",
     requiresWorkspace: true,
-    run: ({ app }) => {
-      void app?.revealWorkspace();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "app.show-format-toolbar",
-    label: "显示格式工具栏",
+  }),
+  appCmd("app.show-format-toolbar", "显示格式工具栏", (app) => {
+    void app.setFormatToolbarVisible(true);
+  }, {
     pinyin: "xianshi geshi gongjulan format toolbar show",
-    group: "app",
-    scope: "app",
     formatToolbarState: "hidden",
-    run: ({ app }) => {
-      void app?.setFormatToolbarVisible(true);
-      return app !== undefined;
-    },
-  },
-  {
-    id: "app.hide-format-toolbar",
-    label: "隐藏格式工具栏",
+  }),
+  appCmd("app.hide-format-toolbar", "隐藏格式工具栏", (app) => {
+    void app.setFormatToolbarVisible(false);
+  }, {
     pinyin: "yincang geshi gongjulan format toolbar hide",
-    group: "app",
-    scope: "app",
     formatToolbarState: "visible",
-    run: ({ app }) => {
-      void app?.setFormatToolbarVisible(false);
-      return app !== undefined;
-    },
-  },
-  {
-    id: "app.settings",
-    label: "设置",
-    group: "app",
-    scope: "app",
+  }),
+  appMethodCmd("app.settings", "设置", "openSettings", {
     keys: [{ key: "Mod-," }],
-    run: ({ app }) => {
-      void app?.openSettings();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "app.check-for-updates",
-    label: "检查更新",
+  }),
+  appMethodCmd("app.check-for-updates", "检查更新", "checkForUpdates", {
     pinyin: "jianchagengxin jcgx check for updates update",
-    group: "app",
-    scope: "app",
-    run: ({ app }) => {
-      if (!app?.checkForUpdates) return false;
-      void app.checkForUpdates();
-      return true;
-    },
-  },
-  {
-    id: "app.toggle-theme",
-    label: "切换主题",
-    group: "app",
-    scope: "app",
-    run: ({ app }) => {
-      void app?.toggleTheme();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "nav.quick-open",
-    label: "快速打开文件",
-    pinyin: "quick open file",
-    group: "app",
-    scope: "app",
-    keys: [{ key: "Mod-p" }],
-    run: ({ app }) => {
-      void app?.openCommandPalette("file");
-      return app !== undefined;
-    },
-  },
-  {
-    id: "nav.command-palette",
-    label: "命令面板",
-    pinyin: "command palette",
-    group: "app",
-    scope: "app",
-    keys: [{ key: "Shift-Mod-p" }],
-    run: ({ app }) => {
-      void app?.openCommandPalette("command");
-      return app !== undefined;
-    },
-  },
-  {
-    id: "nav.goto-heading",
-    label: "转到标题",
-    pinyin: "goto heading outline",
-    group: "app",
-    scope: "app",
-    keys: [{ key: "Shift-Mod-o" }],
-    run: ({ app }) => {
-      void app?.openCommandPalette("heading");
-      return app !== undefined;
-    },
-  },
-  {
-    id: "nav.search",
-    label: "全文搜索",
-    group: "app",
-    scope: "app",
+  }),
+  appMethodCmd("app.toggle-theme", "切换主题", "toggleTheme"),
+  appCmd("nav.quick-open", "快速打开文件", (app) => {
+    void app.openCommandPalette("file");
+  }, { pinyin: "quick open file", keys: [{ key: "Mod-p" }] }),
+  appCmd("nav.command-palette", "命令面板", (app) => {
+    void app.openCommandPalette("command");
+  }, { pinyin: "command palette", keys: [{ key: "Shift-Mod-p" }] }),
+  appCmd("nav.goto-heading", "转到标题", (app) => {
+    void app.openCommandPalette("heading");
+  }, { pinyin: "goto heading outline", keys: [{ key: "Shift-Mod-o" }] }),
+  appMethodCmd("nav.search", "全文搜索", "openWorkspaceSearch", {
     keys: [{ key: "Shift-Mod-f" }],
     requiresWorkspace: true,
-    run: ({ app }) => {
-      void app?.openWorkspaceSearch();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "nav.toggle-sidebar",
-    label: "显示或隐藏侧栏",
-    group: "app",
-    scope: "app",
-    keys: [
-      { mac: "Ctrl-Mod-s", win: "Ctrl-Shift-e", linux: "Ctrl-Shift-e" },
-    ],
+  }),
+  appMethodCmd("nav.toggle-sidebar", "显示或隐藏侧栏", "toggleSidebar", {
+    keys: [{ mac: "Ctrl-Mod-s", win: "Ctrl-Shift-e", linux: "Ctrl-Shift-e" }],
     requiresWorkspace: true,
-    run: ({ app }) => {
-      void app?.toggleSidebar();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "nav.toggle-outline",
-    label: "显示或隐藏大纲",
-    group: "app",
-    scope: "app",
-    keys: [
-      { mac: "Ctrl-Mod-o", win: "Ctrl-Shift-l", linux: "Ctrl-Shift-l" },
-    ],
+  }),
+  appMethodCmd("nav.toggle-outline", "显示或隐藏大纲", "toggleOutline", {
+    keys: [{ mac: "Ctrl-Mod-o", win: "Ctrl-Shift-l", linux: "Ctrl-Shift-l" }],
     requiresActiveMarkdown: true,
-    run: ({ app }) => {
-      void app?.toggleOutline();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "nav.toggle-comparison",
-    label: "显示或隐藏只读对照",
+  }),
+  appMethodCmd("nav.toggle-comparison", "显示或隐藏只读对照", "toggleComparison", {
     pinyin: "zhidu duizhao wendangduizhao compare split preview readonly",
-    group: "app",
-    scope: "app",
     requiresActiveMarkdown: true,
-    run: ({ app }) => {
-      if (!app?.toggleComparison) return false;
-      void app.toggleComparison();
-      return true;
-    },
-  },
-  {
-    id: "view.toggle-focus",
-    label: "切换专注模式",
+  }),
+  appMethodCmd("view.toggle-focus", "切换专注模式", "toggleFocusMode", {
     pinyin: "zhuanzhu focus paragraph",
-    group: "app",
-    scope: "app",
     requiresActiveMarkdown: true,
-    run: ({ app }) => {
-      if (!app?.toggleFocusMode) return false;
-      void app.toggleFocusMode();
-      return true;
-    },
-  },
-  {
-    id: "view.toggle-typewriter",
-    label: "切换打字机模式",
+  }),
+  appMethodCmd("view.toggle-typewriter", "切换打字机模式", "toggleTypewriterMode", {
     pinyin: "daziji typewriter center",
-    group: "app",
-    scope: "app",
     requiresActiveMarkdown: true,
-    run: ({ app }) => {
-      if (!app?.toggleTypewriterMode) return false;
-      void app.toggleTypewriterMode();
-      return true;
-    },
-  },
-  {
-    id: "file-tree.open",
-    label: "打开",
-    group: "app",
-    scope: "file-tree",
-    keys: [{ mac: "Mod-ArrowDown", win: "Enter", linux: "Enter" }],
-    run: ({ fileTree }) => {
-      const node = fileTree?.focusedNode;
-      if (!fileTree || !node) return false;
-      void fileTree.open(node);
-      return true;
-    },
-  },
-  {
-    id: "file-tree.rename",
-    label: "重命名",
-    group: "app",
-    scope: "file-tree",
-    keys: [{ mac: "Enter", win: "F2", linux: "F2" }],
-    run: ({ fileTree }) => {
-      const node = fileTree?.focusedNode;
-      if (!fileTree || !node) return false;
-      void fileTree.rename(node);
-      return true;
-    },
-  },
-  {
-    id: "file-tree.trash",
-    label: "移到废纸篓",
-    group: "app",
-    scope: "file-tree",
-    keys: [{ mac: "Mod-Backspace", win: "Delete", linux: "Delete" }],
-    run: ({ fileTree }) => {
-      const node = fileTree?.focusedNode;
-      if (!fileTree || !node) return false;
-      void fileTree.trash(node);
-      return true;
-    },
-  },
+  }),
+  treeCmd("file-tree.open", "打开", [{ mac: "Mod-ArrowDown", win: "Enter", linux: "Enter" }], "open"),
+  treeCmd("file-tree.rename", "重命名", [{ mac: "Enter", win: "F2", linux: "F2" }], "rename"),
+  treeCmd("file-tree.trash", "移到废纸篓", [{ mac: "Mod-Backspace", win: "Delete", linux: "Delete" }], "trash"),
   {
     id: "file-tree.new-folder",
     label: "新建文件夹",
     group: "app",
     scope: "file-tree",
     keys: [{ key: "Shift-Mod-n" }],
-    run: ({ fileTree }) => {
+    run: ({ fileTree }: { fileTree?: FileTreeCommandContext }) => {
       if (!fileTree) return false;
       void fileTree.createFolder(fileTree.focusedNode);
       return true;
     },
   },
-  {
-    id: "tab.close",
-    label: "关闭标签页",
-    group: "app",
-    scope: "app",
+  appMethodCmd("tab.close", "关闭标签页", "closeActiveTab", {
     keys: [{ key: "Mod-w" }],
     requiresOpenTab: true,
-    run: ({ app }) => {
-      void app?.closeActiveTab();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "tab.reopen",
-    label: "重新打开关闭的标签页",
-    group: "app",
-    scope: "app",
+  }),
+  appMethodCmd("tab.reopen", "重新打开关闭的标签页", "reopenClosedTab", {
     keys: [{ key: "Shift-Mod-t" }],
     requiresWorkspace: true,
     requiresClosedTab: true,
-    run: ({ app }) => {
-      void app?.reopenClosedTab();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "tab.next",
-    label: "下一个标签页",
-    group: "app",
-    scope: "app",
+  }),
+  appMethodCmd("tab.next", "下一个标签页", "nextTab", {
     keys: [
       { key: "Ctrl-Tab" },
       { mac: "Shift-Mod-]", win: "Ctrl-PageDown", linux: "Ctrl-PageDown" },
     ],
     requiresMultipleTabs: true,
-    run: ({ app }) => {
-      void app?.nextTab();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "tab.previous",
-    label: "上一个标签页",
-    group: "app",
-    scope: "app",
+  }),
+  appMethodCmd("tab.previous", "上一个标签页", "previousTab", {
     keys: [
       { key: "Ctrl-Shift-Tab" },
       { mac: "Shift-Mod-[", win: "Ctrl-PageUp", linux: "Ctrl-PageUp" },
     ],
     requiresMultipleTabs: true,
-    run: ({ app }) => {
-      void app?.previousTab();
-      return app !== undefined;
-    },
-  },
-  {
-    id: "mode.live",
-    label: "实时预览",
-    group: "app",
-    scope: "app",
-    keys: [
-      { mac: "Ctrl-Mod-1", win: "Ctrl-Shift-1", linux: "Ctrl-Shift-1" },
-    ],
-    run: ({ app }) => {
-      void app?.setMode("live");
-      return app !== undefined;
-    },
-  },
-  {
-    id: "mode.immersive",
-    label: "沉浸",
-    group: "app",
-    scope: "app",
-    keys: [
-      { mac: "Ctrl-Mod-2", win: "Ctrl-Shift-2", linux: "Ctrl-Shift-2" },
-    ],
-    run: ({ app }) => {
-      void app?.setMode("immersive");
-      return app !== undefined;
-    },
-  },
-  {
-    id: "mode.source",
-    label: "源码",
-    group: "app",
-    scope: "app",
-    keys: [
-      { mac: "Ctrl-Mod-3", win: "Ctrl-Shift-3", linux: "Ctrl-Shift-3" },
-    ],
-    run: ({ app }) => {
-      void app?.setMode("source");
-      return app !== undefined;
-    },
-  },
+  }),
+  ...(
+    [
+      ["mode.live", "实时预览", "live", "1"],
+      ["mode.immersive", "沉浸", "immersive", "2"],
+      ["mode.source", "源码", "source", "3"],
+    ] as const
+  ).map(([id, label, mode, digit]) =>
+    appCmd(id, label, (app) => {
+      void app.setMode(mode);
+    }, {
+      keys: [{ mac: `Ctrl-Mod-${digit}`, win: `Ctrl-Shift-${digit}`, linux: `Ctrl-Shift-${digit}` }],
+    }),
+  ),
 ];

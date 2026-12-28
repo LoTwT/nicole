@@ -364,13 +364,16 @@ func looksLikeImage(data []byte, ext string) bool {
 	return strings.HasPrefix(http.DetectContentType(data), "image/")
 }
 
+func hasFoldPrefix(data, prefix []byte) bool {
+	return len(data) >= len(prefix) && bytes.EqualFold(data[:len(prefix)], prefix)
+}
+
 func isSVG(data []byte) bool {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	data = bytes.TrimSpace(data)
 	for {
-		lower := bytes.ToLower(data)
 		switch {
-		case bytes.HasPrefix(lower, []byte("<?xml")):
+		case hasFoldPrefix(data, []byte("<?xml")):
 			end := bytes.Index(data, []byte("?>"))
 			if end < 0 {
 				return false
@@ -382,18 +385,14 @@ func isSVG(data []byte) bool {
 				return false
 			}
 			data = bytes.TrimSpace(data[end+3:])
-		case bytes.HasPrefix(lower, []byte("<!doctype")):
+		case hasFoldPrefix(data, []byte("<!doctype")):
 			end := bytes.IndexByte(data, '>')
 			if end < 0 {
 				return false
 			}
 			data = bytes.TrimSpace(data[end+1:])
 		default:
-			lower = bytes.ToLower(data)
-			if !bytes.HasPrefix(lower, []byte("<svg")) {
-				return false
-			}
-			if len(data) == 4 {
+			if !hasFoldPrefix(data, []byte("<svg")) || len(data) == 4 {
 				return false
 			}
 			switch data[4] {

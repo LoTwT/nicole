@@ -1,18 +1,10 @@
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  ref,
-  shallowRef,
-  watch,
-} from "vue";
+import { computed, ref, shallowRef } from "vue";
 
 import { revealLabel, type AppPlatform } from "../app/platform";
 import type { OpenPolicy } from "../app/tabs";
+import { useTextPreviewLoader } from "../app/use-text-preview";
 import { highlightCodeLines } from "../editor/rendering/code-lines";
-import { readPreviewText } from "../services/backend";
-import { copyText } from "../services/clipboard";
 import NonMarkdownPlaceholder from "./NonMarkdownPlaceholder.vue";
 
 const PLAIN_TEXT_NAMES = new Set([
@@ -48,44 +40,74 @@ const emit = defineEmits<{
 const scrollerEl = ref<HTMLDivElement | null>(null);
 const contentEl = ref<HTMLDivElement | null>(null);
 const placeholderRef = ref<{ focusCanvas: () => void } | null>(null);
-
-const state = ref<
-  "loading" | "ok" | "tooLarge" | "binary" | "invalidUtf8" | "unsupported" | "error"
->("loading");
-const effectiveSize = ref(props.size);
-const effectiveOpenPolicy = ref<OpenPolicy>(props.openPolicy ?? "confirm");
-const rawContent = shallowRef("");
 const displayContent = shallowRef("");
 const renderedLines = shallowRef<readonly string[]>([]);
 const detectedLanguage = ref<string | null>(null);
 
-let loadSequence = 0;
-let activeAbort: AbortController | null = null;
-
 const isPlainTextDocument = computed(() => {
   const lower = props.name.toLowerCase();
-  return (
-    lower.endsWith(".txt") ||
-    PLAIN_TEXT_NAMES.has(lower)
-  );
+  return lower.endsWith(".txt") || PLAIN_TEXT_NAMES.has(lower);
 });
 
-const sizeLabel = computed(() => {
-  const size = effectiveSize.value;
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+const {
+  state,
+  effectiveSize,
+  effectiveOpenPolicy,
+  rawContent,
+  sizeLabel,
+  isOpenBlocked,
+  fallbackReason,
+  copyAll,
+  handleOpenDefault,
+  handleKeydown,
+  focusCanvas,
+} = useTextPreviewLoader({
+  props,
+  defaultPolicy: "confirm",
+  binaryReason: "此文件为二进制内容，无法以文本预览",
+  scrollerEl,
+  contentEl,
+  placeholderRef,
+  onReset: () => {
+    displayContent.value = "";
+    renderedLines.value = [];
+    detectedLanguage.value = null;
+  },
+  onContent: async (content, signal, isCurrent) => {
+    if (content === "") {
+      displayContent.value = "";
+      renderedLines.value = [];
+      detectedLanguage.value = null;
+      return false;
+    }
+    const stripped = content.endsWith("\n") ? content.slice(0, -1) : content;
+    displayContent.value = stripped;
+    if (isPlainTextDocument.value) {
+      renderedLines.value = stripped.split("\n");
+      detectedLanguage.value = null;
+      return false;
+    }
+    const highlighted = await highlightCodeLines(stripped, props.name, signal);
+    if (!isCurrent()) return false;
+    renderedLines.value = highlighted.lines;
+    detectedLanguage.value = highlighted.language;
+    return true;
+  },
+  onEmit: {
+    openDefault: () => emit("open-default"),
+    notice: (message, tone) => emit("notice", message, tone),
+    settled: () => emit("settled"),
+    metaUpdate: (payload) => emit("meta-update", payload),
+  },
 });
 
-const lineCount = computed(() => {
-  if (rawContent.value === "") return 0;
-  return renderedLines.value.length;
-});
+const lineCount = computed(() =>
+  rawContent.value === "" ? 0 : renderedLines.value.length,
+);
 
-const gutterWidth = computed(() => {
-  const digits = Math.max(2, String(lineCount.value).length);
-  return `${digits * 0.65 + 1}rem`;
-});
+const gutterWidth = computed(
+  () => `${Math.max(2, String(lineCount.value).length) * 0.65 + 1}rem`,
+);
 
 const typeLabel = computed(() => {
   if (detectedLanguage.value) return detectedLanguage.value;
@@ -98,200 +120,7 @@ const metadataTitle = computed(
   () => `${typeLabel.value} · ${lineCount.value} 行 · ${sizeLabel.value} · ${props.path}`,
 );
 
-const isOpenBlocked = computed(() => effectiveOpenPolicy.value === "blocked");
-
-const fallbackReason = computed(() => {
-  switch (state.value) {
-    case "tooLarge":
-      return "文件体积超过 512 KB，请使用默认应用打开查看";
-    case "binary":
-      return "此文件为二进制内容，无法以文本预览";
-    case "invalidUtf8":
-      return "暂不支持非 UTF-8 编码文本";
-    case "error":
-      return "无法读取这个文件";
-    default:
-      return "无法预览此类型的文件";
-  }
-});
-
-function normalizePolicy(value: string | undefined): OpenPolicy {
-  if (value === "direct" || value === "blocked" || value === "confirm") {
-    return value;
-  }
-  return props.openPolicy ?? "confirm";
-}
-
-function abortPending() {
-  activeAbort?.abort();
-  activeAbort = null;
-}
-
-async function loadContent() {
-  abortPending();
-  if (/\.md$/i.test(props.path)) {
-    return;
-  }
-  const sequence = ++loadSequence;
-  effectiveSize.value = props.size;
-  effectiveOpenPolicy.value = props.openPolicy ?? "confirm";
-
-  if (props.missing) {
-    rawContent.value = "";
-    displayContent.value = "";
-    renderedLines.value = [];
-    detectedLanguage.value = null;
-    state.value = "error";
-    emit("settled");
-    return;
-  }
-
-  state.value = "loading";
-  const controller = new AbortController();
-  activeAbort = controller;
-
-  try {
-    const result = await readPreviewText(props.path, props.generation);
-    if (sequence !== loadSequence || controller.signal.aborted) {
-      return;
-    }
-    const policy = normalizePolicy(result.openPolicy);
-    effectiveSize.value = result.size;
-    effectiveOpenPolicy.value = policy;
-    emit("meta-update", { size: result.size, openPolicy: policy });
-
-    if (result.status !== "ok") {
-      rawContent.value = "";
-      displayContent.value = "";
-      renderedLines.value = [];
-      detectedLanguage.value = null;
-      if (
-        result.status === "tooLarge" ||
-        result.status === "binary" ||
-        result.status === "invalidUtf8" ||
-        result.status === "unsupported"
-      ) {
-        state.value = result.status;
-      } else {
-        state.value = "unsupported";
-      }
-      emit("settled");
-      return;
-    }
-
-    rawContent.value = result.content;
-    if (result.content === "") {
-      displayContent.value = "";
-      renderedLines.value = [];
-      detectedLanguage.value = null;
-      state.value = "ok";
-      emit("settled");
-      return;
-    }
-
-    const stripped = result.content.endsWith("\n")
-      ? result.content.slice(0, -1)
-      : result.content;
-    displayContent.value = stripped;
-
-    if (isPlainTextDocument.value) {
-      renderedLines.value = stripped.split("\n");
-      detectedLanguage.value = null;
-      state.value = "ok";
-      emit("settled");
-      return;
-    }
-
-    const highlighted = await highlightCodeLines(
-      stripped,
-      props.name,
-      controller.signal,
-    );
-    if (sequence !== loadSequence || controller.signal.aborted) {
-      return;
-    }
-    renderedLines.value = highlighted.lines;
-    detectedLanguage.value = highlighted.language;
-    state.value = "ok";
-    await nextTick();
-    emit("settled");
-  } catch {
-    if (sequence !== loadSequence || controller.signal.aborted) {
-      return;
-    }
-    rawContent.value = "";
-    displayContent.value = "";
-    renderedLines.value = [];
-    detectedLanguage.value = null;
-    state.value = "error";
-    emit("settled");
-  }
-}
-
-async function copyAll() {
-  if (await copyText(rawContent.value)) {
-    emit("notice", "已复制全文", "success");
-  } else {
-    emit("notice", "复制失败", "danger");
-  }
-}
-
-function handleOpenDefault() {
-  if (isOpenBlocked.value) {
-    emit("notice", "此文件为可执行或脚本类型，已禁用直接打开", "muted");
-    return;
-  }
-  emit("open-default");
-}
-
-function handleKeydown(event: KeyboardEvent) {
-  if (
-    event.isComposing ||
-    event.keyCode === 229 ||
-    event.altKey ||
-    event.shiftKey
-  ) {
-    return;
-  }
-  const mod = props.platform === "macos" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  if (mod && event.key.toLowerCase() === "a") {
-    const target = contentEl.value;
-    if (!target) return;
-    event.preventDefault();
-    const selection = window.getSelection();
-    if (selection) {
-      selection.selectAllChildren(target);
-    }
-  }
-}
-
-function focusCanvas() {
-  if (scrollerEl.value) {
-    scrollerEl.value.focus({ preventScroll: true });
-  } else {
-    placeholderRef.value?.focusCanvas();
-  }
-}
-
 defineExpose({ focusCanvas });
-
-watch(
-  () => [props.path, props.generation, props.revision, props.missing] as const,
-  ([nextPath], previous) => {
-    if (previous && previous[0] !== nextPath) {
-      scrollerEl.value?.scrollTo?.(0, 0);
-    }
-    void loadContent();
-  },
-  { immediate: true },
-);
-
-onBeforeUnmount(() => {
-  abortPending();
-  rawContent.value = "";
-  displayContent.value = "";
-  renderedLines.value = [];
-});
 </script>
 
 <template>

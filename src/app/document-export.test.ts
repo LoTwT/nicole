@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as preview from "../editor/rendering/preview";
-import { captureExportReadingStyle, prepareDocumentExport } from "./document-export";
+import {
+  captureExportReadingStyle,
+  prepareDocumentExport,
+  resetDocumentExportCache,
+} from "./document-export";
 
 // @ts-expect-error
 vi.mock("katex/dist/katex.css?raw", async () => ({ default: await (await import("node:fs/promises")).readFile("node_modules/katex/dist/katex.css", "utf8") }));
@@ -19,6 +23,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   fetchResource.mockReset();
+  resetDocumentExportCache();
   document.documentElement.classList.remove("dark");
   document.documentElement.removeAttribute("style");
 });
@@ -168,5 +173,51 @@ describe("standalone document export", () => {
     const disabledDom = parsed(disabled.html);
     const disabledMain = disabledDom.querySelector("main.nicole-reading-preview")!;
     expect(disabledMain.hasAttribute("data-nicole-cjk-typography")).toBe(false);
+  });
+
+  it("validates all local images before starting fetches and aborts sibling fetches on failure without unhandled rejections", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    const nodeProcess = (globalThis as {
+      process?: {
+        on(event: string, listener: (reason: unknown) => void): void;
+        off(event: string, listener: (reason: unknown) => void): void;
+      };
+    }).process;
+    nodeProcess?.on("unhandledRejection", onUnhandled);
+    try {
+      await expect(prepareDocumentExport({
+        source: "![one](a.png) ![two](b.bmp)",
+        title: "校验顺序",
+        resolveImage: (source) => `nicole-image://localhost/7/${source}`,
+        style: {},
+      })).rejects.toThrow("不支持的图片类型");
+      expect(fetchResource).not.toHaveBeenCalled();
+
+      let siblingSignal: AbortSignal | undefined;
+      fetchResource.mockImplementation((input, init) => {
+        const url = String(input);
+        if (url.endsWith("fail.png")) {
+          return Promise.resolve(new Response(null, { status: 404 }));
+        }
+        siblingSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          siblingSignal?.addEventListener("abort", () => {
+            reject(new DOMException("aborted", "AbortError"));
+          }, { once: true });
+        });
+      });
+      await expect(prepareDocumentExport({
+        source: "![slow](slow.png) ![fail](fail.png)",
+        title: "并行中止",
+        resolveImage: (source) => `nicole-image://localhost/7/${source}`,
+        style: {},
+      })).rejects.toThrow("本地图片无法嵌入，导出未保存");
+      expect(siblingSignal?.aborted).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).toEqual([]);
+    } finally {
+      nodeProcess?.off("unhandledRejection", onUnhandled);
+    }
   });
 });

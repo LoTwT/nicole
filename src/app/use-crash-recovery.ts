@@ -91,28 +91,7 @@ export interface CrashRecoveryOptions {
   showNotice: (text: string, tone: "danger") => void;
 }
 
-export interface CrashRecoveryController {
-  recoveryDialog: Ref<RecoveryDialogState | null>;
-  recoveryChecking: Ref<boolean>;
-  needsRecoveryCopy: (tab: TabModel) => boolean;
-  waitForRecoveryOperations: (timeoutMs?: number) => Promise<boolean>;
-  waitForDialogClosed: () => Promise<void>;
-  tabInRecoveryDialog: (tab: TabModel) => boolean;
-  startRecoveryTimer: (tabId: number) => void;
-  stopAllRecoveryTimers: () => void;
-  forgetRecoveryForTab: (tab: TabModel) => void;
-  pruneClosedTabRecovery: (tabId: number) => void;
-  writeRecoveryCopy: (tabId: number) => void;
-  writeAllRecoveryCopies: () => void;
-  resumeRecoveryCopies: (closing: readonly TabModel[]) => void;
-  resumeRecoveryCopiesAfterPending: (
-    closing: readonly TabModel[],
-  ) => Promise<void>;
-  maybeShowRecoveryDialog: () => Promise<void>;
-  discardRecoveryCopies: () => Promise<void>;
-  finishRecovery: (mode: "review" | "restore") => Promise<void>;
-  keepRestoredContent: () => Promise<void>;
-}
+export type CrashRecoveryController = ReturnType<typeof useCrashRecovery>;
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -165,9 +144,7 @@ export function presentRecoveryItem(item: RecoveryItem): RecoveryDialogItem {
   };
 }
 
-export function useCrashRecovery(
-  options: CrashRecoveryOptions,
-): CrashRecoveryController {
+export function useCrashRecovery(options: CrashRecoveryOptions) {
   const api: RecoveryBackend = {
     saveRecovery,
     deleteRecovery,
