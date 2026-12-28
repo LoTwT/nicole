@@ -45,6 +45,7 @@ export default defineConfig({
     },
   ],
   macos: {
+    icon: "assets/icons/AppIcon.icon",
     infoPlist: {
       CFBundleDevelopmentRegion: "zh-Hans",
       CFBundleLocalizations: ["zh-Hans"],

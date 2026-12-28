@@ -13,6 +13,7 @@
 | Go | 1.27.3 以上 | `go.mod` 要求 1.27.3；本机版本较低时用 `GOTOOLCHAIN=auto` 自动下载。 |
 | Bun | 1.4.4 | 管理前端依赖并运行 Vite、Vitest。 |
 | MyGo | 1.0.0-beta.15 | 由 `go.mod` 的 `github.com/egoist/mygo` 和 `package.json` 的 `mygo-cli` / `mygo-runtime` 精确锁定为 `1.0.0-beta.15`。 |
+| Xcode（macOS 可选） | Xcode 26+（完整 `Xcode.app`） | 仅 macOS 编译 Liquid Glass 图标（`assets/icons/AppIcon.icon` → `Assets.car` 与回退 `.icns`）需要 `xcrun actool`；仅有 Command Line Tools 时 `mygo` 会告警并回退普通 `.icns`，不影响本地开发，但打包与发布 CI 会强制校验 `Assets.car`。 |
 | WebView | 系统自带 | macOS 13+ 使用 WKWebView；Windows 10/11 需要 WebView2 Runtime；Linux 需要 GTK 4.14+ 和 WebKitGTK 6.0。 |
 
 `bunx mygo doctor` 可以检查开发机是否满足要求。
@@ -94,18 +95,28 @@ macOS 的签名、通用二进制合成和 DMG 需要 macOS；Windows 安装包�
 GOTOOLCHAIN=auto bun run icons
 ```
 
-`scripts/generate-icons.go` 只使用 Go 标准库：带底板的两版以深色原图外部连通的黑色画布生成透明遮罩，共用同一遮罩，保留圆角底板和内部图形；透明品牌标志直接保留源图的 alpha 通道。按预乘透明度缩小，避免边缘出现黑边；相同内容不重写，避免触发不必要的原生应用重启。它生成：
+`scripts/generate-icons.go` 只使用 Go 标准库，所有处理均为确定性像素变换且按预乘透明度执行两遍可分离 Lanczos-3 重采样；相同字节内容不重写，并在写入 `.icon` 目录时清理预期清单之外的陈旧图层文件，避免触碰 mtime 触发 `mygo dev` 不必要的原生重编译与重启：
 
-| 文件 | 尺寸 | 用途 |
+- **深浅带底板原图**：分别按 `icon-dark.png` 与 `icon-light.png` 各自的底板几何中心采样干净内区（避免 AI 生成圆角底板不对称、尺寸超界以及跨图借遮罩产生灰边），统一施加两项局部微调（抚平尾羽末端微翘小钩、按预乘透明柔化光核左侧偏硬椭圆边），将底板平滑重绘为深色 D1（`#271C5C → #110B2E`）或浅色 L1（`#F0F2FA → #D4D8EA`）垂直渐变，再以 8×8 超采样连续曲率 Apple Squircle 遮罩按平台目标占比输出；浅色版在保护顶部与左侧发光亮边（`luma > 0.78`）的前提下温和提纯中调琥珀并压低外圈淡橙晕边。
+- **macOS Liquid Glass 分层图标（`.icon`）**：固定采用始终深色路线（LG-A：Default 为 D1 `#271C5C → #110B2E`，Dark 为压深版 `#1C1444 → #0B0720`），避免浅色玻璃在细飘带外产生冷灰折射描边，并保证 `actool` 为 macOS 13–15 生成的回退 `.icns` 也与跨平台深色品牌形象一致。`AppIcon.icon` 由三层构成：底层纯琥珀暖光晕（`aura.png`，关闭玻璃高光）、中层满亮仙灵前景（`seelie.png`，缩放 `0.835`，中性柔和阴影）、顶层对齐光核中心的柔光提亮层（`core-glow.png`，关闭玻璃高光）。
+- **透明品牌标志**：保留 `brand-mark.png` 原图平滑抗锯齿边缘，清除外围低 alpha 噪点（`A <= 24`）并将主体不透明平台归一至 `255`，对左下斗篷尖角做纯暖琥珀线性淡出、按光学重心平衡留白、应用同样的尾尖与光核微调，并对高调外缘做暖琥珀压实以兼顾 Paper 亮底与 Ink 深底。
+- **开发版变体**：在右下角绘制按底板比例缩放且避开满幅 Squircle 切角的独立不透明矢量抗锯齿 `DEV` 胶囊角标，方便双开 `Nicole` 与 `Nicole Dev` 时区分。
+
+它生成：
+
+| 文件 | 尺寸与底板占比 | 用途 |
 |---|---|---|
-| `resources/icon.png` | 1024 × 1024 | 默认原生应用图标，采用深色版；由 `mygo.config.ts` 的 `icon` 指定 |
-| `src/assets/icon-light.png` | 256 × 256 | favicon 的浅色版 |
-| `src/assets/icon-dark.png` | 256 × 256 | favicon 的深色版 |
-| `src/assets/brand-mark.png` | 256 × 256 | 开始写作页的透明品牌标志，亮暗主题共用 |
+| `assets/icons/AppIcon.icon/` | 1024 × 1024 分层 `.icon`（D1 Default / 压深 Dark） | macOS 正式版原生图标；由 `mygo.config.ts` 的 `macos.icon` 指定，构建时经 `xcrun actool` 编译为 `Assets.car`（macOS 26+ Liquid Glass）及规范 `80.5%` 回退 `AppIcon.icns`（macOS 13–15） |
+| `assets/icons/AppIcon-dev.icon/` | 1024 × 1024 分层 `.icon`（顶层独立不透明 `DEV` 角标） | macOS 开发版（`Nicole Dev`）图标；MyGo `dev` 自动匹配 `macos.icon` 的 `-dev` 同名目录 |
+| `resources/icon.png` | 1024 × 1024（D1，928/1024 紧凑占比） | Windows EXE/安装包、Linux 桌面入口图标与三端自动更新窗口图标；由 `mygo.config.ts` 的 `icon` 指定 |
+| `resources/icon-dev.png` | 1024 × 1024（D1，928/1024 + `DEV` 角标） | Windows / Linux 开发版图标；MyGo 正式构建自动排除 `-dev` 资源 |
+| `src/assets/icon-light.png` | 256 × 256（L1，246/256 近满幅） | favicon 的浅色版 |
+| `src/assets/icon-dark.png` | 256 × 256（D1，246/256 近满幅） | favicon 的深色版 |
+| `src/assets/brand-mark.png` | 256 × 256（透明无底板） | 开始写作页、设置“关于”页与 README 的透明品牌标志，亮暗主题共用 |
 
-MyGo 从统一 PNG 生成 macOS `.icns`、Windows EXE/安装包图标与 Linux 桌面入口图标，开发版同样使用它。自动更新窗口从应用资源目录读取 `icon.png`，无需另加一份图标或改插件。原生图标固定采用默认深色版，不随编辑器主题切换。
+macOS 的 `.icon` 目录放在 `assets/icons/` 而非 `resources/`，因为 MyGo 会将 `resources/` 随三端安装包整体复制；`resources/icon.png` 保持 928/1024 紧凑占比，避免 Windows 任务栏小图标和 64×64 自动更新窗口图标显得偏小或内缩错位。原生图标固定采用深色体系，不随编辑器主题切换。由于 MyGo 在缺少完整 Xcode 时会静默跳过 `actool` 并回退到 `resources/icon.png`，`package.yml` 与 `release.yml` 的 macOS 校验步骤均会强制断言 `Contents/Resources/Assets.car` 非空且 `CFBundleIconName == AppIcon`。
 
-favicon 使用已解析的亮暗主题，跟随系统或手动选择均会同步更新。开始写作页使用同一份透明主体，让应用画布自然透出，不增加一块不同颜色的底板，也不另改主体配色。图标 URL 由 Vite 处理并随前端嵌入应用，不在运行时读取构建素材目录。修改原生图标后，应用须重新构建并重启；页面品牌标志由 Vite 热更新。
+favicon 使用已解析的亮暗主题，跟随系统或手动选择均会同步更新。开始写作页与设置“关于”页使用同一份透明主体，让应用画布自然透出，不增加一块不同颜色的底板。图标 URL 由 Vite 处理并随前端嵌入应用，不在运行时读取构建素材目录。修改原生图标后，应用须重新构建并重启；页面品牌标志由 Vite 热更新。
 
 ## 打包与自动更新
 
@@ -129,7 +140,7 @@ favicon 使用已解析的亮暗主题，跟随系统或手动选择均会同步
 
 `.github/workflows/package.yml`（Package）只能用 `workflow_dispatch` 手动触发，合并到 `main` 后在 Actions 页运行；PR 不打包，轻量检查见[上节](#ci)。它有三个 job：
 
-- `macos-latest` 构建 `darwin/universal`，校验 `.app`、DMG、ad-hoc 签名和 Info.plist 版本，上传 DMG。
+- `macos-latest` 构建 `darwin/universal`，校验 `.app`、DMG、`Assets.car` 与 `CFBundleIconName=AppIcon`、ad-hoc 签名和 Info.plist 版本，上传 DMG。
 - `ubuntu-latest` 先 `apt install nsis p7zip-full`，再构建 `windows/amd64`，校验 EXE 与安装包确实生成，上传 NSIS 安装包。
 - `ubuntu-latest` 构建 `linux/amd64`，校验 `.deb` 的版本字段与 `.tar.gz`、`install.sh`，上传 Debian 包、归档和安装脚本。
 

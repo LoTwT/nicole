@@ -1,0 +1,51 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": ["srgb:0.15294,0.10980,0.36078,1.00000", "srgb:0.06667,0.04314,0.18039,1.00000"]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": ["srgb:0.10980,0.07843,0.26667,1.00000", "srgb:0.04314,0.02745,0.12549,1.00000"]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "aura.png",
+          "name": "Warm Aura",
+          "position": { "scale": 1.0, "translation-in-points": [0, 0] }
+        }
+      ],
+      "glass": false,
+      "specular": false
+    },
+    {
+      "layers": [
+        {
+          "image-name": "seelie.png",
+          "name": "Seelie",
+          "position": { "scale": 0.835, "translation-in-points": [0, 0] }
+        }
+      ],
+      "shadow": { "kind": "neutral", "opacity": 0.24 },
+      "specular": true
+    },
+    {
+      "layers": [
+        {
+          "image-name": "core-glow.png",
+          "name": "Core Radiance",
+          "position": { "scale": 1.0, "translation-in-points": [0, 0] }
+        }
+      ],
+      "glass": false,
+      "specular": false
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}

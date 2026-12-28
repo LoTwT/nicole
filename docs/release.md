@@ -48,7 +48,7 @@ updates: {
    - 测试版：`git tag test-v0.0.2 && git push origin test-v0.0.2`
 4. `Release` workflow（[release.yml](../.github/workflows/release.yml)）由标签触发：
    1. **草稿 job**：校验标签（`test-v`/`v` + `major.minor.patch`）、CHANGELOG 小节，并用与构建相同的环境变量求值 `mygo.config.ts`，确认版本、`updates.github`（必须是本仓库）与 `tagPrefix` 正确；然后创建该标签的草稿 Release，三个平台 job 上传到同一草稿。
-   2. **macOS job**（`macos-latest`）：`mygo build -platform darwin/universal -upload`，私钥经 `MYGO_UPDATER_PRIVATE_KEY`，`GH_TOKEN` 供上传；校验 `.app`、DMG、通用架构、`Info.plist` 的 `CFBundleShortVersionString`（macOS 上 `mygo.App.Version()` 直接读取该字段）、ad-hoc 签名、两个第三方声明、归档与清单（清单版本等于标签，归档 URL 指向本标签）。
+   2. **macOS job**（`macos-latest`）：`mygo build -platform darwin/universal -upload`，私钥经 `MYGO_UPDATER_PRIVATE_KEY`，`GH_TOKEN` 供上传；校验 `.app`、DMG、通用架构、`Info.plist` 的 `CFBundleShortVersionString`（macOS 上 `mygo.App.Version()` 直接读取该字段）、`Contents/Resources/Assets.car` 与 `CFBundleIconName=AppIcon`、ad-hoc 签名、两个第三方声明、归档与清单（清单版本等于标签，归档 URL 指向本标签）。
    3. **Windows job**（`ubuntu-latest`，先安装 NSIS 与 7-Zip）：`mygo build -platform windows/amd64 -upload`；校验 EXE、NSIS 安装包（含两个第三方声明）、`install.ps1`、归档与清单。
    4. **Linux job**（`ubuntu-latest`）：`mygo build -platform linux/amd64 -upload`；校验可执行文件、`.deb`（版本字段等于标签，两个声明安装到 `/opt/nicole/`）、`install.sh`、归档与清单。
    5. **发布 job**（三个平台都成功后）：校验 Release 资产齐全，下载三份清单核对版本与标签，按实际资产重新生成并复核 `SHA256SUMS`；校验通过后先发布草稿（测试渠道以 `--draft=false --prerelease=false --latest=false` 发布，标题“Nicole <版本>（测试版，勿用）”；正式渠道以 `--draft=false --prerelease=false --latest=true` 发布，标题“Nicole <版本>”），再从已发布 Release 读取最终资产 URL 生成说明顶部的[下载入口](#release-下载入口)并保存，保留原有更新说明（测试渠道在下载表前加警示）。

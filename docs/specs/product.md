@@ -28,16 +28,16 @@ Nicole 是一款**轻量的桌面 Markdown 写作应用**，主要用来写**个
 
 图标已确定为**仙灵与羽毛笔融合**：主体采用琥珀金与暖橙，保留包裹光核的卷曲外壳、细长飘带、柔光和半透明层次；尾部用弯曲羽轴与少量不对称羽片表达羽毛笔。
 
-深浅版沿用同一主体设计与配色，通过背景区分：
+深浅版沿用同一主体设计与配色，通过背景区分（原图底色在导出时统一重绘为下列渐变）：
 
-| 版本 | 背景 | 定稿原图 |
+| 版本 | 导出底板背景 | 定稿原图 |
 |---|---|---|
-| 深色 | 深靛蓝 | [icon-dark.png](../../assets/icons/icon-dark.png) |
-| 浅色 | 略带灰紫的冷浅灰 | [icon-light.png](../../assets/icons/icon-light.png) |
+| 深色 | 午夜靛蓝渐变（`#271C5C` → `#110B2E`） | [icon-dark.png](../../assets/icons/icon-dark.png) |
+| 浅色 | 珠光冷薰衣草渐变（`#F0F2FA` → `#D4D8EA`） | [icon-light.png](../../assets/icons/icon-light.png) |
 
-两版均为内置 imagegen 生成的 1254 × 1254 PNG 原图，最终编辑提示词见 [icon-prompts.json](../../assets/icons/icon-prompts.json)。原图与提示词作为构建素材保存，不随应用分发；导出、原生打包与界面接入见[开发：应用图标](../development.md#应用图标)。
+两版均为内置 imagegen 生成的 1254 × 1254 PNG 原图，最终编辑提示词见 [icon-prompts.json](../../assets/icons/icon-prompts.json)。原图与提示词作为构建素材保存，不随应用分发；导出管线（含 macOS Liquid Glass 分层图标 `AppIcon.icon`）、原生打包与界面接入见[开发：应用图标](../development.md#应用图标)。
 
-应用内另用[透明品牌标志](../../assets/icons/brand-mark.png)：保留仙灵、羽毛笔和暖色主体，移除整块圆角底板，以同一份 PNG 融入亮暗画布。带底板的图标用于原生应用与 favicon，保留品牌底色，无需与编辑器画布同色。
+应用内另用透明品牌标志（原图见 [brand-mark.png](../../assets/icons/brand-mark.png)）：保留仙灵、羽毛笔和暖色主体，移除整块圆角底板，导出时经确定性去噪与暖琥珀色阶压实为 [src/assets/brand-mark.png](../../src/assets/brand-mark.png)，以同一份 PNG 融入亮暗画布。带底板的图标用于原生应用与 favicon，保留品牌底色，无需与编辑器画布同色；三端原生应用图标统一采用深色版，浅色版用于浏览器亮色 favicon。
 
 ### 重名检查
 
