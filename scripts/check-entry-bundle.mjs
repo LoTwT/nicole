@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const DEFAULT_MAX_BYTES = 1_150_000;
+const DEFAULT_MAX_BYTES = 1_100_000;
 const LAZY_ONLY_SIGNATURES = [
   { name: "yaml", pattern: /YAMLParseError/ },
   { name: "markdown-it", pattern: /markdown-it/ },
@@ -12,6 +12,13 @@ const LAZY_ONLY_SIGNATURES = [
   { name: "headings-scanner", pattern: /long-line-scan/ },
   { name: "file-preview", pattern: /data-table-preview-grid|data-text-preview-code/ },
   { name: "code-lines", pattern: /gnumakefile|vagrantfile/ },
+  { name: "settings-view", pattern: /data-shortcut-settings|data-settings-code-theme/ },
+  { name: "comparison-pane", pattern: /comparison-document/ },
+  { name: "format-toolbar", pattern: /data-format-command/ },
+  { name: "unused-images-dialog", pattern: /data-unused-images-loading/ },
+  { name: "frontmatter-dialog", pattern: /data-frontmatter-dialog/ },
+  { name: "workspace-search", pattern: /data-search-match/ },
+  { name: "outline", pattern: /data-outline-heading/ },
 ];
 const distDir = path.resolve("dist");
 const indexHtmlPath = path.join(distDir, "index.html");
@@ -105,6 +112,31 @@ console.log(
 if (violations.length > 0) {
   for (const violation of violations) {
     console.error(`ERROR: lazy-only dependency leaked into entry closure: ${violation}`);
+  }
+  process.exit(1);
+}
+
+const assetsDir = path.join(distDir, "assets");
+const lazyJsFiles = fs
+  .readdirSync(assetsDir)
+  .filter((name) => name.endsWith(".js"))
+  .map((name) => path.resolve(assetsDir, name))
+  .filter((full) => !visited.has(full));
+const matchedLazy = new Set();
+for (const lazyFile of lazyJsFiles) {
+  const content = fs.readFileSync(lazyFile, "utf8");
+  for (const { name, pattern } of LAZY_ONLY_SIGNATURES) {
+    if (!matchedLazy.has(name) && pattern.test(content)) {
+      matchedLazy.add(name);
+    }
+  }
+}
+const missingSignatures = LAZY_ONLY_SIGNATURES.filter(
+  ({ name }) => !matchedLazy.has(name),
+);
+if (missingSignatures.length > 0) {
+  for (const { name } of missingSignatures) {
+    console.error(`ERROR: lazy-only signature not found in any lazy JS chunk: ${name}`);
   }
   process.exit(1);
 }

@@ -1,3 +1,11 @@
+<script lang="ts">
+import { defineAsyncComponent } from "vue";
+
+const WorkspaceSearch = defineAsyncComponent(
+  () => import("./WorkspaceSearch.vue"),
+);
+</script>
+
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
@@ -12,28 +20,31 @@ import type { WorkspaceFileEvent } from "../services/watch";
 import AppIcon from "./AppIcon.vue";
 import FileTree from "./FileTree.vue";
 import ThemeToggle from "./ThemeToggle.vue";
-import WorkspaceSearch from "./WorkspaceSearch.vue";
 
 export type SidebarMode = "pinned" | "overlay";
 
-const props = defineProps<{
-  width: number;
-  mode: SidebarMode;
-  entering?: boolean;
-  leaving?: boolean;
-  platform: AppPlatform;
-  rootName: string;
-  rootPath: string;
-  generation: number;
-  selectedPath: string | null;
-  initialExpanded: readonly string[];
-  isDark: boolean;
-  settingsActive?: boolean;
-  searchActive?: boolean;
-  showAllFiles: boolean;
-  hideMarkdownExtension: boolean;
-  renameWithReferences?: (path: string, name: string, isDir: boolean) => Promise<string>;
-}>();
+const props = withDefaults(
+  defineProps<{
+    width: number;
+    mode: SidebarMode;
+    entering?: boolean;
+    leaving?: boolean;
+    platform: AppPlatform;
+    rootName: string;
+    rootPath: string;
+    generation: number;
+    selectedPath: string | null;
+    initialExpanded: readonly string[];
+    isDark: boolean;
+    settingsActive?: boolean;
+    searchActive?: boolean;
+    searchAutoFocus?: boolean;
+    showAllFiles: boolean;
+    hideMarkdownExtension: boolean;
+    renameWithReferences?: (path: string, name: string, isDir: boolean) => Promise<string>;
+  }>(),
+  { searchAutoFocus: true },
+);
 
 const emit = defineEmits<{
   "hide-sidebar": [];
@@ -378,6 +389,7 @@ defineExpose({
         v-else
         ref="searchPanel"
         :generation="generation"
+        :auto-focus="searchAutoFocus"
         @close="emit('close-search')"
         @open-result="emit('open-search-result', $event)"
       />

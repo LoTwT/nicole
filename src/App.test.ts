@@ -1,7 +1,7 @@
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createApp, defineComponent, h, nextTick, ref } from "vue";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App.vue";
 import { readFrontmatter } from "./app/frontmatter";
@@ -1065,6 +1065,18 @@ function dialogButton(label: string): HTMLButtonElement {
   if (!found) throw new Error(`dialog button ${label} not found`);
   return found;
 }
+
+beforeAll(async () => {
+  await Promise.all([
+    import("./components/SettingsView.vue"),
+    import("./components/ComparisonPane.vue"),
+    import("./components/FormatToolbar.vue"),
+    import("./components/Outline.vue"),
+    import("./components/WorkspaceSearch.vue"),
+    import("./components/FrontmatterDialog.vue"),
+    import("./components/UnusedImagesDialog.vue"),
+  ]);
+});
 
 beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div>';

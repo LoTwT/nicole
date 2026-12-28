@@ -39,23 +39,27 @@ export type SettingsCategoryId =
 
 const COMPACT_NAV_THRESHOLD_PX = 720;
 
-const props = defineProps<{
-  platform: AppPlatform;
-  version?: string | null;
-  writingPreferences?: WritingPreferences;
-  theme: ThemeSetting;
-  codeTheme?: CodeThemeSetting;
-  background?: NormalizedBackgroundSettings;
-  backgroundBusy?: boolean;
-  uiFont: string;
-  readingFont: string;
-  codeFont: string;
-  showAllFiles: boolean;
-  hideMarkdownExtension: boolean;
-  formatToolbarVisible: boolean;
-  slashEnabled: Readonly<Record<SlashMode, boolean>>;
-  activeCategory?: SettingsCategoryId;
-}>();
+const props = withDefaults(
+  defineProps<{
+    platform: AppPlatform;
+    autoFocus?: boolean;
+    version?: string | null;
+    writingPreferences?: WritingPreferences;
+    theme: ThemeSetting;
+    codeTheme?: CodeThemeSetting;
+    background?: NormalizedBackgroundSettings;
+    backgroundBusy?: boolean;
+    uiFont: string;
+    readingFont: string;
+    codeFont: string;
+    showAllFiles: boolean;
+    hideMarkdownExtension: boolean;
+    formatToolbarVisible: boolean;
+    slashEnabled: Readonly<Record<SlashMode, boolean>>;
+    activeCategory?: SettingsCategoryId;
+  }>(),
+  { autoFocus: true },
+);
 
 const emit = defineEmits<{
   "update:writing-preferences": [patch: Partial<WritingPreferences>];
@@ -347,7 +351,9 @@ onMounted(() => {
       resizeObserver.observe(rootEl.value);
     }
   }
-  focusEntry();
+  if (props.autoFocus !== false) {
+    focusEntry();
+  }
 });
 
 onBeforeUnmount(() => {
