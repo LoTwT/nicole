@@ -15,6 +15,7 @@ export interface AppInfo {
 export interface AppSettings {
   writingPreferences?: WritingPreferences;
   theme: string;
+  codeTheme: string;
   background: BackgroundSettings;
   editorMode: string;
   outlineVisible: boolean;
@@ -357,6 +358,7 @@ export const Settings = {
   pickBackgroundImage: bind<[], BackgroundPickResult>("Settings.PickBackgroundImage", () => []),
   removeRecentFolder: bind<[string], void>("Settings.RemoveRecentFolder", (folder: string) => [folder]),
   setBackground: bind<[number, string, string], void>("Settings.SetBackground", (opacity: number, fit: string, position: string) => [opacity, fit, position]),
+  setCodeTheme: bind<[string], void>("Settings.SetCodeTheme", (theme: string) => [theme]),
   setEditorMode: bind<[string], void>("Settings.SetEditorMode", (mode: string) => [mode]),
   setExpandedFolders: bind<[string, string[]], void>("Settings.SetExpandedFolders", (root: string, folders: string[]) => [root, folders]),
   setFonts: bind<[string, string, string], void>("Settings.SetFonts", (uiFont: string, readingFont: string, codeFont: string) => [uiFont, readingFont, codeFont]),

@@ -145,6 +145,14 @@ describe("safe Markdown preview", () => {
       fence + "typescript\nconst answer: number = 42;\n" + fence,
     ));
     expect(dom.querySelector(".tok-keyword")?.textContent).toBe("const");
+    const tsxDom = fragment(await renderMarkdownPreview(
+      fence + "tsx\nconst re = /abc/g;\nexport function Card() { return <article>{fmt(1)}</article>; }\n" + fence,
+    ));
+    expect(tsxDom.querySelector(".tok-tagName")?.textContent).toBe("article");
+    expect(tsxDom.querySelector(".tok-string2")?.textContent).toBe("/abc/g");
+    expect(
+      [...tsxDom.querySelectorAll(".tok-function")].map((el) => el.textContent),
+    ).toEqual(["Card", "fmt"]);
     const unknown = fragment(await renderMarkdownPreview(
       fence + "unknown-nicole-language\n<tag>\n" + fence,
     ));

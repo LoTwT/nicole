@@ -430,7 +430,7 @@ onBeforeUnmount(() => {
       <div
         v-else
         ref="contentEl"
-        class="px-4 py-4 font-mono text-[13px] leading-[1.6] text-[var(--text-primary)]"
+        class="px-4 py-4 font-[family-name:var(--reading-font-mono)] text-[13px] leading-[1.6] text-[var(--text-primary)]"
         :class="wordWrap ? 'min-w-full' : 'w-max min-w-full'"
         :style="{ '--text-preview-gutter': gutterWidth }"
         data-text-preview-code

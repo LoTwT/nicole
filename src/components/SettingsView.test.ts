@@ -18,6 +18,7 @@ function mount(overrides: Record<string, unknown> = {}) {
     platform: "macos" as const,
     version: "0.0.3" as string | null,
     theme: "system" as const,
+    codeTheme: "default" as const,
     uiFont: "",
     readingFont: "",
     codeFont: "",
@@ -34,6 +35,8 @@ function mount(overrides: Record<string, unknown> = {}) {
           ...props,
           onUpdateTheme: (value: unknown) => calls.push(["theme", value]),
           "onUpdate:theme": (value: unknown) => calls.push(["theme", value]),
+          "onUpdate:code-theme": (value: unknown) =>
+            calls.push(["code-theme", value]),
           onPickBackground: () => calls.push(["pick-background"]),
           onClearBackground: () => calls.push(["clear-background"]),
           "onUpdate:background": (patch: unknown) =>
@@ -902,5 +905,38 @@ describe("SettingsView", () => {
     expect(
       host.querySelector('[data-shortcut-command="nav.command-palette"]'),
     ).not.toBeNull();
+  });
+
+  it("renders all 8 code highlight theme options with live preview and emits updates", async () => {
+    const { calls } = mount({ codeTheme: "vitesse" });
+    await settle();
+
+    const select = host.querySelector<HTMLSelectElement>(
+      "[data-settings-code-theme]",
+    )!;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe("vitesse");
+    expect([...select.options].map((option) => option.value)).toEqual([
+      "default",
+      "vitesse",
+      "github",
+      "one",
+      "catppuccin",
+      "rose-pine",
+      "tokyo-night",
+      "monochrome",
+    ]);
+
+    const preview = host.querySelector("[data-code-theme-preview]")!;
+    expect(preview).not.toBeNull();
+    expect(preview.querySelector(".tok-keyword")).not.toBeNull();
+    expect(preview.querySelector(".tok-typeName")).not.toBeNull();
+    expect(preview.querySelector(".tok-tagName")).not.toBeNull();
+    expect(preview.querySelector(".tok-string")).not.toBeNull();
+
+    select.value = "tokyo-night";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    expect(calls).toContainEqual(["code-theme", "tokyo-night"]);
   });
 });

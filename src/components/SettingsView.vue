@@ -14,6 +14,11 @@ import {
   type BackgroundPosition,
   type NormalizedBackgroundSettings,
 } from "../app/background";
+import {
+  CODE_THEME_OPTIONS,
+  isCodeThemeSetting,
+  type CodeThemeSetting,
+} from "../app/code-themes";
 import type { AppPlatform } from "../app/platform";
 import type { FontField, SlashMode } from "../app/settings-display";
 import {
@@ -39,6 +44,7 @@ const props = defineProps<{
   version?: string | null;
   writingPreferences?: WritingPreferences;
   theme: ThemeSetting;
+  codeTheme?: CodeThemeSetting;
   background?: NormalizedBackgroundSettings;
   backgroundBusy?: boolean;
   uiFont: string;
@@ -54,6 +60,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   "update:writing-preferences": [patch: Partial<WritingPreferences>];
   "update:theme": [theme: ThemeSetting];
+  "update:code-theme": [theme: CodeThemeSetting];
   "update:active-category": [category: SettingsCategoryId];
   "pick-background": [];
   "clear-background": [];
@@ -272,6 +279,13 @@ function updateTheme(value: ThemeSetting): void {
   emit("update:theme", value);
 }
 
+function updateCodeTheme(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  if (isCodeThemeSetting(value)) {
+    emit("update:code-theme", value);
+  }
+}
+
 function updateBackgroundOpacity(event: Event): void {
   const percent = Number((event.target as HTMLInputElement).value);
   if (Number.isFinite(percent)) {
@@ -480,6 +494,38 @@ defineExpose({ focusEntry });
               >
                 {{ backgroundThemeHint }}
               </p>
+
+              <div class="mt-4 flex flex-wrap items-center justify-between gap-4">
+                <label
+                  for="settings-code-theme"
+                  class="text-[13px] text-[var(--text-primary)]"
+                >
+                  代码高亮主题
+                </label>
+                <select
+                  id="settings-code-theme"
+                  data-settings-code-theme
+                  class="field-control focus-ring bg-[var(--surface-subtle)] px-2 py-1 text-[13px]"
+                  :value="codeTheme ?? 'default'"
+                  @change="updateCodeTheme"
+                >
+                  <option
+                    v-for="option in CODE_THEME_OPTIONS"
+                    :key="option.id"
+                    :value="option.id"
+                  >
+                    {{ option.label }}
+                  </option>
+                </select>
+              </div>
+              <pre
+                class="m-0 mt-3 overflow-x-auto rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--reading-code-bg)] px-3.5 py-2.5 font-[family-name:var(--reading-font-mono)] text-[12px] leading-[1.6] text-[var(--text-primary)]"
+                data-code-theme-preview
+                aria-label="代码高亮主题预览"
+              ><code><span class="tok-comment">// 随当前亮暗模式自动切换</span>
+<span class="tok-keyword">export</span> <span class="tok-keyword">function</span> <span class="tok-variableName tok-definition">NoteCard</span><span class="tok-punctuation">(</span><span class="tok-variableName tok-definition">meta</span><span class="tok-punctuation">:</span> <span class="tok-typeName">NoteMeta</span><span class="tok-punctuation">)</span> <span class="tok-punctuation">{</span>
+  <span class="tok-keyword">return</span> <span class="tok-punctuation">&lt;</span><span class="tok-tagName">article</span> <span class="tok-propertyName">data-lines</span><span class="tok-operator">=</span><span class="tok-punctuation">{</span><span class="tok-number">42</span><span class="tok-punctuation">}</span><span class="tok-punctuation">&gt;</span><span class="tok-punctuation">{</span>meta<span class="tok-punctuation">.</span><span class="tok-propertyName">title</span> <span class="tok-operator">??</span> <span class="tok-string">"Nicole"</span><span class="tok-punctuation">}</span><span class="tok-punctuation">&lt;/</span><span class="tok-tagName">article</span><span class="tok-punctuation">&gt;</span><span class="tok-punctuation">;</span>
+<span class="tok-punctuation">}</span></code></pre>
             </div>
           </div>
 

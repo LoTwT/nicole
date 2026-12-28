@@ -58,6 +58,7 @@ const mocks = vi.hoisted(() => ({
   getSettings: vi.fn(),
   migrateLegacyTheme: vi.fn(),
   setTheme: vi.fn(),
+  setCodeTheme: vi.fn(),
   pickBackgroundImage: vi.fn(),
   clearBackgroundImage: vi.fn(),
   setBackground: vi.fn(),
@@ -142,6 +143,7 @@ vi.mock("./services/backend", () => ({
   getSettings: mocks.getSettings,
   migrateLegacyTheme: mocks.migrateLegacyTheme,
   setTheme: mocks.setTheme,
+  setCodeTheme: mocks.setCodeTheme,
   pickBackgroundImage: mocks.pickBackgroundImage,
   clearBackgroundImage: mocks.clearBackgroundImage,
   setBackground: mocks.setBackground,
@@ -866,6 +868,7 @@ function deferred<T>() {
 function defaultSettings(overrides: Record<string, unknown> = {}) {
   return {
     theme: "system",
+    codeTheme: "default",
     sidebarWidth: 252,
     recentFolders: [] as string[],
     expandedFolders: {} as Record<string, string[]>,
@@ -1150,6 +1153,7 @@ beforeEach(() => {
   mocks.getSettings.mockResolvedValue(defaultSettings());
   mocks.migrateLegacyTheme.mockResolvedValue(defaultSettings());
   mocks.setTheme.mockResolvedValue(undefined);
+  mocks.setCodeTheme.mockResolvedValue(undefined);
   mocks.pickBackgroundImage.mockResolvedValue({
     canceled: true,
     background: {
@@ -14851,5 +14855,39 @@ describe("about version and manual update check", () => {
       document.documentElement.style.removeProperty("--motion-duration-enter");
       document.documentElement.style.removeProperty("--motion-duration-exit");
     }
+  });
+
+  it("switches code highlight theme from Settings, updates root attribute, and persists without losing editor state", async () => {
+    await mountAppWithApi();
+    mocks.readSingleFile.mockResolvedValue("```ts\nconst n = 1;\n```\n");
+    await exposedApp!.value.openSingleFile("/tmp/code-theme.md", "code-theme.md");
+    await settle();
+    const viewBefore = editorView();
+    viewBefore.dispatch({ selection: { anchor: 10 } });
+
+    await openSettingsFromShortcut();
+    const select = host.querySelector<HTMLSelectElement>(
+      "[data-settings-code-theme]",
+    )!;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe("default");
+    expect(document.documentElement.hasAttribute("data-code-theme")).toBe(false);
+
+    select.value = "catppuccin";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    expect(document.documentElement.getAttribute("data-code-theme")).toBe(
+      "catppuccin",
+    );
+    expect(mocks.setCodeTheme).toHaveBeenCalledWith("catppuccin");
+
+    tabNamed("code-theme.md")!.click();
+    await settle();
+    const viewAfter = editorView();
+    expect(viewAfter.state.doc.toString()).toBe("```ts\nconst n = 1;\n```\n");
+    expect(viewAfter.state.selection.main.head).toBe(10);
+    expect(document.documentElement.getAttribute("data-code-theme")).toBe(
+      "catppuccin",
+    );
   });
 });

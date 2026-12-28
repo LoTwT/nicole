@@ -27,11 +27,15 @@ import {
 } from "../viewport-window";
 import { renderMath, renderMermaid } from "./engines";
 import { calloutHeading } from "./syntax";
+import { extraCodeHighlighter } from "./text-utils";
 import "./rendering.css";
 
 export { mathMarkdown } from "./syntax";
 
-export const codeLanguageHighlighting = syntaxHighlighting(classHighlighter);
+export const codeLanguageHighlighting = [
+  syntaxHighlighting(extraCodeHighlighter),
+  syntaxHighlighting(classHighlighter),
+];
 const richMode = Facet.define<EditorMode, EditorMode>({
   combine: (values) => values[0] ?? "source",
 });

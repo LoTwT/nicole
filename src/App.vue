@@ -391,6 +391,7 @@ const settings = useSettingsStore({
 
 const {
   theme,
+  codeTheme,
   background,
   backgroundImageUrl,
   backgroundStyle,
@@ -410,6 +411,7 @@ const {
   loadSettings,
   retrySettingsBaseline,
   chooseTheme,
+  chooseCodeTheme,
   toggleTheme,
   pickBackgroundImage,
   clearBackgroundImage,
@@ -6252,6 +6254,7 @@ defineExpose({
               :platform="platform"
               :version="appInfo?.version ?? null"
               :theme="theme"
+              :code-theme="codeTheme"
               :background="background"
               :background-busy="backgroundBusy"
               :active-category="settingsCategory"
@@ -6265,6 +6268,7 @@ defineExpose({
               :writing-preferences="writingPreference"
               @update:writing-preferences="updateWritingPreference"
               @update:theme="chooseTheme"
+              @update:code-theme="chooseCodeTheme"
               @update:active-category="settingsCategory = $event"
               @pick-background="pickBackgroundImage"
               @clear-background="clearBackgroundImage"

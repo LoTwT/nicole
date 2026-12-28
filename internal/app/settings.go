@@ -30,6 +30,15 @@ const (
 	themeDark       = "dark"
 	themeBackground = "background"
 
+	codeThemeDefault    = "default"
+	codeThemeVitesse    = "vitesse"
+	codeThemeGitHub     = "github"
+	codeThemeOne        = "one"
+	codeThemeCatppuccin = "catppuccin"
+	codeThemeRosePine   = "rose-pine"
+	codeThemeTokyoNight = "tokyo-night"
+	codeThemeMonochrome = "monochrome"
+
 	editorModeLive      = "live"
 	editorModeImmersive = "immersive"
 	editorModeSource    = "source"
@@ -37,6 +46,7 @@ const (
 
 var (
 	errInvalidTheme      = errors.New("settings: theme must be system, light, dark or background")
+	errInvalidCodeTheme  = errors.New("settings: invalid code theme")
 	errInvalidEditorMode = errors.New("settings: editor mode must be live, immersive or source")
 )
 
@@ -50,6 +60,8 @@ type AppSettings struct {
 	WritingPreferences WritingPreferences `json:"writingPreferences,omitempty"`
 
 	Theme string `json:"theme"`
+
+	CodeTheme string `json:"codeTheme"`
 
 	Background BackgroundSettings `json:"background"`
 
@@ -100,6 +112,10 @@ func (s *Settings) MigrateLegacyTheme(legacy string) (AppSettings, error) {
 
 func (s *Settings) SetTheme(theme string) error {
 	return s.store.setTheme(theme)
+}
+
+func (s *Settings) SetCodeTheme(theme string) error {
+	return s.store.setCodeTheme(theme)
 }
 
 func (s *Settings) SetEditorMode(mode string) error {
@@ -219,6 +235,7 @@ func newSettingsStoreIn(filePath string) *settingsStore {
 type settingsFile struct {
 	WritingPreferences    json.RawMessage     `json:"writingPreferences"`
 	Theme                 *string             `json:"theme"`
+	CodeTheme             json.RawMessage     `json:"codeTheme"`
 	Background            json.RawMessage     `json:"background"`
 	EditorMode            json.RawMessage     `json:"editorMode"`
 	OutlineVisible        json.RawMessage     `json:"outlineVisible"`
@@ -239,6 +256,7 @@ func defaultSettings() AppSettings {
 	return AppSettings{
 		WritingPreferences: defaultWritingPreferences(),
 		Theme:              themeSystem,
+		CodeTheme:          codeThemeDefault,
 		Background:         defaultBackgroundSettings(),
 		EditorMode:         editorModeLive,
 		OutlineVisible:     false,
@@ -275,6 +293,16 @@ func (s *settingsStore) setTheme(theme string) error {
 	}
 	applyThemeSource(resolvedTheme(settings))
 	return nil
+}
+
+func (s *settingsStore) setCodeTheme(theme string) error {
+	theme = strings.TrimSpace(strings.ToLower(theme))
+	if !validCodeTheme(theme) {
+		return errInvalidCodeTheme
+	}
+	return s.update(func(settings *AppSettings) {
+		settings.CodeTheme = theme
+	})
 }
 
 func (s *settingsStore) setEditorMode(mode string) error {
@@ -357,6 +385,7 @@ func (s *settingsStore) readLocked() (AppSettings, bool, error) {
 	settings := AppSettings{
 		WritingPreferences:    decodeWritingPreferences(file.WritingPreferences),
 		Theme:                 themeSystem,
+		CodeTheme:             decodeString(file.CodeTheme),
 		Background:            decodeBackgroundSettings(file.Background),
 		EditorMode:            decodeEditorMode(file.EditorMode),
 		OutlineVisible:        decodeBoolWithDefault(file.OutlineVisible, false),
@@ -441,6 +470,10 @@ func normalizeSettings(settings AppSettings) AppSettings {
 	if !validTheme(settings.Theme) {
 		settings.Theme = themeSystem
 	}
+	settings.CodeTheme = strings.TrimSpace(strings.ToLower(settings.CodeTheme))
+	if !validCodeTheme(settings.CodeTheme) {
+		settings.CodeTheme = codeThemeDefault
+	}
 	settings.Background = normalizeBackgroundSettings(settings.Background)
 	settings.EditorMode = strings.TrimSpace(strings.ToLower(settings.EditorMode))
 	if !validEditorMode(settings.EditorMode) {
@@ -483,6 +516,22 @@ func normalizeSettings(settings AppSettings) AppSettings {
 
 func validTheme(theme string) bool {
 	return theme == themeSystem || theme == themeLight || theme == themeDark || theme == themeBackground
+}
+
+func validCodeTheme(theme string) bool {
+	switch theme {
+	case codeThemeDefault,
+		codeThemeVitesse,
+		codeThemeGitHub,
+		codeThemeOne,
+		codeThemeCatppuccin,
+		codeThemeRosePine,
+		codeThemeTokyoNight,
+		codeThemeMonochrome:
+		return true
+	default:
+		return false
+	}
 }
 
 func resolvedTheme(settings AppSettings) string {

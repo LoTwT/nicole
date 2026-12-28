@@ -143,18 +143,21 @@
 .cm-nicole-rich-edit:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
 .cm-nicole-rich-block .cm-nicole-rich-edit { display: block; margin: .25em 0 0 auto; }
 
-.tok-keyword,
-.tok-tagName { color: var(--color-syntax-keyword); }
-.tok-string { color: var(--color-syntax-string); }
+.tok-keyword { color: var(--color-syntax-keyword); font-weight: var(--color-syntax-keyword-weight, inherit); }
+.tok-string,
+.tok-string2 { color: var(--color-syntax-string); }
 .tok-number,
 .tok-bool,
 .tok-atom { color: var(--color-syntax-number); }
 .tok-comment { color: var(--color-syntax-comment, var(--text-muted)); font-style: italic; }
 .tok-typeName,
-.tok-className { color: var(--nicole-syntax-type, var(--color-syntax-function)); }
+.tok-className,
+.tok-namespace { color: var(--color-syntax-type, var(--color-syntax-function)); }
+.tok-tagName { color: var(--color-syntax-tag, var(--color-syntax-keyword)); font-weight: var(--color-syntax-keyword-weight, inherit); }
 .tok-propertyName,
-.tok-variableName.tok-definition,
-.tok-attributeName { color: var(--color-syntax-function); }
+.tok-attributeName { color: var(--color-syntax-property, var(--color-syntax-function)); }
+.tok-function,
+.tok-variableName.tok-definition { color: var(--color-syntax-function); }
 .tok-operator,
 .tok-punctuation { color: var(--color-syntax-operator); }
 .tok-inserted { color: var(--status-success-fg); }

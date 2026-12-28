@@ -1,9 +1,10 @@
-import { classHighlighter, highlightTree } from "@lezer/highlight";
+import { highlightTree } from "@lezer/highlight";
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import {
   MAX_HIGHLIGHT_CHARS,
   MAX_HIGHLIGHT_SPANS,
+  codeHighlighters,
   escapeHtml,
   throwIfAborted,
 } from "./text-utils";
@@ -124,7 +125,7 @@ export async function highlightCodeLines(
     let exceeded = false;
     highlightTree(
       support.language.parser.parse(source),
-      classHighlighter,
+      codeHighlighters,
       (from, to, classes) => {
         if (exceeded) return;
         spans += 1;

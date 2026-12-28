@@ -1,3 +1,4 @@
+import type { CodeThemeSetting } from "../app/code-themes";
 import type { ReferenceDocument } from "../app/link-references";
 import type { WritingPreferences } from "../app/writing-preferences";
 import {
@@ -74,6 +75,7 @@ export type {
   WorkspaceSnippets,
 };
 
+export type { CodeThemeSetting };
 export type ThemeSetting = "system" | "light" | "dark" | "background";
 export type EditorModeSetting = "live" | "immersive" | "source";
 
@@ -383,6 +385,10 @@ export function migrateLegacyTheme(legacy: string): Promise<AppSettings> {
 
 export function setTheme(theme: ThemeSetting): Promise<void> {
   return Settings.setTheme(theme);
+}
+
+export function setCodeTheme(theme: CodeThemeSetting): Promise<void> {
+  return Settings.setCodeTheme(theme);
 }
 
 export function pickBackgroundImage(): Promise<BackgroundPickResult> {

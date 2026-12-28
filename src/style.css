@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "@ayingott/theme";
+@import "./styles/code-themes.css";
 
 @theme {
   --font-sans: var(--app-font-sans, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
@@ -45,7 +46,6 @@
   --nicole-field-border: color-mix(in srgb, var(--border-strong) 90%, var(--surface-canvas));
   --nicole-image-surface-light: var(--color-surface-2);
   --nicole-image-surface-dark: var(--color-neutral-900);
-  --nicole-syntax-type: var(--color-syntax-type, var(--color-mint-700));
 }
 
 .dark {
@@ -59,7 +59,15 @@
   --nicole-primary-content-hover: var(--color-lavender-900);
   --nicole-primary-content-active: var(--color-lavender-900);
   --nicole-field-border: var(--border-strong);
-  --nicole-syntax-type: var(--color-syntax-type, var(--color-sky-300));
+}
+
+@layer theme {
+  :root {
+    --color-syntax-type: var(--color-mint-700);
+  }
+  .dark {
+    --color-syntax-type: var(--color-sky-300);
+  }
 }
 
 @layer base {
