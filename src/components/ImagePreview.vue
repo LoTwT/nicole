@@ -682,7 +682,7 @@ onBeforeUnmount(() => {
     @keydown="handleKeydown"
   >
     <div
-      class="@container flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--nicole-toolbar-bg)] px-3 text-[12px] text-[var(--text-muted)]"
+      class="@container flex h-9 shrink-0 select-none items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--nicole-toolbar-bg)] px-3 text-[12px] text-[var(--text-muted)]"
       data-image-preview-toolbar
     >
       <div

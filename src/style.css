@@ -45,6 +45,7 @@
   --nicole-field-border: color-mix(in srgb, var(--border-strong) 90%, var(--surface-canvas));
   --nicole-image-surface-light: var(--color-surface-2);
   --nicole-image-surface-dark: var(--color-neutral-900);
+  --nicole-syntax-type: var(--color-syntax-type, var(--color-mint-700));
 }
 
 .dark {
@@ -58,6 +59,7 @@
   --nicole-primary-content-hover: var(--color-lavender-900);
   --nicole-primary-content-active: var(--color-lavender-900);
   --nicole-field-border: var(--border-strong);
+  --nicole-syntax-type: var(--color-syntax-type, var(--color-sky-300));
 }
 
 @layer base {
@@ -358,6 +360,20 @@ main:has([data-nicole-table-dialog]),
 
   .image-preview-img {
     -webkit-user-drag: none;
+  }
+
+  .text-preview-line {
+    display: grid;
+    grid-template-columns: var(--text-preview-gutter, 3.5rem) minmax(0, 1fr);
+    column-gap: 1rem;
+  }
+
+  .text-preview-line::before {
+    content: attr(data-line);
+    color: var(--text-muted);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
   }
 }
 

@@ -1,3 +1,6 @@
+export const MAX_HIGHLIGHT_CHARS = 200_000;
+export const MAX_HIGHLIGHT_SPANS = 25_000;
+
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;",

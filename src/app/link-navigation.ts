@@ -30,11 +30,44 @@ export interface LinkSource {
   root: string | null;
 }
 
+const EXCLUDED_LINK_ENTRIES = new Set([
+  ".git",
+  ".ds_store",
+  "thumbs.db",
+  "desktop.ini",
+]);
+const WORKSPACE_TEMP_FILE = /^\.nicole-[0-9a-f]{16}\.tmp$/i;
+
+function isVisibleWorkspaceLinkPath(rel: string): boolean {
+  const parts = rel.split("/");
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index]!;
+    const lower = part.toLowerCase();
+    if (
+      part === "" ||
+      part === "." ||
+      part === ".." ||
+      EXCLUDED_LINK_ENTRIES.has(lower) ||
+      WORKSPACE_TEMP_FILE.test(part)
+    ) {
+      return false;
+    }
+    if (
+      index < parts.length - 1 &&
+      (part.startsWith(".") || lower === "node_modules")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export type LinkDestination =
   | { kind: "empty" }
   | { kind: "external"; url: string }
   | { kind: "fragment"; fragment: string }
   | { kind: "workspace"; path: string; fragment: string | null }
+  | { kind: "workspace-file"; path: string; fragment: string | null }
   | { kind: "unsupported"; message: string };
 
 function decodeOnce(value: string): string | null {
@@ -122,7 +155,7 @@ export function classifyLinkDestination(
   if (SCHEME.test(value)) {
     return {
       kind: "unsupported",
-      message: "只支持 HTTP(S) 链接或工作区 Markdown 文件",
+      message: "只支持 HTTP(S) 链接或工作区内的文件",
     };
   }
 
@@ -144,17 +177,20 @@ export function classifyLinkDestination(
   const rawPath = fragmentAt === -1 ? value : value.slice(0, fragmentAt);
   const rawFragment = fragmentAt === -1 ? null : value.slice(fragmentAt + 1);
   const path = resolveWorkspaceRelativePath(rawPath, sourceLink.path);
-  if (path === null || !/\.md$/i.test(path)) {
+  if (path === null || !isVisibleWorkspaceLinkPath(path)) {
     return {
       kind: "unsupported",
-      message: "只支持工作区内的 Markdown 文件链接",
+      message: "只支持工作区可见目录内的文件链接",
     };
   }
   const fragment = rawFragment === null ? null : decodeOnce(rawFragment);
   if (rawFragment !== null && fragment === null) {
     return { kind: "unsupported", message: "链接锚点编码无效" };
   }
-  return { kind: "workspace", path, fragment };
+  if (/\.md$/i.test(path)) {
+    return { kind: "workspace", path, fragment };
+  }
+  return { kind: "workspace-file", path, fragment };
 }
 
 function decodeHeadingEntity(source: string, node: {

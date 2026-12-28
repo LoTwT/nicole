@@ -222,6 +222,12 @@ describe("UI spec static contracts (docs/specs/ui.md)", () => {
         }
       }
     }
+    for (const [file, css] of Object.entries(cssSources)) {
+      const cleanedCss = stripCssComments(css);
+      if (cssColorLiteral.test(cleanedCss)) {
+        violations.push(`${file}: hardcoded color literal`);
+      }
+    }
     for (const [file, source] of Object.entries(editorStyleSources)) {
       const themeStart = source.search(/EditorView\.(?:base)?theme\s*\(/i);
       if (themeStart !== -1) {

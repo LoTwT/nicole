@@ -75,6 +75,8 @@ export function mergeChildren(
       existing.name = entry.name;
       existing.size = entry.size;
       existing.isMarkdown = entry.isMarkdown;
+      existing.previewKind = entry.previewKind;
+      existing.openPolicy = entry.openPolicy;
       return existing;
     }
     return {

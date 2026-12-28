@@ -10,6 +10,8 @@ import { tabProblem, type SavePhase } from "./status";
 
 export type DocumentTabKind = "workspace" | "single" | "preview";
 export type ExternalTabState = "none" | "modified" | "deleted";
+export type PreviewKind = "image" | "text" | "table" | "none";
+export type OpenPolicy = "direct" | "confirm" | "blocked";
 
 export interface DocumentTabModel {
   id: number;
@@ -31,6 +33,8 @@ export interface DocumentTabModel {
   previewSize?: number;
   previewFolder?: string;
   previewMissing?: boolean;
+  previewKind?: PreviewKind;
+  previewOpenPolicy?: OpenPolicy;
   largeDocument?: LargeDocumentAssessment;
   largeWarningDismissed?: boolean;
   snapshot: EditorRestoreState | null;

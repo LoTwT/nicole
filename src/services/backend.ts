@@ -25,6 +25,8 @@ import {
   type NativeMenuRequest,
   type OpeningRecord,
   type PendingOpenedFile,
+  type PreviewFileInfo,
+  type PreviewTextResult,
   type RecoveryCopy,
   type RecoveryItem,
   type RecoveryListing,
@@ -54,6 +56,8 @@ export type {
   NativeMenuRequest,
   OpeningRecord,
   PendingOpenedFile,
+  PreviewFileInfo,
+  PreviewTextResult,
   RecoveryCopy,
   RecoveryItem,
   RecoveryListing,
@@ -232,6 +236,27 @@ export function finishClose(token: number, saved: boolean): Promise<void> {
 
 export function listDirectory(path: string): Promise<DirectoryListing> {
   return Workspace.listDirectory(path);
+}
+
+export function inspectVisibleFile(
+  path: string,
+  generation: number,
+): Promise<PreviewFileInfo> {
+  return Workspace.inspectVisibleFile(path, generation);
+}
+
+export function inspectTreeFile(
+  path: string,
+  generation: number,
+): Promise<PreviewFileInfo> {
+  return Workspace.inspectTreeFile(path, generation);
+}
+
+export function readPreviewText(
+  path: string,
+  generation: number,
+): Promise<PreviewTextResult> {
+  return Workspace.readPreviewText(path, generation);
 }
 
 export function createFile(

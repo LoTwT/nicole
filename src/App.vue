@@ -98,6 +98,8 @@ import {
   tabCloseProblems,
   tabTooltip,
   type DocumentTabModel,
+  type OpenPolicy,
+  type PreviewKind,
   type SettingsTabModel,
   type TabModel,
 } from "./app/tabs";
@@ -122,7 +124,6 @@ import FrontmatterDialog from "./components/FrontmatterDialog.vue";
 import LinkImageEditor from "./components/LinkImageEditor.vue";
 import type { ImageBackdrop } from "./components/ImagePreview.vue";
 import NoFilePlaceholder from "./components/NoFilePlaceholder.vue";
-import NonMarkdownPlaceholder from "./components/NonMarkdownPlaceholder.vue";
 import Outline from "./components/Outline.vue";
 import SettingsView, {
   type SettingsCategoryId,
@@ -159,7 +160,6 @@ import {
 } from "./editor/slash";
 import { createImageInsertion } from "./image-insertion";
 import {
-  isWorkspacePreviewableImage,
   resolveImageUrl,
   resolveLocalImagePath,
   workspaceImageUrl,
@@ -177,6 +177,8 @@ import {
   finishClose,
   getAppInfo,
   getWorkspaceTabs,
+  inspectTreeFile,
+  inspectVisibleFile,
   listDirectory,
   listFiles,
   listSnippets,
@@ -450,13 +452,20 @@ let activePreviewGuard: {
   settled: boolean;
   token: number | null;
 } | null = null;
-let pendingImageFocusTabId: number | null = null;
+let pendingPreviewFocusTabId: number | null = null;
 
-const ImagePreview = defineAsyncComponent(
-  () => import("./components/ImagePreview.vue"),
-);
-const imagePreviewRef = ref<{ focusCanvas: () => void } | null>(null);
+const FilePreview = defineAsyncComponent({
+  loader: () => import("./components/FilePreview.vue"),
+  onError(_error, _retry, fail) {
+    if (activePreviewGuard !== null) {
+      handlePreviewSettled(activePreviewGuard.tabId);
+    }
+    fail();
+  },
+});
+const filePreviewRef = ref<{ focusPreview: () => void } | null>(null);
 const imageBackdrop = ref<ImageBackdrop>("checker");
+const previewWordWrap = ref(false);
 
 function cancelOpeningGuardTimers() {
   if (openingCompleteFrame !== null) {
@@ -476,6 +485,15 @@ function finishActiveOpeningGuard() {
   if (token !== null) {
     void completeOpeningGuard(token).catch(() => {});
   }
+}
+
+function scheduleOpeningGuardFallback(token: number, delayMs = 4000) {
+  cancelOpeningGuardTimers();
+  activeOpeningToken = token;
+  openingCompleteFallback = setTimeout(() => {
+    if (activeOpeningToken !== token) return;
+    finishActiveOpeningGuard();
+  }, delayMs);
 }
 
 function scheduleOpeningGuardComplete(token: number) {
@@ -798,9 +816,16 @@ const currentPreview = computed<DocumentTabModel | null>(() => {
   const tab = currentTab.value;
   return tab?.kind === "preview" ? tab : null;
 });
-const currentPreviewImageSrc = computed<string | null>(() => {
+const currentPreviewKind = computed<PreviewKind>(() => {
   const tab = currentPreview.value;
   if (tab === null) {
+    return "none";
+  }
+  return normalizePreviewKind(tab.previewKind, tab.path, tab.generation);
+});
+const currentPreviewImageSrc = computed<string | null>(() => {
+  const tab = currentPreview.value;
+  if (tab === null || currentPreviewKind.value !== "image") {
     return null;
   }
   const base = workspaceImageUrl(tab.path, tab.generation);
@@ -1986,12 +2011,40 @@ function previewFolderFor(path: string): string {
     : displayPath(`${root}/${parent}`, homeDir.value);
 }
 
+function normalizePreviewKind(
+  value: string | undefined,
+  path: string,
+  generation: number,
+): PreviewKind {
+  if (
+    value === "image" ||
+    value === "text" ||
+    value === "table" ||
+    value === "none"
+  ) {
+    return value;
+  }
+  return workspaceImageUrl(path, generation) !== null ? "image" : "none";
+}
+
+function normalizeOpenPolicy(value: string | undefined): OpenPolicy | undefined {
+  if (value === "direct" || value === "confirm" || value === "blocked") {
+    return value;
+  }
+  return undefined;
+}
+
 function makePreviewTab(
   path: string,
   name: string,
   size: number,
-  options: { generation?: number } = {},
+  options: {
+    generation?: number;
+    previewKind?: string;
+    openPolicy?: string;
+  } = {},
 ): DocumentTabModel {
+  const generation = options.generation ?? workspace.value?.generation ?? 0;
   return {
     id: nextTabId++,
     kind: "preview",
@@ -2008,9 +2061,11 @@ function makePreviewTab(
     revision: 0,
     restored: false,
     recoveryId: null,
-    generation: options.generation ?? workspace.value?.generation ?? 0,
+    generation,
     previewSize: size,
     previewFolder: previewFolderFor(path),
+    previewKind: normalizePreviewKind(options.previewKind, path, generation),
+    previewOpenPolicy: normalizeOpenPolicy(options.openPolicy),
     snapshot: null,
   };
 }
@@ -2041,7 +2096,7 @@ function snapshotActiveEditor() {
 
 function clearEditor() {
   activePreviewGuard = null;
-  pendingImageFocusTabId = null;
+  pendingPreviewFocusTabId = null;
   finishActiveOpeningGuard();
   frontmatterSession.value = null;
   closeLinkImageEditor({ restoreFocus: false });
@@ -2226,7 +2281,7 @@ function highlightSlashCommand(index: number) {
   slashMenu?.highlight(index);
 }
 
-function canFocusImagePreviewCanvas(): boolean {
+function canFocusPreviewCanvas(): boolean {
   if (
     isAnyModalBlocking({ includeDocumentDialog: true }) ||
     paletteSession.value !== null
@@ -2244,36 +2299,36 @@ function canFocusImagePreviewCanvas(): boolean {
   return true;
 }
 
-watch(imagePreviewRef, (instance) => {
+watch(filePreviewRef, (instance) => {
   if (
     instance !== null &&
-    pendingImageFocusTabId !== null &&
-    currentPreview.value?.id === pendingImageFocusTabId
+    pendingPreviewFocusTabId !== null &&
+    currentPreview.value?.id === pendingPreviewFocusTabId
   ) {
-    pendingImageFocusTabId = null;
-    if (canFocusImagePreviewCanvas()) {
-      instance.focusCanvas();
+    pendingPreviewFocusTabId = null;
+    if (canFocusPreviewCanvas()) {
+      instance.focusPreview();
     }
   }
 });
 
-function requestPreviewImageFocus(tabId: number) {
-  pendingImageFocusTabId = tabId;
+function requestPreviewFocus(tabId: number) {
+  pendingPreviewFocusTabId = tabId;
   void nextTick(() => {
     if (
-      pendingImageFocusTabId === tabId &&
+      pendingPreviewFocusTabId === tabId &&
       activeTabId.value === tabId &&
-      imagePreviewRef.value !== null
+      filePreviewRef.value !== null
     ) {
-      pendingImageFocusTabId = null;
-      if (canFocusImagePreviewCanvas()) {
-        imagePreviewRef.value.focusCanvas();
+      pendingPreviewFocusTabId = null;
+      if (canFocusPreviewCanvas()) {
+        filePreviewRef.value.focusPreview();
       }
     }
   });
 }
 
-function handlePreviewImageSettled(tabId: number) {
+function handlePreviewSettled(tabId: number) {
   const guard = activePreviewGuard;
   if (guard === null || guard.tabId !== tabId) {
     return;
@@ -2284,26 +2339,32 @@ function handlePreviewImageSettled(tabId: number) {
   }
 }
 
+function handlePreviewMetaUpdate(
+  tabId: number,
+  meta: { size: number; openPolicy: OpenPolicy },
+) {
+  const tab = findTab(tabId);
+  if (tab === null || tab.kind !== "preview") {
+    return;
+  }
+  let sizeChanged = false;
+  if (tab.previewSize !== meta.size) {
+    tab.previewSize = meta.size;
+    sizeChanged = true;
+  }
+  tab.previewOpenPolicy = meta.openPolicy;
+  if (sizeChanged) {
+    schedulePersistTabs();
+  }
+}
+
 function activatePreviewTab(
   tab: DocumentTabModel,
   focus: boolean,
   preAcquiredOpeningToken?: number | null,
 ) {
-  const releasePreAcquired = () => {
-    if (
-      typeof preAcquiredOpeningToken === "number" &&
-      preAcquiredOpeningToken > 0
-    ) {
-      void completeOpeningGuard(preAcquiredOpeningToken).catch(() => {});
-    }
-  };
-  const isImage = workspaceImageUrl(tab.path, tab.generation) !== null;
-  if (!isImage) {
-    releasePreAcquired();
-    return;
-  }
   if (focus) {
-    requestPreviewImageFocus(tab.id);
+    requestPreviewFocus(tab.id);
   }
   const token =
     typeof preAcquiredOpeningToken === "number" && preAcquiredOpeningToken > 0
@@ -2316,7 +2377,7 @@ function activatePreviewTab(
   };
   activePreviewGuard = guard;
   if (token !== null) {
-    activeOpeningToken = token;
+    scheduleOpeningGuardFallback(token);
     return;
   }
   const root = workspace.value?.root ?? "";
@@ -2334,11 +2395,46 @@ function activatePreviewTab(
         return;
       }
       guard.token = acquired;
-      activeOpeningToken = acquired;
       if (guard.settled) {
         scheduleOpeningGuardComplete(acquired);
+      } else {
+        scheduleOpeningGuardFallback(acquired);
       }
     });
+}
+
+function isMissingInspectError(error: unknown): boolean {
+  const message = errorText(error).toLowerCase();
+  return (
+    message.includes("no such file") ||
+    message.includes("does not exist") ||
+    message.includes("not exist") ||
+    message.includes("cannot find") ||
+    message.includes("not a regular file")
+  );
+}
+
+async function inspectPreviewMetadata(
+  path: string,
+  generation: number,
+): Promise<{
+  size: number;
+  previewKind?: string;
+  openPolicy?: string;
+} | null> {
+  try {
+    const info = await inspectTreeFile(path, generation);
+    return {
+      size: info.size,
+      previewKind: info.previewKind,
+      openPolicy: info.openPolicy,
+    };
+  } catch (error) {
+    if (isMissingInspectError(error)) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 async function refreshPreviewTabFromDisk(
@@ -2354,7 +2450,7 @@ async function refreshPreviewTabFromDisk(
   externalReadSequence.set(tabId, sequence);
   const path = tab.path;
   try {
-    const listing = await listDirectory(relativeParent(path));
+    const info = await inspectPreviewMetadata(path, owner.generation);
     if (
       !isCurrentWorkspace(owner.root, owner.generation) ||
       externalReadSequence.get(tabId) !== sequence
@@ -2369,22 +2465,32 @@ async function refreshPreviewTabFromDisk(
     ) {
       return;
     }
-    const entry = listing.entries.find(
-      (candidate) => candidate.path === path && !candidate.isDir,
-    );
-    if (!entry) {
+    if (info === null) {
       if (options.markMissingIfAbsent) {
         current.previewMissing = true;
       }
       return;
     }
-    if (current.previewSize !== entry.size) {
-      current.previewSize = entry.size;
-      schedulePersistTabs();
+    let persist = false;
+    if (current.previewSize !== info.size) {
+      current.previewSize = info.size;
+      persist = true;
+    }
+    current.previewKind = normalizePreviewKind(
+      info.previewKind,
+      path,
+      current.generation,
+    );
+    const policy = normalizeOpenPolicy(info.openPolicy);
+    if (policy !== undefined) {
+      current.previewOpenPolicy = policy;
     }
     current.previewMissing = false;
     if (options.reloadOnFound) {
       current.revision += 1;
+    }
+    if (persist) {
+      schedulePersistTabs();
     }
   } catch {
     if (
@@ -2404,6 +2510,93 @@ async function refreshPreviewTabFromDisk(
     }
     current.previewMissing = false;
     current.revision += 1;
+  }
+}
+
+async function promotePreviewTabToMarkdown(
+  tabId: number,
+  owner: WorkspaceState,
+  focusIfActive: boolean,
+) {
+  const tab = findTab(tabId);
+  if (tab === null || tab.kind !== "preview" || !/\.md$/i.test(tab.path)) {
+    return;
+  }
+  const sequence = (externalReadSequence.get(tabId) ?? 0) + 1;
+  externalReadSequence.set(tabId, sequence);
+  const path = tab.path;
+  try {
+    const text = await readFile(path);
+    if (
+      !isCurrentWorkspace(owner.root, owner.generation) ||
+      externalReadSequence.get(tabId) !== sequence
+    ) {
+      return;
+    }
+    const current = findTab(tabId);
+    if (
+      current === null ||
+      current.kind !== "preview" ||
+      current.path !== path
+    ) {
+      return;
+    }
+    const existingMarkdown = findOpenTabForWorkspacePathIn(
+      tabs.value.filter((item) => item.id !== current.id),
+      owner.root,
+      path,
+    );
+    if (existingMarkdown !== undefined) {
+      const wasActive = activeTabId.value === current.id;
+      tabs.value = tabs.value.filter((item) => item.id !== current.id);
+      externalReadSequence.delete(current.id);
+      if (wasActive) {
+        activeTabId.value = existingMarkdown.id;
+        lastActiveDocumentId = existingMarkdown.id;
+        await mountActive(focusIfActive);
+      }
+      if (existingMarkdown.kind === "workspace") {
+        void handleExternalModification(existingMarkdown.id);
+      }
+      schedulePersistTabs();
+      return;
+    }
+    const detected = detectLineEndings(text);
+    const normalized = normalizeLineEndings(text);
+    current.kind = "workspace";
+    current.text = normalized;
+    current.originalText = normalized;
+    current.lineEnding = detected.ending;
+    current.mixedLineEndings = detected.mixed;
+    current.savePhase = detected.mixed ? "mixed" : "saved";
+    current.saveError = null;
+    current.saveErrorDetail = null;
+    current.externalState = "none";
+    current.previewSize = undefined;
+    current.previewFolder = undefined;
+    current.previewMissing = undefined;
+    current.previewKind = undefined;
+    current.previewOpenPolicy = undefined;
+    current.largeDocument = assessDocumentSize(normalized);
+    current.largeWarningDismissed = false;
+    current.snapshot = null;
+    rememberRecentWorkspaceFile(owner.root, path);
+    if (activeTabId.value === current.id) {
+      await mountActive(focusIfActive);
+    }
+    schedulePersistTabs();
+  } catch (error) {
+    if (
+      !isCurrentWorkspace(owner.root, owner.generation) ||
+      externalReadSequence.get(tabId) !== sequence
+    ) {
+      return;
+    }
+    const current = findTab(tabId);
+    if (current !== null && current.kind === "preview" && current.path === path) {
+      await closeTabsById([current.id], { record: false });
+      showNotice(`无法打开文档：${errorText(error)}`, "danger");
+    }
   }
 }
 
@@ -2432,12 +2625,8 @@ async function activateTab(
     closeOverlaySidebar();
     if (focus && isEditableTab(target)) {
       editor?.focus();
-    } else if (
-      focus &&
-      target.kind === "preview" &&
-      workspaceImageUrl(target.path, target.generation) !== null
-    ) {
-      requestPreviewImageFocus(target.id);
+    } else if (focus && target.kind === "preview") {
+      requestPreviewFocus(target.id);
     }
     return navigationIntent === undefined || !isEditableTab(target)
       ? null
@@ -2599,6 +2788,8 @@ async function openPreviewEntry(
     path: string;
     name: string;
     size: number;
+    previewKind?: string;
+    openPolicy?: string;
   },
   options: { context?: WorkspaceState } = {},
 ): Promise<boolean> {
@@ -2610,14 +2801,34 @@ async function openPreviewEntry(
     return false;
   }
   const existing = tabs.value.find(
-    (tab) => tab.kind === "preview" && tab.path === entry.path,
+    (tab): tab is DocumentTabModel =>
+      isDocumentTab(tab) && tab.kind === "preview" && tab.path === entry.path,
   );
   if (existing) {
+    if (entry.previewKind !== undefined) {
+      existing.previewKind = normalizePreviewKind(
+        entry.previewKind,
+        existing.path,
+        existing.generation,
+      );
+    }
+    const policy = normalizeOpenPolicy(entry.openPolicy);
+    if (policy !== undefined) {
+      existing.previewOpenPolicy = policy;
+    }
     await activateTab(existing.id);
+    if (existing.previewMissing) {
+      void refreshPreviewTabFromDisk(existing.id, context, {
+        reloadOnFound: true,
+        markMissingIfAbsent: true,
+      });
+    }
     return true;
   }
   const tab = makePreviewTab(entry.path, entry.name, entry.size, {
     generation: context.generation,
+    previewKind: entry.previewKind,
+    openPolicy: entry.openPolicy,
   });
   insertTab(tab);
   await activateTab(tab.id);
@@ -2733,28 +2944,35 @@ async function restoreTabsForRoot(
     }
     seen.add(key);
     if (item.kind === "preview") {
-      let size = item.size ?? 0;
+      let info: {
+        size: number;
+        previewKind?: string;
+        openPolicy?: string;
+      } | null;
       try {
-        const listing = await listDirectory(relativeParent(item.path));
+        info = await inspectPreviewMetadata(item.path, generation);
         if (!isCurrentWorkspace(root, generation)) {
           return null;
         }
-        const entry = listing.entries.find(
-          (candidate) => candidate.path === item.path,
-        );
-        if (!entry || entry.isDir) {
+        if (info === null) {
           continue;
         }
-        size = entry.size;
       } catch {
         if (!isCurrentWorkspace(root, generation)) {
           return null;
         }
         continue;
       }
-      const tab = makePreviewTab(item.path, absoluteBaseName(item.path), size, {
-        generation,
-      });
+      const tab = makePreviewTab(
+        item.path,
+        absoluteBaseName(item.path),
+        info.size,
+        {
+          generation,
+          previewKind: info.previewKind,
+          openPolicy: info.openPolicy,
+        },
+      );
       restored.push(tab);
       continue;
     }
@@ -2939,9 +3157,7 @@ async function applyWorkspace(folder: {
       }
       let restoredOpeningToken: number | null = null;
       const shouldGuardRestored =
-        active?.kind === "workspace" ||
-        (active?.kind === "preview" &&
-          isWorkspacePreviewableImage(active.path));
+        active?.kind === "workspace" || active?.kind === "preview";
       if (active !== null && shouldGuardRestored) {
         try {
           const token = await beginOpeningGuard(
@@ -3254,7 +3470,12 @@ function remapTabPath(
 
 interface RenameTabPathsResult {
   remappedPreviewIds: Set<number>;
+  promotedMarkdownIds: Set<number>;
   mergedPreviewTargets: Array<{
+    target: DocumentTabModel;
+    replacedActive: boolean;
+  }>;
+  mergedMarkdownTargets: Array<{
     target: DocumentTabModel;
     replacedActive: boolean;
   }>;
@@ -3267,10 +3488,16 @@ function renameTabPaths(
 ): RenameTabPathsResult {
   const mergedDuplicateIds = new Set<number>();
   const remappedPreviewIds = new Set<number>();
+  const promotedMarkdownIds = new Set<number>();
   const mergedPreviewTargets: Array<{
     target: DocumentTabModel;
     replacedActive: boolean;
   }> = [];
+  const mergedMarkdownTargets: Array<{
+    target: DocumentTabModel;
+    replacedActive: boolean;
+  }> = [];
+  const activeRoot = workspace.value?.root ?? null;
   for (const tab of tabs.value) {
     if (!isDocumentTab(tab) || tab.kind === "single") {
       continue;
@@ -3281,6 +3508,29 @@ function renameTabPaths(
     }
     const markdown = tab.kind === "workspace";
     if (!markdown) {
+      if (activeRoot !== null && /\.md$/i.test(updated)) {
+        const existingMarkdown = findOpenTabForWorkspacePathIn(
+          tabs.value.filter(
+            (candidate) =>
+              candidate.id !== tab.id && !mergedDuplicateIds.has(candidate.id),
+          ),
+          activeRoot,
+          updated,
+        );
+        if (existingMarkdown !== undefined) {
+          const replacedActive = activeTabId.value === tab.id;
+          if (replacedActive) {
+            activeTabId.value = existingMarkdown.id;
+            lastActiveDocumentId = existingMarkdown.id;
+          }
+          mergedDuplicateIds.add(tab.id);
+          mergedMarkdownTargets.push({
+            target: existingMarkdown,
+            replacedActive,
+          });
+          continue;
+        }
+      }
       const existingTarget = tabs.value.find(
         (candidate): candidate is DocumentTabModel =>
           isDocumentTab(candidate) &&
@@ -3292,6 +3542,8 @@ function renameTabPaths(
       if (existingTarget) {
         const replacedActive = activeTabId.value === tab.id;
         existingTarget.previewSize = tab.previewSize;
+        existingTarget.previewKind = tab.previewKind;
+        existingTarget.previewOpenPolicy = tab.previewOpenPolicy;
         existingTarget.previewMissing = false;
         if (replacedActive) {
           activeTabId.value = existingTarget.id;
@@ -3311,6 +3563,9 @@ function renameTabPaths(
       tab.previewFolder = previewFolderFor(updated);
       tab.previewMissing = false;
       remappedPreviewIds.add(tab.id);
+      if (/\.md$/i.test(updated)) {
+        promotedMarkdownIds.add(tab.id);
+      }
     }
     if (markdown && needsRecoveryCopy(tab)) {
       writeRecoveryCopy(tab.id);
@@ -3355,7 +3610,12 @@ function renameTabPaths(
       };
     }
   }
-  return { remappedPreviewIds, mergedPreviewTargets };
+  return {
+    remappedPreviewIds,
+    promotedMarkdownIds,
+    mergedPreviewTargets,
+    mergedMarkdownTargets,
+  };
 }
 
 async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
@@ -3387,9 +3647,14 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
   if (referenceRenamePhase.value !== null) { referenceRenameEvents.push(...events); return; }
 
   const focusWasInPreviewCanvas =
-    document.activeElement?.closest("[data-image-preview]") !== null;
+    document.activeElement?.closest("[data-file-preview]") !== null;
   const selfRenamedPreviewEvents = new Map<number, Set<WorkspaceFileEvent>>();
+  const promotedMarkdownIds = new Set<number>();
   const mergedPreviewTargets = new Map<
+    number,
+    { target: DocumentTabModel; replacedActive: boolean }
+  >();
+  const mergedMarkdownTargets = new Map<
     number,
     { target: DocumentTabModel; replacedActive: boolean }
   >();
@@ -3405,6 +3670,9 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
         }
         ignored.add(event);
       }
+      for (const tabId of renamed.promotedMarkdownIds) {
+        promotedMarkdownIds.add(tabId);
+      }
       for (const merged of renamed.mergedPreviewTargets) {
         const existing = mergedPreviewTargets.get(merged.target.id);
         mergedPreviewTargets.set(merged.target.id, {
@@ -3413,8 +3681,29 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
             (existing?.replacedActive ?? false) || merged.replacedActive,
         });
       }
+      for (const merged of renamed.mergedMarkdownTargets) {
+        const existing = mergedMarkdownTargets.get(merged.target.id);
+        mergedMarkdownTargets.set(merged.target.id, {
+          target: merged.target,
+          replacedActive:
+            (existing?.replacedActive ?? false) || merged.replacedActive,
+        });
+      }
     } else if (event.op === "remove" && event.path) {
       forgetRecentWorkspacePath(event.path, event.isDir);
+    }
+  }
+
+  for (const tabId of promotedMarkdownIds) {
+    void promotePreviewTabToMarkdown(tabId, owner, focusWasInPreviewCanvas);
+  }
+
+  for (const { target, replacedActive } of mergedMarkdownTargets.values()) {
+    if (replacedActive) {
+      void mountActive(focusWasInPreviewCanvas);
+    }
+    if (target.kind === "workspace") {
+      void handleExternalModification(target.id);
     }
   }
 
@@ -3442,7 +3731,7 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
   for (const tab of tabs.value.filter(
     (item): item is DocumentTabModel => item.kind === "preview",
   )) {
-    if (mergedPreviewTargets.has(tab.id)) {
+    if (mergedPreviewTargets.has(tab.id) || promotedMarkdownIds.has(tab.id)) {
       continue;
     }
     const ignored = selfRenamedPreviewEvents.get(tab.id);
@@ -3458,6 +3747,13 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
       void refreshPreviewTabFromDisk(tab.id, owner, {
         reloadOnFound: true,
         markMissingIfAbsent: true,
+      });
+      continue;
+    }
+    if (ignored) {
+      void refreshPreviewTabFromDisk(tab.id, owner, {
+        reloadOnFound: false,
+        markMissingIfAbsent: false,
       });
       continue;
     }
@@ -3903,26 +4199,33 @@ async function reopenClosedTab() {
       return;
     }
     if (closed.kind === "preview") {
-      let entry: { path: string; name: string; size: number } | null = null;
+      let info: {
+        size: number;
+        previewKind?: string;
+        openPolicy?: string;
+      } | null = null;
       try {
-        const listing = await listDirectory(relativeParent(closed.path));
+        info = await inspectPreviewMetadata(closed.path, context.generation);
         if (!stillCurrent()) {
           return;
-        }
-        const found = listing.entries.find(
-          (candidate) => candidate.path === closed.path && !candidate.isDir,
-        );
-        if (found) {
-          entry = { path: found.path, name: found.name, size: found.size };
         }
       } catch {
         if (!stillCurrent()) {
           return;
         }
-        entry = null;
+        info = null;
       }
-      if (entry !== null) {
-        await openPreviewEntry(entry, { context });
+      if (info !== null) {
+        await openPreviewEntry(
+          {
+            path: closed.path,
+            name: absoluteBaseName(closed.path),
+            size: info.size,
+            previewKind: info.previewKind,
+            openPolicy: info.openPolicy,
+          },
+          { context },
+        );
         return;
       }
       continue;
@@ -4164,20 +4467,29 @@ async function openPathInWorkspace(path: string, offerId = "") {
     await openWorkspaceFile(rel, absoluteBaseName(path));
     return;
   }
-  let size = 0;
+  let info: {
+    size: number;
+    previewKind?: string;
+    openPolicy?: string;
+  } | null = null;
   try {
-    const listing = await listDirectory(relativeParent(rel));
+    info = await inspectPreviewMetadata(rel, context.generation);
     if (!isCurrentWorkspace(context.root, context.generation)) {
       return;
     }
-    size = listing.entries.find((entry) => entry.path === rel)?.size ?? 0;
   } catch {
     if (!isCurrentWorkspace(context.root, context.generation)) {
       return;
     }
   }
   await openPreviewEntry(
-    { path: rel, name: absoluteBaseName(path), size },
+    {
+      path: rel,
+      name: absoluteBaseName(path),
+      size: info?.size ?? 0,
+      previewKind: info?.previewKind,
+      openPolicy: info?.openPolicy,
+    },
     { context },
   );
 }
@@ -4619,6 +4931,23 @@ async function openLinkAddress(
   }
 
   if (sourceRoot === null || sourceGeneration === 0) return;
+
+  if (destination.kind === "workspace-file") {
+    const ordinaryRevision = getOrdinaryOpenActivationRevision();
+    const previewStillCurrent = () =>
+      sourceCurrent() &&
+      isLinkNavigationSequenceCurrent(sequence) &&
+      getOrdinaryOpenActivationRevision() === ordinaryRevision &&
+      isCurrentWorkspace(sourceRoot, sourceGeneration);
+    await openWorkspacePreviewFromLink(
+      destination.path,
+      { root: sourceRoot, generation: sourceGeneration },
+      previewStillCurrent,
+      options.fromDialog === true ? () => sourceDialogCurrent(source) : null,
+    );
+    return;
+  }
+
   const handoff: { activation: WorkspaceActivation | null } = {
     activation: null,
   };
@@ -4667,6 +4996,114 @@ async function openLinkAddress(
     workspaceActivationCurrent(activation)
   ) {
     closeLinkImageEditor({ restoreFocus: false });
+  }
+}
+
+interface PreviewLinkRequest {
+  isCurrent: () => boolean;
+  dialogCurrent: (() => boolean) | null;
+}
+
+const pendingPreviewLinkRequests = new Map<string, PreviewLinkRequest[]>();
+const pendingPreviewLinkTasks = new Map<string, Promise<boolean>>();
+
+function previewLinkErrorNotice(error: unknown): string {
+  const message = errorText(error).toLowerCase();
+  if (message.includes("symbolic link")) {
+    return "不支持打开符号链接";
+  }
+  if (message.includes("not a regular file") || message.includes("is a directory")) {
+    return "无法打开文件夹链接";
+  }
+  if (message.includes("ignored") || message.includes("hidden system item")) {
+    return "只支持工作区可见目录内的文件链接";
+  }
+  if (
+    message.includes("no such file") ||
+    message.includes("does not exist") ||
+    message.includes("not exist") ||
+    message.includes("cannot find")
+  ) {
+    return "文件不存在";
+  }
+  return "无法打开这个文件";
+}
+
+async function openWorkspacePreviewFromLink(
+  path: string,
+  context: WorkspaceState,
+  isCurrent: () => boolean,
+  dialogCurrent: (() => boolean) | null,
+): Promise<boolean> {
+  if (!isCurrent()) {
+    return false;
+  }
+  const existing = tabs.value.find(
+    (tab): tab is DocumentTabModel =>
+      isDocumentTab(tab) && tab.kind === "preview" && tab.path === path,
+  );
+  if (existing) {
+    if (dialogCurrent && dialogCurrent()) {
+      closeLinkImageEditor({ restoreFocus: false });
+    }
+    await activateTab(existing.id);
+    if (existing.previewMissing) {
+      void refreshPreviewTabFromDisk(existing.id, context, {
+        reloadOnFound: true,
+        markMissingIfAbsent: true,
+      });
+    }
+    return true;
+  }
+
+  const key = `preview\u0000${context.root}\u0000${context.generation}\u0000${path}`;
+  const request: PreviewLinkRequest = { isCurrent, dialogCurrent };
+  const existingTask = pendingPreviewLinkTasks.get(key);
+  if (existingTask !== undefined) {
+    pendingPreviewLinkRequests.get(key)?.push(request);
+    return existingTask;
+  }
+
+  const requests: PreviewLinkRequest[] = [request];
+  const task = (async (): Promise<boolean> => {
+    let info;
+    try {
+      info = await inspectVisibleFile(path, context.generation);
+    } catch (error) {
+      const winner = [...requests].reverse().find((req) => req.isCurrent());
+      if (winner) {
+        showNotice(previewLinkErrorNotice(error), "danger");
+      }
+      return false;
+    }
+    const winner = [...requests].reverse().find((req) => req.isCurrent());
+    if (!winner || !isCurrentWorkspace(context.root, context.generation)) {
+      return false;
+    }
+    if (winner.dialogCurrent && winner.dialogCurrent()) {
+      closeLinkImageEditor({ restoreFocus: false });
+    }
+    return openPreviewEntry(
+      {
+        path: info.path,
+        name: info.name,
+        size: info.size,
+        previewKind: info.previewKind,
+        openPolicy: info.openPolicy,
+      },
+      { context },
+    );
+  })();
+
+  pendingPreviewLinkTasks.set(key, task);
+  pendingPreviewLinkRequests.set(key, requests);
+  try {
+    return await task;
+  } finally {
+    if (pendingPreviewLinkTasks.get(key) === task) {
+      pendingPreviewLinkTasks.delete(key);
+      pendingPreviewLinkRequests.delete(key);
+    }
   }
 }
 
@@ -5096,7 +5533,29 @@ async function handleEntryRenamed(
     recentSelfRename.newPath = newPath;
     recentSelfRename.at = Date.now();
   }
-  renameTabPaths(oldPath, newPath, isDir);
+  const owner = currentWorkspaceContext();
+  const renamed = renameTabPaths(oldPath, newPath, isDir);
+  if (owner !== null) {
+    for (const tabId of renamed.promotedMarkdownIds) {
+      void promotePreviewTabToMarkdown(tabId, owner, false);
+    }
+    for (const { target, replacedActive } of renamed.mergedMarkdownTargets) {
+      if (replacedActive) {
+        void mountActive(false);
+      }
+      if (target.kind === "workspace") {
+        void handleExternalModification(target.id);
+      }
+    }
+    for (const tabId of renamed.remappedPreviewIds) {
+      if (!renamed.promotedMarkdownIds.has(tabId)) {
+        void refreshPreviewTabFromDisk(tabId, owner, {
+          reloadOnFound: false,
+          markMissingIfAbsent: false,
+        });
+      }
+    }
+  }
   schedulePersistTabs();
 }
 
@@ -5157,7 +5616,26 @@ async function renameWithDocumentReferences(oldPath: string, name: string, isDir
     }));
     applyingExternal = true;
     try {
-      renameTabPaths(oldPath, result.path, isDir);
+      const renamed = renameTabPaths(oldPath, result.path, isDir);
+      for (const tabId of renamed.promotedMarkdownIds) {
+        void promotePreviewTabToMarkdown(tabId, owner, false);
+      }
+      for (const { target, replacedActive } of renamed.mergedMarkdownTargets) {
+        if (replacedActive) {
+          void mountActive(false);
+        }
+        if (target.kind === "workspace") {
+          void handleExternalModification(target.id);
+        }
+      }
+      for (const tabId of renamed.remappedPreviewIds) {
+        if (!renamed.promotedMarkdownIds.has(tabId)) {
+          void refreshPreviewTabFromDisk(tabId, owner, {
+            reloadOnFound: false,
+            markMissingIfAbsent: false,
+          });
+        }
+      }
       for (const { tab, path } of captured) {
         if (!tabs.value.includes(tab) || tab.kind !== "workspace" || unexpected.has(tab)) continue;
         const overlay = overlays.find((plan) => plan.path === path);
@@ -5742,31 +6220,31 @@ defineExpose({
               @new-file="newFile"
               @quick-open="openCommandPalette('file')"
             />
-            <ImagePreview
-              v-else-if="currentPreview && currentPreviewImageSrc !== null"
-              :key="currentPreview.id"
-              ref="imagePreviewRef"
-              :src="currentPreviewImageSrc"
-              :name="currentPreview.name"
-              :size="currentPreview.previewSize ?? 0"
-              :folder="currentPreview.previewFolder ?? ''"
-              :relative-path="currentPreview.path"
-              :platform="platform"
-              :missing="currentPreview.previewMissing === true"
-              :backdrop="imageBackdrop"
-              @update:backdrop="imageBackdrop = $event"
-              @open-default="openPreviewDefault"
-              @reveal="revealPreview"
-              @settled="handlePreviewImageSettled(currentPreview.id)"
-            />
-            <NonMarkdownPlaceholder
+            <FilePreview
               v-else-if="currentPreview"
+              :key="currentPreview.id"
+              ref="filePreviewRef"
+              :tab-id="currentPreview.id"
+              :path="currentPreview.path"
               :name="currentPreview.name"
               :size="currentPreview.previewSize ?? 0"
               :folder="currentPreview.previewFolder ?? ''"
+              :generation="currentPreview.generation"
+              :revision="currentPreview.revision"
+              :preview-kind="currentPreviewKind"
+              :open-policy="currentPreview.previewOpenPolicy"
+              :missing="currentPreview.previewMissing === true"
               :platform="platform"
+              :image-src="currentPreviewImageSrc"
+              :image-backdrop="imageBackdrop"
+              :word-wrap="previewWordWrap"
+              @update:image-backdrop="imageBackdrop = $event"
+              @update:word-wrap="previewWordWrap = $event"
               @open-default="openPreviewDefault"
               @reveal="revealPreview"
+              @notice="showNotice"
+              @meta-update="handlePreviewMetaUpdate"
+              @settled="handlePreviewSettled"
             />
             <SettingsView
               v-else-if="currentSettings"

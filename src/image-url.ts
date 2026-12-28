@@ -140,7 +140,7 @@ function resolveImageSource(
 
   for (let index = 0; index < segments.length - 1; index++) {
     const part = segments[index]!;
-    if (part.startsWith(".") || part === "node_modules") return null;
+    if (part.startsWith(".") || part.toLowerCase() === "node_modules") return null;
   }
   const name = segments[segments.length - 1];
   if (name === undefined || imageExtension(name) === null) return null;
@@ -167,7 +167,7 @@ export function workspaceImageUrl(
     if (part === "" || part === "." || part === "..") return null;
     if (
       index < segments.length - 1 &&
-      (part.startsWith(".") || part === "node_modules")
+      (part.startsWith(".") || part.toLowerCase() === "node_modules")
     ) {
       return null;
     }
