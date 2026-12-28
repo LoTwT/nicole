@@ -94,6 +94,25 @@ export interface FilterPaletteFilesOptions {
   recentFiles?: readonly string[];
 }
 
+const sortedOrderCache = new WeakMap<
+  readonly string[],
+  Map<string, number>
+>();
+
+function pathSortOrder(files: readonly string[]): Map<string, number> {
+  const cached = sortedOrderCache.get(files);
+  if (cached !== undefined) return cached;
+  const sorted = [...files].sort((left, right) =>
+    pathCollator.compare(left, right),
+  );
+  const order = new Map<string, number>();
+  for (let i = 0; i < sorted.length; i += 1) {
+    if (!order.has(sorted[i]!)) order.set(sorted[i]!, i);
+  }
+  sortedOrderCache.set(files, order);
+  return order;
+}
+
 export function filterPaletteFiles(
   files: readonly string[],
   query: string,
@@ -102,6 +121,7 @@ export function filterPaletteFiles(
   const normalized = normalizeSearchText(query);
   const recent = options.recentFiles ?? [];
   const recentIndex = new Map(recent.map((path, index) => [path, index]));
+  const order = pathSortOrder(files);
   if (!normalized) {
     return [...files].sort((left, right) => {
       const leftRecent = recentIndex.get(left);
@@ -111,7 +131,7 @@ export function filterPaletteFiles(
         if (rightRecent === undefined) return -1;
         return leftRecent - rightRecent;
       }
-      return pathCollator.compare(left, right);
+      return (order.get(left) ?? 0) - (order.get(right) ?? 0);
     });
   }
 
@@ -119,7 +139,8 @@ export function filterPaletteFiles(
   return files
     .map((path, index) => {
       const nameRank = textMatchRank(pathBaseName(path), normalized, matcher, 0);
-      const pathRank = textMatchRank(path, normalized, matcher, 1);
+      const pathRank =
+        nameRank === 0 ? null : textMatchRank(path, normalized, matcher, 1);
       const rank =
         nameRank === null
           ? pathRank
@@ -129,6 +150,7 @@ export function filterPaletteFiles(
       return {
         path,
         index,
+        order: order.get(path) ?? 0,
         rank,
         recent: recentIndex.get(path),
       };
@@ -143,7 +165,7 @@ export function filterPaletteFiles(
         if (right.recent === undefined) return -1;
         if (left.recent !== right.recent) return left.recent - right.recent;
       }
-      return pathCollator.compare(left.path, right.path) || left.index - right.index;
+      return left.order - right.order || left.index - right.index;
     })
     .map((entry) => entry.path);
 }

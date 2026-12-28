@@ -9,7 +9,7 @@ const LAZY_ONLY_SIGNATURES = [
   { name: "DOMPurify", pattern: /DOMPurify/ },
   { name: "katex", pattern: /katex-mathml/ },
   { name: "mermaid", pattern: /mermaidAPI/ },
-  { name: "headings-scanner", pattern: /long-line-scan/ },
+  { name: "headings-scanner", pattern: /await-label/ },
   { name: "file-preview", pattern: /data-table-preview-grid|data-text-preview-code/ },
   { name: "code-lines", pattern: /gnumakefile|vagrantfile/ },
   { name: "settings-view", pattern: /data-shortcut-settings|data-settings-code-theme/ },

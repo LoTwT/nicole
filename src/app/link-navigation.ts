@@ -78,6 +78,8 @@ function decodeOnce(value: string): string | null {
   }
 }
 
+let entityDecoder: HTMLDivElement | null = null;
+
 function decodeCharacterReference(reference: string): string | null {
   const numeric = /^&#(?:([0-9]+)|[xX]([0-9A-Fa-f]+));$/.exec(reference);
   if (numeric !== null) {
@@ -94,9 +96,9 @@ function decodeCharacterReference(reference: string): string | null {
   }
   if (!/^&[A-Za-z][A-Za-z0-9]+;$/.test(reference)) return null;
   if (typeof document === "undefined") return null;
-  const container = document.createElement("div");
-  container.innerHTML = `<span data-entity="${reference}"></span>`;
-  const decoded = container.firstElementChild?.getAttribute("data-entity") ?? "";
+  entityDecoder ??= document.createElement("div");
+  entityDecoder.innerHTML = `<span data-entity="${reference}"></span>`;
+  const decoded = entityDecoder.firstElementChild?.getAttribute("data-entity") ?? "";
   return decoded === reference ? null : decoded;
 }
 

@@ -463,6 +463,16 @@ const frontmatterLinePlugin = ViewPlugin.fromClass(
   { decorations: (value) => value.decorations },
 );
 
+const HEADING_LINE_DECOS: Readonly<Record<string, Decoration>> = {
+  "1": Decoration.line({ class: "cm-nicole-h1" }),
+  "2": Decoration.line({ class: "cm-nicole-h2" }),
+  "3": Decoration.line({ class: "cm-nicole-h3" }),
+  "4": Decoration.line({ class: "cm-nicole-h4" }),
+  "5": Decoration.line({ class: "cm-nicole-h5" }),
+  "6": Decoration.line({ class: "cm-nicole-h6" }),
+};
+const QUOTE_LINE_DECO = Decoration.line({ class: "cm-nicole-quote" });
+
 function buildDecorations(
   view: EditorView,
   reveal: boolean,
@@ -493,7 +503,7 @@ function buildDecorations(
           add(
             line.from,
             line.from,
-            Decoration.line({ class: `cm-nicole-h${heading[1]}` }),
+            HEADING_LINE_DECOS[heading[1]!]!,
           );
         }
 
@@ -504,11 +514,7 @@ function buildDecorations(
             if (quotedLines.has(number)) continue;
             quotedLines.add(number);
             const target = state.doc.line(number);
-            add(
-              target.from,
-              target.from,
-              Decoration.line({ class: "cm-nicole-quote" }),
-            );
+            add(target.from, target.from, QUOTE_LINE_DECO);
           }
         }
 
@@ -668,7 +674,7 @@ function preview(reveal: boolean, resolveImage: ImageResolver): Extension {
         const rebuild =
           update.docChanged ||
           update.viewportChanged ||
-          update.selectionSet ||
+          (reveal && update.selectionSet) ||
           syntaxTree(update.startState) !== syntaxTree(update.state);
 
         if (update.view.compositionStarted) {

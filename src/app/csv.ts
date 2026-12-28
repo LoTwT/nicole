@@ -48,22 +48,32 @@ export function parseDelimitedTable(
 
   let currentRow: string[] = [];
   let currentColCount = 0;
-  let field = "";
+  let fieldChunks: string[] | null = null;
+  let fieldStart = 0;
   let inQuotes = false;
   let atFieldStart = true;
+  const delimCode = delimiter.charCodeAt(0);
+  const length = trimmedSource.length;
 
-  const commitField = (keepRow: boolean) => {
+  const commitField = (endIndex: number, keepRow: boolean) => {
     currentColCount += 1;
     if (keepRow && currentRow.length < maxCols) {
-      currentRow.push(field);
+      const tail = trimmedSource.slice(fieldStart, endIndex);
+      if (fieldChunks === null) {
+        currentRow.push(tail);
+      } else {
+        fieldChunks.push(tail);
+        currentRow.push(fieldChunks.join(""));
+      }
     }
-    field = "";
+    fieldChunks = null;
+    fieldStart = endIndex + 1;
     atFieldStart = true;
   };
 
-  const commitRow = () => {
+  const commitRow = (endIndex: number) => {
     const keepRow = materialized.length <= maxRows;
-    commitField(keepRow);
+    commitField(endIndex, keepRow);
     totalRows += 1;
     if (currentColCount > totalCols) {
       totalCols = currentColCount;
@@ -77,43 +87,52 @@ export function parseDelimitedTable(
     atFieldStart = true;
   };
 
-  for (let index = 0; index < trimmedSource.length; index++) {
-    const ch = trimmedSource[index]!;
+  for (let index = 0; index < length; index += 1) {
+    const code = trimmedSource.charCodeAt(index);
+    const keepField =
+      materialized.length <= maxRows && currentRow.length < maxCols;
     if (inQuotes) {
-      if (ch === '"') {
-        if (trimmedSource[index + 1] === '"') {
-          field += '"';
+      if (code === 34) {
+        if (index + 1 < length && trimmedSource.charCodeAt(index + 1) === 34) {
+          if (keepField) {
+            fieldChunks ??= [];
+            fieldChunks.push(trimmedSource.slice(fieldStart, index + 1));
+          }
           index += 1;
+          fieldStart = index + 1;
         } else {
+          if (keepField) {
+            fieldChunks ??= [];
+            fieldChunks.push(trimmedSource.slice(fieldStart, index));
+          }
+          fieldStart = index + 1;
           inQuotes = false;
         }
-      } else {
-        field += ch;
       }
       continue;
     }
 
-    if (atFieldStart && ch === '"') {
+    if (atFieldStart && code === 34) {
       inQuotes = true;
       atFieldStart = false;
+      fieldStart = index + 1;
       continue;
     }
 
-    if (ch === delimiter) {
-      commitField(materialized.length <= maxRows);
+    if (code === delimCode) {
+      commitField(index, materialized.length <= maxRows);
       continue;
     }
 
-    if (ch === "\n") {
-      commitRow();
+    if (code === 10) {
+      commitRow(index);
       continue;
     }
 
-    field += ch;
     atFieldStart = false;
   }
 
-  commitRow();
+  commitRow(length);
 
   const renderedCols = Math.min(totalCols, maxCols);
   const maxDataRowsByCells = Math.max(

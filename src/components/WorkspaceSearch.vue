@@ -2,10 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import {
-  addSearchLine,
   formatSearchSummary,
   searchErrorText,
   searchLineFromPart,
+  splitSearchPath,
   type SearchFileGroup,
   type SearchOpenTarget,
   type SearchResultLine,
@@ -63,7 +63,10 @@ function cancelSearch() {
   current = null;
 }
 
+const groupByPath = new Map<string, SearchFileGroup>();
+
 function resetResults() {
+  groupByPath.clear();
   groups.value = [];
   summaryFiles.value = 0;
   summaryMatches.value = 0;
@@ -91,8 +94,22 @@ function startSearch() {
       },
       (part) => {
         if (id !== session) return;
-        if (searchLineFromPart(part) === null) return;
-        groups.value = addSearchLine(groups.value, part);
+        const line = searchLineFromPart(part);
+        if (line === null) return;
+        const existing = groupByPath.get(line.path);
+        if (existing === undefined) {
+          const created: SearchFileGroup = {
+            path: line.path,
+            ...splitSearchPath(line.path),
+            matchCount: line.matches.length,
+            lines: [line],
+          };
+          groupByPath.set(line.path, created);
+          groups.value.push(created);
+        } else {
+          existing.matchCount += line.matches.length;
+          existing.lines.push(line);
+        }
       },
     );
   } catch (error) {

@@ -50,6 +50,7 @@ export type {
   AssetDrop,
   BackgroundPickResult,
   BackgroundSettings,
+  CodeThemeSetting,
   DirectoryListing,
   FileEntry,
   FolderPick,
@@ -75,7 +76,6 @@ export type {
   WorkspaceSnippets,
 };
 
-export type { CodeThemeSetting };
 export type ThemeSetting = "system" | "light" | "dark" | "background";
 export type EditorModeSetting = "live" | "immersive" | "source";
 
@@ -87,32 +87,21 @@ export interface ReferenceRenameRequest {
   updates: ReferenceDocument[];
 }
 
-export function getAppInfo(): Promise<AppInfo> {
-  return Application.info();
+function forward<
+  S extends Record<string, (...args: never[]) => unknown>,
+  K extends keyof S,
+>(get: () => S, key: K): S[K] {
+  return ((...args: Parameters<S[K]>) => get()[key]!(...args)) as S[K];
 }
 
-export function openExternalURL(target: string): Promise<void> {
-  return Application.openExternalURL(target);
-}
+export const getAppInfo = forward(() => Application, "info");
+export const openExternalURL = forward(() => Application, "openExternalURL");
+export const checkForUpdates = forward(() => Application, "checkForUpdates");
 
-export function checkForUpdates(): Promise<void> {
-  return Application.checkForUpdates();
-}
-
-export function pasteImage(
-  docPath: string,
-  generation: number,
-): Promise<SavedImage[]> {
-  return Assets.pasteImage(docPath, generation);
-}
-
-export function importImages(
-  docPath: string,
-  generation: number,
-  dropToken: string,
-): Promise<SavedImage[]> {
-  return Assets.importImages(docPath, generation, dropToken);
-}
+export const pasteImage = forward(() => Assets, "pasteImage");
+export const importImages = forward(() => Assets, "importImages");
+export const scanUnusedImages = forward(() => Assets, "scanUnusedImages");
+export const trashUnusedImages = forward(() => Assets, "trashUnusedImages");
 
 export async function readClipboardText(): Promise<string> {
   try {
@@ -125,35 +114,16 @@ export async function readClipboardText(): Promise<string> {
   }
 }
 
-export function scanUnusedImages(
-  generation: number,
-  unsavedOverrides: Record<string, string>,
-): Promise<UnusedImagesReport> {
-  return Assets.scanUnusedImages(generation, unsavedOverrides);
-}
-
-export function trashUnusedImages(
-  paths: string[],
-  generation: number,
-): Promise<TrashUnusedResult> {
-  return Assets.trashUnusedImages(paths, generation);
-}
-
-export function beginOpeningGuard(
+export const beginOpeningGuard: (
   kind: "workspace",
   root: string,
   docPath: string,
-): Promise<number> {
-  return OpeningGuard.begin(kind, root, docPath);
-}
-
-export function completeOpeningGuard(token: number): Promise<void> {
-  return OpeningGuard.complete(token);
-}
-
-export function takeInterruptedOpening(): Promise<OpeningRecord | null> {
-  return OpeningGuard.takeInterrupted();
-}
+) => Promise<number> = forward(() => OpeningGuard, "begin");
+export const completeOpeningGuard = forward(() => OpeningGuard, "complete");
+export const takeInterruptedOpening = forward(
+  () => OpeningGuard,
+  "takeInterrupted",
+);
 
 export function onWindowFileDrop(
   handler: (drop: AssetDrop) => void,
@@ -165,64 +135,48 @@ export function onWindowFileDrop(
   }
 }
 
-export function chooseDocumentExport(format: "html" | "pdf", title: string) {
-  return DocumentExports.pick(format, title);
-}
+export const chooseDocumentExport: (
+  format: "html" | "pdf",
+  title: string,
+) => ReturnType<typeof DocumentExports.pick> = forward(
+  () => DocumentExports,
+  "pick",
+);
+export const saveHTMLExport = forward(() => DocumentExports, "saveHTML");
+export const savePDFExport = forward(() => DocumentExports, "savePDF");
+export const cancelDocumentExport = forward(() => DocumentExports, "cancel");
+export const copyRichDocument = forward(() => DocumentExports, "copyRichText");
 
-export function saveHTMLExport(token: string, html: string): Promise<string> {
-  return DocumentExports.saveHTML(token, html);
-}
-
-export function savePDFExport(token: string, html: string): Promise<string> {
-  return DocumentExports.savePDF(token, html);
-}
-
-export function cancelDocumentExport(token: string): Promise<void> {
-  return DocumentExports.cancel(token);
-}
-
-export function copyRichDocument(
-  html: string,
-  plainText: string,
-): Promise<void> {
-  return DocumentExports.copyRichText(html, plainText);
-}
-
-export function pickFolder(): Promise<FolderPick> {
-  return Workspace.pickFolder();
-}
-
-export function openDroppedFolder(token: string): Promise<WorkspaceFolder> {
-  return Workspace.openDroppedFolder(token);
-}
-
-export function closeWorkspace(): Promise<void> {
-  return Workspace.closeWorkspace();
-}
-
-export function openFolder(path: string): Promise<WorkspaceFolder> {
-  return Workspace.openFolder(path);
-}
-
-export function listFiles(): Promise<string[]> {
-  return Workspace.listFiles();
-}
-
-export function listSnippets(generation: number): Promise<WorkspaceSnippets> {
-  return Workspace.listSnippets(generation);
-}
-
-export function readFile(path: string): Promise<string> {
-  return Workspace.readFile(path);
-}
-
-export function writeFile(
-  path: string,
-  content: string,
-  generation: number,
-): Promise<void> {
-  return Workspace.writeFile(path, content, generation);
-}
+export const pickFolder = forward(() => Workspace, "pickFolder");
+export const openDroppedFolder = forward(() => Workspace, "openDroppedFolder");
+export const closeWorkspace = forward(() => Workspace, "closeWorkspace");
+export const openFolder = forward(() => Workspace, "openFolder");
+export const listFiles = forward(() => Workspace, "listFiles");
+export const listSnippets = forward(() => Workspace, "listSnippets");
+export const readFile = forward(() => Workspace, "readFile");
+export const writeFile = forward(() => Workspace, "writeFile");
+export const finishClose = forward(() => Workspace, "finishClose");
+export const listDirectory = forward(() => Workspace, "listDirectory");
+export const inspectVisibleFile = forward(() => Workspace, "inspectVisibleFile");
+export const inspectTreeFile = forward(() => Workspace, "inspectTreeFile");
+export const readPreviewText = forward(() => Workspace, "readPreviewText");
+export const createFile = forward(() => Workspace, "createFile");
+export const createFolder = forward(() => Workspace, "createFolder");
+export const renameEntry = forward(() => Workspace, "renameEntry");
+export const trashEntry = forward(() => Workspace, "trashEntry");
+export const openWithDefaultApp = forward(() => Workspace, "openWithDefaultApp");
+export const revealEntry = forward(() => Workspace, "revealEntry");
+export const revealImage = forward(() => Workspace, "revealImage");
+export const readReferenceSnapshot = forward(
+  () => Workspace,
+  "readReferenceSnapshot",
+);
+export const renameEntryWithReferences: (
+  request: ReferenceRenameRequest,
+) => Promise<{ path: string; updatedFiles: string[] }> = forward(
+  () => Workspace,
+  "renameEntryWithReferences",
+);
 
 export function onSaveBeforeClose(
   handler: (token: number) => Promise<void>,
@@ -232,270 +186,105 @@ export function onSaveBeforeClose(
   });
 }
 
-export function finishClose(token: number, saved: boolean): Promise<void> {
-  return Workspace.finishClose(token, saved);
-}
-
-export function listDirectory(path: string): Promise<DirectoryListing> {
-  return Workspace.listDirectory(path);
-}
-
-export function inspectVisibleFile(
-  path: string,
-  generation: number,
-): Promise<PreviewFileInfo> {
-  return Workspace.inspectVisibleFile(path, generation);
-}
-
-export function inspectTreeFile(
-  path: string,
-  generation: number,
-): Promise<PreviewFileInfo> {
-  return Workspace.inspectTreeFile(path, generation);
-}
-
-export function readPreviewText(
-  path: string,
-  generation: number,
-): Promise<PreviewTextResult> {
-  return Workspace.readPreviewText(path, generation);
-}
-
-export function createFile(
-  dir: string,
-  name: string,
-  generation: number,
-): Promise<string> {
-  return Workspace.createFile(dir, name, generation);
-}
-
-export function createFolder(
-  dir: string,
-  name: string,
-  generation: number,
-): Promise<string> {
-  return Workspace.createFolder(dir, name, generation);
-}
-
-export function renameEntry(
-  path: string,
-  name: string,
-  generation: number,
-): Promise<string> {
-  return Workspace.renameEntry(path, name, generation);
-}
-
-export function trashEntry(path: string, generation: number): Promise<void> {
-  return Workspace.trashEntry(path, generation);
-}
-
-export function openWithDefaultApp(
-  path: string,
-  generation: number,
-): Promise<void> {
-  return Workspace.openWithDefaultApp(path, generation);
-}
-
-export function revealEntry(path: string, generation: number): Promise<void> {
-  return Workspace.revealEntry(path, generation);
-}
-
-export function revealImage(path: string, generation: number): Promise<void> {
-  return Workspace.revealImage(path, generation);
-}
-
-export function readReferenceSnapshot(
-  generation: number,
-): Promise<{ files: ReferenceDocument[] }> {
-  return Workspace.readReferenceSnapshot(generation);
-}
-
-export function renameEntryWithReferences(
-  request: ReferenceRenameRequest,
-): Promise<{ path: string; updatedFiles: string[] }> {
-  return Workspace.renameEntryWithReferences(request);
-}
-
-export function setEditAccelerators(
-  undo: string,
-  redo: string,
-): Promise<void> {
-  return NativeMenu.setEditAccelerators(undo, redo);
-}
-
-export function setPastePlainAccelerator(accelerator: string): Promise<void> {
-  return NativeMenu.setPastePlainAccelerator(accelerator);
-}
-
-export function popupNativeMenu(request: NativeMenuRequest): Promise<string> {
-  return NativeMenu.popupNativeMenu(request);
-}
-
-export function setSettingsAccelerator(accelerator: string): Promise<void> {
-  return NativeMenu.setSettingsAccelerator(accelerator);
-}
+export const setEditAccelerators = forward(
+  () => NativeMenu,
+  "setEditAccelerators",
+);
+export const setPastePlainAccelerator = forward(
+  () => NativeMenu,
+  "setPastePlainAccelerator",
+);
+export const popupNativeMenu = forward(() => NativeMenu, "popupNativeMenu");
+export const setSettingsAccelerator = forward(
+  () => NativeMenu,
+  "setSettingsAccelerator",
+);
 
 export function onOpenFile(handler: () => void): () => void {
   return events.appOpenFile.on(() => handler());
 }
 
-export function takePendingOpenedEntries(): Promise<PendingOpenedFile[]> {
-  return OpenedFiles.takePendingOpenedFilesWithOffers();
-}
+export const takePendingOpenedEntries = forward(
+  () => OpenedFiles,
+  "takePendingOpenedFilesWithOffers",
+);
 
-export function saveRecovery(
-  copy: RecoveryCopy,
-  generation: number,
-): Promise<string> {
-  return Recovery.save(copy, generation);
-}
+export const saveRecovery = forward(() => Recovery, "save");
+export const deleteRecovery = forward(() => Recovery, "delete");
+export const discardRecovery = forward(() => Recovery, "discard");
+export const listRecovery = forward(() => Recovery, "list");
+export const restoreRecoverySingleFile = forward(
+  () => Recovery,
+  "restoreSingleFile",
+);
 
-export function deleteRecovery(id: string, generation: number): Promise<void> {
-  return Recovery.delete(id, generation);
-}
-
-export function discardRecovery(
-  ids: string[],
-  generation: number,
-): Promise<void> {
-  return Recovery.discard(ids, generation);
-}
-
-export function listRecovery(generation: number): Promise<RecoveryListing> {
-  return Recovery.list(generation);
-}
-
-export function restoreRecoverySingleFile(id: string) {
-  return Recovery.restoreSingleFile(id);
-}
-
-export function setWritingPreferences(
+export const setWritingPreferences: (
   value: WritingPreferences,
-): Promise<void> {
-  return Settings.setWritingPreferences(value);
-}
-
-export function getSettings(): Promise<AppSettings> {
-  return Settings.get();
-}
-
-export function migrateLegacyTheme(legacy: string): Promise<AppSettings> {
-  return Settings.migrateLegacyTheme(legacy);
-}
-
-export function setTheme(theme: ThemeSetting): Promise<void> {
-  return Settings.setTheme(theme);
-}
-
-export function setCodeTheme(theme: CodeThemeSetting): Promise<void> {
-  return Settings.setCodeTheme(theme);
-}
-
-export function pickBackgroundImage(): Promise<BackgroundPickResult> {
-  return Settings.pickBackgroundImage();
-}
-
-export function clearBackgroundImage(): Promise<BackgroundSettings> {
-  return Settings.clearBackgroundImage();
-}
-
-export function setBackground(
-  opacity: number,
-  fit: string,
-  position: string,
-): Promise<void> {
-  return Settings.setBackground(opacity, fit, position);
-}
-
-export function setEditorMode(mode: EditorModeSetting): Promise<void> {
-  return Settings.setEditorMode(mode);
-}
-
-export function setOutlineVisible(visible: boolean): Promise<void> {
-  return Settings.setOutlineVisible(visible);
-}
-
-export function setFormatToolbarVisible(visible: boolean): Promise<void> {
-  return Settings.setFormatToolbarVisible(visible);
-}
-
-export function setFonts(
-  uiFont: string,
-  readingFont: string,
-  codeFont: string,
-): Promise<void> {
-  return Settings.setFonts(uiFont, readingFont, codeFont);
-}
-
-export function setShowAllFiles(visible: boolean): Promise<void> {
-  return Settings.setShowAllFiles(visible);
-}
-
-export function setHideMarkdownExtension(hidden: boolean): Promise<void> {
-  return Settings.setHideMarkdownExtension(hidden);
-}
-
-export function setSlashEnabled(
+) => Promise<void> = forward(() => Settings, "setWritingPreferences");
+export const getSettings = forward(() => Settings, "get");
+export const migrateLegacyTheme = forward(() => Settings, "migrateLegacyTheme");
+export const setTheme: (theme: ThemeSetting) => Promise<void> = forward(
+  () => Settings,
+  "setTheme",
+);
+export const setCodeTheme: (theme: CodeThemeSetting) => Promise<void> = forward(
+  () => Settings,
+  "setCodeTheme",
+);
+export const pickBackgroundImage = forward(
+  () => Settings,
+  "pickBackgroundImage",
+);
+export const clearBackgroundImage = forward(
+  () => Settings,
+  "clearBackgroundImage",
+);
+export const setBackground = forward(() => Settings, "setBackground");
+export const setEditorMode: (mode: EditorModeSetting) => Promise<void> =
+  forward(() => Settings, "setEditorMode");
+export const setOutlineVisible = forward(() => Settings, "setOutlineVisible");
+export const setFormatToolbarVisible = forward(
+  () => Settings,
+  "setFormatToolbarVisible",
+);
+export const setFonts = forward(() => Settings, "setFonts");
+export const setShowAllFiles = forward(() => Settings, "setShowAllFiles");
+export const setHideMarkdownExtension = forward(
+  () => Settings,
+  "setHideMarkdownExtension",
+);
+export const setSlashEnabled: (
   mode: EditorModeSetting,
   enabled: boolean,
-): Promise<void> {
-  return Settings.setSlashEnabled(mode, enabled);
-}
+) => Promise<void> = forward(() => Settings, "setSlashEnabled");
+export const setSidebarWidth = forward(() => Settings, "setSidebarWidth");
+export const setExpandedFolders = forward(() => Settings, "setExpandedFolders");
+export const removeRecentFolder = forward(() => Settings, "removeRecentFolder");
 
-export function setSidebarWidth(width: number): Promise<void> {
-  return Settings.setSidebarWidth(width);
-}
+export const acceptSingleFile = forward(
+  () => SingleFileService,
+  "acceptSingleFile",
+);
+export const dismissOfferedFile = forward(
+  () => SingleFileService,
+  "dismissOfferedFile",
+);
+export const readSingleFile = forward(
+  () => SingleFileService,
+  "readSingleFile",
+);
+export const writeSingleFile = forward(
+  () => SingleFileService,
+  "writeSingleFile",
+);
+export const revealSingleFile = forward(
+  () => SingleFileService,
+  "revealSingleFile",
+);
+export const releaseSingleFile = forward(
+  () => SingleFileService,
+  "releaseSingleFile",
+);
 
-export function setExpandedFolders(
-  root: string,
-  folders: string[],
-): Promise<void> {
-  return Settings.setExpandedFolders(root, folders);
-}
-
-export function removeRecentFolder(folder: string): Promise<void> {
-  return Settings.removeRecentFolder(folder);
-}
-
-export function acceptSingleFile(
-  path: string,
-  offerId: string,
-): Promise<SingleFile> {
-  return SingleFileService.acceptSingleFile(path, offerId);
-}
-
-export function dismissOfferedFile(
-  path: string,
-  offerId: string,
-): Promise<void> {
-  return SingleFileService.dismissOfferedFile(path, offerId);
-}
-
-export function readSingleFile(path: string): Promise<string> {
-  return SingleFileService.readSingleFile(path);
-}
-
-export function writeSingleFile(path: string, content: string): Promise<void> {
-  return SingleFileService.writeSingleFile(path, content);
-}
-
-export function revealSingleFile(path: string): Promise<void> {
-  return SingleFileService.revealSingleFile(path);
-}
-
-export function releaseSingleFile(path: string): Promise<void> {
-  return SingleFileService.releaseSingleFile(path);
-}
-
-export function getWorkspaceTabs(root: string): Promise<StoredTabs> {
-  return WorkspaceTabs.get(root);
-}
-
-export function saveWorkspaceTabs(
-  root: string,
-  tabs: StoredTab[],
-  active: string,
-  recentFiles: string[],
-): Promise<void> {
-  return WorkspaceTabs.save(root, tabs, active, recentFiles);
-}
+export const getWorkspaceTabs = forward(() => WorkspaceTabs, "get");
+export const saveWorkspaceTabs = forward(() => WorkspaceTabs, "save");

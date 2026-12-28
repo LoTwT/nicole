@@ -167,10 +167,10 @@ function inlineTarget(
 
 function targetAtBias(
   state: EditorState,
+  tree: ReturnType<typeof syntaxTree>,
   position: number,
   bias: -1 | 1,
 ): InlineTarget | null {
-  const tree = ensureSyntaxTree(state, state.doc.length, 20) ?? syntaxTree(state);
   let node = tree.resolveInner(position, bias);
   for (;;) {
     const target = inlineTarget(state, node);
@@ -184,7 +184,12 @@ export function inlineTargetAt(
   state: EditorState,
   position: number,
 ): InlineTarget | null {
-  return targetAtBias(state, position, 1) ?? targetAtBias(state, position, -1);
+  const bounded = Math.min(state.doc.length, state.doc.lineAt(position).to);
+  const tree = ensureSyntaxTree(state, bounded, 20) ?? syntaxTree(state);
+  return (
+    targetAtBias(state, tree, position, 1) ??
+    targetAtBias(state, tree, position, -1)
+  );
 }
 
 function inlineTargetInSelection(

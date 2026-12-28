@@ -210,6 +210,46 @@ const backgroundThemeHint = computed(() => {
     : "已按背景图亮度自动切换为亮色主题";
 });
 
+const FONT_FIELDS: readonly {
+  field: FontField;
+  id: string;
+  label: string;
+  preview: string;
+  previewClass: string;
+  previewStyle?: Record<string, string>;
+}[] = [
+  {
+    field: "ui",
+    id: "settings-ui-font",
+    label: "界面字体",
+    preview: "界面文字预览 123 ABC",
+    previewClass: "mb-0 mt-1 text-[12px] text-[var(--text-secondary)]",
+  },
+  {
+    field: "reading",
+    id: "settings-reading-font",
+    label: "阅读字体",
+    preview: "阅读字体预览 The quick brown fox",
+    previewClass: "mb-0 mt-1 text-[15px] text-[var(--text-primary)]",
+    previewStyle: { fontFamily: "var(--reading-font-body)" },
+  },
+  {
+    field: "code",
+    id: "settings-code-font",
+    label: "代码字体",
+    preview: 'const note = "代码字体预览";',
+    previewClass:
+      "mb-0 mt-1 rounded-[var(--radius-control)] bg-[var(--reading-code-bg)] px-2 py-1 text-[13px] text-[var(--text-primary)]",
+    previewStyle: { fontFamily: "var(--reading-font-mono)" },
+  },
+];
+
+const fontValues = computed<Record<FontField, string>>(() => ({
+  ui: props.uiFont,
+  reading: props.readingFont,
+  code: props.codeFont,
+}));
+
 function setTabButtonRef(
   id: SettingsCategoryId,
   el: HTMLButtonElement | null,
@@ -688,101 +728,35 @@ defineExpose({ focusEntry });
             </h2>
 
             <div class="flex flex-col gap-4">
-              <div>
-              <div class="flex items-center justify-between gap-4">
-                <label
-                  for="settings-ui-font"
-                  class="text-[13px] text-[var(--text-primary)]"
-                >
-                  界面字体
-                </label>
-                <button
-                  type="button"
-                  class="focus-ring shrink-0 whitespace-nowrap rounded-[var(--radius-control)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-                  aria-label="界面字体使用系统默认"
-                  @click="emit('update:font', 'ui', '')"
-                >
-                  系统默认
-                </button>
+              <div v-for="item in FONT_FIELDS" :key="item.field">
+                <div class="flex items-center justify-between gap-4">
+                  <label
+                    :for="item.id"
+                    class="text-[13px] text-[var(--text-primary)]"
+                  >
+                    {{ item.label }}
+                  </label>
+                  <button
+                    type="button"
+                    class="focus-ring shrink-0 whitespace-nowrap rounded-[var(--radius-control)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                    :aria-label="`${item.label}使用系统默认`"
+                    @click="emit('update:font', item.field, '')"
+                  >
+                    系统默认
+                  </button>
+                </div>
+                <input
+                  :id="item.id"
+                  type="text"
+                  class="field-control focus-ring mt-1 w-full bg-[var(--surface-subtle)] px-2 py-1 text-[13px]"
+                  placeholder="系统默认"
+                  :value="fontValues[item.field]"
+                  @input="emit('update:font', item.field, inputValue($event))"
+                />
+                <p :class="item.previewClass" :style="item.previewStyle">
+                  {{ item.preview }}
+                </p>
               </div>
-              <input
-                id="settings-ui-font"
-                type="text"
-                class="field-control focus-ring mt-1 w-full bg-[var(--surface-subtle)] px-2 py-1 text-[13px]"
-                placeholder="系统默认"
-                :value="uiFont"
-                @input="emit('update:font', 'ui', inputValue($event))"
-              />
-              <p class="mb-0 mt-1 text-[12px] text-[var(--text-secondary)]">
-                界面文字预览 123 ABC
-              </p>
-            </div>
-
-            <div>
-              <div class="flex items-center justify-between gap-4">
-                <label
-                  for="settings-reading-font"
-                  class="text-[13px] text-[var(--text-primary)]"
-                >
-                  阅读字体
-                </label>
-                <button
-                  type="button"
-                  class="focus-ring shrink-0 whitespace-nowrap rounded-[var(--radius-control)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-                  aria-label="阅读字体使用系统默认"
-                  @click="emit('update:font', 'reading', '')"
-                >
-                  系统默认
-                </button>
-              </div>
-              <input
-                id="settings-reading-font"
-                type="text"
-                class="field-control focus-ring mt-1 w-full bg-[var(--surface-subtle)] px-2 py-1 text-[13px]"
-                placeholder="系统默认"
-                :value="readingFont"
-                @input="emit('update:font', 'reading', inputValue($event))"
-              />
-              <p
-                class="mb-0 mt-1 text-[15px] text-[var(--text-primary)]"
-                :style="{ fontFamily: 'var(--reading-font-body)' }"
-              >
-                阅读字体预览 The quick brown fox
-              </p>
-            </div>
-
-            <div>
-              <div class="flex items-center justify-between gap-4">
-                <label
-                  for="settings-code-font"
-                  class="text-[13px] text-[var(--text-primary)]"
-                >
-                  代码字体
-                </label>
-                <button
-                  type="button"
-                  class="focus-ring shrink-0 whitespace-nowrap rounded-[var(--radius-control)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
-                  aria-label="代码字体使用系统默认"
-                  @click="emit('update:font', 'code', '')"
-                >
-                  系统默认
-                </button>
-              </div>
-              <input
-                id="settings-code-font"
-                type="text"
-                class="field-control focus-ring mt-1 w-full bg-[var(--surface-subtle)] px-2 py-1 text-[13px]"
-                placeholder="系统默认"
-                :value="codeFont"
-                @input="emit('update:font', 'code', inputValue($event))"
-              />
-              <p
-                class="mb-0 mt-1 rounded-[var(--radius-control)] bg-[var(--reading-code-bg)] px-2 py-1 text-[13px] text-[var(--text-primary)]"
-                :style="{ fontFamily: 'var(--reading-font-mono)' }"
-              >
-                const note = "代码字体预览";
-              </p>
-            </div>
             </div>
           </div>
         </section>

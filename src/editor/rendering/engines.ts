@@ -18,8 +18,30 @@ function loadSanitize() {
 
 const MAX_FORMULA_LENGTH = 20_000;
 const MAX_DIAGRAM_LENGTH = 30_000;
+const MATH_CACHE_LIMIT = 256;
+const HIGHLIGHT_CACHE_LIMIT = 128;
+const mathCache = new Map<string, string>();
+const highlightCache = new Map<string, string>();
 let diagramId = 0;
 let mermaidEngine: Promise<typeof import("mermaid")["default"]> | null = null;
+
+function readLRU(cache: Map<string, string>, key: string): string | undefined {
+  const value = cache.get(key);
+  if (value !== undefined) {
+    cache.delete(key);
+    cache.set(key, value);
+  }
+  return value;
+}
+
+function writeLRU(cache: Map<string, string>, key: string, value: string, limit: number) {
+  if (cache.has(key)) cache.delete(key);
+  else if (cache.size >= limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
 
 export async function renderMath(
   source: string,
@@ -30,6 +52,9 @@ export async function renderMath(
   if (source.length > MAX_FORMULA_LENGTH) {
     return '<code class="nicole-render-error">公式过长，保留源码</code>';
   }
+  const cacheKey = (displayMode ? "1:" : "0:") + source;
+  const cached = readLRU(mathCache, cacheKey);
+  if (cached !== undefined) return cached;
   const [{ default: katex }, , { sanitizePreview }] = await Promise.all([
     import("katex"),
     import("katex/dist/katex.min.css"),
@@ -37,7 +62,7 @@ export async function renderMath(
   ]);
   throwIfAborted(signal);
   try {
-    return sanitizePreview(katex.renderToString(source, {
+    const html = sanitizePreview(katex.renderToString(source, {
       displayMode,
       throwOnError: true,
       trust: false,
@@ -47,6 +72,8 @@ export async function renderMath(
       output: "htmlAndMathml",
       macros: {},
     }));
+    writeLRU(mathCache, cacheKey, html, MATH_CACHE_LIMIT);
+    return html;
   } catch {
     return '<code class="nicole-render-error" title="公式无法渲染">' +
       escapeHtml(source.slice(0, MAX_FORMULA_LENGTH)) + "</code>";
@@ -121,12 +148,15 @@ export async function highlightCode(
   throwIfAborted(signal);
   const name = info.trim().split(/\s+/)[0] ?? "";
   if (!name || source.length > MAX_HIGHLIGHT_CHARS) return escapeHtml(source);
+  const cacheKey = `${name.toLowerCase()}\0${source}`;
+  const cached = readLRU(highlightCache, cacheKey);
+  if (cached !== undefined) return cached;
   const description = LanguageDescription.matchLanguageName(languages, name, true);
   if (!description) return escapeHtml(source);
   try {
     const support = await description.load();
     throwIfAborted(signal);
-    let result = "";
+    const parts: string[] = [];
     let end = 0;
     let spans = 0;
     let exceeded = false;
@@ -137,13 +167,15 @@ export async function highlightCode(
         exceeded = true;
         return;
       }
-      result += escapeHtml(source.slice(end, from)) +
-        '<span class="' + escapeHtml(classes) + '">' +
-        escapeHtml(source.slice(from, to)) + "</span>";
+      if (from > end) parts.push(escapeHtml(source.slice(end, from)));
+      parts.push('<span class="', escapeHtml(classes), '">', escapeHtml(source.slice(from, to)), "</span>");
       end = to;
     });
     if (exceeded) return escapeHtml(source);
-    return result + escapeHtml(source.slice(end));
+    if (end < source.length) parts.push(escapeHtml(source.slice(end)));
+    const html = parts.join("");
+    writeLRU(highlightCache, cacheKey, html, HIGHLIGHT_CACHE_LIMIT);
+    return html;
   } catch {
     throwIfAborted(signal);
     return escapeHtml(source);

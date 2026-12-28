@@ -63,39 +63,13 @@ export interface TabSavingOptions {
   >;
 }
 
-export interface TabSavingController {
-  clearTabSaveTimer: (id: number) => void;
-  clearSavingDisplay: (id: number) => void;
-  clearTabTimers: (id: number) => void;
-  clearAllTimers: () => void;
-  isWriteInFlight: (tabId: number) => boolean;
-  waitForSaveQueue: () => Promise<void>;
-  rescheduleDirtyTabs: () => void;
-  autosaveBlockedByComposition: (tabId: number) => boolean;
-  noteCompositionEndKey: (event: KeyboardEvent) => void;
-  handleEditorCompositionStart: (tabId: number) => void;
-  handleEditorCompositionEnd: (tabId: number) => void;
-  scheduleAutosave: (tabId: number) => void;
-  applyAutosaveState: (tab: TabModel) => void;
-  saveTab: (
-    tabId: number,
-    force?: boolean,
-    revisionAtRequest?: number,
-    trigger?: SaveTrigger,
-  ) => Promise<boolean>;
-  saveAllTabs: (force?: boolean) => Promise<boolean>;
-  saveWorkspaceTabs: () => Promise<boolean>;
-  handleVisibilityChange: () => void;
-  saveBeforeExit: () => void;
-  mount: () => void;
-  dispose: () => void;
-}
+export type TabSavingController = ReturnType<typeof useTabSaving>;
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function useTabSaving(options: TabSavingOptions): TabSavingController {
+export function useTabSaving(options: TabSavingOptions) {
   const api: TabSavingBackend = {
     writeFile,
     writeSingleFile,

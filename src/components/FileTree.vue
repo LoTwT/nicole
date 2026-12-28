@@ -121,23 +121,25 @@ async function loadStoredFolders(
   list: TreeNode[],
   sequence: number,
 ): Promise<void> {
-  for (const node of list) {
-    if (!node.isDir || !node.expanded) {
-      continue;
-    }
+  const expanded = list.filter((node) => node.isDir && node.expanded);
+  if (expanded.length === 0) return;
+  const loadOne = async (node: TreeNode) => {
     const children = await fetchChildren(node);
-    if (sequence !== loadSequence) {
-      continue;
-    }
+    if (sequence !== loadSequence) return;
     if (!children) {
       node.expanded = false;
       expandedSet.value.delete(node.path);
-      continue;
+      return;
     }
     node.children = children;
     node.loading = false;
     await loadStoredFolders(children, sequence);
+  };
+  if (expanded.length === 1) {
+    await loadOne(expanded[0]!);
+    return;
   }
+  await Promise.all(expanded.map(loadOne));
 }
 
 async function fetchChildren(node: TreeNode): Promise<TreeNode[] | null> {

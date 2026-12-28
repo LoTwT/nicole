@@ -177,29 +177,45 @@ export function searchLineSegments(
   return segments;
 }
 
-const FNV_OFFSET_BASIS = 14695981039346656037n;
-const FNV_PRIME = 1099511628211n;
-const FNV_MASK = (1n << 64n) - 1n;
-
 export function searchFingerprint(text: string): string {
-  let first = FNV_OFFSET_BASIS;
-  let second = FNV_OFFSET_BASIS;
-  for (let index = 0; index < text.length; index += 1) {
+  let fHi = 0xcbf29ce4;
+  let fLo = 0x84222325;
+  let sHi = 0xcbf29ce4;
+  let sLo = 0x84222325;
+  const length = text.length;
+  for (let index = 0; index < length; index += 1) {
     const unit = text.charCodeAt(index);
-    const low = BigInt(unit & 0xff);
-    const high = BigInt((unit >> 8) & 0xff);
-    first = ((first ^ low) * FNV_PRIME) & FNV_MASK;
-    first = ((first ^ high) * FNV_PRIME) & FNV_MASK;
-    second = (second * FNV_PRIME) & FNV_MASK;
-    second ^= low;
-    second = (second * FNV_PRIME) & FNV_MASK;
-    second ^= high;
-  }
-  return `${hex64(first)}${hex64(second)}`;
-}
+    const low = unit & 0xff;
+    const high = (unit >>> 8) & 0xff;
 
-function hex64(value: bigint): string {
-  return value.toString(16).padStart(16, "0");
+    fLo = (fLo ^ low) >>> 0;
+    let t0 = (fLo & 0xffff) * 0x1b3;
+    let t1 = (fLo >>> 16) * 0x1b3 + (t0 >>> 16);
+    fHi = (Math.imul(fHi, 0x1b3) + ((fLo << 8) >>> 0) + (t1 >>> 16)) >>> 0;
+    fLo = (((t1 & 0xffff) << 16) | (t0 & 0xffff)) >>> 0;
+
+    fLo = (fLo ^ high) >>> 0;
+    t0 = (fLo & 0xffff) * 0x1b3;
+    t1 = (fLo >>> 16) * 0x1b3 + (t0 >>> 16);
+    fHi = (Math.imul(fHi, 0x1b3) + ((fLo << 8) >>> 0) + (t1 >>> 16)) >>> 0;
+    fLo = (((t1 & 0xffff) << 16) | (t0 & 0xffff)) >>> 0;
+
+    t0 = (sLo & 0xffff) * 0x1b3;
+    t1 = (sLo >>> 16) * 0x1b3 + (t0 >>> 16);
+    sHi = (Math.imul(sHi, 0x1b3) + ((sLo << 8) >>> 0) + (t1 >>> 16)) >>> 0;
+    sLo = ((((t1 & 0xffff) << 16) | (t0 & 0xffff)) ^ low) >>> 0;
+
+    t0 = (sLo & 0xffff) * 0x1b3;
+    t1 = (sLo >>> 16) * 0x1b3 + (t0 >>> 16);
+    sHi = (Math.imul(sHi, 0x1b3) + ((sLo << 8) >>> 0) + (t1 >>> 16)) >>> 0;
+    sLo = ((((t1 & 0xffff) << 16) | (t0 & 0xffff)) ^ high) >>> 0;
+  }
+  return (
+    fHi.toString(16).padStart(8, "0") +
+    fLo.toString(16).padStart(8, "0") +
+    sHi.toString(16).padStart(8, "0") +
+    sLo.toString(16).padStart(8, "0")
+  );
 }
 
 export function locateSearchMatch(
@@ -231,7 +247,12 @@ export function locateSearchMatch(
     return null;
   }
 
-  const endLineStart = lineStartOffset(docText, match.endLine);
+  const endLineStart =
+    match.endLine === line.line
+      ? lineStart
+      : match.endLine > line.line
+        ? lineStartOffset(docText, match.endLine - line.line + 1, lineStart)
+        : null;
   if (endLineStart === null || endLineStart < lineStart) return null;
   const endNewline = docText.indexOf("\n", endLineStart);
   const endLineEnd =
@@ -244,9 +265,13 @@ export function locateSearchMatch(
   return { from, to };
 }
 
-function lineStartOffset(text: string, line: number): number | null {
+function lineStartOffset(
+  text: string,
+  line: number,
+  initialStart = 0,
+): number | null {
   if (line < 1) return null;
-  let start = 0;
+  let start = initialStart;
   for (let current = 1; current < line; current += 1) {
     const newline = text.indexOf("\n", start);
     if (newline === -1) return null;

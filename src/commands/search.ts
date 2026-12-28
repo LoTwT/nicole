@@ -53,28 +53,56 @@ export function rememberRecentCommandId(
 }
 
 let pinyinMatcher: Promise<PinyinMatcher> | null = null;
+const PINYIN_CACHE_LIMIT = 8_192;
+const NON_ASCII_PATTERN = /[^\x00-\x7f]/;
 
 export function loadPinyinMatcher(): Promise<PinyinMatcher> {
-  pinyinMatcher ??= import("pinyin-pro").then(({ pinyin }) => ({
-    full: (text) =>
-      pinyin(text, {
-        toneType: "none",
-        type: "array",
-        nonZh: "consecutive",
-      }).join(""),
-    initials: (text) =>
-      pinyin(text, {
-        pattern: "first",
-        toneType: "none",
-        type: "array",
-        nonZh: "consecutive",
-      }).join(""),
-  }));
+  pinyinMatcher ??= import("pinyin-pro").then(({ pinyin }) => {
+    const fullCache = new Map<string, string>();
+    const initialsCache = new Map<string, string>();
+    return {
+      full: (text) => {
+        if (!NON_ASCII_PATTERN.test(text)) return text;
+        let cached = fullCache.get(text);
+        if (cached !== undefined) return cached;
+        cached = pinyin(text, {
+          toneType: "none",
+          type: "array",
+          nonZh: "consecutive",
+        }).join("");
+        if (fullCache.size >= PINYIN_CACHE_LIMIT) fullCache.clear();
+        fullCache.set(text, cached);
+        return cached;
+      },
+      initials: (text) => {
+        if (!NON_ASCII_PATTERN.test(text)) return text;
+        let cached = initialsCache.get(text);
+        if (cached !== undefined) return cached;
+        cached = pinyin(text, {
+          pattern: "first",
+          toneType: "none",
+          type: "array",
+          nonZh: "consecutive",
+        }).join("");
+        if (initialsCache.size >= PINYIN_CACHE_LIMIT) initialsCache.clear();
+        initialsCache.set(text, cached);
+        return cached;
+      },
+    };
+  });
   return pinyinMatcher;
 }
 
+const normalizedCache = new Map<string, string>();
+const NORMALIZED_CACHE_LIMIT = 8_192;
+
 function normalize(value: string): string {
-  return value.toLowerCase().replace(/[\s_-]+/g, "");
+  let cached = normalizedCache.get(value);
+  if (cached !== undefined) return cached;
+  cached = value.toLowerCase().replace(/[\s_-]+/g, "");
+  if (normalizedCache.size >= NORMALIZED_CACHE_LIMIT) normalizedCache.clear();
+  normalizedCache.set(value, cached);
+  return cached;
 }
 
 export function normalizeSearchText(value: string): string {
@@ -105,16 +133,20 @@ export function textMatchRank(
   base = 0,
 ): number | null {
   if (!normalizedQuery) return base;
-  const value = normalize(text);
-  const ranks = [rank(value, normalizedQuery, base)];
-  if (matcher) {
-    ranks.push(
-      rank(normalize(matcher.full(text)), normalizedQuery, base + 2),
-      rank(normalize(matcher.initials(text)), normalizedQuery, base + 4),
-    );
+  let best = rank(normalize(text), normalizedQuery, base);
+  if (best === base || !matcher) return best;
+  const fullRank = rank(normalize(matcher.full(text)), normalizedQuery, base + 2);
+  if (fullRank !== null && (best === null || fullRank < best)) best = fullRank;
+  if (best !== null && best <= base + 4) return best;
+  const initialsRank = rank(
+    normalize(matcher.initials(text)),
+    normalizedQuery,
+    base + 4,
+  );
+  if (initialsRank !== null && (best === null || initialsRank < best)) {
+    best = initialsRank;
   }
-  const matches = ranks.filter((item): item is number => item !== null);
-  return matches.length === 0 ? null : Math.min(...matches);
+  return best;
 }
 
 function matchRank(
@@ -122,16 +154,29 @@ function matchRank(
   query: string,
   matcher: PinyinMatcher | null,
 ): number | null {
-  const label = normalize(command.label);
-  const extra = normalize(command.pinyin ?? "");
-  const ranks = [rank(label, query, 0), rank(extra, query, 6)];
+  let best = rank(normalize(command.label), query, 0);
+  if (best === 0) return 0;
   if (matcher) {
-    const full = normalize(matcher.full(command.label));
-    const initials = normalize(matcher.initials(command.label));
-    ranks.push(rank(full, query, 2), rank(initials, query, 4));
+    const fullRank = rank(normalize(matcher.full(command.label)), query, 2);
+    if (fullRank !== null && (best === null || fullRank < best)) best = fullRank;
+    if (best === null || best > 4) {
+      const initialsRank = rank(
+        normalize(matcher.initials(command.label)),
+        query,
+        4,
+      );
+      if (initialsRank !== null && (best === null || initialsRank < best)) {
+        best = initialsRank;
+      }
+    }
   }
-  const available = ranks.filter((value): value is number => value !== null);
-  return available.length === 0 ? null : Math.min(...available);
+  if (best === null || best > 6) {
+    const extraRank = rank(normalize(command.pinyin ?? ""), query, 6);
+    if (extraRank !== null && (best === null || extraRank < best)) {
+      best = extraRank;
+    }
+  }
+  return best;
 }
 
 export interface FilterCommandsOptions {
@@ -148,10 +193,11 @@ export function filterCommands(
   const normalized = normalize(query);
   const recentIds = options.recentIds ?? [];
   const matcher = options.matcher ?? null;
+  const recentIndex = new Map(recentIds.map((id, index) => [id, index]));
   if (!normalized) {
     return [...commands].sort((left, right) => {
-      const leftIndex = recentIds.indexOf(left.id);
-      const rightIndex = recentIds.indexOf(right.id);
+      const leftIndex = recentIndex.get(left.id) ?? -1;
+      const rightIndex = recentIndex.get(right.id) ?? -1;
       if (leftIndex !== -1 || rightIndex !== -1) {
         if (leftIndex === -1) return 1;
         if (rightIndex === -1) return -1;
@@ -166,7 +212,7 @@ export function filterCommands(
       command,
       index,
       rank: matchRank(command, normalized, matcher),
-      recent: recentIds.indexOf(command.id),
+      recent: recentIndex.get(command.id) ?? -1,
     }))
     .filter(
       (entry): entry is typeof entry & { rank: number } => entry.rank !== null,

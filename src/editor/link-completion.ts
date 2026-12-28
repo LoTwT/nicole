@@ -11,7 +11,7 @@ import {
   encodeWorkspaceLinkPath,
   relativeWorkspaceLinkPath,
 } from "../app/link-references";
-import { scanFrontmatterLines } from "./frontmatter";
+import { cachedFrontmatterLines } from "./markdown-context";
 
 export interface WorkspaceLinkCompletionOptions {
   getSource(): string | null;
@@ -23,7 +23,57 @@ const EXCLUDED =
   /^(?:FencedCode|CodeBlock|InlineCode|HTMLBlock|HTMLTag|Comment|CommentBlock|ProcessingInstruction|ProcessingInstructionBlock|Frontmatter|YAMLFrontmatter|CodeText)$/;
 
 function metadataEnd(state: EditorState): number {
-  return scanFrontmatterLines(state.doc)?.closingEnd ?? 0;
+  return cachedFrontmatterLines(state.doc)?.closingEnd ?? 0;
+}
+
+interface IndexedWorkspaceFile {
+  readonly file: string;
+  readonly lower: string;
+}
+
+const indexedFilesCache = new WeakMap<
+  readonly string[],
+  readonly IndexedWorkspaceFile[]
+>();
+
+function indexedWorkspaceFiles(
+  files: readonly string[],
+): readonly IndexedWorkspaceFile[] {
+  const cached = indexedFilesCache.get(files);
+  if (cached !== undefined) return cached;
+  const seen = new Set<string>();
+  const result: IndexedWorkspaceFile[] = [];
+  for (const file of files) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (
+      !/\.md$/i.test(file) ||
+      file.startsWith("/") ||
+      /[\u0000-\u001F\u007F\\:]/.test(file)
+    ) {
+      continue;
+    }
+    const parts = file.split("/");
+    let valid = true;
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i]!;
+      if (
+        part === "" ||
+        part === "." ||
+        part === ".." ||
+        (i < parts.length - 1 &&
+          (part.startsWith(".") || part === "node_modules"))
+      ) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) {
+      result.push({ file, lower: file.toLocaleLowerCase() });
+    }
+  }
+  indexedFilesCache.set(files, result);
+  return result;
 }
 
 function excludedContext(context: CompletionContext): boolean {
@@ -119,31 +169,19 @@ export function createWorkspaceLinkCompletionSource(
       decodedQuery = decodeURIComponent(query);
     } catch {}
     const lowered = decodedQuery.toLocaleLowerCase();
-    const files = [...new Set(options.getFiles())]
-      .filter(
-        (file) =>
-          /\.md$/i.test(file) &&
-          !file.startsWith("/") &&
-          !/[\u0000-\u001F\u007F\\:]/.test(file) &&
-          file
-            .split("/")
-            .every(
-              (part, index, parts) =>
-                part !== "" &&
-                part !== "." &&
-                part !== ".." &&
-                (index === parts.length - 1 ||
-                  (!part.startsWith(".") && part !== "node_modules")),
-            ),
-      )
-      .filter(
-        (file) =>
-          file.toLocaleLowerCase().includes(lowered) ||
-          relativeWorkspaceLinkPath(source, file)
-            .toLocaleLowerCase()
-            .startsWith(lowered),
-      )
-      .slice(0, 100);
+    const candidates = indexedWorkspaceFiles(options.getFiles());
+    const files: string[] = [];
+    for (const { file, lower } of candidates) {
+      if (
+        lower.includes(lowered) ||
+        relativeWorkspaceLinkPath(source, file)
+          .toLocaleLowerCase()
+          .startsWith(lowered)
+      ) {
+        files.push(file);
+        if (files.length >= 100) break;
+      }
+    }
     const tail = context.state.doc.sliceString(context.pos, line.to);
     const rest = (wiki ? /^[^\[\]\r\n]*/ : /^[^\s<>()]*/).exec(tail)![0];
     return {

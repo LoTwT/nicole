@@ -1,18 +1,10 @@
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  ref,
-  shallowRef,
-  watch,
-} from "vue";
+import { computed, ref, shallowRef } from "vue";
 
 import { parseDelimitedTable, type ParsedDelimitedTable } from "../app/csv";
 import { revealLabel, type AppPlatform } from "../app/platform";
 import type { OpenPolicy } from "../app/tabs";
-import { readPreviewText } from "../services/backend";
-import { copyText } from "../services/clipboard";
+import { useTextPreviewLoader } from "../app/use-text-preview";
 import NonMarkdownPlaceholder from "./NonMarkdownPlaceholder.vue";
 
 const props = defineProps<{
@@ -38,33 +30,52 @@ const emit = defineEmits<{
 const scrollerEl = ref<HTMLDivElement | null>(null);
 const contentEl = ref<HTMLElement | null>(null);
 const placeholderRef = ref<{ focusCanvas: () => void } | null>(null);
-
-const state = ref<
-  "loading" | "ok" | "tooLarge" | "binary" | "invalidUtf8" | "unsupported" | "error"
->("loading");
 const viewMode = ref<"table" | "raw">("table");
-const effectiveSize = ref(props.size);
-const effectiveOpenPolicy = ref<OpenPolicy>(props.openPolicy ?? "direct");
-const rawContent = shallowRef("");
 const parsedTable = shallowRef<ParsedDelimitedTable | null>(null);
-
-let loadSequence = 0;
 
 const delimiter = computed<"," | "\t">(() =>
   /\.tsv$/i.test(props.name) ? "\t" : ",",
 );
 
-const sizeLabel = computed(() => {
-  const size = effectiveSize.value;
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+const {
+  state,
+  effectiveSize,
+  effectiveOpenPolicy,
+  rawContent,
+  sizeLabel,
+  isOpenBlocked,
+  fallbackReason,
+  copyAll,
+  handleOpenDefault,
+  handleKeydown,
+  focusCanvas,
+} = useTextPreviewLoader({
+  props,
+  defaultPolicy: "direct",
+  binaryReason: "此文件为二进制内容，无法以表格预览",
+  scrollerEl,
+  contentEl,
+  placeholderRef,
+  onReset: () => {
+    parsedTable.value = null;
+  },
+  onContent: (content) => {
+    parsedTable.value = parseDelimitedTable(content, delimiter.value);
+    return true;
+  },
+  onEmit: {
+    openDefault: () => emit("open-default"),
+    notice: (message, tone) => emit("notice", message, tone),
+    settled: () => emit("settled"),
+    metaUpdate: (payload) => emit("meta-update", payload),
+  },
 });
 
 const dimensionsLabel = computed(() => {
   const table = parsedTable.value;
-  if (!table || table.empty) return null;
-  return `${table.totalRows} 行 × ${table.totalCols} 列`;
+  return !table || table.empty
+    ? null
+    : `${table.totalRows} 行 × ${table.totalCols} 列`;
 });
 
 const metadataTitle = computed(() =>
@@ -86,155 +97,7 @@ const truncationMessage = computed(() => {
   return `${parts.join("，")}，完整查看请使用默认应用打开`;
 });
 
-const isOpenBlocked = computed(() => effectiveOpenPolicy.value === "blocked");
-
-const fallbackReason = computed(() => {
-  switch (state.value) {
-    case "tooLarge":
-      return "文件体积超过 512 KB，请使用默认应用打开查看";
-    case "binary":
-      return "此文件为二进制内容，无法以表格预览";
-    case "invalidUtf8":
-      return "暂不支持非 UTF-8 编码文本";
-    case "error":
-      return "无法读取这个文件";
-    default:
-      return "无法预览此类型的文件";
-  }
-});
-
-function normalizePolicy(value: string | undefined): OpenPolicy {
-  if (value === "direct" || value === "blocked" || value === "confirm") {
-    return value;
-  }
-  return props.openPolicy ?? "direct";
-}
-
-async function loadContent() {
-  if (/\.md$/i.test(props.path)) {
-    return;
-  }
-  const sequence = ++loadSequence;
-  effectiveSize.value = props.size;
-  effectiveOpenPolicy.value = props.openPolicy ?? "direct";
-
-  if (props.missing) {
-    rawContent.value = "";
-    parsedTable.value = null;
-    state.value = "error";
-    emit("settled");
-    return;
-  }
-
-  state.value = "loading";
-  try {
-    const result = await readPreviewText(props.path, props.generation);
-    if (sequence !== loadSequence) {
-      return;
-    }
-    const policy = normalizePolicy(result.openPolicy);
-    effectiveSize.value = result.size;
-    effectiveOpenPolicy.value = policy;
-    emit("meta-update", { size: result.size, openPolicy: policy });
-
-    if (result.status !== "ok") {
-      rawContent.value = "";
-      parsedTable.value = null;
-      if (
-        result.status === "tooLarge" ||
-        result.status === "binary" ||
-        result.status === "invalidUtf8" ||
-        result.status === "unsupported"
-      ) {
-        state.value = result.status;
-      } else {
-        state.value = "unsupported";
-      }
-      emit("settled");
-      return;
-    }
-
-    rawContent.value = result.content;
-    parsedTable.value = parseDelimitedTable(result.content, delimiter.value);
-    state.value = "ok";
-    await nextTick();
-    emit("settled");
-  } catch {
-    if (sequence !== loadSequence) {
-      return;
-    }
-    rawContent.value = "";
-    parsedTable.value = null;
-    state.value = "error";
-    emit("settled");
-  }
-}
-
-async function copyAll() {
-  if (await copyText(rawContent.value)) {
-    emit("notice", "已复制全文", "success");
-  } else {
-    emit("notice", "复制失败", "danger");
-  }
-}
-
-function handleOpenDefault() {
-  if (isOpenBlocked.value) {
-    emit("notice", "此文件为可执行或脚本类型，已禁用直接打开", "muted");
-    return;
-  }
-  emit("open-default");
-}
-
-function handleKeydown(event: KeyboardEvent) {
-  if (
-    event.isComposing ||
-    event.keyCode === 229 ||
-    event.altKey ||
-    event.shiftKey
-  ) {
-    return;
-  }
-  const mod =
-    props.platform === "macos"
-      ? event.metaKey && !event.ctrlKey
-      : event.ctrlKey && !event.metaKey;
-  if (mod && event.key.toLowerCase() === "a") {
-    const target = contentEl.value;
-    if (!target) return;
-    event.preventDefault();
-    const selection = window.getSelection();
-    if (selection) {
-      selection.selectAllChildren(target);
-    }
-  }
-}
-
-function focusCanvas() {
-  if (scrollerEl.value) {
-    scrollerEl.value.focus({ preventScroll: true });
-  } else {
-    placeholderRef.value?.focusCanvas();
-  }
-}
-
 defineExpose({ focusCanvas });
-
-watch(
-  () => [props.path, props.generation, props.revision, props.missing] as const,
-  ([nextPath], previous) => {
-    if (previous && previous[0] !== nextPath) {
-      scrollerEl.value?.scrollTo?.(0, 0);
-    }
-    void loadContent();
-  },
-  { immediate: true },
-);
-
-onBeforeUnmount(() => {
-  rawContent.value = "";
-  parsedTable.value = null;
-});
 </script>
 
 <template>

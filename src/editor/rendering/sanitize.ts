@@ -7,7 +7,10 @@ import {
 
 export { escapeHtml, normalizeCssForInspection, throwIfAborted };
 
+const SUSPECT_CSS_RESOURCE = /[\\/@uU]/;
+
 function externalCssResource(source: string): boolean {
+  if (!SUSPECT_CSS_RESOURCE.test(source)) return false;
   const normalized = normalizeCssForInspection(source);
   if (/@import|@font-face/i.test(normalized)) return true;
   for (const match of normalized.matchAll(/\burl\s*\(([^)]*)\)/gi)) {
