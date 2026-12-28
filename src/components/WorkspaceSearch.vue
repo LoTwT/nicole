@@ -10,7 +10,15 @@ import {
   type SearchOpenTarget,
   type SearchResultLine,
 } from "../app/workspace-search";
-import { searchWorkspace, type WorkspaceSearch } from "../services/search";const props = defineProps<{ generation: number }>();
+import { searchWorkspace, type WorkspaceSearch } from "../services/search";
+
+const props = withDefaults(
+  defineProps<{
+    generation: number;
+    autoFocus?: boolean;
+  }>(),
+  { autoFocus: true },
+);
 
 const emit = defineEmits<{
   close: [];
@@ -200,7 +208,13 @@ watch(
 );
 
 onMounted(() => {
-  void nextTick(() => input.value?.focus());
+  if (props.autoFocus !== false) {
+    void nextTick(() => {
+      if (props.autoFocus !== false) {
+        input.value?.focus();
+      }
+    });
+  }
 });
 
 onBeforeUnmount(() => {

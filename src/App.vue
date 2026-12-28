@@ -1,9 +1,25 @@
+<script lang="ts">
+import { defineAsyncComponent } from "vue";
+
+const SettingsView = defineAsyncComponent(
+  () => import("./components/SettingsView.vue"),
+);
+const ComparisonPane = defineAsyncComponent(
+  () => import("./components/ComparisonPane.vue"),
+);
+const FormatToolbar = defineAsyncComponent(
+  () => import("./components/FormatToolbar.vue"),
+);
+const Outline = defineAsyncComponent(
+  () => import("./components/Outline.vue"),
+);
+</script>
+
 <script setup lang="ts">
 import { EditorSelection, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import {
   computed,
-  defineAsyncComponent,
   markRaw,
   nextTick,
   onBeforeUnmount,
@@ -12,6 +28,8 @@ import {
   shallowRef,
   watch,
   watchEffect,
+  type Component,
+  type ShallowRef,
 } from "vue";
 
 import {
@@ -113,21 +131,15 @@ import type { TreeNode } from "./app/file-tree";
 import AppBanner from "./components/AppBanner.vue";
 import AppDialog from "./components/AppDialog.vue";
 import RecoveryDialog from "./components/RecoveryDialog.vue";
-import UnusedImagesDialog from "./components/UnusedImagesDialog.vue";
 import AppSidebar from "./components/AppSidebar.vue";
 import CommandPalette from "./components/CommandPalette.vue";
-import ComparisonPane, { type ComparisonDocument } from "./components/ComparisonPane.vue";
+import type { ComparisonDocument } from "./components/ComparisonPane.vue";
 import EmptyState from "./components/EmptyState.vue";
 import FindReplacePanel from "./components/FindReplacePanel.vue";
-import FormatToolbar from "./components/FormatToolbar.vue";
-import FrontmatterDialog from "./components/FrontmatterDialog.vue";
 import LinkImageEditor from "./components/LinkImageEditor.vue";
 import type { ImageBackdrop } from "./components/ImagePreview.vue";
 import NoFilePlaceholder from "./components/NoFilePlaceholder.vue";
-import Outline from "./components/Outline.vue";
-import SettingsView, {
-  type SettingsCategoryId,
-} from "./components/SettingsView.vue";
+import type { SettingsCategoryId } from "./components/SettingsView.vue";
 import SlashMenu from "./components/SlashMenu.vue";
 import StatusBar from "./components/StatusBar.vue";
 import TopBar, { type TopBarTab } from "./components/TopBar.vue";
@@ -269,9 +281,15 @@ const editorHost = ref<HTMLElement | null>(null);
 const sidebar = ref<InstanceType<typeof AppSidebar> | null>(null);
 const emptyState = ref<InstanceType<typeof EmptyState> | null>(null);
 const settingsView = ref<InstanceType<typeof SettingsView> | null>(null);
+let pendingSettingsFocus = false;
 const settingsCategory = ref<SettingsCategoryId>("appearance");
 const topBar = ref<InstanceType<typeof TopBar> | null>(null);
 const palette = ref<InstanceType<typeof CommandPalette> | null>(null);
+const frontmatterDialogComponent: ShallowRef<Component | null> =
+  shallowRef(null);
+const unusedImagesDialogComponent: ShallowRef<Component | null> =
+  shallowRef(null);
+let loadingUnusedImagesDialog = false;
 const appInfo = ref<AppInfo | null>(null);
 const workspace = ref<WorkspaceState | null>(null);
 const tabs = ref<TabModel[]>([]);
@@ -335,6 +353,7 @@ const isWide = computed(() => viewportWidth.value >= 960);
 const isCompactTopBar = computed(() => viewportWidth.value < 760);
 
 const outlinePanel = ref<InstanceType<typeof Outline> | null>(null);
+let pendingOutlineFocus: { tabId: number } | null = null;
 const outlineAside = ref<HTMLElement | null>(null);
 const formatToolbarState = shallowRef<FormatToolbarState>(
   EMPTY_FORMAT_TOOLBAR_STATE,
@@ -531,12 +550,32 @@ async function cleanupUnusedImages() {
   if (current === null || isAnyModalBlocking({ includeDocumentDialog: true })) {
     return;
   }
+  if (unusedImagesDialogComponent.value === null) {
+    if (loadingUnusedImagesDialog) return;
+    loadingUnusedImagesDialog = true;
+    try {
+      const mod = await import("./components/UnusedImagesDialog.vue");
+      unusedImagesDialogComponent.value = markRaw(mod.default);
+    } catch (error) {
+      showNotice(`无法打开清理未引用图片：${errorText(error)}`, "danger");
+      return;
+    } finally {
+      loadingUnusedImagesDialog = false;
+    }
+    if (
+      workspace.value?.generation !== current.generation ||
+      isAnyModalBlocking({ includeDocumentDialog: true })
+    ) {
+      return;
+    }
+  }
   closePopovers({
     linkImage: true,
     slash: true,
     modeMenu: true,
     formatToolbar: true,
     outline: "focus-toggle",
+    palette: true,
   });
   const generation = current.generation;
   unusedImagesDialog.value = {
@@ -1118,11 +1157,28 @@ let frontmatterOpenSequence = 0;
 async function openFrontmatter() {
   const tab = currentMarkdown.value;
   const view = editor?.view;
-  if (!tab || !view || view.compositionStarted || view.composing || documentDialogOpen()) return;
+  if (
+    !tab ||
+    !view ||
+    view.compositionStarted ||
+    view.composing ||
+    isAnyModalBlocking({ includeDocumentDialog: true })
+  ) {
+    return;
+  }
   const doc = view.state.doc;
   const request = ++frontmatterOpenSequence;
   try {
-    const { readFrontmatter, applyFrontmatter } = await import("./app/frontmatter");
+    const [{ readFrontmatter, applyFrontmatter }, dialogModule] =
+      await Promise.all([
+        import("./app/frontmatter"),
+        frontmatterDialogComponent.value
+          ? Promise.resolve(null)
+          : import("./components/FrontmatterDialog.vue"),
+      ]);
+    if (dialogModule !== null) {
+      frontmatterDialogComponent.value = markRaw(dialogModule.default);
+    }
     if (
       request !== frontmatterOpenSequence ||
       currentMarkdown.value?.id !== tab.id ||
@@ -1130,7 +1186,7 @@ async function openFrontmatter() {
       view.state.doc !== doc ||
       view.compositionStarted ||
       view.composing ||
-      documentDialogOpen()
+      isAnyModalBlocking({ includeDocumentDialog: true })
     ) {
       return;
     }
@@ -1142,6 +1198,7 @@ async function openFrontmatter() {
       formatToolbar: true,
       outline: "focus-toggle",
       find: "keep-focus",
+      palette: true,
     });
     frontmatterSession.value = { tabId: tab.id, view, doc, draft, applyFrontmatter };
   } catch (cause) { showNotice(errorText(cause), "danger"); }
@@ -1281,8 +1338,19 @@ const popovers = usePopoversAndFocus({
   closeFormatToolbarMenus: () => formatToolbar.value?.closeMenus(),
   closeFind: (closeOptions) => editor?.search.close(closeOptions),
   closeCommandPalette,
-  focusOutlineActiveHeading: () => outlinePanel.value?.focusActiveHeading(),
-  focusSearchInput: () => sidebar.value?.focusSearchInput(),
+  focusOutlineActiveHeading: () => {
+    if (outlinePanel.value !== null) {
+      pendingOutlineFocus = null;
+      outlinePanel.value.focusActiveHeading();
+    } else if (activeTabId.value !== null && !outlinePanelFixed.value) {
+      pendingOutlineFocus = { tabId: activeTabId.value };
+    }
+  },
+  focusSearchInput: () => {
+    if (canAutoFocusWorkspaceSearch.value) {
+      sidebar.value?.focusSearchInput();
+    }
+  },
   focusSearchButton: () => sidebar.value?.focusSearchButton(),
 });
 
@@ -4720,8 +4788,12 @@ function openSettings() {
   if (existing !== null) {
     if (activeTabId.value === existing.id) {
       invalidateOlderOrdinaryOpens();
+      pendingSettingsFocus = true;
       void nextTick(() => {
-        settingsView.value?.focusEntry();
+        if (settingsView.value !== null && canAutoFocusSettings.value) {
+          pendingSettingsFocus = false;
+          settingsView.value.focusEntry();
+        }
       });
     } else {
       void activateTab(existing.id);
@@ -4732,6 +4804,103 @@ function openSettings() {
   insertTab(tab);
   void activateTab(tab.id);
 }
+
+const pendingWorkspaceSearchFocus = ref(false);
+
+const canAutoFocusSettings = computed(
+  () =>
+    currentSettings.value !== null &&
+    !isAnyModalBlocking({ includeDocumentDialog: true }) &&
+    paletteSession.value === null,
+);
+
+const canAutoFocusWorkspaceSearch = computed(
+  () =>
+    pendingWorkspaceSearchFocus.value &&
+    searchOpen.value &&
+    sidebarShown.value &&
+    !isAnyModalBlocking({ includeDocumentDialog: true }) &&
+    paletteSession.value === null,
+);
+
+function requestWorkspaceSearch() {
+  if (
+    workspace.value === null ||
+    isAnyModalBlocking({ includeRecoveryChecking: true })
+  ) {
+    return;
+  }
+  pendingWorkspaceSearchFocus.value = true;
+  openWorkspaceSearch();
+}
+
+function handleMainContentPointerDown(event: PointerEvent) {
+  pendingWorkspaceSearchFocus.value = false;
+  handleContentPointerDown(event);
+}
+
+watch(
+  [
+    searchOpen,
+    sidebarShown,
+    activeTabId,
+    () => isAnyModalBlocking({ includeDocumentDialog: true }),
+    () => paletteSession.value !== null,
+  ] as const,
+  ([open, shown, tabId, blocked, inPalette], previous) => {
+    if (!open || !shown || blocked || inPalette) {
+      pendingWorkspaceSearchFocus.value = false;
+      return;
+    }
+    if (previous && previous[2] !== tabId) {
+      pendingWorkspaceSearchFocus.value = false;
+    }
+  },
+);
+
+watch(
+  [settingsView, canAutoFocusSettings] as const,
+  ([instance, canFocus]) => {
+    if (!canFocus) {
+      pendingSettingsFocus = false;
+      return;
+    }
+    if (instance !== null && pendingSettingsFocus) {
+      pendingSettingsFocus = false;
+      instance.focusEntry();
+    }
+  },
+  { flush: "post" },
+);
+
+watch(
+  [
+    outlinePanel,
+    outlineDisplayed,
+    outlinePanelFixed,
+    activeTabId,
+    () => isAnyModalBlocking({ includeDocumentDialog: true }),
+    () => paletteSession.value !== null,
+  ] as const,
+  ([instance, displayed, fixed, tabId, blocked, inPalette]) => {
+    if (
+      pendingOutlineFocus === null ||
+      !displayed ||
+      fixed ||
+      blocked ||
+      inPalette ||
+      tabId !== pendingOutlineFocus.tabId
+    ) {
+      pendingOutlineFocus = null;
+      return;
+    }
+    if (instance !== null) {
+      pendingOutlineFocus = null;
+      instance.focusActiveHeading();
+    }
+  },
+  { flush: "post" },
+);
 
 async function runCheckForUpdates() {
   try {
@@ -5389,7 +5558,7 @@ function commandContext(view: CommandContext["view"]): CommandContext {
         cycleTab(-1);
       },
       openCommandPalette,
-      openWorkspaceSearch,
+      openWorkspaceSearch: requestWorkspaceSearch,
     },
   };
 }
@@ -6126,13 +6295,14 @@ defineExpose({
       :is-dark="isDark"
       :settings-active="currentSettings !== null"
       :search-active="searchOpen"
+      :search-auto-focus="canAutoFocusWorkspaceSearch"
       :show-all-files="showAllFiles"
       :hide-markdown-extension="effectiveHideMarkdownExtension"
       @motion-done="clearSidebarMotion"
       @hide-sidebar="toggleSidebar"
       @open-folder="chooseFolder"
       @toggle-theme="toggleTheme"
-      @search-all="openWorkspaceSearch"
+      @search-all="requestWorkspaceSearch"
       @close-search="closeWorkspaceSearch"
       @open-search-result="openSearchResult"
       @width-change="updateSidebarWidth"
@@ -6151,7 +6321,7 @@ defineExpose({
 
     <div
       class="relative flex min-w-0 flex-1 flex-col"
-      @pointerdown.capture="handleContentPointerDown"
+      @pointerdown.capture="handleMainContentPointerDown"
     >
       <TopBar
         ref="topBar"
@@ -6251,6 +6421,7 @@ defineExpose({
             <SettingsView
               v-else-if="currentSettings"
               ref="settingsView"
+              :auto-focus="canAutoFocusSettings"
               :platform="platform"
               :version="appInfo?.version ?? null"
               :theme="theme"
@@ -6451,10 +6622,18 @@ defineExpose({
     <AppDialog :open="referenceRenamePhase === 'preparing' || referenceRenamePhase === 'writing'" title="正在重命名并更新引用">
       <p class="m-0" role="status">正在核对并更新文件，完成前请稍候。</p>
     </AppDialog>
-    <FrontmatterDialog v-if="frontmatterSession" :draft="frontmatterSession.draft" :apply-frontmatter="frontmatterSession.applyFrontmatter" @cancel="frontmatterSession = null" @apply="applyFrontmatterChange" />
+    <component
+      :is="frontmatterDialogComponent"
+      v-if="frontmatterSession && frontmatterDialogComponent"
+      :draft="frontmatterSession.draft"
+      :apply-frontmatter="frontmatterSession.applyFrontmatter"
+      @cancel="frontmatterSession = null"
+      @apply="applyFrontmatterChange"
+    />
 
-    <UnusedImagesDialog
-      v-if="unusedImagesDialog !== null"
+    <component
+      :is="unusedImagesDialogComponent"
+      v-if="unusedImagesDialog !== null && unusedImagesDialogComponent"
       :open="true"
       :loading="unusedImagesDialog.loading"
       :trashing="unusedImagesDialog.trashing"
