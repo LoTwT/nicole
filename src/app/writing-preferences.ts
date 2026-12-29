@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { stripCssComments } from "../editor/rendering/text-utils";
 import { countWords, countWordsWithBreakdown } from "./word-count";
 
 export const READING_TYPOGRAPHY_LIMITS = {
@@ -84,16 +85,19 @@ export function normalizeWritingPreferences(
 const allowedProperties =
   /^(?:color|background-color|font(?:-family|-size|-weight|-style|-variant)?|line-height|letter-spacing|word-spacing|text-(?:align|decoration|indent|transform|shadow)|border(?:-(?:top|right|bottom|left))?(?:-color|-width|-style|-radius)?|padding(?:-(?:top|right|bottom|left))?|margin(?:-(?:top|right|bottom|left))?|--[a-z][a-z0-9-]*)$/i;
 
+const unsafeReadingCSS =
+  /@|url\s*\(|(?:-webkit-)?image-set\s*\(|expression\s*\(|javascript:|\\|<|>/i;
+
 export function compileReadingCSS(source: string): {
   css: string;
   error: string | null;
 } {
   if (new TextEncoder().encode(source).length > 20000)
     return { css: "", error: "自定义 CSS 不能超过 20 KB" };
-  if (/@|url\s*\(|expression\s*\(|javascript:|\\|<|>/i.test(source))
+  if (unsafeReadingCSS.test(source))
     return { css: "", error: "不支持外部资源、at-rule、转义或复杂选择器" };
-  const clean = source.replace(/\/\*[\s\S]*?\*\//g, "").trim();
-  if (/@|url\s*\(|expression\s*\(|javascript:|\\|<|>/i.test(clean))
+  const clean = stripCssComments(source).trim();
+  if (unsafeReadingCSS.test(clean))
     return { css: "", error: "不支持外部资源或可执行 CSS" };
   if (!clean) return { css: "", error: null };
   let rest = clean;

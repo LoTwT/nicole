@@ -4,6 +4,7 @@ import { EditorSelection, StateField, type EditorState, type Extension } from "@
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 
 import { editorCompositionBridge, isEditorComposing } from "../composition-state";
+import { frontmatterEnd } from "../markdown-context";
 import type { EditorMode, ImageResolver } from "../types";
 import {
   getViewportWindow,
@@ -58,11 +59,13 @@ export function tableRanges(
   window: ViewportWindow | null = null,
 ): TableRange[] {
   const ranges: TableRange[] = [];
+  const metadataEnd = frontmatterEnd(state) ?? 0;
   const tree = syntaxTree(state);
   tree.iterate({
     from: window?.from,
     to: window?.to,
     enter(node) {
+      if (node.name !== "Document" && node.from < metadataEnd) return false;
       if (node.name !== "Table") return;
       if (node.to >= tree.length && tree.length < state.doc.length) return false;
       const from = state.doc.lineAt(node.from).from;

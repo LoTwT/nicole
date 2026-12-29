@@ -323,6 +323,10 @@ function updateTheme(value: ThemeSetting): void {
   emit("update:theme", value);
 }
 
+const activeCategory = computed(
+  () => categories.find((item) => item.id === currentCategory.value) ?? categories[0]!,
+);
+
 function updateCodeTheme(event: Event): void {
   const value = (event.target as HTMLSelectElement).value;
   if (isCodeThemeSetting(value)) {
@@ -475,6 +479,18 @@ defineExpose({ focusEntry });
       :class="isCompactNav ? 'px-6 py-4' : 'px-8 py-7'"
     >
       <div class="mx-auto w-full max-w-[660px]">
+        <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
+          <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
+            {{ activeCategory.label }}
+          </h1>
+          <p
+            class="mb-0 mt-1 text-[12px] text-[var(--text-muted)]"
+            :class="activeCategory.id === 'shortcuts' ? 'leading-relaxed' : ''"
+          >
+            {{ activeCategory.description }}
+          </p>
+        </header>
+
         <section
           v-show="currentCategory === 'appearance'"
           id="settings-panel-appearance"
@@ -483,15 +499,6 @@ defineExpose({ focusEntry });
           data-settings-group="appearance"
           class="motion-enter-settings-pane"
         >
-          <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
-            <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
-              外观
-            </h1>
-            <p class="mb-0 mt-1 text-[12px] text-[var(--text-muted)]">
-              主题外观、整窗背景图片与界面正文字体
-            </p>
-          </header>
-
           <div>
             <h2 class="m-0 mb-3 text-[14px] font-semibold text-[var(--text-primary)]">
               主题
@@ -769,15 +776,6 @@ defineExpose({ focusEntry });
           data-settings-group="file-tree"
           class="motion-enter-settings-pane"
         >
-          <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
-            <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
-              文件树
-            </h1>
-            <p class="mb-0 mt-1 text-[12px] text-[var(--text-muted)]">
-              控制工作区侧栏中的文件可见性与后缀显示
-            </p>
-          </header>
-
           <div>
             <h2 class="m-0 mb-3 text-[14px] font-semibold text-[var(--text-primary)]">
               显示规则
@@ -836,15 +834,6 @@ defineExpose({ focusEntry });
           data-settings-group="editing"
           class="motion-enter-settings-pane"
         >
-          <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
-            <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
-              编辑与写作
-            </h1>
-            <p class="mb-0 mt-1 text-[12px] text-[var(--text-muted)]">
-              格式工具栏、slash 命令、专注打字机、排版尺寸与自定义阅读 CSS
-            </p>
-          </header>
-
           <div>
             <h2 class="m-0 mb-3 text-[14px] font-semibold text-[var(--text-primary)]">
               工具栏与命令
@@ -908,15 +897,6 @@ defineExpose({ focusEntry });
           data-settings-group="shortcuts"
           class="motion-enter-settings-pane"
         >
-          <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
-            <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
-              快捷键
-            </h1>
-            <p class="mb-0 mt-1 text-[12px] leading-relaxed text-[var(--text-muted)]">
-              点击快捷键即可直接按下组合键录制；按 Backspace 清空，按 Esc 取消。设置入口与标签页导航保留默认键位。
-            </p>
-          </header>
-
           <ShortcutSettings
             :keybindings="resolvedWritingPreferences.keybindings"
             :platform="platform"
@@ -934,15 +914,6 @@ defineExpose({ focusEntry });
           data-settings-group="about"
           class="motion-enter-settings-pane"
         >
-          <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
-            <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
-              关于
-            </h1>
-            <p class="mb-0 mt-1 text-[12px] text-[var(--text-muted)]">
-              应用版本信息与更新检查
-            </p>
-          </header>
-
           <div class="flex items-center gap-4 py-2">
             <img
               :src="brandMark"

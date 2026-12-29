@@ -3,16 +3,41 @@ import type { EditorView } from "@codemirror/view";
 export interface ScrollAnchor { source: number; target: number }
 
 export function interpolateScroll(anchors: readonly ScrollAnchor[], source: number): number {
-  if (!anchors.length) return 0;
+  const length = anchors.length;
+  if (!length) return 0;
   if (source <= anchors[0]!.source) return anchors[0]!.target;
-  for (let index = 1; index < anchors.length; index++) {
-    const right = anchors[index]!, left = anchors[index - 1]!;
-    if (source <= right.source) {
-      const distance = right.source - left.source;
-      return left.target + (right.target - left.target) * (distance > 0 ? (source - left.source) / distance : 0);
-    }
+  const last = anchors[length - 1]!;
+  if (source >= last.source) return last.target;
+  let low = 1;
+  let high = length - 1;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (anchors[mid]!.source < source) low = mid + 1;
+    else high = mid;
   }
-  return anchors.at(-1)!.target;
+  const right = anchors[low]!;
+  const left = anchors[low - 1]!;
+  const distance = right.source - left.source;
+  return left.target + (right.target - left.target) * (distance > 0 ? (source - left.source) / distance : 0);
+}
+
+function interpolateScrollReverse(anchors: readonly ScrollAnchor[], target: number): number {
+  const length = anchors.length;
+  if (!length) return 0;
+  if (target <= anchors[0]!.target) return anchors[0]!.source;
+  const last = anchors[length - 1]!;
+  if (target >= last.target) return last.source;
+  let low = 1;
+  let high = length - 1;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (anchors[mid]!.target < target) low = mid + 1;
+    else high = mid;
+  }
+  const right = anchors[low]!;
+  const left = anchors[low - 1]!;
+  const distance = right.target - left.target;
+  return left.source + (right.source - left.source) * (distance > 0 ? (target - left.target) / distance : 0);
 }
 
 export function synchronizeReadingScroll(view: EditorView, preview: HTMLElement, sameDocument: boolean): () => void {
@@ -35,9 +60,9 @@ export function synchronizeReadingScroll(view: EditorView, preview: HTMLElement,
     const byLine = new Map<number, number>();
     byLine.set(1, 0);
     for (const element of preview.querySelectorAll<HTMLElement>("[data-source-line]")) {
-      if (!element.getClientRects().length) continue;
       const line = Number(element.dataset.sourceLine);
       if (!Number.isFinite(line) || line < 1 || byLine.has(line)) continue;
+      if (!element.getClientRects().length) continue;
       byLine.set(line, element.getBoundingClientRect().top - top + preview.scrollTop);
     }
     byLine.set(view.state.doc.lines + 1, preview.scrollHeight);
@@ -76,7 +101,7 @@ export function synchronizeReadingScroll(view: EditorView, preview: HTMLElement,
       if (positions.length > 2) {
         top = from === editor
           ? interpolateScroll(positions, editorSourceLine())
-          : editorTop(interpolateScroll(positions.map((anchor) => ({ source: anchor.target, target: anchor.source })), preview.scrollTop));
+          : editorTop(interpolateScrollReverse(positions, preview.scrollTop));
       } else {
         const range = from.scrollHeight - from.clientHeight;
         top = range > 0 ? from.scrollTop / range * (to.scrollHeight - to.clientHeight) : 0;

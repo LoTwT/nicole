@@ -102,8 +102,8 @@ export function placeLinkImagePopover(
   });
 }
 
-interface InlineLinkTarget {
-  kind: "link";
+interface InlineTarget<K extends LinkImageKind = LinkImageKind> {
+  kind: K;
   from: number;
   to: number;
   textFrom: number;
@@ -115,22 +115,6 @@ interface InlineLinkTarget {
   urlSource: string;
   hasTitle: boolean;
 }
-
-interface ImageTarget {
-  kind: "image";
-  from: number;
-  to: number;
-  textFrom: number;
-  textTo: number;
-  urlFrom: number;
-  urlTo: number;
-  text: string;
-  url: string;
-  urlSource: string;
-  hasTitle: boolean;
-}
-
-type InlineTarget = InlineLinkTarget | ImageTarget;
 
 function inlineTarget(
   state: EditorState,
@@ -222,10 +206,10 @@ interface NewLinkDraft {
 
 export function linkEditorTarget(
   state: EditorState,
-): InlineLinkTarget | NewLinkDraft {
+): InlineTarget<"link"> | NewLinkDraft {
   const range = state.selection.main;
   const existing = inlineTargetInSelection(state, range);
-  if (existing?.kind === "link") return existing;
+  if (existing?.kind === "link") return existing as InlineTarget<"link">;
   if (existing?.kind === "image" && range.empty) {
     return newLinkDraft(state, EditorSelection.cursor(existing.to));
   }

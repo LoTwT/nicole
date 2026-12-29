@@ -204,7 +204,10 @@ function decodeHeadingEntity(source: string, node: {
   return decodeCharacterReference(source.slice(node.from, node.to));
 }
 
+const HEADING_SYNTAX_CHAR = /[\\&*_`~[\]<>!]/;
+
 function visibleHeadingSource(source: string): string {
+  if (!HEADING_SYNTAX_CHAR.test(source)) return source;
   const replacements: { from: number; to: number; text: string }[] = [];
   markdownLanguage.parser.parse(source).iterate({
     enter(node) {

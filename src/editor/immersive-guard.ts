@@ -19,6 +19,7 @@ import {
 import { EditorView, keymap } from "@codemirror/view";
 
 import { isMac, type AppPlatform } from "../app/platform";
+import { frontmatterEnd } from "./markdown-context";
 import type { EditorMode } from "./types";
 
 const leadingMarkNames = new Set([
@@ -74,6 +75,8 @@ export function leadingMarkInfo(
     contentStart: line.from,
     block: false,
   };
+  const metadataEnd = frontmatterEnd(state) ?? 0;
+  if (line.from < metadataEnd) return none;
   if (!mayHaveLeadingMark(state, line)) return none;
 
   const tree = ensureSyntaxTree(state, line.to, 20) ?? syntaxTree(state);

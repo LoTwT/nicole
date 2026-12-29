@@ -75,8 +75,7 @@ function rewriteDestination(
   if (
     destination.startsWith("/")
       ? movedTarget === target
-      : relativeWorkspaceLinkPath(source, target) ===
-        relativeWorkspaceLinkPath(movedSource, movedTarget)
+      : resolveWorkspaceRelativePath(destination, movedSource) === movedTarget
   )
     return null;
   const nextPath = destination.startsWith("/")
@@ -119,6 +118,7 @@ export function planLinkReferenceUpdates(
   isDir: boolean,
 ): ReferenceDocumentUpdate[] {
   const updates: ReferenceDocumentUpdate[] = [];
+  const targetSegment = oldPath.slice(oldPath.lastIndexOf("/") + 1);
   for (const document of documents) {
     const movedSource = renamedReferencePath(
       document.path,
@@ -137,6 +137,16 @@ export function planLinkReferenceUpdates(
           updatedContent: document.content,
         });
       }
+      continue;
+    }
+    if (
+      movedSource === document.path &&
+      targetSegment.length > 0 &&
+      !document.content.includes(targetSegment) &&
+      !document.content.includes("%") &&
+      !document.content.includes("\\") &&
+      !document.content.includes("&")
+    ) {
       continue;
     }
     const edits: ReferenceTextEdit[] = [];

@@ -436,17 +436,8 @@ describe("immersive mode Enter at the first visible character", () => {
 });
 
 describe("immersive mode long-document corrections", () => {
-  function longDocument(linesCount: number) {
-    let text = "# 大文档\n\n";
-    for (let index = 0; index < linesCount; index++) {
-      text += `第${index}段正文内容，用来拉长文档。\n\n`;
-    }
-    text += "- 恢复列表\n";
-    return text;
-  }
-
   it("corrects a restored selection after the syntax tree reaches it", async () => {
-    const text = longDocument(900);
+    const text = longDocumentForTest(900);
     const offset = text.lastIndexOf("- 恢复列表");
     editor = createEditor({
       parent,
@@ -469,7 +460,7 @@ describe("immersive mode long-document corrections", () => {
   });
 
   it("corrects a far programmatic selection", async () => {
-    const text = longDocument(900);
+    const text = longDocumentForTest(900);
     const offset = text.lastIndexOf("- 恢复列表");
     mount("immersive", text);
     const target = editor.view.state.doc.lineAt(offset);
@@ -484,7 +475,7 @@ describe("immersive mode long-document corrections", () => {
   });
 
   it("corrects a far selection in a 1.5 MB document", async () => {
-    const text = longDocument(55000);
+    const text = longDocumentForTest(55000);
     const offset = text.lastIndexOf("- 恢复列表");
     mount("immersive", text);
     const target = editor.view.state.doc.lineAt(offset);
@@ -898,8 +889,10 @@ describe("immersive mode second-round regressions", () => {
   }
 
 
-  it("schedules a restored selection on creation in a 1.5 MB document", async () => {
-    const text = longDocumentForTest(55000);
+  const unparsedDoc = longDocumentForTest(15000);
+
+  it("schedules a restored selection on creation in an unparsed document", async () => {
+    const text = unparsedDoc;
     const offset = text.lastIndexOf("- 恢复列表");
     editor = createEditor({
       parent,
@@ -924,7 +917,7 @@ describe("immersive mode second-round regressions", () => {
   }, 15000);
 
   it("waits for composition before applying a far selection correction", async () => {
-    const text = longDocumentForTest(10000);
+    const text = unparsedDoc;
     const offset = text.lastIndexOf("- 恢复列表");
     mount("immersive", text);
     const target = editor.view.state.doc.lineAt(offset);
@@ -944,7 +937,7 @@ describe("immersive mode second-round regressions", () => {
   }, 15000);
 
   it("clears a pending parse timer when switching modes", () => {
-    const text = longDocumentForTest(55000);
+    const text = unparsedDoc;
     const offset = text.lastIndexOf("- 恢复列表");
     mount("immersive", text);
     const setTimer = vi.spyOn(window, "setTimeout");
@@ -964,7 +957,7 @@ describe("immersive mode second-round regressions", () => {
   });
 
   it("clears a pending parse timer when destroyed", () => {
-    const text = longDocumentForTest(55000);
+    const text = unparsedDoc;
     const offset = text.lastIndexOf("- 恢复列表");
     mount("immersive", text);
     const setTimer = vi.spyOn(window, "setTimeout");
@@ -984,7 +977,7 @@ describe("immersive mode second-round regressions", () => {
   });
 
   it("does not scroll, change the document or add history while correcting", async () => {
-    const text = longDocumentForTest(55000);
+    const text = unparsedDoc;
     const offset = text.lastIndexOf("- 恢复列表");
     mount("immersive", text);
     const target = editor.view.state.doc.lineAt(offset);

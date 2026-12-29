@@ -258,18 +258,16 @@ async function render(
     throwIfAborted(options.signal);
     return sanitized;
   }
-  const template = document.createElement("template");
-  template.innerHTML = sanitized;
-  const fragments = await Promise.all(env.jobs.map(async (job) => ({
-    id: job.id,
-    html: await job.html,
-  })));
+  const fragments = await Promise.all(env.jobs.map(async (job) => [
+    job.id,
+    await job.html,
+  ] as const));
   throwIfAborted(options.signal);
-  for (const fragment of fragments) {
-    const target = template.content.getElementById(fragment.id);
-    if (target) target.outerHTML = fragment.html;
-  }
-  return template.innerHTML;
+  const byId = new Map<string, string>(fragments);
+  return sanitized.replace(
+    /<span\s+id="(nicole-preview-[0-9]+)"\s*><\/span>/g,
+    (match, id: string) => byId.get(id) ?? match,
+  );
 }
 
 export function renderMarkdownPreview(

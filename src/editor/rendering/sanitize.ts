@@ -7,12 +7,12 @@ import {
 
 export { escapeHtml, normalizeCssForInspection, throwIfAborted };
 
-const SUSPECT_CSS_RESOURCE = /[\\/@uU]/;
+const SUSPECT_CSS_RESOURCE = /[\\/@uUiI]/;
 
 function externalCssResource(source: string): boolean {
   if (!SUSPECT_CSS_RESOURCE.test(source)) return false;
   const normalized = normalizeCssForInspection(source);
-  if (/@import|@font-face/i.test(normalized)) return true;
+  if (/@import|@font-face|\b(?:-webkit-)?image-set\s*\(/i.test(normalized)) return true;
   for (const match of normalized.matchAll(/\burl\s*\(([^)]*)\)/gi)) {
     const value = match[1]!.trim().replace(/^(['"])(.*)\1$/, "$2");
     if (!/^#[a-z_][a-z0-9_.:-]*$/i.test(value)) return true;
@@ -20,27 +20,53 @@ function externalCssResource(source: string): boolean {
   return false;
 }
 
+function walkElements(root: ParentNode, visit: (element: Element) => void) {
+  const stack: Element[] = [];
+  for (let child = root.lastElementChild; child; child = child.previousElementSibling) {
+    stack.push(child);
+  }
+  while (stack.length > 0) {
+    const element = stack.pop()!;
+    visit(element);
+    for (let child = element.lastElementChild; child; child = child.previousElementSibling) {
+      stack.push(child);
+    }
+  }
+}
+
+function serializeFragment(fragment: DocumentFragment): string {
+  const template = document.createElement("template");
+  template.content.append(fragment);
+  return template.innerHTML;
+}
+
 export function sanitizeSvg(source: string): string {
-  const clean = DOMPurify.sanitize(source, {
+  const fragment = DOMPurify.sanitize(source, {
     USE_PROFILES: { svg: true, svgFilters: true },
     FORBID_TAGS: ["foreignObject", "image", "a", "script", "animate", "set"],
     FORBID_ATTR: ["href", "xlink:href", "onload"],
+    RETURN_DOM_FRAGMENT: true,
   });
-  const template = document.createElement("template");
-  template.innerHTML = clean;
-  for (const element of template.content.querySelectorAll("*")) {
-    for (const attribute of [...element.attributes]) {
+  const stylesToRemove: Element[] = [];
+  let svg: Element | null = null;
+  walkElements(fragment, (element) => {
+    const attrs = element.attributes;
+    for (let i = attrs.length - 1; i >= 0; i--) {
+      const attribute = attrs[i]!;
       if (
         externalCssResource(attribute.value) ||
         /(?:javascript|vbscript|data):/i.test(attribute.value)
       ) element.removeAttribute(attribute.name);
     }
-  }
-  for (const style of template.content.querySelectorAll("style")) {
-    if (externalCssResource(style.textContent ?? "")) style.remove();
-  }
-  const svg = template.content.querySelector("svg");
-  const id = svg?.getAttribute("id") ?? "";
+    const tag = element.tagName.toLowerCase();
+    if (tag === "style" && externalCssResource(element.textContent ?? "")) {
+      stylesToRemove.push(element);
+    } else if (!svg && tag === "svg") {
+      svg = element;
+    }
+  });
+  for (const style of stylesToRemove) style.remove();
+  const id = svg ? (svg as Element).getAttribute("id") ?? "" : "";
   if (svg && /^nicole-diagram-[0-9]+$/.test(id)) {
     const theme = document.createElementNS("http://www.w3.org/2000/svg", "style");
     const scope = "#" + id;
@@ -48,9 +74,9 @@ export function sanitizeSvg(source: string): string {
       scope + " .node rect," + scope + " .node polygon," + scope + " .node circle," + scope + " .node ellipse," + scope + " rect.actor{fill:var(--surface-subtle)!important;stroke:var(--border-strong)!important}" +
       scope + " .flowchart-link," + scope + " .edgePath path{stroke:var(--text-secondary)!important}" +
       scope + " .marker{fill:var(--text-secondary)!important;stroke:var(--text-secondary)!important}";
-    svg.append(theme);
+    (svg as Element).append(theme);
   }
-  return template.innerHTML;
+  return serializeFragment(fragment);
 }
 
 export function safeLink(source: string): boolean {
@@ -61,26 +87,27 @@ export function safeLink(source: string): boolean {
 }
 
 export function sanitizePreview(source: string): string {
-  const clean = DOMPurify.sanitize(source, {
+  const fragment = DOMPurify.sanitize(source, {
     USE_PROFILES: { html: true, mathMl: true, svg: true, svgFilters: true },
     ADD_ATTR: ["xmlns", "display", "aria-hidden", "data-source-line"],
     FORBID_TAGS: ["script", "iframe", "object", "embed", "form", "style"],
     ALLOW_DATA_ATTR: false,
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|nicole-image):|data:image\/(?:png|jpe?g|gif|webp|avif)[;,]|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
+    RETURN_DOM_FRAGMENT: true,
   });
-  const template = document.createElement("template");
-  template.innerHTML = clean;
-  for (const anchor of template.content.querySelectorAll("a")) {
-    if (!safeLink(anchor.getAttribute("href") ?? "")) anchor.removeAttribute("href");
-    anchor.setAttribute("rel", "noopener noreferrer");
-  }
-  for (const element of template.content.querySelectorAll("*")) {
-    for (const attribute of [...element.attributes]) {
+  walkElements(fragment, (element) => {
+    if (element.tagName === "A") {
+      if (!safeLink(element.getAttribute("href") ?? "")) element.removeAttribute("href");
+      element.setAttribute("rel", "noopener noreferrer");
+    }
+    const attrs = element.attributes;
+    for (let i = attrs.length - 1; i >= 0; i--) {
+      const attribute = attrs[i]!;
       if (
         attribute.name.startsWith("on") ||
         externalCssResource(attribute.value)
       ) element.removeAttribute(attribute.name);
     }
-  }
-  return template.innerHTML;
+  });
+  return serializeFragment(fragment);
 }

@@ -289,4 +289,23 @@ describe("usePopoversAndFocus", () => {
     await nextTick();
     expect(document.activeElement).toBe(opener);
   });
+
+  it("leaves focus untouched when dismissing a stale overlaySidebar flag after widening", async () => {
+    const opener = createButton();
+    const h = createHarness({ isWide: false });
+    controllers.push(h.controller);
+
+    opener.focus();
+    h.controller.toggleSidebar();
+    expect(h.controller.overlaySidebar.value).toBe(true);
+
+    h.isWide.value = true;
+    opener.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    h.controller.dismissOverlaySidebar();
+    await nextTick();
+    expect(h.controller.overlaySidebar.value).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+  });
 });

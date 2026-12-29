@@ -11,6 +11,7 @@ import {
   type RecoveryItem,
   type RecoveryListing,
 } from "../services/backend";
+import { errorText } from "./format";
 import {
   detectLineEndings,
   normalizeLineEndings,
@@ -89,12 +90,6 @@ export interface CrashRecoveryOptions {
   focusEditor: () => void;
   onBeforeShowDialog: () => void;
   showNotice: (text: string, tone: "danger") => void;
-}
-
-export type CrashRecoveryController = ReturnType<typeof useCrashRecovery>;
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function sameFilePath(left: string, right: string): boolean {

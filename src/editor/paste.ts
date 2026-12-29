@@ -407,6 +407,7 @@ function alignmentSeparator(
 interface ConversionState {
   rich: boolean;
   paragraphs: number;
+  blockAncestors: Set<Element>;
 }
 
 function serializeInline(
@@ -705,8 +706,15 @@ function serializeList(
   return lines.join("\n");
 }
 
-function hasBlockDescendant(el: Element): boolean {
-  return el.querySelector(BLOCK_ELEMENT_SELECTOR) !== null;
+function collectBlockAncestors(root: Element): Set<Element> {
+  const ancestors = new Set<Element>();
+  for (const block of root.querySelectorAll(BLOCK_ELEMENT_SELECTOR)) {
+    for (let parent = block.parentElement; parent && parent !== root; parent = parent.parentElement) {
+      if (ancestors.has(parent)) break;
+      ancestors.add(parent);
+    }
+  }
+  return ancestors;
 }
 
 function serializeBlocks(
@@ -724,7 +732,7 @@ function serializeBlocks(
     if (text) blocks.push(text);
   };
 
-  for (const child of [...container.childNodes]) {
+  for (let child = container.firstChild; child; child = child.nextSibling) {
     if (child.nodeType === 3) {
       const text = child.textContent ?? "";
       if (text.trim() !== "" || inlineBuffer !== "") {
@@ -806,7 +814,7 @@ function serializeBlocks(
       continue;
     }
 
-    if (BLOCK_CONTAINER_TAGS.has(tag) || hasBlockDescendant(el)) {
+    if (BLOCK_CONTAINER_TAGS.has(tag) || state.blockAncestors.has(el)) {
       flushInline();
       blocks.push(...serializeBlocks(el, state, depth + 1));
       continue;
@@ -832,7 +840,11 @@ export function htmlToMarkdown(rawHtml: string): HtmlConversionResult {
   const doc = new DOMParser().parseFromString(fragment, "text/html");
   if (!doc.body) return { markdown: "", rich: false };
 
-  const state: ConversionState = { rich: false, paragraphs: 0 };
+  const state: ConversionState = {
+    rich: false,
+    paragraphs: 0,
+    blockAncestors: collectBlockAncestors(doc.body),
+  };
   const blocks = serializeBlocks(doc.body, state, 0);
   if (state.paragraphs >= 2) {
     state.rich = true;

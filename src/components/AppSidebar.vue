@@ -10,6 +10,7 @@ const WorkspaceSearch = defineAsyncComponent(
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import { buildContextMenu } from "../app/context-menu";
+import { errorText } from "../app/format";
 import type { TreeNode } from "../app/file-tree";
 import type { AppPlatform } from "../app/platform";
 import type { SearchOpenTarget } from "../app/workspace-search";
@@ -109,10 +110,6 @@ const newFolderHint = computed(
 );
 const collapseHint = "全部折叠";
 const moreHint = "更多";
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function startRootCreate(
   kind: "create-file" | "create-folder",

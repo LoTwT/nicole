@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -189,7 +190,7 @@ func sanitizeStoredTabs(tabs []StoredTab, active string, recentFiles []string) S
 		if tab.Kind == tabKindPreview {
 			clean.Size = max(0, tab.Size)
 		}
-		if tab.ScrollTopOffset != 0 {
+		if !math.IsNaN(tab.ScrollTopOffset) && !math.IsInf(tab.ScrollTopOffset, 0) && tab.ScrollTopOffset > 0 {
 			clean.ScrollTopOffset = tab.ScrollTopOffset
 		}
 		if tab.Kind == tabKindMarkdown {

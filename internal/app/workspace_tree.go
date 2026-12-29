@@ -249,7 +249,7 @@ func (w *Workspace) RenameEntry(rel, name string, generation int) (string, error
 	if err != nil {
 		return "", err
 	}
-	source, _, err := resolveTreeEntry(root, rel)
+	source, sourceInfo, err := resolveTreeEntry(root, rel)
 	if err != nil {
 		return "", err
 	}
@@ -268,8 +268,10 @@ func (w *Workspace) RenameEntry(rel, name string, generation int) (string, error
 		return "", err
 	}
 	defer rootFS.Close()
-	if _, err := rootFS.Lstat(filepath.FromSlash(target)); err == nil {
-		return "", fmt.Errorf("%w: %q", errTargetExists, target)
+	if targetInfo, err := rootFS.Lstat(filepath.FromSlash(target)); err == nil {
+		if !strings.EqualFold(source, target) || !os.SameFile(sourceInfo, targetInfo) {
+			return "", fmt.Errorf("%w: %q", errTargetExists, target)
+		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}

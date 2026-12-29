@@ -1,8 +1,8 @@
-import { EditorSelection } from "@codemirror/state";
+import { ensureSyntaxTree } from "@codemirror/language";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEditor, type EditorHandle, type EditorMode } from "../index";
 import { editTableAtCursor, tableEditing, tableEditorDialogOpen, TABLE_DIALOG_EVENT } from "./index";
-import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import MarkdownIt from "markdown-it";
@@ -18,6 +18,7 @@ const type = (input: HTMLInputElement, value: string) => { input.value = value; 
 
 function mount(mode: EditorMode = "live") {
   editor = createEditor({ parent: host, doc: source, mode });
+  ensureSyntaxTree(editor.view.state, editor.view.state.doc.length, 1000);
   return editor;
 }
 

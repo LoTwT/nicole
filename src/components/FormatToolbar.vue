@@ -163,8 +163,9 @@ const paragraphTrigger = ref<HTMLButtonElement | null>(null);
 const paragraphMenu = ref<HTMLElement | null>(null);
 const moreTrigger = ref<HTMLButtonElement | null>(null);
 const moreMenu = ref<HTMLElement | null>(null);
-const paragraphOpen = ref(false);
-const moreOpen = ref(false);
+const openMenu = ref<MenuKind | null>(null);
+const paragraphOpen = computed(() => openMenu.value === "paragraph");
+const moreOpen = computed(() => openMenu.value === "more");
 const visibleKeys = ref<ReadonlySet<string> | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 
@@ -293,32 +294,21 @@ function updateLayout() {
 
 const dropdown = useDropdownMenu({
   container: root,
-  isOpen: () => paragraphOpen.value || moreOpen.value,
+  isOpen: () => openMenu.value !== null,
   onDismiss: () => closeMenus(),
   onEscape: () => closeMenus(true),
 });
 
 function isMenuOpen(kind: MenuKind): boolean {
-  return kind === "paragraph" ? paragraphOpen.value : moreOpen.value;
+  return openMenu.value === kind;
 }
 
 function focusedMenuKind(): MenuKind | null {
+  const kind = openMenu.value;
+  if (kind === null) return null;
   const active = document.activeElement;
-  if (
-    paragraphOpen.value &&
-    active instanceof Node &&
-    (paragraphMenu.value?.contains(active) ?? false)
-  ) {
-    return "paragraph";
-  }
-  if (
-    moreOpen.value &&
-    active instanceof Node &&
-    (moreMenu.value?.contains(active) ?? false)
-  ) {
-    return "more";
-  }
-  return null;
+  const menu = kind === "paragraph" ? paragraphMenu.value : moreMenu.value;
+  return active instanceof Node && (menu?.contains(active) ?? false) ? kind : null;
 }
 
 function menuOwnsFocus(): boolean {
@@ -326,10 +316,9 @@ function menuOwnsFocus(): boolean {
 }
 
 function visibleMenuTrigger(kind: MenuKind): HTMLElement | null {
-  if (kind === "paragraph") {
-    return paragraphVisible.value ? paragraphTrigger.value : null;
-  }
-  return hasMore.value ? moreTrigger.value : null;
+  return kind === "paragraph"
+    ? (paragraphVisible.value ? paragraphTrigger.value : null)
+    : (hasMore.value ? moreTrigger.value : null);
 }
 
 function fallbackMenuTrigger(kind: MenuKind): HTMLElement | null {
@@ -343,17 +332,9 @@ function fallbackMenuTrigger(kind: MenuKind): HTMLElement | null {
 
 function closeMenus(restoreFocus = false) {
   dropdown.cancelPendingFocusRestore();
-  const paragraphWasOpen = paragraphOpen.value;
-  const moreWasOpen = moreOpen.value;
-  paragraphOpen.value = false;
-  moreOpen.value = false;
-  if (!restoreFocus) return;
-  const kind: MenuKind | null = paragraphWasOpen
-    ? "paragraph"
-    : moreWasOpen
-      ? "more"
-      : null;
-  if (kind === null) return;
+  const kind = openMenu.value;
+  openMenu.value = null;
+  if (!restoreFocus || kind === null) return;
   dropdown.scheduleFocusRestore(() => {
     const trigger = fallbackMenuTrigger(kind);
     if (trigger !== null) trigger.focus();
@@ -371,28 +352,18 @@ function menuFocusLostAfterLayout(kind: MenuKind) {
   else closeMenus();
 }
 
-function toggleParagraphMenu() {
+function toggleMenu(kind: MenuKind) {
   if (props.disabled) return;
-  if (paragraphOpen.value) {
+  if (openMenu.value === kind) {
     closeMenus(true);
     return;
   }
   closeMenus();
   emit("menus-will-open");
-  paragraphOpen.value = true;
-  void nextTick(() => focusFirstMenuItem(paragraphMenu.value));
-}
-
-function toggleMoreMenu() {
-  if (props.disabled) return;
-  if (moreOpen.value) {
-    closeMenus(true);
-    return;
-  }
-  closeMenus();
-  emit("menus-will-open");
-  moreOpen.value = true;
-  void nextTick(() => focusFirstMenuItem(moreMenu.value));
+  openMenu.value = kind;
+  void nextTick(() =>
+    focusFirstMenuItem(kind === "paragraph" ? paragraphMenu.value : moreMenu.value),
+  );
 }
 
 function run(commandId: string) {
@@ -501,7 +472,7 @@ defineExpose({ closeMenus });
             title="段落类型"
             :disabled="disabled"
             @mousedown.prevent
-            @click="toggleParagraphMenu"
+            @click="toggleMenu('paragraph')"
           >
             <AppIcon
               v-if="paragraphCommand"
@@ -557,7 +528,7 @@ defineExpose({ closeMenus });
           title="更多"
           :disabled="disabled"
           @mousedown.prevent
-          @click="toggleMoreMenu"
+          @click="toggleMenu('more')"
         >
           <AppIcon name="more" :size="16" />
         </button>

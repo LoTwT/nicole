@@ -14,43 +14,20 @@ import {
   Workspace,
   WorkspaceTabs,
   events,
-  type AppInfo,
-  type AppSettings,
   type AssetDrop,
-  type BackgroundPickResult,
   type BackgroundSettings,
-  type DirectoryListing,
-  type FileEntry,
-  type FolderPick,
-  type NativeMenuItem,
   type NativeMenuRequest,
-  type OpeningRecord,
-  type PendingOpenedFile,
-  type PreviewFileInfo,
-  type PreviewTextResult,
   type RecoveryCopy,
-  type RecoveryItem,
-  type RecoveryListing,
-  type SavedImage,
-  type SingleFile,
   type StoredTab,
-  type StoredTabs,
-  type TrashUnusedFailure,
-  type TrashUnusedResult,
-  type UnusedImageEntry,
-  type UnusedImagesReport,
-  type WorkspaceFolder,
-  type WorkspaceSnippet,
-  type WorkspaceSnippets,
 } from "./mygo";
 
+export type { CodeThemeSetting };
 export type {
   AppInfo,
   AppSettings,
   AssetDrop,
   BackgroundPickResult,
   BackgroundSettings,
-  CodeThemeSetting,
   DirectoryListing,
   FileEntry,
   FolderPick,
@@ -74,7 +51,7 @@ export type {
   WorkspaceFolder,
   WorkspaceSnippet,
   WorkspaceSnippets,
-};
+} from "./mygo";
 
 export type ThemeSetting = "system" | "light" | "dark" | "background";
 export type EditorModeSetting = "live" | "immersive" | "source";

@@ -68,6 +68,81 @@ export function inlineMathEnd(
   return null;
 }
 
+const FRONTMATTER_OPENING_LINE = /^(?:\uFEFF)?---[ \t]*\r?$/;
+const FRONTMATTER_CLOSING_LINE = /^(?:---|\.\.\.)[ \t]*\r?$/;
+
+function findFrontmatterClosing(
+  input: Input,
+  startOffset: number,
+): { closingLineFrom: number; closingLineEnd: number } | null {
+  let lineFrom = startOffset;
+  let buffer = "";
+  let bufferStart = startOffset;
+  while (lineFrom <= input.length) {
+    let localPos = lineFrom - bufferStart;
+    let nl = buffer.indexOf("\n", localPos);
+    while (nl === -1 && bufferStart + buffer.length < input.length) {
+      const readFrom = bufferStart + buffer.length;
+      const chunk = input.read(readFrom, Math.min(input.length, readFrom + 16_384));
+      if (!chunk) break;
+      buffer = buffer.slice(localPos) + chunk;
+      bufferStart = lineFrom;
+      localPos = 0;
+      nl = buffer.indexOf("\n", 0);
+    }
+    const lineEnd = nl === -1 ? bufferStart + buffer.length : bufferStart + nl;
+    const lineText = buffer.slice(localPos, lineEnd - bufferStart);
+    if (FRONTMATTER_CLOSING_LINE.test(lineText)) {
+      return { closingLineFrom: lineFrom, closingLineEnd: lineEnd };
+    }
+    if (nl === -1) return null;
+    lineFrom = lineEnd + 1;
+  }
+  return null;
+}
+
+export const frontmatterMarkdown: MarkdownConfig = {
+  wrap(parse, input) {
+    return {
+      get parsedPos() { return parse.parsedPos; },
+      get stoppedAt() { return parse.stoppedAt; },
+      stopAt(position) { parse.stopAt(position); },
+      advance() {
+        const previous = advancingInput;
+        advancingInput = input;
+        try {
+          return parse.advance();
+        } finally {
+          advancingInput = previous;
+        }
+      },
+    };
+  },
+  defineNodes: [
+    { name: "Frontmatter", block: true },
+  ],
+  parseBlock: [{
+    name: "Frontmatter",
+    before: "HorizontalRule",
+    parse(cx, line) {
+      if (cx.lineStart !== 0 || cx.depth !== 1) return false;
+      if (!FRONTMATTER_OPENING_LINE.test(line.text)) return false;
+      const input = advancingInput;
+      if (!input) return false;
+      const nextLineFrom = line.text.length + 1;
+      if (nextLineFrom > input.length) return false;
+      const closing = findFrontmatterClosing(input, nextLineFrom);
+      if (!closing) return false;
+      while (cx.nextLine()) {
+        if (cx.lineStart === closing.closingLineFrom) break;
+      }
+      cx.addElement(cx.elt("Frontmatter", 0, closing.closingLineEnd));
+      cx.nextLine();
+      return true;
+    },
+  }],
+};
+
 export const mathMarkdown: MarkdownConfig = {
   wrap(parse, input) {
     return {
@@ -214,9 +289,10 @@ export function calloutHeading(text: string): {
   const match = /^\[!([a-z]+)\]([+-])?(?:[ \t]+(.*))?$/i.exec(text);
   if (!match) return null;
   const type = match[1]!.toLowerCase();
+  const known = Object.hasOwn(CALLOUT_LABELS, type);
   return {
-    type: Object.hasOwn(CALLOUT_LABELS, type) ? type : "note",
-    label: CALLOUT_LABELS[type] ?? type,
+    type: known ? type : "note",
+    label: known ? CALLOUT_LABELS[type]! : type,
     title: match[3] ?? "",
     markerLength: match[1]!.length + 3 + (match[2] ? 1 : 0),
     fold: (match[2] as "+" | "-" | undefined) ?? null,

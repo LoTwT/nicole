@@ -5,8 +5,8 @@ import {
   MAX_HIGHLIGHT_CHARS,
   MAX_HIGHLIGHT_SPANS,
   codeHighlighters,
+  decodeCssEscapes,
   escapeHtml,
-  normalizeCssForInspection,
   throwIfAborted,
 } from "./text-utils";
 
@@ -20,8 +20,10 @@ const MAX_FORMULA_LENGTH = 20_000;
 const MAX_DIAGRAM_LENGTH = 30_000;
 const MATH_CACHE_LIMIT = 256;
 const HIGHLIGHT_CACHE_LIMIT = 128;
+const MERMAID_CACHE_LIMIT = 64;
 const mathCache = new Map<string, string>();
 const highlightCache = new Map<string, string>();
+const mermaidCache = new Map<string, string>();
 let diagramId = 0;
 let mermaidEngine: Promise<typeof import("mermaid")["default"]> | null = null;
 
@@ -107,32 +109,49 @@ function loadMermaid() {
   return mermaidEngine;
 }
 
+const MERMAID_ID_SENTINEL = "\0nicole-diagram-id\0";
+
+function hasForbiddenMermaidContent(text: string): boolean {
+  return (
+    /%%\s*\{/.test(text) ||
+    /(?:^|[\r\n])\s*---(?:\r?\n|\r|$)/.test(text) ||
+    /(?:^|[;\r\n])\s*(?:style|classDef|linkStyle|UpdateElementStyle|UpdateRelStyle|UpdateLayoutConfig)\b/i.test(text) ||
+    /\b(?:https?|file|ftp|data|javascript|nicole-image)\s*:/i.test(text) ||
+    /url\s*\(|(?:-webkit-)?image-set\s*\(|@import|!\[|<\s*(?:img|image|iframe|object|embed|foreignObject)\b|@\{/i.test(text)
+  );
+}
+
 export async function renderMermaid(
   source: string,
   signal?: AbortSignal,
 ): Promise<string> {
   throwIfAborted(signal);
-  const inspected = source.length <= MAX_DIAGRAM_LENGTH
-    ? normalizeCssForInspection(source)
-    : "";
-  if (
+  const forbidden =
     source.length > MAX_DIAGRAM_LENGTH ||
-    /%%\s*\{/.test(inspected) ||
-    /(?:^|\n)\s*---(?:\r?\n|$)/.test(inspected) ||
-    /(?:^|[;\n])\s*(?:style|classDef|linkStyle|UpdateElementStyle|UpdateRelStyle|UpdateLayoutConfig)\b/i.test(inspected) ||
-    /\b(?:https?|file|ftp|data|javascript|nicole-image)\s*:/i.test(inspected) ||
-    /url\s*\(|@import|!\[|<\s*(?:img|image|iframe|object|embed|foreignObject)\b|@\{/i.test(inspected)
-  ) return '<pre class="nicole-render-error">图表过长或包含不支持的配置、样式或外部资源\n' +
-    escapeHtml(source.slice(0, MAX_DIAGRAM_LENGTH)) + "</pre>";
+    hasForbiddenMermaidContent(source) ||
+    (source.includes("\\") && hasForbiddenMermaidContent(decodeCssEscapes(source)));
+  if (forbidden)
+    return '<pre class="nicole-render-error">图表过长或包含不支持的配置、样式或外部资源\n' +
+      escapeHtml(source.slice(0, MAX_DIAGRAM_LENGTH)) + "</pre>";
+  const cached = readLRU(mermaidCache, source);
+  if (cached !== undefined) {
+    const nextId = "nicole-diagram-" + ++diagramId;
+    return cached.replaceAll(MERMAID_ID_SENTINEL, nextId);
+  }
   try {
     const [mermaid, { sanitizeSvg }] = await Promise.all([
       loadMermaid(),
       loadSanitize(),
     ]);
     throwIfAborted(signal);
-    const { svg } = await mermaid.render("nicole-diagram-" + ++diagramId, source);
+    const id = "nicole-diagram-" + ++diagramId;
+    const { svg } = await mermaid.render(id, source);
     throwIfAborted(signal);
-    return sanitizeSvg(svg);
+    const clean = sanitizeSvg(svg);
+    if (clean.includes(id)) {
+      writeLRU(mermaidCache, source, clean.replaceAll(id, MERMAID_ID_SENTINEL), MERMAID_CACHE_LIMIT);
+    }
+    return clean;
   } catch (error) {
     throwIfAborted(signal);
     return '<pre class="nicole-render-error" title="图表无法渲染">' +

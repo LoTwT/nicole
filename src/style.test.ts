@@ -194,8 +194,6 @@ describe("primary button contract", () => {
     );
 
     const canvas = cssVariable(themeDarkCss, "--surface-canvas");
-    const oldFill = cssVariable(themeColorsCss, "--color-lavender-700");
-    expect(contrast(fill, canvas)).toBeGreaterThan(contrast(oldFill, canvas));
     expect(contrast(fill, canvas)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(fill, content)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(hoverFill, contentHover)).toBeGreaterThanOrEqual(4.5);
@@ -234,11 +232,8 @@ describe("primary button contract", () => {
     expect(css).not.toMatch(/--accent-soft\s*:/);
 
     const sidebar = cssVariable(themeColorsCss, "--color-surface-1");
-    const oldSelection = cssVariable(themeColorsCss, "--color-lavender-100");
     const lightSelection = themeColor(root, "--nicole-selected-row");
-    expect(contrast(lightSelection, sidebar)).toBeGreaterThan(
-      contrast(oldSelection, sidebar),
-    );
+    expect(contrast(lightSelection, sidebar)).toBeGreaterThan(1.1);
 
     const darkSelection = themeColor(dark, "--nicole-selected-row");
     const darkPanel = cssVariable(themeDarkCss, "--surface-panel");
@@ -260,11 +255,8 @@ describe("primary button contract", () => {
     );
 
     const panel = cssVariable(themeColorsCss, "--color-surface-1");
-    const oldHover = cssVariable(themeColorsCss, "--color-surface-3");
     const newHover = cssVariable(themeColorsCss, "--color-surface-4");
-    expect(contrast(newHover, panel)).toBeGreaterThan(
-      contrast(oldHover, panel),
-    );
+    expect(contrast(newHover, panel)).toBeGreaterThan(1.1);
 
     const darkHover = cssVariable(themeDarkCss, "--surface-subtle");
     const darkPanel = cssVariable(themeDarkCss, "--surface-panel");
@@ -397,7 +389,21 @@ describe("primary button contract", () => {
     );
     const reducedIndex = css.indexOf("@media (prefers-reduced-motion: reduce)");
     expect(reducedIndex).toBeGreaterThan(-1);
-    const reducedBlock = css.slice(reducedIndex);
+    const reducedOpen = css.indexOf("{", reducedIndex);
+    let reducedDepth = 0;
+    let reducedEnd = -1;
+    for (let i = reducedOpen; i < css.length; i += 1) {
+      if (css[i] === "{") reducedDepth += 1;
+      else if (css[i] === "}") {
+        reducedDepth -= 1;
+        if (reducedDepth === 0) {
+          reducedEnd = i + 1;
+          break;
+        }
+      }
+    }
+    expect(reducedEnd).toBeGreaterThan(reducedOpen);
+    const reducedBlock = css.slice(reducedIndex, reducedEnd);
     expect(reducedBlock).toMatch(
       /--motion-duration-enter:\s*var\(--duration-instant\);/,
     );

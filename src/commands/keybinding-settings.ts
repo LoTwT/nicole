@@ -405,11 +405,21 @@ export function validatedKeybindings(
   commands: readonly CommandDefinition[],
   platform: AppPlatform,
 ) {
-  const valid: Record<string, string> = {};
-  for (const [id, key] of Object.entries(values))
-    if (validateKeybinding(id, key, values, commands, platform) === null)
-      valid[id] = key.trim();
-  return valid;
+  let current: Record<string, string> = {};
+  for (const [id, key] of Object.entries(values)) current[id] = key.trim();
+  for (;;) {
+    const next: Record<string, string> = {};
+    let removed = false;
+    for (const [id, key] of Object.entries(current)) {
+      if (validateKeybinding(id, key, current, commands, platform) === null) {
+        next[id] = key;
+      } else {
+        removed = true;
+      }
+    }
+    if (!removed) return next;
+    current = next;
+  }
 }
 export function canCustomizeCommand(id: string) {
   return !fixedCommands.has(id);

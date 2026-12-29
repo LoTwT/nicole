@@ -54,6 +54,7 @@ import {
 import {
   codeLanguageHighlighting,
   createRichRenderingExtensions,
+  frontmatterMarkdown,
   mathMarkdown,
   richCalloutMarkerReplaces,
 } from "./rendering";
@@ -463,24 +464,45 @@ const frontmatterLinePlugin = ViewPlugin.fromClass(
   { decorations: (value) => value.decorations },
 );
 
-const HEADING_LINE_DECOS: Readonly<Record<string, Decoration>> = {
-  "1": Decoration.line({ class: "cm-nicole-h1" }),
-  "2": Decoration.line({ class: "cm-nicole-h2" }),
-  "3": Decoration.line({ class: "cm-nicole-h3" }),
-  "4": Decoration.line({ class: "cm-nicole-h4" }),
-  "5": Decoration.line({ class: "cm-nicole-h5" }),
-  "6": Decoration.line({ class: "cm-nicole-h6" }),
+const ATX_HEADING_DECOS: Readonly<Record<string, Decoration>> = {
+  ATXHeading1: Decoration.line({ class: "cm-nicole-h1" }),
+  ATXHeading2: Decoration.line({ class: "cm-nicole-h2" }),
+  ATXHeading3: Decoration.line({ class: "cm-nicole-h3" }),
+  ATXHeading4: Decoration.line({ class: "cm-nicole-h4" }),
+  ATXHeading5: Decoration.line({ class: "cm-nicole-h5" }),
+  ATXHeading6: Decoration.line({ class: "cm-nicole-h6" }),
 };
 const QUOTE_LINE_DECO = Decoration.line({ class: "cm-nicole-quote" });
+
+interface SensitiveRange {
+  from: number;
+  to: number;
+  touched: boolean;
+}
+
+interface BuiltDecorations {
+  decorations: DecorationSet;
+  active: Set<number>;
+  sensitive: SensitiveRange[];
+}
+
+function sameNumberSet(a: Set<number>, b: Set<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const value of a) {
+    if (!b.has(value)) return false;
+  }
+  return true;
+}
 
 function buildDecorations(
   view: EditorView,
   reveal: boolean,
   resolveImage: ImageResolver,
-): DecorationSet {
+): BuiltDecorations {
   const { state } = view;
   const metadataEnd = frontmatterEnd(state) ?? 0;
   const active = reveal ? activeLines(state, view.visibleRanges) : new Set<number>();
+  const sensitive: SensitiveRange[] = [];
   const quotedLines = new Set<number>();
   const ranges: { from: number; to: number; decoration: Decoration }[] = [];
   const add = (from: number, to: number, decoration: Decoration) =>
@@ -496,19 +518,16 @@ function buildDecorations(
         if (node.name !== "Document" && node.from < metadataEnd) return false;
         if (node.name === "Table") return false;
         if (richCalloutMarkerReplaces(state, node.from, node.to)) return false;
-        const line = state.doc.lineAt(node.from);
-        const heading = /^ATXHeading(\d)$/.exec(node.name);
 
-        if (heading) {
-          add(
-            line.from,
-            line.from,
-            HEADING_LINE_DECOS[heading[1]!]!,
-          );
+        const headingDeco = ATX_HEADING_DECOS[node.name];
+        if (headingDeco) {
+          const line = state.doc.lineAt(node.from);
+          add(line.from, line.from, headingDeco);
+          return;
         }
 
         if (node.name === "Blockquote") {
-          const start = Math.max(line.number, visibleFromLine);
+          const start = Math.max(state.doc.lineAt(node.from).number, visibleFromLine);
           const last = Math.min(state.doc.lineAt(node.to).number, visibleToLine);
           for (let number = start; number <= last; number++) {
             if (quotedLines.has(number)) continue;
@@ -516,10 +535,12 @@ function buildDecorations(
             const target = state.doc.line(number);
             add(target.from, target.from, QUOTE_LINE_DECO);
           }
+          return;
         }
 
         switch (node.name) {
           case "HeaderMark": {
+            const line = state.doc.lineAt(node.from);
             if (active.has(line.number)) break;
             const end =
               state.doc.sliceString(node.to, node.to + 1) === " "
@@ -534,13 +555,16 @@ function buildDecorations(
             const parent = node.node.parent;
             if (parent?.name === "FencedCode") break;
             const owner = parent ?? node;
-            if (reveal && selectionTouchesRange(state, owner.from, owner.to)) {
-              break;
+            if (reveal) {
+              const touched = selectionTouchesRange(state, owner.from, owner.to);
+              sensitive.push({ from: owner.from, to: owner.to, touched });
+              if (touched) break;
             }
             add(node.from, node.to, hide);
             break;
           }
           case "QuoteMark": {
+            const line = state.doc.lineAt(node.from);
             if (active.has(line.number)) break;
             const end =
               state.doc.sliceString(node.to, node.to + 1) === " "
@@ -552,13 +576,15 @@ function buildDecorations(
           case "Link": {
             if (
               reveal &&
-              active.has(line.number) &&
+              active.has(state.doc.lineAt(node.from).number) &&
               isCalloutHeaderMarker(state, node.node)
             ) {
               return false;
             }
-            if (reveal && selectionTouchesRange(state, node.from, node.to)) {
-              break;
+            if (reveal) {
+              const touched = selectionTouchesRange(state, node.from, node.to);
+              sensitive.push({ from: node.from, to: node.to, touched });
+              if (touched) break;
             }
             const marks = node.node.getChildren("LinkMark");
             const url = node.node.getChild("URL");
@@ -577,8 +603,10 @@ function buildDecorations(
             break;
           }
           case "Image": {
-            if (reveal && selectionTouchesRange(state, node.from, node.to)) {
-              return false;
+            if (reveal) {
+              const touched = selectionTouchesRange(state, node.from, node.to);
+              sensitive.push({ from: node.from, to: node.to, touched });
+              if (touched) return false;
             }
             const url = node.node.getChild("URL");
             if (!url) return false;
@@ -601,6 +629,7 @@ function buildDecorations(
             return false;
           }
           case "ListMark": {
+            const line = state.doc.lineAt(node.from);
             if (active.has(line.number)) break;
             const listItem = node.node.parent;
             const task = listItem?.getChild("Task");
@@ -618,6 +647,7 @@ function buildDecorations(
             break;
           }
           case "TaskMarker": {
+            const line = state.doc.lineAt(node.from);
             if (active.has(line.number)) break;
             const checked = /x/i.test(
               state.doc.sliceString(node.from, node.to),
@@ -629,7 +659,8 @@ function buildDecorations(
             );
             break;
           }
-          case "HorizontalRule":
+          case "HorizontalRule": {
+            const line = state.doc.lineAt(node.from);
             if (active.has(line.number)) break;
             add(
               node.from,
@@ -637,6 +668,7 @@ function buildDecorations(
               Decoration.replace({ widget: new HorizontalRuleWidget() }),
             );
             break;
+          }
         }
       },
     });
@@ -657,41 +689,62 @@ function buildDecorations(
     }
     builder.add(range.from, range.to, range.decoration);
   }
-  return builder.finish();
+  return { decorations: builder.finish(), active, sensitive };
 }
 
 function preview(reveal: boolean, resolveImage: ImageResolver): Extension {
   const plugin = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
+      private active: Set<number>;
+      private sensitive: SensitiveRange[];
       private stale = false;
 
       constructor(view: EditorView) {
-        this.decorations = buildDecorations(view, reveal, resolveImage);
+        const built = buildDecorations(view, reveal, resolveImage);
+        this.decorations = built.decorations;
+        this.active = built.active;
+        this.sensitive = built.sensitive;
+      }
+
+      private selectionAffectsDecorations(update: ViewUpdate): boolean {
+        const nextActive = activeLines(update.state, update.view.visibleRanges);
+        if (!sameNumberSet(this.active, nextActive)) return true;
+        for (const item of this.sensitive) {
+          if (selectionTouchesRange(update.state, item.from, item.to) !== item.touched) {
+            return true;
+          }
+        }
+        return false;
       }
 
       update(update: ViewUpdate) {
-        const rebuild =
+        const structural =
           update.docChanged ||
           update.viewportChanged ||
-          (reveal && update.selectionSet) ||
           syntaxTree(update.startState) !== syntaxTree(update.state);
+        const rebuild =
+          structural ||
+          (reveal && update.selectionSet && (this.stale || this.selectionAffectsDecorations(update)));
 
         if (update.view.compositionStarted) {
           if (update.docChanged) {
             this.decorations = this.decorations.map(update.changes);
           }
-          this.stale ||= rebuild;
+          this.stale ||= structural || (reveal && update.selectionSet);
           return;
         }
 
         if (this.stale || rebuild) {
           this.stale = false;
-          this.decorations = buildDecorations(
+          const built = buildDecorations(
             update.view,
             reveal,
             resolveImage,
           );
+          this.decorations = built.decorations;
+          this.active = built.active;
+          this.sensitive = built.sensitive;
         }
       }
     },
@@ -711,7 +764,7 @@ function preview(reveal: boolean, resolveImage: ImageResolver): Extension {
 const markdownExtension = markdown({
   base: markdownLanguage,
   codeLanguages: languages,
-  extensions: [mathMarkdown],
+  extensions: [frontmatterMarkdown, mathMarkdown],
 });
 
 function modeExtension(

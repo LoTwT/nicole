@@ -125,6 +125,19 @@ describe("editor performance hot-path contracts", () => {
     editor.view.dispatch({ selection: { anchor: 0, head: quoteDoc.length } });
     expect(editor.view.state.selection.main.from).toBe(0);
     expect(editor.view.state.selection.main.to).toBe(quoteDoc.length);
+    const quoteDecos = editor.view.state.facet(EditorView.decorations).reduce((count, provider) => {
+      const set = typeof provider === "function" ? provider(editor.view) : provider;
+      const iter = set.iter();
+      while (iter.value) {
+        if ((iter.value.spec as { class?: string } | undefined)?.class === "cm-nicole-quote") {
+          count += 1;
+        }
+        iter.next();
+      }
+      return count;
+    }, 0);
+    expect(quoteDecos).toBeGreaterThan(0);
+    expect(quoteDecos).toBeLessThan(500);
   });
 
   it("caches find match positions across selection moves and refreshes on document edits", () => {

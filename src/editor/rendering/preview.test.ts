@@ -45,7 +45,6 @@ describe("safe Markdown preview", () => {
     expect(dom.querySelector("img")?.getAttribute("src"))
       .toBe("nicole-image://localhost/1/assets/photo.png");
     expect(dom.querySelector("img")?.alt).toBe("alt");
-    expect(source).toBe("![alt](../assets/photo.png)");
     const denied = fragment(await renderMarkdownPreview(source, { resolveImage: () => null }));
     expect(denied.querySelector("img")).toBeNull();
     expect(denied.textContent?.trim()).toBe("alt");

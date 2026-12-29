@@ -31,7 +31,7 @@ func boundedWritingNumber(value, fallback, low, high float64) float64 {
 }
 
 var writingCommandID = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,79}$`)
-var unsafeWritingCSS = regexp.MustCompile(`(?i)@|url\s*\(|expression\s*\(|javascript:|\\|<|>`)
+var unsafeWritingCSS = regexp.MustCompile(`(?i)@|url\s*\(|(?:-webkit-)?image-set\s*\(|expression\s*\(|javascript:|\\|<|>`)
 
 func normalizeWritingPreferences(value WritingPreferences) WritingPreferences {
 	value.FontSize = boundedWritingNumber(value.FontSize, 18, 12, 36)

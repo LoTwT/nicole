@@ -81,11 +81,7 @@ func (s *windowStateStore) LoadWindowStates() (map[string]mygo.WindowState, erro
 }
 
 func (s *windowStateStore) SaveWindowStates(states map[string]mygo.WindowState) error {
-	data, err := json.MarshalIndent(states, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomicAbs(s.filePath, data)
+	return writeJSONFileAtomic(s.filePath, states)
 }
 
 func readWindowStates(filePath string) (map[string]mygo.WindowState, error) {

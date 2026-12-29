@@ -1,12 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"regexp"
 	"runtime"
 	"sort"
@@ -116,17 +118,28 @@ func (w *Workspace) search(ctx context.Context, request SearchRequest, emit func
 type searchMatcher struct {
 	re               *regexp.Regexp
 	literal          string
+	literalBytes     []byte
 	lowerASCII       string
 	firstLower       byte
 	firstUpper       byte
 	caseSensitive    bool
 	literalFast      bool
 	needsUnicodeFold bool
+	hasNewline       bool
 }
 
 func isASCIIString(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIBytes(b []byte) bool {
+	for i := 0; i < len(b); i++ {
+		if b[i] >= 0x80 {
 			return false
 		}
 	}
@@ -148,10 +161,12 @@ func compileSearchMatcher(request SearchRequest) (*searchMatcher, error) {
 	m := &searchMatcher{
 		re:            re,
 		caseSensitive: request.CaseSensitive,
+		hasNewline:    strings.ContainsAny(request.Query, "\r\n"),
 	}
 	if !request.Regex && len(request.Query) > 0 {
 		if request.CaseSensitive {
 			m.literal = request.Query
+			m.literalBytes = []byte(request.Query)
 			m.literalFast = true
 		} else if isASCIIString(request.Query) {
 			lower := strings.ToLower(request.Query)
@@ -167,6 +182,73 @@ func compileSearchMatcher(request SearchRequest) (*searchMatcher, error) {
 		}
 	}
 	return m, nil
+}
+
+func indexCaseFoldByteSlice(b []byte, lower, upper byte) int {
+	if lower == upper {
+		return bytes.IndexByte(b, lower)
+	}
+	i1 := bytes.IndexByte(b, lower)
+	i2 := bytes.IndexByte(b, upper)
+	if i1 < 0 {
+		return i2
+	}
+	if i2 < 0 || i1 < i2 {
+		return i1
+	}
+	return i2
+}
+
+func hasASCIIFoldPrefixBytes(b []byte, lowerNeedle string) bool {
+	if len(b) < len(lowerNeedle) {
+		return false
+	}
+	for i := 0; i < len(lowerNeedle); i++ {
+		c := b[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerNeedle[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *searchMatcher) mayMatchBytes(data []byte) bool {
+	if !m.literalFast {
+		if bytes.IndexByte(data, '\r') >= 0 {
+			return true
+		}
+		return m.re.Match(data)
+	}
+	if m.hasNewline {
+		return true
+	}
+	if m.caseSensitive {
+		return bytes.Contains(data, m.literalBytes)
+	}
+	if m.needsUnicodeFold && !isASCIIBytes(data) {
+		return true
+	}
+	needle := m.lowerASCII
+	nLen := len(needle)
+	offset := 0
+	for offset+nLen <= len(data) {
+		idx := indexCaseFoldByteSlice(data[offset:], m.firstLower, m.firstUpper)
+		if idx < 0 {
+			return false
+		}
+		pos := offset + idx
+		if pos+nLen > len(data) {
+			return false
+		}
+		if hasASCIIFoldPrefixBytes(data[pos:], needle) {
+			return true
+		}
+		offset = pos + 1
+	}
+	return false
 }
 
 func indexCaseFoldByte(s string, lower, upper byte) int {
@@ -358,6 +440,9 @@ func searchRootMatched(
 	}
 	const batchSize = 64
 
+	dirCache := newVerifiedDirCache(root)
+	defer dirCache.close()
+
 	for batchStart := 0; batchStart < len(paths); batchStart += batchSize {
 		if stop() {
 			return nil
@@ -380,6 +465,7 @@ func searchRootMatched(
 		for w := 0; w < workerCount; w++ {
 			go func() {
 				defer wg.Done()
+				var scratch []byte
 				for {
 					i := int(nextIndex.Add(1) - 1)
 					if i >= len(batch) {
@@ -390,13 +476,19 @@ func searchRootMatched(
 						return
 					}
 					name := batch[i]
-					data, readErr := readRegularFile(root, name, 0, stop)
+					data, readErr := readRegularFileCached(dirCache, name, 0, stop, scratch[:0])
 					if readErr != nil {
 						if errors.Is(readErr, errSearchSkip) || errors.Is(readErr, fs.ErrNotExist) {
 							continue
 						}
 						outcomes[i].err = readErr
 						return
+					}
+					if cap(data) <= 512*1024 {
+						scratch = data
+					}
+					if !matcher.mayMatchBytes(data) {
+						continue
 					}
 					text := normalizeNewlines(string(data))
 					var parts []SearchPart
@@ -525,32 +617,105 @@ func openVerifiedDir(parent *os.Root, name string) (*os.Root, error) {
 	return dir, nil
 }
 
-func readVerifiedRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool) ([]byte, fs.FileInfo, error) {
+const maxCachedVerifiedDirs = 512
+
+type verifiedDirEntry struct {
+	once sync.Once
+	dir  *os.Root
+	err  error
+}
+
+type verifiedDirCache struct {
+	root *os.Root
+	mu   sync.Mutex
+	dirs map[string]*verifiedDirEntry
+}
+
+func newVerifiedDirCache(root *os.Root) *verifiedDirCache {
+	return &verifiedDirCache{
+		root: root,
+		dirs: make(map[string]*verifiedDirEntry),
+	}
+}
+
+func (c *verifiedDirCache) openDir(dirPath string, stop func() bool) (*os.Root, func(), error) {
+	if dirPath == "" || dirPath == "." {
+		return c.root, nil, nil
+	}
 	if stop != nil && stop() {
 		return nil, nil, errSearchStopped
 	}
-	parts := strings.Split(rel, "/")
-	current := root
-	var owned []*os.Root
-	defer func() {
-		for _, opened := range owned {
-			_ = opened.Close()
+	c.mu.Lock()
+	entry, ok := c.dirs[dirPath]
+	overflow := false
+	if !ok {
+		if len(c.dirs) >= maxCachedVerifiedDirs {
+			overflow = true
+		} else {
+			entry = &verifiedDirEntry{}
+			c.dirs[dirPath] = entry
 		}
-	}()
+	}
+	c.mu.Unlock()
 
-	for _, part := range parts[:len(parts)-1] {
-		if stop != nil && stop() {
-			return nil, nil, errSearchStopped
-		}
-		next, err := openVerifiedDir(current, part)
+	if overflow {
+		parent, releaseParent, err := c.openDir(path.Dir(dirPath), stop)
 		if err != nil {
 			return nil, nil, err
 		}
-		owned = append(owned, next)
-		current = next
+		dir, err := openVerifiedDir(parent, path.Base(dirPath))
+		if err != nil {
+			if releaseParent != nil {
+				releaseParent()
+			}
+			return nil, nil, err
+		}
+		return dir, func() {
+			_ = dir.Close()
+			if releaseParent != nil {
+				releaseParent()
+			}
+		}, nil
 	}
 
-	name := parts[len(parts)-1]
+	entry.once.Do(func() {
+		parentDir := path.Dir(dirPath)
+		base := path.Base(dirPath)
+		parent, releaseParent, err := c.openDir(parentDir, stop)
+		if err != nil {
+			entry.err = err
+			return
+		}
+		entry.dir, entry.err = openVerifiedDir(parent, base)
+		if releaseParent != nil {
+			releaseParent()
+		}
+	})
+	if entry.err != nil {
+		return nil, nil, entry.err
+	}
+	return entry.dir, nil, nil
+}
+
+func (c *verifiedDirCache) close() {
+	c.mu.Lock()
+	keys := make([]string, 0, len(c.dirs))
+	for k := range c.dirs {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		return len(keys[i]) > len(keys[j])
+	})
+	for _, k := range keys {
+		if d := c.dirs[k].dir; d != nil {
+			_ = d.Close()
+		}
+	}
+	c.dirs = nil
+	c.mu.Unlock()
+}
+
+func readVerifiedRegularLeaf(current *os.Root, name string, maxBytes int64, stop func() bool, dst []byte) ([]byte, fs.FileInfo, error) {
 	if stop != nil && stop() {
 		return nil, nil, errSearchStopped
 	}
@@ -590,7 +755,12 @@ func readVerifiedRegularFile(root *os.Root, rel string, maxBytes int64, stop fun
 		}
 		initialCap = int(size) + 1
 	}
-	buf := make([]byte, 0, initialCap)
+	var buf []byte
+	if cap(dst) >= initialCap {
+		buf = dst[:0]
+	} else {
+		buf = make([]byte, 0, initialCap)
+	}
 	chunkPtr := readChunkPool.Get().(*[]byte)
 	chunk := *chunkPtr
 	defer readChunkPool.Put(chunkPtr)
@@ -621,6 +791,59 @@ func readVerifiedRegularFile(root *os.Root, rel string, maxBytes int64, stop fun
 		return nil, nil, errSearchStopped
 	}
 	return buf, opened, nil
+}
+
+func readVerifiedRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool) ([]byte, fs.FileInfo, error) {
+	if stop != nil && stop() {
+		return nil, nil, errSearchStopped
+	}
+	parts := strings.Split(rel, "/")
+	current := root
+	var owned []*os.Root
+	defer func() {
+		for _, opened := range owned {
+			_ = opened.Close()
+		}
+	}()
+
+	for _, part := range parts[:len(parts)-1] {
+		if stop != nil && stop() {
+			return nil, nil, errSearchStopped
+		}
+		next, err := openVerifiedDir(current, part)
+		if err != nil {
+			return nil, nil, err
+		}
+		owned = append(owned, next)
+		current = next
+	}
+
+	return readVerifiedRegularLeaf(current, parts[len(parts)-1], maxBytes, stop, nil)
+}
+
+func readRegularFileCached(cache *verifiedDirCache, rel string, maxBytes int64, stop func() bool, dst []byte) ([]byte, error) {
+	if err := validateWorkspaceFile(rel); err != nil {
+		return nil, errSearchSkip
+	}
+	dirPath := path.Dir(rel)
+	dirRoot, releaseDir, err := cache.openDir(dirPath, stop)
+	if err != nil {
+		if errors.Is(err, errVerifiedNotDir) || errors.Is(err, errVerifiedDirChanged) {
+			return nil, errSearchSkip
+		}
+		return nil, err
+	}
+	if releaseDir != nil {
+		defer releaseDir()
+	}
+	data, _, err := readVerifiedRegularLeaf(dirRoot, path.Base(rel), maxBytes, stop, dst)
+	if err != nil {
+		if errors.Is(err, errVerifiedNotRegular) || errors.Is(err, errVerifiedFileChanged) {
+			return nil, errSearchSkip
+		}
+		return nil, err
+	}
+	return data, nil
 }
 
 var readChunkPool = sync.Pool{

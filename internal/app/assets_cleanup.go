@@ -205,6 +205,8 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 	}
 
 	if len(diskTasks) > 0 {
+		dirCache := newVerifiedDirCache(rootFS)
+		defer dirCache.close()
 		workers := runtime.GOMAXPROCS(0)
 		if workers > len(diskTasks) {
 			workers = len(diskTasks)
@@ -221,6 +223,7 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 		for w := 0; w < workers; w++ {
 			go func() {
 				defer wg.Done()
+				var scratch []byte
 				for {
 					if stopWorkers.Load() {
 						return
@@ -230,7 +233,7 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 						return
 					}
 					task := diskTasks[idx]
-					data, err := readRegularFile(rootFS, task.file, maxUnusedScanFileBytes, stopWorkers.Load)
+					data, err := readRegularFileCached(dirCache, task.file, maxUnusedScanFileBytes, stopWorkers.Load, scratch[:0])
 					if err != nil {
 						if stopWorkers.Load() {
 							return
@@ -238,6 +241,9 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 						diskResults[task.pos].blockedReason = fmt.Sprintf("无法完整读取 %s，为避免误删已取消扫描", task.file)
 						stopWorkers.Store(true)
 						return
+					}
+					if cap(data) <= 512*1024 {
+						scratch = data
 					}
 					if !utf8.Valid(data) {
 						diskResults[task.pos].blockedReason = fmt.Sprintf("%s 不是有效的 UTF-8 文本，为避免误删已取消扫描", task.file)

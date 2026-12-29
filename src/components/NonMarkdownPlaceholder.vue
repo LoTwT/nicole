@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 
+import { formatByteSize } from "../app/format";
 import { revealLabel, type AppPlatform } from "../app/platform";
 import type { OpenPolicy } from "../app/tabs";
 
@@ -27,15 +28,7 @@ const extension = computed(() => {
   return index <= 0 ? "文件" : props.name.slice(index + 1).toUpperCase();
 });
 
-const sizeLabel = computed(() => {
-  if (props.size < 1024) {
-    return `${props.size} B`;
-  }
-  if (props.size < 1024 * 1024) {
-    return `${(props.size / 1024).toFixed(1)} KB`;
-  }
-  return `${(props.size / (1024 * 1024)).toFixed(1)} MB`;
-});
+const sizeLabel = computed(() => formatByteSize(props.size));
 
 const primaryMessage = computed(() => {
   if (props.missing) {
