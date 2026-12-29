@@ -2,10 +2,12 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 )
@@ -85,6 +87,14 @@ func TestUserDataDirIsIsolatedDuringTests(t *testing.T) {
 	if dir == real || strings.HasPrefix(dir, real+string(filepath.Separator)) {
 		t.Fatalf("tests are using the real Nicole data directory: %q", dir)
 	}
+}
+
+func newSettingsStore() (*settingsStore, error) {
+	dir, err := userDataDir()
+	if err != nil {
+		return nil, err
+	}
+	return newSettingsStoreIn(filepath.Join(dir, settingsFileName)), nil
 }
 
 func TestSettingsStoreUsesUserDataOverride(t *testing.T) {
@@ -167,5 +177,40 @@ func TestStartupStoresUseOverrideOutsideGenerating(t *testing.T) {
 	}
 	if filepath.Dir(state.filePath) != dir {
 		t.Errorf("window state path = %q, want under %q", state.filePath, dir)
+	}
+}
+
+func TestReadJSONFileWithBackupPrunesPerFilePrefix(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, settingsFileName)
+	tabsBackup := filepath.Join(dir, tabsFileName+corruptBackupMarker+"20250101T000000.000000000Z")
+	if err := os.WriteFile(tabsBackup, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < maxCorruptBackups+3; i++ {
+		at := base.Add(time.Duration(i) * time.Minute)
+		name := fmt.Sprintf("%s%s%s", settingsFileName, corruptBackupMarker, at.Format(corruptBackupTimeLayout))
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(settingsPath, []byte("{corrupt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, ok, err := readJSONFileWithBackup[map[string]any]("settings", settingsPath)
+	if err != nil || ok {
+		t.Fatalf("readJSONFileWithBackup(corrupt) = (ok=%v, err=%v), want (false, nil)", ok, err)
+	}
+	matches, err := filepath.Glob(settingsPath + corruptBackupMarker + "*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != maxCorruptBackups {
+		t.Errorf("settings corrupt backups = %d, want %d", len(matches), maxCorruptBackups)
+	}
+	if _, err := os.Stat(tabsBackup); err != nil {
+		t.Errorf("sibling tabs corrupt backup was removed: %v", err)
 	}
 }

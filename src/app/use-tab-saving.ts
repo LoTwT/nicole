@@ -467,13 +467,10 @@ export function useTabSaving(options: TabSavingOptions) {
 
   return {
     clearTabSaveTimer,
-    clearSavingDisplay,
     clearTabTimers,
-    clearAllTimers,
     isWriteInFlight,
     waitForSaveQueue,
     rescheduleDirtyTabs,
-    autosaveBlockedByComposition,
     noteCompositionEndKey,
     handleEditorCompositionStart,
     handleEditorCompositionEnd,
@@ -482,8 +479,6 @@ export function useTabSaving(options: TabSavingOptions) {
     saveTab,
     saveAllTabs,
     saveWorkspaceTabs,
-    handleVisibilityChange,
-    saveBeforeExit,
     mount,
     dispose,
   };

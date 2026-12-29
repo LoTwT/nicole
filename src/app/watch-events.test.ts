@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { WorkspaceFileEvent } from "../services/mygo";
+import type { WorkspaceFileEvent } from "../services/watch";
 import { classifyWatchEvents } from "./watch-events";
 
 function event(partial: Partial<WorkspaceFileEvent>): WorkspaceFileEvent {

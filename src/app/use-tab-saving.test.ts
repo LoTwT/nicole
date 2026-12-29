@@ -192,11 +192,12 @@ describe("useTabSaving", () => {
 
     h.controller.noteCompositionEndKey(new KeyboardEvent("keydown", { key: "Shift" }));
     expect(h.editorComposing.value).toBe(true);
-    expect(h.controller.autosaveBlockedByComposition(1)).toBe(true);
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
+    await Promise.resolve();
+    expect(h.backend.writeFile).not.toHaveBeenCalled();
 
     h.controller.noteCompositionEndKey(new KeyboardEvent("keydown", { key: "a" }));
     expect(h.editorComposing.value).toBe(false);
-    expect(h.controller.autosaveBlockedByComposition(1)).toBe(false);
 
     vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
     await h.controller.waitForSaveQueue();

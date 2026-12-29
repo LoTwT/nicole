@@ -599,9 +599,6 @@ func detectBackgroundTheme(img image.Image) string {
 			count++
 		}
 	}
-	if count == 0 {
-		return themeLight
-	}
 	if sum/float64(count) >= backgroundLightThreshold {
 		return themeLight
 	}

@@ -1,10 +1,6 @@
 package app
 
 import (
-	"encoding/json"
-	"errors"
-	"io/fs"
-	"os"
 	"runtime"
 
 	"github.com/egoist/mygo"
@@ -85,15 +81,8 @@ func (s *windowStateStore) SaveWindowStates(states map[string]mygo.WindowState) 
 }
 
 func readWindowStates(filePath string) (map[string]mygo.WindowState, error) {
-	data, err := os.ReadFile(filePath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var states map[string]mygo.WindowState
-	if err := json.Unmarshal(data, &states); err != nil {
+	states, ok, err := readJSONFileWithBackup[map[string]mygo.WindowState]("window-state", filePath)
+	if err != nil || !ok {
 		return nil, err
 	}
 	return states, nil

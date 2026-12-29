@@ -2,11 +2,12 @@ import { Channel } from "mygo-runtime";
 
 import {
   Workspace,
+  type SearchMatch,
   type SearchPart,
   type SearchRequest,
 } from "./mygo";
 
-export type { SearchPart, SearchRequest };
+export type { SearchMatch, SearchPart, SearchRequest };
 
 export interface SearchSummary {
   files: number;

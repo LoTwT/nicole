@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { commandRegistry } from "../commands/registry";
 import { shortcutSections } from "../commands/shortcuts";
-import SettingsView from "./SettingsView.vue";
+import SettingsView, { type SettingsCategoryId } from "./SettingsView.vue";
 
 let host: HTMLElement;
 let app: ReturnType<typeof createApp> | null = null;
@@ -26,6 +26,7 @@ function mount(overrides: Record<string, unknown> = {}) {
     hideMarkdownExtension: true,
     formatToolbarVisible: false,
     slashEnabled: { live: true, immersive: true, source: true },
+    activeCategory: "appearance" as SettingsCategoryId,
     ...overrides,
   });
   const Component = defineComponent({
@@ -33,6 +34,10 @@ function mount(overrides: Record<string, unknown> = {}) {
       return () =>
         h(SettingsView, {
           ...props,
+          "onUpdate:active-category": (value: SettingsCategoryId) => {
+            props.activeCategory = value;
+            calls.push(["active-category", value]);
+          },
           onUpdateTheme: (value: unknown) => calls.push(["theme", value]),
           "onUpdate:theme": (value: unknown) => calls.push(["theme", value]),
           "onUpdate:code-theme": (value: unknown) =>

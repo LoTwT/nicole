@@ -38,7 +38,6 @@ vi.mock("../editor/headings", async (importOriginal) => {
 let host: HTMLElement;
 let app: ReturnType<typeof createApp> | null = null;
 let editor: EditorHandle | null = null;
-let text: ReturnType<typeof ref<string>> | null = null;
 let navigations = 0;
 
 async function settle() {
@@ -64,7 +63,6 @@ function startDeadKeyComposition(view: EditorView) {
 
 function mount(
   doc: string,
-  fixed = false,
   composeFirst = false,
   beforeMount?: (view: EditorView) => void,
 ) {
@@ -73,7 +71,6 @@ function mount(
   host = document.createElement("div");
   document.body.append(host);
   const currentText = ref(doc);
-  text = currentText;
   editor = createEditor({
     parent,
     doc,
@@ -94,7 +91,6 @@ function mount(
         h(Outline, {
           view: outline.view,
           text: currentText.value,
-          fixed,
           onNavigate: () => {
             navigations += 1;
           },
@@ -120,7 +116,6 @@ beforeEach(async () => {
   document.body.innerHTML = "";
   navigations = 0;
   editor = null;
-  text = null;
   app = null;
   vi.clearAllMocks();
   if (headingMocks.actualExtract) {
@@ -408,7 +403,7 @@ describe("Outline", () => {
 
   it("recovers when mounted after the edit but before a real dead-key composition ends", async () => {
     vi.useFakeTimers();
-    mount("# 文章\n\n## 第一节\n", false, false, (view) => {
+    mount("# 文章\n\n## 第一节\n", false, (view) => {
       startDeadKeyComposition(view);
       expect(view.compositionStarted).toBe(true);
       expect(view.composing).toBe(false);
@@ -434,7 +429,7 @@ describe("Outline", () => {
 
   it("waits for the composition to end before the first extraction", async () => {
     vi.useFakeTimers();
-    mount("# 文章\n\n## 第一节\n", false, true);
+    mount("# 文章\n\n## 第一节\n", true);
     await settle();
     expect(headingTexts()).toEqual([]);
     expect(host.textContent).not.toContain("没有标题");

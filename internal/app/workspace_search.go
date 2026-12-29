@@ -143,11 +143,7 @@ func hasASCIIFoldPrefix[T ~string | ~[]byte](s T, lowerNeedle string) bool {
 		return false
 	}
 	for i := 0; i < len(lowerNeedle); i++ {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != lowerNeedle[i] {
+		if foldASCIIByte(s[i]) != lowerNeedle[i] {
 			return false
 		}
 	}
@@ -408,15 +404,6 @@ func (m *searchMatcher) findAll(text string, limit int) [][2]int {
 		}
 	}
 	return out
-}
-
-func searchRoot(
-	root *os.Root,
-	pattern *regexp.Regexp,
-	emit func(SearchPart) error,
-	stop func() bool,
-) error {
-	return searchRootMatched(root, &searchMatcher{re: pattern}, emit, stop)
 }
 
 func searchRootMatched(

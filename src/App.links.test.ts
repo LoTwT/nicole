@@ -31,7 +31,6 @@ vi.mock("./editor/headings", async (importOriginal) => {
 import {
   appSetupState,
   appState,
-  button,
   clickEditorAt,
   clickEditorSequenceAt,
   clickElementAt,

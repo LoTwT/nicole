@@ -50,7 +50,7 @@ import {
   hasNodeModulesParentDirectory,
   planLinkReferenceUpdates,
 } from "./app/link-references";
-import type { FrontmatterDraft, FrontmatterField } from "./app/frontmatter";
+import type { FrontmatterDraft } from "./app/frontmatter";
 import { isolateHistory } from "@codemirror/commands";
 import {
   absoluteBaseName,
@@ -314,17 +314,11 @@ const notice = ref<Notice | null>(null);
 const comparisonOpen = ref(false);
 const comparisonTabId = ref<number | null>(null);
 let comparisonNavigationSequence = 0;
-type ApplyFrontmatterFn = (
-  draft: FrontmatterDraft,
-  fields: readonly FrontmatterField[],
-) => { from: number; to: number; insert: string } | null;
-
 const frontmatterSession = shallowRef<{
   tabId: number;
   view: EditorView;
   doc: Text;
   draft: FrontmatterDraft;
-  applyFrontmatter: ApplyFrontmatterFn;
 } | null>(null);
 const tableDialogState = shallowRef<{
   id: number;
@@ -1077,11 +1071,9 @@ const tabSaving = useTabSaving({
     }
   },
   onFlushAuxiliary: () => {
-    void settings.flushWriting();
+    void settings.flushPendingWrites();
   },
   onBeforeExitSave: () => {
-    settings.flushScheduledFonts();
-    void settings.flushScheduledBackground();
     writeAllRecoveryCopies();
   },
   onAfterExitSave: () => {
@@ -1203,7 +1195,7 @@ async function openFrontmatter() {
   const doc = view.state.doc;
   const request = ++frontmatterOpenSequence;
   try {
-    const [{ readFrontmatter, applyFrontmatter }, dialogModule] =
+    const [{ readFrontmatter }, dialogModule] =
       await Promise.all([
         import("./app/frontmatter"),
         frontmatterDialogComponent.value
@@ -1234,7 +1226,7 @@ async function openFrontmatter() {
       find: "keep-focus",
       palette: true,
     });
-    frontmatterSession.value = { tabId: tab.id, view, doc, draft, applyFrontmatter };
+    frontmatterSession.value = { tabId: tab.id, view, doc, draft };
   } catch (cause) { showNotice(errorText(cause), "danger"); }
 }
 
@@ -1569,7 +1561,6 @@ watch(
 );
 
 const {
-  phase: sidebarPhase,
   clear: clearSidebarMotion,
   leaving: sidebarLeaving,
   entering: sidebarEntering,
@@ -6512,7 +6503,6 @@ onMounted(async () => {
     writeAllRecoveryCopies();
     await nextTick();
     const saved = await saveAllTabs();
-    await settings.flushWriting();
     await settings.flushPendingWrites();
     await persistTabsNow();
     const remaining = Math.max(
@@ -6890,8 +6880,6 @@ defineExpose({
               ref="outlinePanel"
               :view="activeEditorView"
               :text="currentMarkdown.text"
-              :fixed="outlineWide"
-              embedded
               @navigate="handleOutlineNavigate"
             />
           </div>
@@ -6959,7 +6947,6 @@ defineExpose({
 
     <RecoveryDialog
       v-if="recoveryDialog !== null"
-      :open="true"
       :items="recoveryDialog.items"
       :other-folders="recoveryDialog.otherFolders"
       @discard="discardRecoveryCopies"
@@ -6974,7 +6961,6 @@ defineExpose({
       :is="frontmatterDialogComponent"
       v-if="frontmatterSession && frontmatterDialogComponent"
       :draft="frontmatterSession.draft"
-      :apply-frontmatter="frontmatterSession.applyFrontmatter"
       @cancel="frontmatterSession = null"
       @apply="applyFrontmatterChange"
     />
@@ -6994,7 +6980,6 @@ defineExpose({
     <component
       :is="unusedImagesDialogComponent"
       v-if="unusedImagesDialog !== null && unusedImagesDialogComponent"
-      :open="true"
       :loading="unusedImagesDialog.loading"
       :trashing="unusedImagesDialog.trashing"
       :error="unusedImagesDialog.error"

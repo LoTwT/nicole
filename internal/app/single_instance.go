@@ -18,26 +18,27 @@ var (
 
 func acquireSingleInstanceLock() bool {
 	base := appName()
-	if dir := instanceDataDir(); dir != "" && !generatingClient() {
-		setAppName(instanceNameForDataDir(base, dir))
-		defer setAppName(base)
+	if !generatingClient() {
+		if dir := instanceDataDir(); dir != "" {
+			setAppName(instanceNameForDataDir(base, dir))
+			defer setAppName(base)
+		}
 	}
 	return requestSingleInstance()
 }
 
 func instanceDataDir() string {
-	dir := strings.TrimSpace(os.Getenv(userDataDirEnv))
-	if dir == "" {
+	if strings.TrimSpace(os.Getenv(userDataDirEnv)) == "" {
 		return ""
 	}
-	absolute, err := filepath.Abs(dir)
-	if err != nil {
-		return filepath.Clean(dir)
+	dir, err := userDataDir()
+	if err != nil || dir == "" {
+		return ""
 	}
-	if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		return resolved
 	}
-	return filepath.Clean(absolute)
+	return dir
 }
 
 func instanceNameForDataDir(base, dir string) string {

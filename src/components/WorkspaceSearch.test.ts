@@ -11,8 +11,8 @@ import type {
   SearchMatch,
   SearchPart,
   SearchRequest,
-} from "../services/mygo";
-import type { SearchSummary } from "../services/search";
+  SearchSummary,
+} from "../services/search";
 import { searchFingerprint } from "../app/workspace-search";
 import WorkspaceSearch from "./WorkspaceSearch.vue";
 

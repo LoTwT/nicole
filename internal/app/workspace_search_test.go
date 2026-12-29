@@ -508,6 +508,15 @@ func TestReadSearchFileRejectsReplacementLinks(t *testing.T) {
 	}
 }
 
+func searchRoot(
+	root *os.Root,
+	pattern *regexp.Regexp,
+	emit func(SearchPart) error,
+	stop func() bool,
+) error {
+	return searchRootMatched(root, &searchMatcher{re: pattern}, emit, stop)
+}
+
 func TestSearchChecksCancellationDuringNonMarkdownWalk(t *testing.T) {
 	root := t.TempDir()
 	for index := 0; index < 200; index++ {

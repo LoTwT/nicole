@@ -4,9 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"math"
-	"os"
 	"path"
 	"path/filepath"
 	"sync"
@@ -141,19 +139,9 @@ func (s *tabsStore) save(root string, state StoredTabs) error {
 }
 
 func (s *tabsStore) readLocked() (tabsFile, error) {
-	data, err := os.ReadFile(s.filePath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return tabsFile{Roots: map[string]StoredTabs{}}, nil
-	}
-	if err != nil {
+	file, ok, err := readJSONFileWithBackup[tabsFile]("tabs", s.filePath)
+	if err != nil || !ok {
 		return tabsFile{Roots: map[string]StoredTabs{}}, err
-	}
-	var file tabsFile
-	if err := json.Unmarshal(data, &file); err != nil {
-		if backupErr := backupCorruptFile(s.filePath); backupErr != nil {
-			return tabsFile{Roots: map[string]StoredTabs{}}, fmt.Errorf("tabs: cannot read %s: %w (backup failed: %v)", s.filePath, err, backupErr)
-		}
-		return tabsFile{Roots: map[string]StoredTabs{}}, nil
 	}
 	if file.Roots == nil {
 		file.Roots = map[string]StoredTabs{}

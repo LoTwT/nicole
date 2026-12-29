@@ -1,6 +1,4 @@
 import { EditorState } from "@codemirror/state";
-import { markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree } from "@codemirror/language";
 import { describe, expect, it } from "vitest";
 
 import { forAll, forAllAsync } from "../test-property";

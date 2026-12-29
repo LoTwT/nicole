@@ -10,10 +10,9 @@ import {
   outlinePlacement,
 } from "./outline";
 
-function headings(doc: string) {
-  return extractHeadingsWithStatus(
-    EditorState.create({ doc, extensions: [markdown()] }),
-  ).headings;
+function headingsFor(doc: string) {
+  const state = EditorState.create({ doc, extensions: [markdown()] });
+  return outlineHeadings(state.doc, extractHeadingsWithStatus(state).headings);
 }
 
 describe("outlineHeadings", () => {
@@ -39,7 +38,7 @@ describe("outlineHeadings", () => {
       "",
     ].join("\n");
 
-    const result = outlineHeadings(doc, headings(doc));
+    const result = headingsFor(doc);
 
     expect(result.map((heading) => [heading.level, heading.text])).toEqual([
       [2, "第一节"],
@@ -51,14 +50,14 @@ describe("outlineHeadings", () => {
 
   it("drops the article title when it is a Setext heading", () => {
     const doc = ["文章标题", "========", "", "## 小节", ""].join("\n");
-    expect(outlineHeadings(doc, headings(doc)).map((item) => item.text)).toEqual([
+    expect(headingsFor(doc).map((item) => item.text)).toEqual([
       "小节",
     ]);
   });
 
   it("keeps the only H1 when it is not the first non-empty body line", () => {
     const doc = ["前言", "", "# 标题", "", "## 小节", ""].join("\n");
-    expect(outlineHeadings(doc, headings(doc)).map((item) => item.text)).toEqual([
+    expect(headingsFor(doc).map((item) => item.text)).toEqual([
       "标题",
       "小节",
     ]);
@@ -66,7 +65,7 @@ describe("outlineHeadings", () => {
 
   it("keeps every H1 when the document has more than one", () => {
     const doc = ["# 第一章", "", "# 第二章", "", "## 小节", ""].join("\n");
-    expect(outlineHeadings(doc, headings(doc)).map((item) => item.text)).toEqual([
+    expect(headingsFor(doc).map((item) => item.text)).toEqual([
       "第一章",
       "第二章",
       "小节",
@@ -75,7 +74,7 @@ describe("outlineHeadings", () => {
 
   it("keeps a leading H1 when the opening fence is not frontmatter", () => {
     const doc = ["---", "", "# 标题", "", "## 小节", ""].join("\n");
-    expect(outlineHeadings(doc, headings(doc)).map((item) => item.text)).toEqual([
+    expect(headingsFor(doc).map((item) => item.text)).toEqual([
       "标题",
       "小节",
     ]);
@@ -83,7 +82,7 @@ describe("outlineHeadings", () => {
 
   it("keeps an empty heading for the component to label", () => {
     const doc = ["# 文章", "", "## #", ""].join("\n");
-    expect(outlineHeadings(doc, headings(doc))).toEqual([
+    expect(headingsFor(doc)).toEqual([
       { level: 2, text: "", position: doc.indexOf("## #"), line: 3 },
     ]);
   });
@@ -104,9 +103,6 @@ describe("outlineHeadings", () => {
     const state = EditorState.create({ doc, extensions: [markdown()] });
     const extracted = extractHeadingsWithStatus(state).headings;
 
-    expect(outlineHeadings(state.doc, extracted)).toEqual(
-      outlineHeadings(doc, extracted),
-    );
     expect(outlineHeadings(state.doc, extracted).map((h) => h.text)).toEqual([
       "第一节",
       "子节",

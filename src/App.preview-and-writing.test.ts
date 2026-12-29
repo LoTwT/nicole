@@ -13,7 +13,6 @@ import {
   editorView,
   entry,
   findInput,
-  folder,
   mocks,
   mountApp,
   openFile,

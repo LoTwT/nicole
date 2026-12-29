@@ -1,4 +1,4 @@
-import type { WorkspaceFileEvent } from "../services/mygo";
+import type { WorkspaceFileEvent } from "../services/watch";
 import { containsRelativePath, relativeParent } from "./paths";
 
 export type DocumentWatchResult = "none" | "modified" | "deleted";

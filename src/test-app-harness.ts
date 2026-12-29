@@ -4,12 +4,9 @@ import { afterEach, beforeAll, beforeEach, vi } from "vitest";
 
 import type { AppPlatform } from "./app/platform";
 import { searchFingerprint } from "./app/workspace-search";
-import type {
-  AssetDrop,
-  SearchPart,
-  SearchRequest,
-  WorkspaceFileEvent,
-} from "./services/mygo";
+import type { AssetDrop } from "./services/backend";
+import type { SearchPart, SearchRequest } from "./services/search";
+import type { WorkspaceFileEvent } from "./services/watch";
 
 vi.hoisted(() => {
   Object.defineProperty(navigator, "platform", {
