@@ -113,9 +113,14 @@ func (w *Workspace) ListDirectory(rel string) (DirectoryListing, error) {
 	}
 	dir := normalizeTreeDir(rel)
 	if dir != "." {
-		if _, _, err := resolveTreeEntry(root, dir); err != nil {
+		target, info, err := resolveTreeEntry(root, dir)
+		if err != nil {
 			return DirectoryListing{}, err
 		}
+		if !info.IsDir() {
+			return DirectoryListing{}, fmt.Errorf("%w: %q", errNotFolder, dir)
+		}
+		dir = target
 	}
 
 	rootFS, err := os.OpenRoot(root)
@@ -124,7 +129,25 @@ func (w *Workspace) ListDirectory(rel string) (DirectoryListing, error) {
 	}
 	defer rootFS.Close()
 
-	items, err := fs.ReadDir(rootFS.FS(), dir)
+	dirRoot := rootFS
+	if dir != "." {
+		parent, name, cleanup, err := openVerifiedParentDir(rootFS, dir)
+		if err != nil {
+			return DirectoryListing{}, err
+		}
+		defer cleanup()
+		openedDir, err := openVerifiedDir(parent, name)
+		if err != nil {
+			if errors.Is(err, errVerifiedNotDir) || errors.Is(err, errVerifiedDirChanged) {
+				return DirectoryListing{}, fmt.Errorf("%w: %q", errSymlinkEntry, rel)
+			}
+			return DirectoryListing{}, err
+		}
+		defer openedDir.Close()
+		dirRoot = openedDir
+	}
+
+	items, err := fs.ReadDir(dirRoot.FS(), ".")
 	if err != nil {
 		return DirectoryListing{}, err
 	}
@@ -312,12 +335,20 @@ func (w *Workspace) OpenWithDefaultApp(ctx context.Context, rel string, generati
 		if !ok {
 			return nil
 		}
+		confirmedRoot, err := w.currentRoot(generation)
+		if err != nil {
+			return err
+		}
+		if confirmedRoot != root {
+			return errWorkspaceChange
+		}
 
 		confirmedTarget, confirmedInfo, err := resolveTreeEntry(root, rel)
 		if err != nil {
 			return fmt.Errorf("%w: %q: %v", errOpenChanged, rel, err)
 		}
 		if !confirmedInfo.Mode().IsRegular() ||
+			!os.SameFile(info, confirmedInfo) ||
 			confirmedTarget != target ||
 			classifyOpenAction(filepath.Base(confirmedTarget), confirmedInfo) != action ||
 			isExecutableFile(confirmedInfo) != isExecutableFile(info) {
@@ -416,7 +447,13 @@ func resolveTreeEntry(root, rel string) (string, fs.FileInfo, error) {
 	}
 	defer rootFS.Close()
 
-	linkInfo, err := rootFS.Lstat(filepath.FromSlash(rel))
+	parent, name, cleanup, err := openVerifiedParentDir(rootFS, rel)
+	if err != nil {
+		return "", nil, err
+	}
+	defer cleanup()
+
+	linkInfo, err := parent.Lstat(name)
 	if err != nil {
 		return "", nil, err
 	}
@@ -431,14 +468,22 @@ func resolveTreeEntry(root, rel string) (string, fs.FileInfo, error) {
 	if target == "" {
 		return "", nil, errPathOutside
 	}
+	if !strings.EqualFold(target, rel) {
+		return "", nil, fmt.Errorf("%w: %q", errSymlinkEntry, rel)
+	}
 	if err := validateTreePath(target); err != nil {
 		return "", nil, err
 	}
-	info, err := rootFS.Lstat(filepath.FromSlash(target))
+	targetParent, targetName, targetCleanup, err := openVerifiedParentDir(rootFS, target)
 	if err != nil {
 		return "", nil, err
 	}
-	if info.Mode()&fs.ModeSymlink != 0 {
+	defer targetCleanup()
+	info, err := targetParent.Lstat(targetName)
+	if err != nil {
+		return "", nil, err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 || !os.SameFile(linkInfo, info) {
 		return "", nil, fmt.Errorf("%w: %q", errSymlinkEntry, rel)
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() {

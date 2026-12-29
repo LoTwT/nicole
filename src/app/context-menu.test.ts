@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { commandShortcut } from "../commands/registry";
+import { setCommandKeybindings } from "../commands/keybinding-settings";
+import { getCommand, nativeAccelerator } from "../commands/registry";
 import { buildContextMenu } from "./context-menu";
+
+afterEach(() => setCommandKeybindings({}));
 
 const ids = (items: ReturnType<typeof buildContextMenu>) =>
   items.filter((item) => !item.separator).map((item) => item.id);
@@ -157,7 +160,7 @@ describe("context menus", () => {
     expect(items.find((item) => item.id === "reopen-tab")?.disabled).toBe(false);
     expect(
       items.find((item) => item.id === "reopen-tab")?.accelerator,
-    ).toBe("⇧⌘T");
+    ).toBe("Shift+Cmd+t");
   });
 
   it("takes every accelerator from the command registry", () => {
@@ -168,12 +171,22 @@ describe("context menus", () => {
       inWorkspace: true,
     });
     const byId = (id: string) => file.find((item) => item.id === id)?.accelerator;
-    expect(byId("new-file")).toBe(commandShortcut("app.new-file", "macos"));
-    expect(byId("new-folder")).toBe(commandShortcut("file-tree.new-folder", "macos"));
-    expect(byId("rename")).toBe(commandShortcut("file-tree.rename", "macos"));
-    expect(byId("trash")).toBe(commandShortcut("file-tree.trash", "macos"));
+    expect(byId("new-file")).toBe(
+      nativeAccelerator(getCommand("app.new-file")!, "macos"),
+    );
+    expect(byId("new-folder")).toBe(
+      nativeAccelerator(getCommand("file-tree.new-folder")!, "macos"),
+    );
+    expect(byId("rename")).toBe(
+      nativeAccelerator(getCommand("file-tree.rename")!, "macos"),
+    );
+    expect(byId("trash")).toBe(
+      nativeAccelerator(getCommand("file-tree.trash")!, "macos"),
+    );
+    expect(byId("new-file")).toBe("Cmd+n");
+    expect(byId("new-folder")).toBe("Shift+Cmd+n");
     expect(byId("rename")).toBe("Enter");
-    expect(byId("trash")).toBe("⌘⌫");
+    expect(byId("trash")).toBe("Cmd+Backspace");
 
     const windows = buildContextMenu({
       target: "folder",
@@ -183,9 +196,20 @@ describe("context menus", () => {
     });
     const windowsById = (id: string) =>
       windows.find((item) => item.id === id)?.accelerator;
-    expect(windowsById("new-folder")).toBe("Ctrl+Shift+N");
+    expect(windowsById("new-folder")).toBe("Shift+CmdOrCtrl+n");
     expect(windowsById("rename")).toBe("F2");
     expect(windowsById("trash")).toBe("Delete");
+
+    setCommandKeybindings({ "app.new-file": "" });
+    const unbound = buildContextMenu({
+      target: "blank",
+      platform: "macos",
+      isMarkdown: false,
+      inWorkspace: true,
+    });
+    expect(
+      unbound.find((item) => item.id === "new-file")?.accelerator,
+    ).toBeUndefined();
   });
 
   it("limits the tab menu of a single file to path actions", () => {
@@ -208,7 +232,7 @@ describe("context menus", () => {
       "在资源管理器中显示",
     );
     expect(items.find((item) => item.id === "close-tab")?.accelerator).toBe(
-      "Ctrl+W",
+      "CmdOrCtrl+w",
     );
   });
 });

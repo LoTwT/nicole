@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -791,5 +793,228 @@ func TestRecoveryKeepsOpenSingleFileHashesAcrossRootSwitch(t *testing.T) {
 	}
 	if _, ok := hashes.lookup(file.Path); !ok {
 		t.Error("open single-file hash was cleared with the old root")
+	}
+}
+
+func TestRecoverySingleMissingUnderDanglingOrSymlinkedAncestorIsUnrestorable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs a developer mode or administrator rights")
+	}
+
+	t.Run("dangling parent symlink", func(t *testing.T) {
+		_, singleFiles, recovery := newTestRecovery(t, "")
+		base := resolveTestPath(t, t.TempDir())
+		realDir := filepath.Join(base, "real")
+		target := filepath.Join(realDir, "note.md")
+		mustWriteFile(t, target, []byte("text\n"))
+		file, err := singleFiles.grant(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := saveTestCopy(t, recovery, RecoveryCopy{
+			Kind: recoveryKindSingle, Path: file.Path, LineEnding: "\n", Text: "edited\n",
+		}, 0)
+		if err := os.RemoveAll(realDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(base, "nonexistent"), realDir); err != nil {
+			t.Fatal(err)
+		}
+		listing, err := recovery.List(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(listing.Items) != 1 || listing.Items[0].Restorable {
+			t.Fatalf("List() with dangling parent symlink = %+v, want unrestorable", listing.Items)
+		}
+		if _, err := recovery.RestoreSingleFile(id); !errors.Is(err, errRecoveryUnrestorable) {
+			t.Fatalf("RestoreSingleFile with dangling parent symlink = %v, want %v", err, errRecoveryUnrestorable)
+		}
+	})
+
+	t.Run("nested missing path under symlinked ancestor", func(t *testing.T) {
+		_, singleFiles, recovery := newTestRecovery(t, "")
+		base := resolveTestPath(t, t.TempDir())
+		realDir := filepath.Join(base, "real")
+		target := filepath.Join(realDir, "nested", "note.md")
+		mustWriteFile(t, target, []byte("text\n"))
+		file, err := singleFiles.grant(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := saveTestCopy(t, recovery, RecoveryCopy{
+			Kind: recoveryKindSingle, Path: file.Path, LineEnding: "\n", Text: "edited\n",
+		}, 0)
+		if err := os.RemoveAll(realDir); err != nil {
+			t.Fatal(err)
+		}
+		elsewhere := filepath.Join(base, "elsewhere")
+		if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(elsewhere, realDir); err != nil {
+			t.Fatal(err)
+		}
+		listing, err := recovery.List(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(listing.Items) != 1 || listing.Items[0].Restorable {
+			t.Fatalf("List() with symlinked ancestor and missing child = %+v, want unrestorable", listing.Items)
+		}
+		if _, err := recovery.RestoreSingleFile(id); !errors.Is(err, errRecoveryUnrestorable) {
+			t.Fatalf("RestoreSingleFile with symlinked ancestor = %v, want %v", err, errRecoveryUnrestorable)
+		}
+	})
+}
+
+func TestRecoveryWorkspaceInWorkspaceAbsoluteSymlinkIsRestorable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs a developer mode or administrator rights")
+	}
+	workspace, _, recovery := newTestRecovery(t, t.TempDir())
+	root := workspace.openRoot()
+	generation := workspace.openGeneration()
+
+	realPath := filepath.Join(root, "notes", "real.md")
+	mustWriteFile(t, realPath, []byte("disk baseline\n"))
+	aliasPath := filepath.Join(root, "alias.md")
+	if err := os.Symlink(realPath, aliasPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.ReadFile("alias.md"); err != nil {
+		t.Fatalf("ReadFile(alias.md) = %v", err)
+	}
+	saveTestCopy(t, recovery, RecoveryCopy{
+		Kind:       recoveryKindWorkspace,
+		Root:       root,
+		Path:       "alias.md",
+		LineEnding: "\n",
+		Text:       "disk baseline\nunsaved\n",
+	}, generation)
+
+	listing, err := recovery.List(generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Items) != 1 {
+		t.Fatalf("List() = %+v, want 1 item", listing.Items)
+	}
+	item := listing.Items[0]
+	if !item.Restorable || item.DiskState != recoveryStateSame || item.DiskText != "disk baseline\n" {
+		t.Fatalf("item for in-workspace absolute symlink = %+v, want restorable same state", item)
+	}
+
+	mustWriteFile(t, realPath, []byte("externally edited\n"))
+	listing, err = recovery.List(generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item = listing.Items[0]
+	if !item.Restorable || item.DiskState != recoveryStateChanged || item.DiskText != "externally edited\n" {
+		t.Fatalf("item after external edit = %+v, want restorable changed state", item)
+	}
+}
+
+func TestRecoveryConcurrentRestoreSingleFileGrantsOnce(t *testing.T) {
+	_, singleFiles, recovery := newTestRecovery(t, "")
+	target := filepath.Join(resolveTestPath(t, t.TempDir()), "note.md")
+	mustWriteFile(t, target, []byte("content\n"))
+	file, err := singleFiles.grant(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := saveTestCopy(t, recovery, RecoveryCopy{
+		Kind:       recoveryKindSingle,
+		Path:       file.Path,
+		LineEnding: "\n",
+		Text:       "draft\n",
+	}, 0)
+	singleFiles.ReleaseSingleFile(file.Path)
+
+	const workers = 16
+	start := make(chan struct{})
+	results := make(chan error, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			<-start
+			restored, restoreErr := recovery.RestoreSingleFile(id)
+			if restoreErr == nil {
+				singleFiles.ReleaseSingleFile(restored.Path)
+			}
+			results <- restoreErr
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+
+	successes := 0
+	consumed := 0
+	for res := range results {
+		if res == nil {
+			successes++
+		} else if errors.Is(res, errRecoveryConsumed) {
+			consumed++
+		} else {
+			t.Fatalf("unexpected RestoreSingleFile error: %v", res)
+		}
+	}
+	if successes != 1 || consumed != workers-1 {
+		t.Fatalf("RestoreSingleFile outcomes: successes=%d consumed=%d, want 1 and %d", successes, consumed, workers-1)
+	}
+	if granted := singleFiles.grantedPaths(); len(granted) != 0 {
+		t.Fatalf("grantedPaths() after single winner release = %q, want empty", granted)
+	}
+}
+
+func TestWorkspaceConcurrentCloseAndSwitchDoNotResurrectDiskHashes(t *testing.T) {
+	first := resolveTestPath(t, t.TempDir())
+	second := resolveTestPath(t, t.TempDir())
+	mustWriteFile(t, filepath.Join(first, "a.md"), []byte("alpha\n"))
+	mustWriteFile(t, filepath.Join(second, "b.md"), []byte("beta\n"))
+
+	hashes := newDiskHashes()
+	workspace := NewWorkspace()
+	workspace.useDiskHashes(hashes)
+
+	for i := 0; i < 40; i++ {
+		folder, err := workspace.open(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _ = workspace.ReadFile("a.md")
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_ = workspace.WriteFile("a.md", "alpha updated\n", folder.Generation)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			if i%2 == 0 {
+				_ = workspace.CloseWorkspace()
+			} else {
+				_, _ = workspace.open(second)
+			}
+		}()
+		close(start)
+		wg.Wait()
+		if workspace.openRoot() == first {
+			_ = workspace.CloseWorkspace()
+		}
+		if _, ok := hashes.lookup(filepath.Join(first, "a.md")); ok {
+			t.Fatalf("iteration %d: stale workspace diskHash resurrected for %s", i, first)
+		}
 	}
 }

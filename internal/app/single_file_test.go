@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -14,7 +16,8 @@ func (s *SingleFileService) grant(path string) (SingleFile, error) {
 		return SingleFile{}, err
 	}
 	s.mu.Lock()
-	s.grants[file.Path] = struct{}{}
+	s.nextGrant++
+	s.grants[file.Path] = s.nextGrant
 	s.mu.Unlock()
 	return file, nil
 }
@@ -361,5 +364,121 @@ func TestSingleFileOfferResolvesSymlinks(t *testing.T) {
 	content, err := service.ReadSingleFile(file.Path)
 	if err != nil || content != "real" {
 		t.Errorf("ReadSingleFile() = %q, %v", content, err)
+	}
+}
+
+func TestSingleFileTakeOfferedFolderInvalidatesCrossDirectoryAliases(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs a developer mode or administrator rights")
+	}
+	dirA := resolveTestPath(t, t.TempDir())
+	dirB := resolveTestPath(t, t.TempDir())
+	realFile := filepath.Join(dirB, "real.md")
+	linkFile := filepath.Join(dirA, "link.md")
+	mustWriteFile(t, realFile, []byte("# Real\n"))
+	if err := os.Symlink(realFile, linkFile); err != nil {
+		t.Fatal(err)
+	}
+
+	service := NewSingleFileService()
+	offerID := service.offer(linkFile)
+	if offerID == "" {
+		t.Fatal("offer(linkFile) returned empty offerID")
+	}
+
+	workspace := NewWorkspace()
+	workspace.useOfferedFiles(service.offeredPaths, service.takeOfferedFolder)
+	if _, err := workspace.OpenFolder(dirA); err != nil {
+		t.Fatalf("OpenFolder(dirA) = %v", err)
+	}
+	if paths := service.offeredPaths(); len(paths) != 0 {
+		t.Fatalf("offeredPaths() after OpenFolder(dirA) = %q, want empty", paths)
+	}
+	if _, err := workspace.OpenFolder(dirB); !errors.Is(err, errFolderNotChosen) {
+		t.Errorf("OpenFolder(dirB) via consumed alias = %v, want %v", err, errFolderNotChosen)
+	}
+	if _, err := service.AcceptSingleFile(realFile, offerID); !errors.Is(err, errSingleFileNotGranted) {
+		t.Errorf("AcceptSingleFile(realFile) after folder consume = %v, want %v", err, errSingleFileNotGranted)
+	}
+}
+
+func TestSingleFileReadRejectsReplacedNonRegularAndReadsEmptyOrLargeFiles(t *testing.T) {
+	root := resolveTestPath(t, t.TempDir())
+	emptyPath := filepath.Join(root, "empty.md")
+	largePath := filepath.Join(root, "large.md")
+	mustWriteFile(t, emptyPath, nil)
+	largeBody := strings.Repeat("markdown line\n", 100000)
+	mustWriteFile(t, largePath, []byte(largeBody))
+
+	service := NewSingleFileService()
+	emptyFile := acceptOffered(t, service, emptyPath)
+	if got, err := service.ReadSingleFile(emptyFile.Path); err != nil || got != "" {
+		t.Fatalf("ReadSingleFile(empty) = %q, %v; want empty, nil", got, err)
+	}
+	largeFile := acceptOffered(t, service, largePath)
+	if got, err := service.ReadSingleFile(largeFile.Path); err != nil || got != largeBody {
+		t.Fatalf("ReadSingleFile(large) len=%d, err=%v; want len=%d", len(got), err, len(largeBody))
+	}
+
+	if err := os.Remove(emptyPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(emptyPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ReadSingleFile(emptyFile.Path); !errors.Is(err, errNotRegular) {
+		t.Fatalf("ReadSingleFile(replaced by folder) = %v, want %v", err, errNotRegular)
+	}
+
+	if runtime.GOOS != "windows" {
+		outside := filepath.Join(t.TempDir(), "outside.md")
+		mustWriteFile(t, outside, []byte("outside"))
+		if err := os.Remove(largePath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, largePath); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.ReadSingleFile(largeFile.Path); !errors.Is(err, errNotRegular) {
+			t.Fatalf("ReadSingleFile(replaced by symlink) = %v, want %v", err, errNotRegular)
+		}
+	}
+}
+
+func TestSingleFileConcurrentReleaseDoesNotResurrectDiskHash(t *testing.T) {
+	root := resolveTestPath(t, t.TempDir())
+	path := filepath.Join(root, "note.md")
+	mustWriteFile(t, path, []byte("initial\n"))
+
+	hashes := newDiskHashes()
+	service := NewSingleFileService()
+	service.useDiskHashes(hashes)
+
+	for i := 0; i < 40; i++ {
+		file := acceptOffered(t, service, path)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _ = service.ReadSingleFile(file.Path)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_ = service.WriteSingleFile(file.Path, "updated\n")
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			service.ReleaseSingleFile(file.Path)
+		}()
+		close(start)
+		wg.Wait()
+		service.ReleaseSingleFile(file.Path)
+		if _, ok := hashes.lookup(file.Path); ok {
+			t.Fatalf("iteration %d: diskHash remained after ReleaseSingleFile", i)
+		}
 	}
 }

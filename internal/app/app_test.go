@@ -71,6 +71,8 @@ func TestApplicationOpenExternalURL(t *testing.T) {
 	for _, target := range []string{
 		"",
 		"http://",
+		"http://:8080",
+		"https://:443/path",
 		"https:///path",
 		"https://example.com/\nnext",
 		"ftp://example.com/a",

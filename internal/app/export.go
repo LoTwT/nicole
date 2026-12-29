@@ -35,19 +35,24 @@ type exportGrant struct {
 type DocumentExports struct {
 	mu        sync.Mutex
 	grants    map[string]*exportGrant
-	pick      func(format, name string) (string, error)
+	pick      func(ctx context.Context, format, name string) (string, error)
 	printPDF  func(context.Context, string) ([]byte, error)
 	writeFile func(string, []byte) error
 	clipboard func(transfer.Data) error
 	now       func() time.Time
 }
 
+var (
+	exportCallerWindow = mygo.CallerWindow
+	exportSaveDialog   = mygo.Dialog.Save
+)
+
 func NewDocumentExports() *DocumentExports {
 	return &DocumentExports{
 		grants: make(map[string]*exportGrant),
-		pick: func(format, name string) (string, error) {
-			return mygo.Dialog.Save(mygo.SaveDialogOptions{
-				Parent: mygo.FocusedWindow(), Title: "导出为 " + strings.ToUpper(format),
+		pick: func(ctx context.Context, format, name string) (string, error) {
+			return exportSaveDialog(mygo.SaveDialogOptions{
+				Parent: exportCallerWindow(ctx), Title: "导出为 " + strings.ToUpper(format),
 				DefaultPath: name, CreateDirectories: true,
 				Filters: []mygo.FileFilter{{Name: strings.ToUpper(format), Extensions: []string{format}}},
 			})
@@ -88,7 +93,7 @@ func (e *DocumentExports) Pick(ctx context.Context, format, title string) (Expor
 	if err := ctx.Err(); err != nil {
 		return ExportDestination{}, err
 	}
-	path, err := e.pick(format, exportName(title, format))
+	path, err := e.pick(ctx, format, exportName(title, format))
 	if err != nil {
 		return ExportDestination{}, err
 	}
@@ -245,14 +250,21 @@ document.body.getBoundingClientRect();
 if ([...document.fonts].some(font => font.status === "error")) throw new Error("导出字体加载失败");
 return true;`
 
+func exportPrintWindowOptions() mygo.WindowOptions {
+	return mygo.WindowOptions{
+		Title: "Nicole PDF Export", Hidden: true, SkipTaskbar: true, Width: 794, Height: 1123,
+		Page: mygo.PageOptions{
+			Session:   mygo.NewEphemeralSession(),
+			Untrusted: true,
+		},
+	}
+}
+
 func printExportPDF(ctx context.Context, html string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	window := mygo.NewWindow(mygo.WindowOptions{
-		Title: "Nicole PDF Export", Hidden: true, SkipTaskbar: true, Width: 794, Height: 1123,
-		Page: mygo.PageOptions{Session: mygo.NewEphemeralSession()},
-	})
+	window := mygo.NewWindow(exportPrintWindowOptions())
 	defer window.Destroy()
 	done := make(chan struct{})
 	defer close(done)

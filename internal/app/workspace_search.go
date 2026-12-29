@@ -21,7 +21,8 @@ import (
 )
 
 const (
-	searchMatchLimit = 1000
+	searchMatchLimit   = 1000
+	searchMaxFileBytes = 8 << 20
 
 	searchSnippetLimit = 400
 	searchSnippetLead  = 100
@@ -462,7 +463,6 @@ func searchRootMatched(
 	truncated := false
 
 	type fileSearchOutcome struct {
-		text      string
 		parts     []SearchPart
 		found     int
 		truncated bool
@@ -492,7 +492,7 @@ func searchRootMatched(
 				return false
 			}
 			name := batch[i]
-			data, readErr := readRegularFileCached(dirCache, name, 0, stop, (*scratch)[:0])
+			data, readErr := readRegularFileCached(dirCache, name, searchMaxFileBytes, stop, (*scratch)[:0])
 			if readErr != nil {
 				if errors.Is(readErr, errSearchSkip) || errors.Is(readErr, fs.ErrNotExist) {
 					return true
@@ -520,7 +520,6 @@ func searchRootMatched(
 				stop,
 			)
 			outcomes[i] = fileSearchOutcome{
-				text:      text,
 				parts:     parts,
 				found:     found,
 				truncated: fileTruncated,
@@ -529,7 +528,7 @@ func searchRootMatched(
 			return true
 		})
 
-		for i, outcome := range outcomes {
+		for _, outcome := range outcomes {
 			if stop() {
 				return nil
 			}
@@ -546,26 +545,14 @@ func searchRootMatched(
 			parts := outcome.parts
 			found := outcome.found
 			fileTruncated := outcome.truncated
-			if found > rem || (rem == 0 && (found > 0 || fileTruncated)) {
+			if rem <= 0 {
 				parts = nil
-				var reErr error
-				found, fileTruncated, reErr = searchFile(
-					batch[i],
-					outcome.text,
-					matcher,
-					rem,
-					func(part SearchPart) error {
-						parts = append(parts, part)
-						return nil
-					},
-					stop,
-				)
-				if reErr != nil {
-					if errors.Is(reErr, errSearchStopped) {
-						return nil
-					}
-					return reErr
-				}
+				found = 0
+				fileTruncated = true
+			} else if found > rem {
+				parts = trimSearchParts(parts, rem)
+				found = rem
+				fileTruncated = true
 			}
 			for _, part := range parts {
 				if stop() {
@@ -596,6 +583,29 @@ done:
 		MatchCount: total,
 		Truncated:  truncated,
 	})
+}
+
+func trimSearchParts(parts []SearchPart, limit int) []SearchPart {
+	if limit <= 0 {
+		return nil
+	}
+	trimmed := make([]SearchPart, 0, len(parts))
+	remaining := limit
+	for _, part := range parts {
+		if len(part.Matches) <= remaining {
+			trimmed = append(trimmed, part)
+			remaining -= len(part.Matches)
+			if remaining == 0 {
+				break
+			}
+			continue
+		}
+		partial := part
+		partial.Matches = append([]SearchMatch(nil), part.Matches[:remaining]...)
+		trimmed = append(trimmed, partial)
+		break
+	}
+	return trimmed
 }
 
 func openSearchFile(root *os.Root, name string) (*os.File, error) {
@@ -757,6 +767,9 @@ func readVerifiedRegularLeaf(current *os.Root, name string, maxBytes int64, stop
 		!after.Mode().IsRegular() || !os.SameFile(before, opened) ||
 		!os.SameFile(opened, after) {
 		return nil, nil, errVerifiedFileChanged
+	}
+	if maxBytes > 0 && opened.Size() > maxBytes {
+		return nil, nil, errFileReadLimit
 	}
 
 	initialCap := 4096

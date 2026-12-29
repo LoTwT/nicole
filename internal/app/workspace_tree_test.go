@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -155,4 +156,112 @@ func TestListDirectorySkipsSymlinks(t *testing.T) {
 	if _, err := workspace.ListDirectory("link"); !errors.Is(err, errSymlinkEntry) {
 		t.Errorf("ListDirectory(link) = %v, want %v", err, errSymlinkEntry)
 	}
+}
+
+func TestTreeRejectsIntermediateDirectorySymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs a developer mode or administrator rights")
+	}
+	log := stubSystemActions(t)
+	root := resolveTestPath(t, t.TempDir())
+	mustWriteFile(t, filepath.Join(root, "real", "child", "note.md"), []byte("# Note\n"))
+	if err := os.Symlink("real", filepath.Join(root, "rel-sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "abs-sub")); err != nil {
+		t.Fatal(err)
+	}
+
+	workspace := openTestWorkspace(t, root)
+	generation := workspace.openGeneration()
+
+	for _, prefix := range []string{"rel-sub", "abs-sub"} {
+		childDir := prefix + "/child"
+		childFile := childDir + "/note.md"
+		if _, err := workspace.ListDirectory(childDir); !errors.Is(err, errSymlinkEntry) {
+			t.Errorf("ListDirectory(%q) = %v, want %v", childDir, err, errSymlinkEntry)
+		}
+		if _, _, err := resolveTreeEntry(root, childDir); !errors.Is(err, errSymlinkEntry) {
+			t.Errorf("resolveTreeEntry(%q) = %v, want %v", childDir, err, errSymlinkEntry)
+		}
+		if _, _, err := resolveTreeEntry(root, childFile); !errors.Is(err, errSymlinkEntry) {
+			t.Errorf("resolveTreeEntry(%q) = %v, want %v", childFile, err, errSymlinkEntry)
+		}
+		if _, err := workspace.CreateFile(childDir, "created", generation); !errors.Is(err, errSymlinkEntry) {
+			t.Errorf("CreateFile(%q) = %v, want %v", childDir, err, errSymlinkEntry)
+		}
+		if _, err := workspace.RenameEntry(childFile, "renamed.md", generation); !errors.Is(err, errSymlinkEntry) {
+			t.Errorf("RenameEntry(%q) = %v, want %v", childFile, err, errSymlinkEntry)
+		}
+		if err := workspace.TrashEntry(childFile, generation); !errors.Is(err, errSymlinkEntry) {
+			t.Errorf("TrashEntry(%q) = %v, want %v", childFile, err, errSymlinkEntry)
+		}
+		if err := workspace.OpenWithDefaultApp(context.Background(), childFile, generation); !errors.Is(err, errSymlinkEntry) {
+			t.Errorf("OpenWithDefaultApp(%q) = %v, want %v", childFile, err, errSymlinkEntry)
+		}
+		if err := workspace.RevealEntry(childFile, generation); !errors.Is(err, errSymlinkEntry) {
+			t.Errorf("RevealEntry(%q) = %v, want %v", childFile, err, errSymlinkEntry)
+		}
+	}
+	if len(log.trashed) != 0 || len(log.opened) != 0 || len(log.revealed) != 0 {
+		t.Errorf("unexpected system actions through directory symlink: %+v", log)
+	}
+}
+
+func TestOpenWithDefaultAppReverifiesRootAndSameFileAfterConfirm(t *testing.T) {
+	t.Run("atomic replacement with another regular file", func(t *testing.T) {
+		log := stubSystemActions(t)
+		root := t.TempDir()
+		target := filepath.Join(root, "archive.xyz")
+		replacement := filepath.Join(root, "replacement.xyz")
+		mustWriteFile(t, target, []byte("safe"))
+		mustWriteFile(t, replacement, []byte("swapped"))
+		workspace := openTestWorkspace(t, root)
+
+		confirmation := &openConfirmationLog{
+			allow: true,
+			during: func() {
+				if err := os.Rename(replacement, target); err != nil {
+					t.Fatal(err)
+				}
+			},
+		}
+		stubOpenConfirmation(t, confirmation)
+
+		err := workspace.OpenWithDefaultApp(context.Background(), "archive.xyz", workspace.openGeneration())
+		if !errors.Is(err, errOpenChanged) {
+			t.Fatalf("OpenWithDefaultApp(swapped regular file) = %v, want %v", err, errOpenChanged)
+		}
+		if len(log.opened) != 0 {
+			t.Errorf("swapped file was opened: %q", log.opened)
+		}
+	})
+
+	t.Run("workspace switch during confirmation", func(t *testing.T) {
+		log := stubSystemActions(t)
+		first := t.TempDir()
+		second := t.TempDir()
+		mustWriteFile(t, filepath.Join(first, "archive.xyz"), []byte("first"))
+		mustWriteFile(t, filepath.Join(second, "archive.xyz"), []byte("second"))
+		workspace := openTestWorkspace(t, first)
+		generation := workspace.openGeneration()
+
+		confirmation := &openConfirmationLog{
+			allow: true,
+			during: func() {
+				if _, err := workspace.open(second); err != nil {
+					t.Fatal(err)
+				}
+			},
+		}
+		stubOpenConfirmation(t, confirmation)
+
+		err := workspace.OpenWithDefaultApp(context.Background(), "archive.xyz", generation)
+		if !errors.Is(err, errWorkspaceChange) {
+			t.Fatalf("OpenWithDefaultApp(after workspace switch) = %v, want %v", err, errWorkspaceChange)
+		}
+		if len(log.opened) != 0 {
+			t.Errorf("stale workspace file was opened: %q", log.opened)
+		}
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -141,5 +142,59 @@ func TestWriteFileAtomicAbsRejectsNonFile(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "window state") {
 		t.Errorf("error = %q, must not leak window state prefix", err)
+	}
+}
+
+func TestWriteFileAtomicAbsRejectsSymlinksAndPreservesMode(t *testing.T) {
+	dir := t.TempDir()
+	regular := filepath.Join(dir, "private.json")
+	if err := os.WriteFile(regular, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(regular, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomicAbs(regular, []byte("new")); err != nil {
+		t.Fatalf("writeFileAtomicAbs(regular) = %v", err)
+	}
+	info, err := os.Lstat(regular)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("regular mode = %o, want 600", info.Mode().Perm())
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	liveLink := filepath.Join(dir, "live-link.json")
+	if err := os.Symlink(outside, liveLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomicAbs(liveLink, []byte("overwrite")); err == nil || !strings.Contains(err.Error(), "not a file") {
+		t.Fatalf("writeFileAtomicAbs(live symlink) = %v, want not a file", err)
+	}
+	if got, err := os.ReadFile(outside); err != nil || string(got) != "keep" {
+		t.Errorf("outside file = %q, %v; want keep", got, err)
+	}
+
+	missingTarget := filepath.Join(t.TempDir(), "missing.txt")
+	danglingLink := filepath.Join(dir, "dangling-link.json")
+	if err := os.Symlink(missingTarget, danglingLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomicAbs(danglingLink, []byte("overwrite")); err == nil || !strings.Contains(err.Error(), "not a file") {
+		t.Fatalf("writeFileAtomicAbs(dangling symlink) = %v, want not a file", err)
+	}
+	if linkInfo, err := os.Lstat(danglingLink); err != nil || linkInfo.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("dangling symlink changed: %v, %v", linkInfo, err)
+	}
+	if _, err := os.Lstat(missingTarget); !os.IsNotExist(err) {
+		t.Errorf("missing symlink target was created: %v", err)
 	}
 }

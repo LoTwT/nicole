@@ -1,6 +1,8 @@
 package app
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -105,5 +107,81 @@ func TestOpenedFilesKeepTheLatestOfferIdentity(t *testing.T) {
 func TestOpenFileEventName(t *testing.T) {
 	if got := appOpenFile.Name(); got != "app:open-file" {
 		t.Errorf("event name = %q, want app:open-file", got)
+	}
+}
+
+func TestOpenedFilesIgnoreEmptyOfferIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "note.md")
+	var signals int
+	service := newOpenedFiles(
+		func() *mygo.Window { return &mygo.Window{} },
+		func(*mygo.Window, bool) error {
+			signals++
+			return nil
+		},
+	)
+
+	service.addWithOffer(path, "")
+	service.addWithOffer("", "offer-1")
+	if signals != 0 {
+		t.Fatalf("signals = %d, want 0 for empty path or offer ID", signals)
+	}
+	if got := service.TakePendingOpenedFilesWithOffers(); len(got) != 0 {
+		t.Fatalf("pending = %+v, want empty", got)
+	}
+
+	service.addWithOffer(path, "offer-1")
+	service.addWithOffer(path, "")
+	entries := service.TakePendingOpenedFilesWithOffers()
+	if len(entries) != 1 || entries[0].OfferID != "offer-1" {
+		t.Fatalf("pending after empty offer update = %+v, want offer-1 preserved", entries)
+	}
+}
+
+func TestOpenedFilesAndSingleFileOfferNormalizeRelativePaths(t *testing.T) {
+	root := resolveTestPath(t, t.TempDir())
+	sub := filepath.Join(root, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(sub, "note.md")
+	if err := os.WriteFile(target, []byte("# Relative\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	singles := NewSingleFileService()
+	opened := newOpenedFiles(
+		func() *mygo.Window { return nil },
+		func(*mygo.Window, bool) error { return nil },
+	)
+
+	if badOffer := singles.offer(""); badOffer != "" {
+		t.Fatalf("offer(\"\") = %q, want empty", badOffer)
+	}
+
+	relInput := filepath.Join("sub", "note.md")
+	offerID := singles.offer(relInput)
+	if offerID == "" {
+		t.Fatal("offer(relative) returned empty offerID")
+	}
+	opened.addWithOffer(relInput, offerID)
+
+	entries := opened.TakePendingOpenedFilesWithOffers()
+	if len(entries) != 1 {
+		t.Fatalf("pending entries = %+v, want 1", entries)
+	}
+	if entries[0].Path != target || entries[0].OfferID != offerID {
+		t.Fatalf("pending entry = %+v, want Path=%q OfferID=%q", entries[0], target, offerID)
+	}
+	accepted, err := singles.AcceptSingleFile(entries[0].Path, entries[0].OfferID)
+	if err != nil {
+		t.Fatalf("AcceptSingleFile(normalized relative offer) = %v", err)
+	}
+	if accepted.Path != target {
+		t.Errorf("accepted.Path = %q, want %q", accepted.Path, target)
+	}
+	if _, err := singles.AcceptSingleFile(entries[0].Path, entries[0].OfferID); !errors.Is(err, errSingleFileNotGranted) {
+		t.Errorf("second AcceptSingleFile = %v, want %v", err, errSingleFileNotGranted)
 	}
 }

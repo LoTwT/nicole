@@ -40,10 +40,16 @@ func firstAppWindow() *mygo.Window {
 }
 
 func (s *OpenedFiles) addWithOffer(path, offerID string) {
+	if path == "" || offerID == "" {
+		return
+	}
 	if absolute, err := filepath.Abs(path); err == nil {
 		path = absolute
 	}
 	path = filepath.Clean(path)
+	if !filepath.IsAbs(path) {
+		return
+	}
 
 	s.mu.Lock()
 	for index, pending := range s.pending {
