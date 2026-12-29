@@ -41,8 +41,11 @@ export function createImageInsertion(
     const generation = getGeneration();
     void request(path, generation).then(
       (images) => {
-        if (editor !== getEditor()) return;
-        if (path !== getFile() || generation !== getGeneration()) {
+        if (
+          editor !== getEditor() ||
+          path !== getFile() ||
+          generation !== getGeneration()
+        ) {
           release(editor, ticket);
           return;
         }
@@ -52,8 +55,12 @@ export function createImageInsertion(
         );
       },
       () => {
-        if (editor === getEditor() && path === getFile()) {
-          release(editor, ticket);
+        release(editor, ticket);
+        if (
+          editor === getEditor() &&
+          path === getFile() &&
+          generation === getGeneration()
+        ) {
           onError?.();
         }
       },

@@ -1029,6 +1029,115 @@ describe("paste-plain and unused images cleanup", () => {
     );
   });
 
+  it("collects overrides from dirty, externally deleted or modified workspace tabs and in-root single tabs without losing coexisting edits", async () => {
+    await mountApp();
+    await setupWorkspace({
+      "dirty.md": "![](assets/old.png)\n",
+      "deleted.md": "![](assets/from-deleted.png)\n",
+      "modified.md": "![](assets/from-modified.png)\n",
+      "sub/shared.md": "![](assets/from-disk.png)\n",
+    });
+    await openPath("/notes/dirty.md");
+    replaceEditorText("![](assets/from-dirty.png)\n");
+    await settle();
+
+    await openPath("/notes/deleted.md");
+    appState.watchEvents?.([
+      { op: "remove", path: "deleted.md", isDir: false },
+    ]);
+    await settle();
+
+    await openPath("/notes/modified.md");
+    await openPath("/notes/sub/shared.md");
+    replaceEditorText("![](../assets/from-ws-shared.png)\n");
+    await settle();
+
+    const state = appSetupState();
+    const modifiedTab = state.tabs.find(
+      (tab: { kind: string; path: string }) =>
+        tab.kind === "workspace" && tab.path === "modified.md",
+    );
+    expect(modifiedTab).toBeDefined();
+    modifiedTab.externalState = "modified";
+
+    state.tabs.push(
+      {
+        ...modifiedTab,
+        id: 9001,
+        kind: "single",
+        path: "/notes//sub/./single-only.md",
+        name: "single-only.md",
+        text: "![](../assets/from-single-only.png)\n",
+        originalText: "# Clean\n",
+        externalState: "none",
+      },
+      {
+        ...modifiedTab,
+        id: 9002,
+        kind: "single",
+        path: "/notes/sub/shared.md",
+        name: "shared.md",
+        text: "![](../assets/from-single-shared.png)\n",
+        originalText: "![](assets/from-disk.png)\n",
+        externalState: "none",
+      },
+      {
+        ...modifiedTab,
+        id: 9003,
+        kind: "single",
+        path: "/notes/sub/ext-single.md",
+        name: "ext-single.md",
+        text: "![](../assets/from-ext-single.png)\n",
+        originalText: "![](../assets/from-ext-single.png)\n",
+        externalState: "deleted",
+      },
+      {
+        ...modifiedTab,
+        id: 9004,
+        kind: "single",
+        path: "/notes-other/outside.md",
+        name: "outside.md",
+        text: "![](assets/from-outside.png)\n",
+        originalText: "",
+        externalState: "none",
+      },
+      {
+        ...modifiedTab,
+        id: 9005,
+        kind: "single",
+        path: "/notes/clean-single.md",
+        name: "clean-single.md",
+        text: "![](assets/clean.png)\n",
+        originalText: "![](assets/clean.png)\n",
+        externalState: "none",
+      },
+    );
+
+    mocks.scanUnusedImages.mockResolvedValueOnce({
+      unused: [],
+      totalAssets: 6,
+      scannedMarkdown: 6,
+    });
+
+    window.dispatchEvent(
+      new CustomEvent("nicole:run-command", {
+        detail: "workspace.cleanup-unused-images",
+      }),
+    );
+    await settle();
+
+    expect(mocks.scanUnusedImages).toHaveBeenCalledTimes(1);
+    expect(mocks.scanUnusedImages).toHaveBeenCalledWith(1, {
+      "dirty.md": "![](assets/from-dirty.png)\n",
+      "deleted.md": "![](assets/from-deleted.png)\n",
+      "modified.md": "![](assets/from-modified.png)\n",
+      "sub/shared.md": "![](../assets/from-ws-shared.png)\n",
+      "sub/single-only.md": "![](../assets/from-single-only.png)\n",
+      "single:1:sub/shared.md": "![](../assets/from-single-shared.png)\n",
+      "sub/ext-single.md": "![](../assets/from-ext-single.png)\n",
+    });
+  });
+
   it("keeps failed images retryable when trashUnusedImages partially fails", async () => {
     await mountApp();
     await setupWorkspace({ "a.md": "正文\n" });
