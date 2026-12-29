@@ -110,8 +110,17 @@ ${custom.css}
 `;
 }
 
-function dataURL(buffer: ArrayBuffer, mime: string): string {
-  const bytes = new Uint8Array(buffer);
+type Base64CapableBytes = Uint8Array & { toBase64?: () => string };
+
+function encodedDataUrlBytes(byteLength: number, mime: string): number {
+  return 13 + mime.length + Math.ceil(byteLength / 3) * 4;
+}
+
+function dataURL(bytes: Uint8Array, mime: string): string {
+  const capable = bytes as Base64CapableBytes;
+  if (typeof capable.toBase64 === "function") {
+    return `data:${mime};base64,${capable.toBase64()}`;
+  }
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 0x4000) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x4000));
@@ -165,13 +174,17 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
     if (length > MAX_RESOURCE_BYTES) throw new Error("单个导出资源不能超过 16 MB");
     const bytes = await abortable(response.arrayBuffer(), signal);
     check();
-    consumed += bytes.byteLength;
-    if (bytes.byteLength > MAX_RESOURCE_BYTES || consumed > MAX_DOCUMENT_BYTES) throw new Error("导出资源过大");
+    if (bytes.byteLength > MAX_RESOURCE_BYTES) throw new Error("导出资源过大");
     if (mime === "image/svg+xml") {
-      const safe = sanitizeSvg(new TextDecoder().decode(bytes));
-      return dataURL(new TextEncoder().encode(safe).buffer, mime);
+      if (consumed + bytes.byteLength > MAX_DOCUMENT_BYTES) throw new Error("导出资源过大");
+      const safeBytes = new TextEncoder().encode(sanitizeSvg(new TextDecoder().decode(bytes)));
+      consumed += encodedDataUrlBytes(safeBytes.byteLength, mime);
+      if (consumed > MAX_DOCUMENT_BYTES) throw new Error("导出资源过大");
+      return dataURL(safeBytes, mime);
     }
-    return dataURL(bytes, mime);
+    consumed += encodedDataUrlBytes(bytes.byteLength, mime);
+    if (consumed > MAX_DOCUMENT_BYTES) throw new Error("导出资源过大");
+    return dataURL(new Uint8Array(bytes), mime);
   };
   const imageResolver: ImageResolver = (source) => {
     const resolved = options.resolveImage ? options.resolveImage(source) : source;
@@ -214,6 +227,12 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
           check();
           throw new Error(`本地图片无法嵌入，导出未保存：${error instanceof Error ? error.message : String(error)}`);
         }
+      }
+      let embeddedBytes = 0;
+      for (const image of imageElements) {
+        const url = image.getAttribute("src") ?? "";
+        embeddedBytes += (images.get(url) ?? (url.startsWith("data:") ? url : "")).length;
+        if (embeddedBytes > MAX_DOCUMENT_BYTES) throw new Error("导出文档不能超过 48 MB");
       }
       for (const image of imageElements) {
         const url = image.getAttribute("src") ?? "";

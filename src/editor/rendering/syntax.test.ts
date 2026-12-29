@@ -57,10 +57,38 @@ describe("math syntax boundaries", () => {
   });
 
   it("caps single-line and multi-line BlockMath at 20,000 chars so distant stray delimiters keep intermediate Markdown intact", async () => {
-    const atLimitSingle = "$$" + "x".repeat(19_996) + "$$";
+    const atLimitSingle = "$$x" + " ".repeat(19_994) + "y$$";
     expect(
       parser.configure([GFM, mathMarkdown]).parse(atLimitSingle).toString(),
     ).toContain("BlockMath");
+
+    for (const exactMulti of [
+      "$$\nx" + " ".repeat(19_992) + "y\n$$\n===\n",
+      "> $$\n> x" + " ".repeat(19_988) + "y\n> $$\n> ===\n",
+    ]) {
+      const exactTree = parser
+        .configure([GFM, mathMarkdown])
+        .parse(exactMulti)
+        .toString();
+      expect(exactTree).toContain("BlockMath");
+      expect(exactTree).not.toContain("SetextHeading1");
+      const exactDom = document.createElement("div");
+      exactDom.innerHTML = await renderMarkdownPreview(exactMulti);
+      expect(exactDom.querySelector(".nicole-math-block")).not.toBeNull();
+      expect(exactDom.querySelector("h1")).toBeNull();
+    }
+
+    const overLimitMulti = "$$\nx" + " ".repeat(19_993) + "y\n$$\n===\n";
+    const overMultiTree = parser
+      .configure([GFM, mathMarkdown])
+      .parse(overLimitMulti)
+      .toString();
+    expect(overMultiTree).not.toContain("BlockMath");
+    expect(overMultiTree).toContain("SetextHeading1");
+    const overMultiDom = document.createElement("div");
+    overMultiDom.innerHTML = await renderMarkdownPreview(overLimitMulti);
+    expect(overMultiDom.querySelector(".nicole-math-block")).toBeNull();
+    expect(overMultiDom.querySelector("h1")).not.toBeNull();
 
     const overLimitSingle = "$$" + "x".repeat(19_997) + "$$\n\n# 单行后标题\n";
     const singleTree = parser

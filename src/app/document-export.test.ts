@@ -228,21 +228,30 @@ describe("standalone document export", () => {
   });
 
   it("enforces the 16 MB per-resource cap, total export cap, sanitized SVG embedding, and custom CSS quote balance", async () => {
-    fetchResource.mockResolvedValueOnce(
-      new Response(new Uint8Array([1]), {
-        headers: { "content-length": String(16 * 1024 * 1024 + 1) },
-      }),
-    );
+    const bufferResponse = (byteLength: number, headers?: Record<string, string>) =>
+      ({
+        ok: true,
+        status: 200,
+        headers: new Headers(headers),
+        arrayBuffer: async () => new ArrayBuffer(byteLength),
+      }) as unknown as Response;
+
+    const unreadBody = vi.fn(async () => new ArrayBuffer(1));
+    fetchResource.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-length": String(16 * 1024 * 1024 + 1) }),
+      arrayBuffer: unreadBody,
+    } as unknown as Response);
     await expect(prepareDocumentExport({
       source: "![big](big.png)",
       title: "单资源头超限",
       resolveImage: (s) => `nicole-image://localhost/7/${s}`,
       style: {},
     })).rejects.toThrow("单个导出资源不能超过 16 MB");
+    expect(unreadBody).not.toHaveBeenCalled();
 
-    fetchResource.mockResolvedValueOnce(
-      new Response(new Uint8Array(16 * 1024 * 1024 + 1)),
-    );
+    fetchResource.mockResolvedValueOnce(bufferResponse(16 * 1024 * 1024 + 1));
     await expect(prepareDocumentExport({
       source: "![big](big.png)",
       title: "单资源体超限",
@@ -250,20 +259,19 @@ describe("standalone document export", () => {
       style: {},
     })).rejects.toThrow("导出资源过大");
 
-    const chunk13M = new Uint8Array(13 * 1024 * 1024);
-    fetchResource.mockImplementation(async () => new Response(chunk13M));
+    fetchResource.mockImplementation(async () => bufferResponse(13 * 1024 * 1024));
     await expect(prepareDocumentExport({
       source: "![a](a.png) ![b](b.png) ![c](c.png)",
+      title: "累计资源超限",
+      resolveImage: (s) => `nicole-image://localhost/7/${s}`,
+      style: {},
+    })).rejects.toThrow("导出资源过大");
+    await expect(prepareDocumentExport({
+      source: "![1](a.png) ![2](a.png) ![3](a.png)",
       title: "总HTML超限",
       resolveImage: (s) => `nicole-image://localhost/7/${s}`,
       style: {},
     })).rejects.toThrow("导出文档不能超过 48 MB");
-    await expect(prepareDocumentExport({
-      source: "![a](a.png) ![b](b.png) ![c](c.png) ![d](d.png)",
-      title: "总原始字节超限",
-      resolveImage: (s) => `nicole-image://localhost/7/${s}`,
-      style: {},
-    })).rejects.toThrow("导出资源过大");
 
     const rawSvg =
       '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"/></defs><script>alert(1)</script><rect fill="url(#g)" onclick="evil()"/><style>@import "//evil.test/a.css";</style><text>安全矢量</text></svg>';
