@@ -124,10 +124,18 @@ jobs:
         run: |
           set -eu
           set -o pipefail
-          if existing=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json draft,url 2>/dev/null); then
-            if ! printf '%s\n' "$existing" | jq -e '.draft == true' > /dev/null; then
-              url=$(printf '%s\n' "$existing" | jq -r '.url // empty')
-              echo "ERROR: release $GITHUB_REF_NAME already exists and is not a draft${url:+ ($url)}"
+          err_file=$(mktemp)
+          trap 'rm -f "$err_file"' EXIT
+          if existing=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,url 2>"$err_file"); then
+            if ! printf '%s\n' "$existing" | jq -e '.isDraft == true' > /dev/null; then
+              url=$(printf '%s\n' "$existing" | jq -r '.url // empty' 2>/dev/null || true)
+              echo "ERROR: release $GITHUB_REF_NAME already exists and is not a draft${url:+ ($url)}" >&2
+              exit 1
+            fi
+          else
+            err_msg=$(cat "$err_file")
+            if [ "$err_msg" != "release not found" ]; then
+              printf 'ERROR: failed to query release %s:\n%s\n' "$GITHUB_REF_NAME" "$err_msg" >&2
               exit 1
             fi
           fi
@@ -156,13 +164,21 @@ jobs:
         run: |
           set -eu
           set -o pipefail
-          if existing=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json draft,url 2>/dev/null); then
-            if ! printf '%s\n' "$existing" | jq -e '.draft == true' > /dev/null; then
-              url=$(printf '%s\n' "$existing" | jq -r '.url // empty')
-              echo "ERROR: release $GITHUB_REF_NAME already exists and is not a draft${url:+ ($url)}"
+          err_file=$(mktemp)
+          trap 'rm -f "$err_file"' EXIT
+          if existing=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,url 2>"$err_file"); then
+            if ! printf '%s\n' "$existing" | jq -e '.isDraft == true' > /dev/null; then
+              url=$(printf '%s\n' "$existing" | jq -r '.url // empty' 2>/dev/null || true)
+              echo "ERROR: release $GITHUB_REF_NAME already exists and is not a draft${url:+ ($url)}" >&2
               exit 1
             fi
+            echo "Reusing existing draft release for $GITHUB_REF_NAME"
           else
+            err_msg=$(cat "$err_file")
+            if [ "$err_msg" != "release not found" ]; then
+              printf 'ERROR: failed to query release %s:\n%s\n' "$GITHUB_REF_NAME" "$err_msg" >&2
+              exit 1
+            fi
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
               --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
           fi
