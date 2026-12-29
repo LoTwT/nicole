@@ -53,8 +53,18 @@ export function rememberRecentCommandId(
 }
 
 let pinyinMatcher: Promise<PinyinMatcher> | null = null;
-const PINYIN_CACHE_LIMIT = 8_192;
+const PINYIN_CACHE_LIMIT = 16_384;
 const NON_ASCII_PATTERN = /[^\x00-\x7f]/;
+
+function evictOldest(cache: Map<string, string>, limit: number): void {
+  if (cache.size < limit) return;
+  const target = limit >> 2;
+  let removed = 0;
+  for (const key of cache.keys()) {
+    cache.delete(key);
+    if (++removed >= target) break;
+  }
+}
 
 export function loadPinyinMatcher(): Promise<PinyinMatcher> {
   pinyinMatcher ??= import("pinyin-pro").then(({ pinyin }) => {
@@ -70,7 +80,7 @@ export function loadPinyinMatcher(): Promise<PinyinMatcher> {
           type: "array",
           nonZh: "consecutive",
         }).join("");
-        if (fullCache.size >= PINYIN_CACHE_LIMIT) fullCache.clear();
+        evictOldest(fullCache, PINYIN_CACHE_LIMIT);
         fullCache.set(text, cached);
         return cached;
       },
@@ -84,7 +94,7 @@ export function loadPinyinMatcher(): Promise<PinyinMatcher> {
           type: "array",
           nonZh: "consecutive",
         }).join("");
-        if (initialsCache.size >= PINYIN_CACHE_LIMIT) initialsCache.clear();
+        evictOldest(initialsCache, PINYIN_CACHE_LIMIT);
         initialsCache.set(text, cached);
         return cached;
       },
@@ -94,13 +104,13 @@ export function loadPinyinMatcher(): Promise<PinyinMatcher> {
 }
 
 const normalizedCache = new Map<string, string>();
-const NORMALIZED_CACHE_LIMIT = 8_192;
+const NORMALIZED_CACHE_LIMIT = 16_384;
 
 function normalize(value: string): string {
   let cached = normalizedCache.get(value);
   if (cached !== undefined) return cached;
   cached = value.toLowerCase().replace(/[\s_-]+/g, "");
-  if (normalizedCache.size >= NORMALIZED_CACHE_LIMIT) normalizedCache.clear();
+  evictOldest(normalizedCache, NORMALIZED_CACHE_LIMIT);
   normalizedCache.set(value, cached);
   return cached;
 }

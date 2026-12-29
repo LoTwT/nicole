@@ -4,6 +4,7 @@ import type { AppPlatform } from "../app/platform";
 import { forAll } from "../test-property";
 import { appCommands } from "./app";
 import {
+  canCustomizeCommand,
   canonicalShortcut,
   parseKeyString,
   setCommandKeybindings,
@@ -13,6 +14,7 @@ import {
 import { matchesRetiredAppShortcut } from "./keybinding";
 import { commandRegistry } from "./registry";
 import { normalizeSearchText, textMatchRank, type PinyinMatcher } from "./search";
+import { shortcutSections } from "./shortcuts";
 
 describe("commands and keybinding historical-bug properties", () => {
   it("parseKeyString preserves dash and symbol keys across all platforms (E1a, E7)", () => {
@@ -45,31 +47,76 @@ describe("commands and keybinding historical-bug properties", () => {
     });
   });
 
-  it("matchesRetiredAppShortcut cannot be spoofed by arbitrary override strings (E1b)", () => {
+  it("matchesRetiredAppShortcut cannot be spoofed by randomized override strings (E1b)", () => {
     const platforms: readonly AppPlatform[] = ["macos", "windows", "linux"];
-    const overrides = ["Mod-Alt-s", "retired:app.save", ""];
+    const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789:-[]{}\", ";
     try {
-      for (const platform of platforms) {
-        for (const value of overrides) {
-          setCommandKeybindings({ "app.save": value });
-          const defaultSaveEvent = new KeyboardEvent("keydown", {
-            key: "s",
-            metaKey: platform === "macos",
-            ctrlKey: platform !== "macos",
-          });
-          expect(
-            matchesRetiredAppShortcut(defaultSaveEvent, platform, appCommands),
-          ).toBe(true);
+      forAll(120, 0xe1b2, (rng) => {
+        const platform = rng.pick(platforms);
+        const value = rng.pick([
+          "Mod-Alt-s",
+          "retired:app.save",
+          JSON.stringify({ retired: "app.save" }),
+          "",
+          rng.string(alphabet, 0, 24),
+        ]);
+        setCommandKeybindings({ "app.save": value });
+        const defaultSaveEvent = new KeyboardEvent("keydown", {
+          key: "s",
+          metaKey: platform === "macos",
+          ctrlKey: platform !== "macos",
+        });
+        expect(
+          matchesRetiredAppShortcut(defaultSaveEvent, platform, appCommands),
+        ).toBe(true);
 
-          const unrelatedEvent = new KeyboardEvent("keydown", {
-            key: "q",
-            altKey: true,
-          });
-          expect(
-            matchesRetiredAppShortcut(unrelatedEvent, platform, appCommands),
-          ).toBe(false);
+        const unrelatedEvent = new KeyboardEvent("keydown", {
+          key: "q",
+          altKey: true,
+        });
+        expect(
+          matchesRetiredAppShortcut(unrelatedEvent, platform, appCommands),
+        ).toBe(false);
+      });
+    } finally {
+      setCommandKeybindings({});
+    }
+  });
+
+  it("shortcutSections partitions command IDs uniquely and never mutates non-customizable commands (#81d, #33)", () => {
+    const platforms: readonly AppPlatform[] = ["macos", "windows", "linux"];
+    try {
+      forAll(60, 0x81d4, (rng) => {
+        const platform = rng.pick(platforms);
+        const overrides: Record<string, string> = {};
+        for (const cmd of commandRegistry) {
+          if (rng.bool(0.25)) {
+            overrides[cmd.id] = rng.pick(["Mod-Shift-y", "Mod-Alt-z", "Mod-c", ""]);
+          }
         }
-      }
+        const valid = validatedKeybindings(overrides, commandRegistry, platform);
+        for (const cmd of commandRegistry) {
+          if (!canCustomizeCommand(cmd.id)) {
+            expect(valid[cmd.id]).toBeUndefined();
+          }
+          if (cmd.requiresClosedTab) {
+            expect(cmd.requiresWorkspace).toBe(true);
+          }
+        }
+        setCommandKeybindings(valid);
+        const sections = shortcutSections(commandRegistry, platform, {
+          includeUnbound: rng.bool(),
+        });
+        const seenIds = new Set<string>();
+        for (const section of sections) {
+          for (const item of section.entries) {
+            if (item.id) {
+              expect(seenIds.has(item.id)).toBe(false);
+              seenIds.add(item.id);
+            }
+          }
+        }
+      });
     } finally {
       setCommandKeybindings({});
     }

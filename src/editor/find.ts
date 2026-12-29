@@ -144,6 +144,20 @@ function forEachMatch(
   }
 }
 
+function firstMatchEndingAfter(
+  matches: readonly { from: number; to: number }[],
+  pos: number,
+): number {
+  let low = 0;
+  let high = matches.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (matches[mid]!.to < pos) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 function buildDecorations(
   view: EditorView,
   isOpen: boolean,
@@ -151,6 +165,32 @@ function buildDecorations(
   if (!isOpen) return Decoration.none;
   const query = getSearchQuery(view.state);
   if (!query.valid) return Decoration.none;
+
+  const selection = view.state.selection.ranges;
+  const cachedMatches = controllers.get(view)?.getMatches(view.state, query);
+  if (cachedMatches !== undefined) {
+    if (cachedMatches.length === 0) return Decoration.none;
+    const builder = new RangeSetBuilder<Decoration>();
+    let lastAdded = -1;
+    for (const visible of view.visibleRanges) {
+      let i = Math.max(lastAdded + 1, firstMatchEndingAfter(cachedMatches, visible.from));
+      for (; i < cachedMatches.length; i++) {
+        const match = cachedMatches[i]!;
+        if (match.from > visible.to) break;
+        if (match.to <= match.from || match.to < visible.from) continue;
+        const current = selection.some(
+          (range) => range.from === match.from && range.to === match.to,
+        );
+        builder.add(
+          match.from,
+          match.to,
+          current ? selectedMatchMark : matchMark,
+        );
+        lastAdded = i;
+      }
+    }
+    return builder.finish();
+  }
 
   const matches = new Map<string, { from: number; to: number }>();
   const margin = 250;
@@ -164,7 +204,6 @@ function buildDecorations(
     });
   }
 
-  const selection = view.state.selection.ranges;
   const sorted = [...matches.values()].sort(
     (left, right) => left.from - right.from || left.to - right.to,
   );
@@ -217,6 +256,9 @@ class FindHighlighter {
 
     if (this.stale || changed) {
       this.stale = false;
+      if (update.docChanged) {
+        controllers.get(update.view)?.onBeforeDecorations(update);
+      }
       this.decorations = buildDecorations(
         update.view,
         update.state.field(findPanelOpenField),
@@ -231,7 +273,12 @@ const findHighlighter = ViewPlugin.fromClass(FindHighlighter, {
 
 interface RegisteredFindController {
   controller: FindReplaceController;
+  onBeforeDecorations: (update: ViewUpdate) => void;
   onUpdate: (update: ViewUpdate) => void;
+  getMatches: (
+    state: EditorState,
+    query: SearchQuery,
+  ) => readonly { from: number; to: number }[] | undefined;
 }
 
 const controllers = new WeakMap<EditorView, RegisteredFindController>();
@@ -338,6 +385,11 @@ export function createFindReplaceController(
   const listeners = new Set<(state: FindReplaceState) => void>();
   let lastState: FindReplaceState | null = null;
   let matchCache: CachedMatchScan | null = null;
+  let cachedQuery: SearchQuery | null = null;
+  let cachedQuerySearch = "";
+  let cachedQueryCase = false;
+  let cachedQueryRegexp = false;
+  let cachedQueryReplace = "";
 
   function snapshot(): FindReplaceState {
     return {
@@ -377,12 +429,26 @@ export function createFindReplaceController(
   }
 
   function buildQuery() {
-    return new SearchQuery({
+    if (
+      cachedQuery !== null &&
+      cachedQuerySearch === query &&
+      cachedQueryCase === caseSensitive &&
+      cachedQueryRegexp === regexp &&
+      cachedQueryReplace === replacement
+    ) {
+      return cachedQuery;
+    }
+    cachedQuery = new SearchQuery({
       search: query,
       caseSensitive,
       regexp,
       replace: replacement,
     });
+    cachedQuerySearch = query;
+    cachedQueryCase = caseSensitive;
+    cachedQueryRegexp = regexp;
+    cachedQueryReplace = replacement;
+    return cachedQuery;
   }
 
   function dispatchQuery() {
@@ -391,8 +457,10 @@ export function createFindReplaceController(
     view.dispatch({ effects: setSearchQuery.of(buildQuery()) });
   }
 
-  function queryInSync(): boolean {
-    return getSearchQuery(view.state).eq(buildQuery());
+  function queryInSync(state = view.state): boolean {
+    const active = getSearchQuery(state);
+    const desired = buildQuery();
+    return active === desired || active.eq(desired);
   }
 
   function syncSearchState() {
@@ -401,6 +469,96 @@ export function createFindReplaceController(
     if (!queryInSync()) {
       view.dispatch({ effects: setSearchQuery.of(buildQuery()) });
     }
+  }
+
+  function updateMatchCacheIncrementally(update: ViewUpdate) {
+    if (
+      !open ||
+      matchCache === null ||
+      matchCache.doc !== update.startState.doc ||
+      matchCache.search !== query ||
+      matchCache.caseSensitive !== caseSensitive ||
+      matchCache.regexp !== regexp ||
+      regexp ||
+      query === ""
+    ) {
+      return;
+    }
+    const q = buildQuery();
+    if (!q.valid) return;
+    const needle = unquotedSearch(q);
+    if (
+      needle.length === 0 ||
+      needle.includes("\n") ||
+      needle.includes("\r")
+    ) {
+      return;
+    }
+    const span = Math.max(
+      needle.length,
+      caseSensitive ? needle.length : needle.toLowerCase().length,
+    );
+
+    let minOld = update.startState.doc.length;
+    let maxOld = 0;
+    let minNew = update.state.doc.length;
+    let maxNew = 0;
+    update.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      if (fromA < minOld) minOld = fromA;
+      if (toA > maxOld) maxOld = toA;
+      if (fromB < minNew) minNew = fromB;
+      if (toB > maxNew) maxNew = toB;
+    });
+    if (minOld > maxOld) return;
+
+    const scanFrom = Math.max(0, minNew - span);
+    const scanTo = Math.min(update.state.doc.length, maxNew + span);
+    const delta = maxNew - maxOld;
+    const prev = matchCache.matches;
+    const next: { from: number; to: number }[] = [];
+    let needsSort = false;
+
+    const pushUnique = (from: number, to: number) => {
+      const last = next[next.length - 1];
+      if (last !== undefined) {
+        if (from === last.from && to === last.to) return;
+        if (from < last.from || (from === last.from && to < last.to)) {
+          needsSort = true;
+        }
+      }
+      next.push({ from, to });
+    };
+
+    for (let i = 0; i < prev.length; i++) {
+      const m = prev[i]!;
+      if (m.to <= minOld) {
+        next.push(m);
+      } else if (m.from >= minOld) {
+        break;
+      }
+    }
+    forEachMatch(q, update.state, scanFrom, scanTo, (m) => {
+      if (m.to > minNew && m.from < maxNew) {
+        pushUnique(m.from, m.to);
+      }
+    });
+    const suffixStart = firstMatchEndingAfter(prev, maxOld);
+    for (let i = suffixStart; i < prev.length; i++) {
+      const m = prev[i]!;
+      if (m.from < maxOld) continue;
+      pushUnique(m.from + delta, m.to + delta);
+    }
+    if (needsSort) {
+      next.sort((a, b) => a.from - b.from || a.to - b.to);
+    }
+    matchCache = {
+      doc: update.state.doc,
+      search: query,
+      caseSensitive,
+      regexp,
+      matches: next,
+      error: null,
+    };
   }
 
   function refresh() {
@@ -485,12 +643,15 @@ export function createFindReplaceController(
     if (destroyed) return;
     if (
       searchPanelOpen(update.state) ||
-      !getSearchQuery(update.state).eq(buildQuery())
+      !queryInSync(update.state)
     ) {
       syncSearchState();
       return;
     }
     if (!open) return;
+    if (update.docChanged) {
+      updateMatchCacheIncrementally(update);
+    }
     if (
       update.docChanged ||
       update.selectionSet ||
@@ -576,7 +737,32 @@ export function createFindReplaceController(
     },
   };
 
-  controllers.set(view, { controller, onUpdate: handleUpdate });
+  function getMatches(
+    state: EditorState,
+    activeQuery: SearchQuery,
+  ): readonly { from: number; to: number }[] | undefined {
+    if (!open || matchCache === null) return undefined;
+    if (
+      matchCache.doc === state.doc &&
+      matchCache.search === activeQuery.search &&
+      matchCache.caseSensitive === activeQuery.caseSensitive &&
+      matchCache.regexp === activeQuery.regexp
+    ) {
+      return matchCache.matches;
+    }
+    return undefined;
+  }
+
+  controllers.set(view, {
+    controller,
+    onBeforeDecorations: (update) => {
+      if (!destroyed && !searchPanelOpen(update.state) && queryInSync(update.state)) {
+        updateMatchCacheIncrementally(update);
+      }
+    },
+    onUpdate: handleUpdate,
+    getMatches,
+  });
   view.dispatch({ effects: setSearchQuery.of(buildQuery()) });
   return controller;
 }

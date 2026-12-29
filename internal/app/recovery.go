@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -416,6 +417,34 @@ func recoveryDiskState(entry storedRecovery, diskText string) string {
 	return recoveryStateSame
 }
 
+func hasUnsafeWorkspaceAncestor(root, rel string) bool {
+	dir := path.Dir(rel)
+	for dir != "." && dir != "" && dir != "/" {
+		candidate := filepath.Join(root, filepath.FromSlash(dir))
+		resolved, err := filepath.EvalSymlinks(candidate)
+		if err == nil {
+			resolvedRel := relativeToRoot(root, resolved)
+			if resolvedRel == "" {
+				return true
+			}
+			if resolvedRel != "." {
+				if err := validateWorkspaceFile(path.Join(resolvedRel, "x.md")); err != nil {
+					return true
+				}
+			}
+			return false
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+		if info, lerr := os.Lstat(candidate); lerr == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return true
+		}
+		dir = path.Dir(dir)
+	}
+	return false
+}
+
 func (r *Recovery) workspaceDiskState(entry storedRecovery, root string) (string, string, bool, string) {
 	if err := validateWorkspaceFile(entry.Path); err != nil {
 		return "", recoveryStateChanged, false, "路径已不可用"
@@ -425,15 +454,22 @@ func (r *Recovery) workspaceDiskState(entry storedRecovery, root string) (string
 		return "", recoveryStateChanged, false, "无法读取文件夹"
 	}
 	defer rootFS.Close()
-	info, err := rootFS.Lstat(filepath.FromSlash(entry.Path))
+	relOS := filepath.FromSlash(entry.Path)
+	info, err := rootFS.Lstat(relOS)
 	if errors.Is(err, fs.ErrNotExist) {
+		if hasUnsafeWorkspaceAncestor(root, entry.Path) {
+			return "", recoveryStateChanged, false, "路径已不可用"
+		}
 		return "", recoveryStateMissing, true, ""
 	}
 	if err != nil {
 		return "", recoveryStateChanged, false, "无法读取文件"
 	}
+	if _, err := resolveExistingFile(root, entry.Path); err != nil {
+		return "", recoveryStateChanged, false, "符号链接无法读取"
+	}
 	if info.Mode()&fs.ModeSymlink != 0 {
-		info, err = rootFS.Stat(filepath.FromSlash(entry.Path))
+		info, err = rootFS.Stat(relOS)
 		if err != nil {
 			return "", recoveryStateChanged, false, "符号链接无法读取"
 		}
@@ -441,9 +477,20 @@ func (r *Recovery) workspaceDiskState(entry storedRecovery, root string) (string
 	if !info.Mode().IsRegular() {
 		return "", recoveryStateChanged, false, "不是普通文件"
 	}
-	data, err := rootFS.ReadFile(filepath.FromSlash(entry.Path))
+	if info.Size() > maxRecoveryFileBytes {
+		return "", recoveryStateChanged, false, "文件过大"
+	}
+	file, err := rootFS.Open(relOS)
 	if err != nil {
 		return "", recoveryStateChanged, false, "无法读取文件"
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxRecoveryFileBytes+1))
+	if err != nil {
+		return "", recoveryStateChanged, false, "无法读取文件"
+	}
+	if len(data) > maxRecoveryFileBytes {
+		return "", recoveryStateChanged, false, "文件过大"
 	}
 	return string(data), recoveryDiskState(entry, string(data)), true, ""
 }
@@ -456,7 +503,7 @@ func (r *Recovery) singleDiskState(entry storedRecovery) (string, string, bool, 
 	if !exists {
 		return "", recoveryStateMissing, true, ""
 	}
-	data, err := os.ReadFile(filepath.Clean(entry.Path))
+	data, err := readVerifiedLocalFile(filepath.Clean(entry.Path), maxRecoveryFileBytes, true, errRecoveryUnrestorable)
 	if err != nil {
 		return "", recoveryStateChanged, false, "无法读取文件"
 	}

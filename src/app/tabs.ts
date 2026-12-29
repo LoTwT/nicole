@@ -283,27 +283,41 @@ export function referenceUpdatedSnapshot(
     update.content,
     update.updatedContent,
   )!;
-  const state = EditorState.fromJSON(
-    {
-      doc: update.content,
-      ...(snapshot.selection ? { selection: snapshot.selection } : {}),
-      ...(snapshot.history ? { history: snapshot.history } : {}),
-    },
-    { extensions: [history()] },
-    { history: historyField },
-  );
-  const next = state.update({
-    changes: update.edits.map((edit) => ({
-      from: edit.from,
-      to: edit.to,
-      insert: edit.after,
-    })),
-    annotations: isolateHistory.of("full"),
-    userEvent: "input.references",
-  }).state;
-  return {
-    ...mapped,
-    selection: next.selection.toJSON(),
-    history: next.toJSON({ history: historyField }).history,
-  };
+  const maxPos = update.content.length;
+  const clampedSelection = snapshot.selection
+    ? {
+        ...snapshot.selection,
+        ranges: snapshot.selection.ranges.map((r) => ({
+          anchor: Math.min(maxPos, Math.max(0, r.anchor)),
+          head: Math.min(maxPos, Math.max(0, r.head ?? r.anchor)),
+        })),
+      }
+    : undefined;
+  try {
+    const state = EditorState.fromJSON(
+      {
+        doc: update.content,
+        ...(clampedSelection ? { selection: clampedSelection } : {}),
+        ...(snapshot.history ? { history: snapshot.history } : {}),
+      },
+      { extensions: [history()] },
+      { history: historyField },
+    );
+    const next = state.update({
+      changes: update.edits.map((edit) => ({
+        from: edit.from,
+        to: edit.to,
+        insert: edit.after,
+      })),
+      annotations: isolateHistory.of("full"),
+      userEvent: "input.references",
+    }).state;
+    return {
+      ...mapped,
+      selection: next.selection.toJSON(),
+      history: next.toJSON({ history: historyField }).history,
+    };
+  } catch {
+    return mapped;
+  }
 }

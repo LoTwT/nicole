@@ -108,12 +108,11 @@ export function createWorkspaceLinkCompletionSource(
 ): CompletionSource {
   return (context: CompletionContext): CompletionResult | null => {
     const source = options.getSource();
-    const identity = options.getIdentity?.();
-    if (!source || excludedContext(context)) return null;
+    if (!source) return null;
     const line = context.state.doc.lineAt(context.pos);
     const prefix = line.text.slice(0, context.pos - line.from);
     const wiki = /\[\[([^\[\]\r\n]*)$/.exec(prefix);
-    const standard = /\]\((<?)([^\s<>()]*)$/.exec(prefix);
+    const standard = wiki ? null : /\]\((<?)([^\s<>()]*)$/.exec(prefix);
     const match = wiki ?? standard;
     if (
       !match ||
@@ -121,6 +120,8 @@ export function createWorkspaceLinkCompletionSource(
       (wiki && prefix[match.index - 1] === "!")
     )
       return null;
+    const identity = options.getIdentity?.();
+    if (excludedContext(context)) return null;
     const from = wiki
       ? line.from + match.index
       : context.pos - standard![2]!.length;
@@ -169,14 +170,16 @@ export function createWorkspaceLinkCompletionSource(
       decodedQuery = decodeURIComponent(query);
     } catch {}
     const lowered = decodedQuery.toLocaleLowerCase();
+    const checkRelative = lowered.startsWith(".");
     const candidates = indexedWorkspaceFiles(options.getFiles());
     const files: string[] = [];
     for (const { file, lower } of candidates) {
       if (
         lower.includes(lowered) ||
-        relativeWorkspaceLinkPath(source, file)
-          .toLocaleLowerCase()
-          .startsWith(lowered)
+        (checkRelative &&
+          relativeWorkspaceLinkPath(source, file)
+            .toLocaleLowerCase()
+            .startsWith(lowered))
       ) {
         files.push(file);
         if (files.length >= 100) break;

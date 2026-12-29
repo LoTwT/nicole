@@ -1141,20 +1141,23 @@ const {
   finishRecovery,
   keepRestoredContent,
 } = recovery;
-const comparisonDocuments = computed<ComparisonDocument[]>(() => tabs.value
-  .filter((tab): tab is DocumentTabModel => isEditableTab(tab))
-  .map((tab) => ({
-    id: tab.id,
-    name: tab.kind === "single" ? displayPath(tab.path, homeDir.value) : tab.path,
-    text: tab.text,
-    sourceKey: `${tab.id}:${tab.kind}:${tab.path}:${tab.generation}`,
-    largeDocumentTier: tab.largeDocument?.tier,
-  })));
+const comparisonDisplayed = computed(() => comparisonOpen.value && isMarkdownOpen.value);
+const comparisonDocuments = computed<ComparisonDocument[]>(() => {
+  if (!comparisonDisplayed.value) return [];
+  return tabs.value
+    .filter((tab): tab is DocumentTabModel => isEditableTab(tab))
+    .map((tab) => ({
+      id: tab.id,
+      name: tab.kind === "single" ? displayPath(tab.path, homeDir.value) : tab.path,
+      text: tab.text,
+      sourceKey: `${tab.id}:${tab.kind}:${tab.path}:${tab.generation}`,
+      largeDocumentTier: tab.largeDocument?.tier,
+    }));
+});
 const comparisonDocument = computed(() =>
   comparisonDocuments.value.find((doc) => doc.id === comparisonTabId.value) ??
   comparisonDocuments.value.find((doc) => doc.id === currentMarkdown.value?.id) ?? null,
 );
-const comparisonDisplayed = computed(() => comparisonOpen.value && isMarkdownOpen.value);
 
 let frontmatterOpenSequence = 0;
 async function openFrontmatter() {
@@ -2695,6 +2698,32 @@ function cycleTab(delta: number) {
   return activateTab(tabs.value[next]!.id, true);
 }
 
+async function coalescePendingTask<Req>(
+  tasks: Map<string, Promise<boolean>>,
+  requestsMap: Map<string, Req[]>,
+  key: string,
+  request: Req,
+  run: (requests: Req[]) => Promise<boolean>,
+): Promise<boolean> {
+  const existing = tasks.get(key);
+  if (existing !== undefined) {
+    requestsMap.get(key)?.push(request);
+    return existing;
+  }
+  const requests: Req[] = [request];
+  const task = run(requests);
+  tasks.set(key, task);
+  requestsMap.set(key, requests);
+  try {
+    return await task;
+  } finally {
+    if (tasks.get(key) === task) {
+      tasks.delete(key);
+      requestsMap.delete(key);
+    }
+  }
+}
+
 async function openWorkspaceFile(
   path: string,
   name?: string,
@@ -2721,33 +2750,26 @@ async function openWorkspaceFile(
     navigationIntent:
       options.navigationIntent ?? beginWorkspaceNavigationIntent(),
   };
+  const activateAndReveal = async (
+    tabId: number,
+    owner: WorkspaceOpenRequest,
+  ): Promise<boolean> => {
+    const activation = await activateTab(tabId, true, owner.navigationIntent);
+    if (activation !== null) grantWorkspaceOpenHandoff(owner, activation);
+    if (options.reveal ?? true) void sidebar.value?.reveal(path);
+    return true;
+  };
   const existing = findOpenTabForWorkspacePath(context.root, path);
   if (existing !== undefined) {
     if (!requestIsCurrent()) return false;
-    const activation = await activateTab(
-      existing.id,
-      true,
-      request.navigationIntent,
-    );
-    if (activation !== null) grantWorkspaceOpenHandoff(request, activation);
-    if (options.reveal ?? true) {
-      void sidebar.value?.reveal(path);
-    }
-    return true;
+    return activateAndReveal(existing.id, request);
   }
   const key = openingKey(
     "workspace",
     path,
     `${context.root}\u0000${context.generation}`,
   );
-  const pending = openingTabs.get(key);
-  if (pending !== undefined) {
-    openingRequests.get(key)?.push(request);
-    return pending;
-  }
-
-  const requests = [request];
-  const task = (async (): Promise<boolean> => {
+  return coalescePendingTask(openingTabs, openingRequests, key, request, async (requests) => {
     let text: string;
     try {
       text = await readFile(path);
@@ -2761,24 +2783,11 @@ async function openWorkspaceFile(
       }
       return false;
     }
-    if (!isCurrentWorkspace(context.root, context.generation)) {
-      return false;
-    }
+    if (!isCurrentWorkspace(context.root, context.generation)) return false;
     const owner = latestCurrentWorkspaceOpenRequest(requests);
     if (owner === undefined) return false;
     const current = findOpenTabForWorkspacePath(context.root, path);
-    if (current !== undefined) {
-      const activation = await activateTab(
-        current.id,
-        true,
-        owner.navigationIntent,
-      );
-      if (activation !== null) grantWorkspaceOpenHandoff(owner, activation);
-      if (options.reveal ?? true) {
-        void sidebar.value?.reveal(path);
-      }
-      return true;
-    }
+    if (current !== undefined) return activateAndReveal(current.id, owner);
     const tab = makeMarkdownTab(
       "workspace",
       path,
@@ -2787,28 +2796,8 @@ async function openWorkspaceFile(
       { generation: context.generation },
     );
     insertTab(tab);
-    const activation = await activateTab(
-      tab.id,
-      true,
-      owner.navigationIntent,
-    );
-    if (activation !== null) grantWorkspaceOpenHandoff(owner, activation);
-    if (options.reveal ?? true) {
-      void sidebar.value?.reveal(path);
-    }
-    return true;
-  })();
-
-  openingTabs.set(key, task);
-  openingRequests.set(key, requests);
-  try {
-    return await task;
-  } finally {
-    if (openingTabs.get(key) === task) {
-      openingTabs.delete(key);
-      openingRequests.delete(key);
-    }
-  }
+    return activateAndReveal(tab.id, owner);
+  });
 }
 
 async function openPreviewEntry(
@@ -3932,57 +3921,32 @@ function applyExternalText(tab: TabModel, text: string) {
 
 async function loadDiskVersion() {
   const tab = currentMarkdown.value;
-  if (tab === null) {
+  if (tab === null || (tab.kind !== "single" && tab.kind !== "workspace")) {
     return;
   }
-  if (tab.kind === "single") {
-    let text: string;
-    try {
-      text = await readSingleFile(tab.path);
-    } catch (error) {
-      showNotice(`读取失败：${errorText(error)}`, "danger");
-      return;
-    }
+  const isCurrentTarget = (): DocumentTabModel | null => {
     const current = findTab(tab.id);
-    if (
-      current === null ||
-      current.kind !== "single" ||
-      current.path !== tab.path
-    ) {
-      return;
+    if (current === null || current.kind !== tab.kind || current.path !== tab.path) {
+      return null;
     }
-    applyExternalText(current, text);
-    current.restored = false;
-    forgetRecoveryForTab(current);
-    return;
-  }
-  if (tab.kind !== "workspace") {
-    return;
-  }
+    if (
+      tab.kind === "workspace" &&
+      (current.generation !== tab.generation ||
+        workspace.value?.generation !== current.generation)
+    ) {
+      return null;
+    }
+    return current;
+  };
   try {
-    const text = await readFile(tab.path);
-    const current = findTab(tab.id);
-    if (
-      current === null ||
-      current.kind !== "workspace" ||
-      current.path !== tab.path ||
-      current.generation !== tab.generation ||
-      workspace.value?.generation !== current.generation
-    ) {
-      return;
-    }
-    applyExternalText(current, text);
-    current.restored = false;
-    forgetRecoveryForTab(current);
+    const text =
+      tab.kind === "single"
+        ? await readSingleFile(tab.path)
+        : await readFile(tab.path);
+    const current = isCurrentTarget();
+    if (current !== null) applyExternalText(current, text);
   } catch (error) {
-    const current = findTab(tab.id);
-    if (
-      current !== null &&
-      current.kind === "workspace" &&
-      current.path === tab.path &&
-      current.generation === tab.generation &&
-      workspace.value?.generation === current.generation
-    ) {
+    if (tab.kind === "single" || isCurrentTarget() !== null) {
       showNotice(`读取失败：${errorText(error)}`, "danger");
     }
   }
@@ -4278,34 +4242,21 @@ async function openSingleFile(
     return true;
   }
   const key = openingKey("single", path);
-  const pending = openingTabs.get(key);
-  if (pending !== undefined) {
-    openingSingleRequests.get(key)?.push(activationRevision);
-    return pending;
-  }
-
-  const requests = [activationRevision];
-  const task = (async (): Promise<boolean> => {
+  const findOpenSingle = (targetPath: string) =>
+    tabs.value.find((tab) => tab.kind === "single" && tab.path === targetPath);
+  return coalescePendingTask(openingTabs, openingSingleRequests, key, activationRevision, async (requests) => {
     let file;
     try {
       file = await acceptSingleFile(path, offerId);
     } catch (error) {
-      if (
-        requests.some(
-          (revision) => revision === getOrdinaryOpenActivationRevision(),
-        )
-      ) {
+      if (requests.some((revision) => revision === getOrdinaryOpenActivationRevision())) {
         showNotice(`无法打开文件：${errorText(error)}`, "danger");
       }
       return false;
     }
-    const alreadyOpen = tabs.value.find(
-      (tab) => tab.kind === "single" && tab.path === file.path,
-    );
+    const alreadyOpen = findOpenSingle(file.path);
     if (latestCurrentSingleOpenRequest(requests) === undefined) {
-      if (alreadyOpen === undefined) {
-        await releaseSingleFile(file.path).catch(() => {});
-      }
+      if (alreadyOpen === undefined) await releaseSingleFile(file.path).catch(() => {});
       return false;
     }
     if (alreadyOpen) {
@@ -4316,53 +4267,28 @@ async function openSingleFile(
     try {
       text = await readSingleFile(file.path);
     } catch (error) {
-      const current = tabs.value.find(
-        (tab) => tab.kind === "single" && tab.path === file.path,
-      );
-      if (current === undefined) {
+      if (findOpenSingle(file.path) === undefined) {
         await releaseSingleFile(file.path).catch(() => {});
-        if (
-          latestCurrentSingleOpenRequest(requests) !== undefined
-        ) {
+        if (latestCurrentSingleOpenRequest(requests) !== undefined) {
           showNotice(`读取失败：${errorText(error)}`, "danger");
         }
       }
       return false;
     }
-    const current = tabs.value.find(
-      (tab) => tab.kind === "single" && tab.path === file.path,
-    );
+    const current = findOpenSingle(file.path);
     if (latestCurrentSingleOpenRequest(requests) === undefined) {
-      if (current === undefined) {
-        await releaseSingleFile(file.path).catch(() => {});
-      }
+      if (current === undefined) await releaseSingleFile(file.path).catch(() => {});
       return false;
     }
     if (current) {
       await activateTab(current.id);
       return true;
     }
-    const tab = makeMarkdownTab(
-      "single",
-      file.path,
-      file.name || name,
-      text,
-    );
+    const tab = makeMarkdownTab("single", file.path, file.name || name, text);
     insertTab(tab);
     await activateTab(tab.id);
     return true;
-  })();
-
-  openingTabs.set(key, task);
-  openingSingleRequests.set(key, requests);
-  try {
-    return await task;
-  } finally {
-    if (openingTabs.get(key) === task) {
-      openingTabs.delete(key);
-      openingSingleRequests.delete(key);
-    }
-  }
+  });
 }
 
 async function openPreviewDefault() {
@@ -5168,54 +5094,37 @@ async function openWorkspacePreviewFromLink(
   }
 
   const key = `preview\u0000${context.root}\u0000${context.generation}\u0000${path}`;
-  const request: PreviewLinkRequest = { isCurrent, dialogCurrent };
-  const existingTask = pendingPreviewLinkTasks.get(key);
-  if (existingTask !== undefined) {
-    pendingPreviewLinkRequests.get(key)?.push(request);
-    return existingTask;
-  }
-
-  const requests: PreviewLinkRequest[] = [request];
-  const task = (async (): Promise<boolean> => {
-    let info;
-    try {
-      info = await inspectVisibleFile(path, context.generation);
-    } catch (error) {
-      const winner = [...requests].reverse().find((req) => req.isCurrent());
-      if (winner) {
-        showNotice(previewLinkErrorNotice(error), "danger");
+  return coalescePendingTask(
+    pendingPreviewLinkTasks,
+    pendingPreviewLinkRequests,
+    key,
+    { isCurrent, dialogCurrent },
+    async (requests) => {
+      let info;
+      try {
+        info = await inspectVisibleFile(path, context.generation);
+      } catch (error) {
+        const winner = [...requests].reverse().find((req) => req.isCurrent());
+        if (winner) showNotice(previewLinkErrorNotice(error), "danger");
+        return false;
       }
-      return false;
-    }
-    const winner = [...requests].reverse().find((req) => req.isCurrent());
-    if (!winner || !isCurrentWorkspace(context.root, context.generation)) {
-      return false;
-    }
-    if (winner.dialogCurrent && winner.dialogCurrent()) {
-      closeLinkImageEditor({ restoreFocus: false });
-    }
-    return openPreviewEntry(
-      {
-        path: info.path,
-        name: info.name,
-        size: info.size,
-        previewKind: info.previewKind,
-        openPolicy: info.openPolicy,
-      },
-      { context },
-    );
-  })();
-
-  pendingPreviewLinkTasks.set(key, task);
-  pendingPreviewLinkRequests.set(key, requests);
-  try {
-    return await task;
-  } finally {
-    if (pendingPreviewLinkTasks.get(key) === task) {
-      pendingPreviewLinkTasks.delete(key);
-      pendingPreviewLinkRequests.delete(key);
-    }
-  }
+      const winner = [...requests].reverse().find((req) => req.isCurrent());
+      if (!winner || !isCurrentWorkspace(context.root, context.generation)) {
+        return false;
+      }
+      if (winner.dialogCurrent?.()) closeLinkImageEditor({ restoreFocus: false });
+      return openPreviewEntry(
+        {
+          path: info.path,
+          name: info.name,
+          size: info.size,
+          previewKind: info.previewKind,
+          openPolicy: info.openPolicy,
+        },
+        { context },
+      );
+    },
+  );
 }
 
 function openLinkImage(address: string) {

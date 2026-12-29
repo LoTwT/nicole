@@ -22,6 +22,7 @@ import {
   scrollTopForAnchor,
   visibleTopHeight,
 } from "./scroll";
+import { splitTableRow } from "./tables/model";
 import type { AppPlatform } from "../app/platform";
 
 function mountParent(): HTMLDivElement {
@@ -292,9 +293,16 @@ describe("editor historical-bug and invariant properties", () => {
       "[",
       "]: /url",
       "[a]: /url",
+      '[a]: /url "t1',
+      't2"',
       "- list item",
+      "1. first",
+      "2. # List Heading",
       "```",
       "$$",
+      "$$　",
+      ">\t$$",
+      ">\t# Quoted Math",
       "",
     ];
     const extraCases = [
@@ -303,6 +311,14 @@ describe("editor historical-bug and invariant properties", () => {
       "[\n]: /url\n---",
       "[   \n  ]: /url\n===",
       "---\n$$\n> ---\n---\n]: /url\n# ATX H1\n]: /url\n## ATX H2 ##\n$$",
+      "1. a\n2. # Heading",
+      "- a\n  1. b\n  2. # Heading",
+      '[a]: /url "t1\nt2"\n===',
+      '[a]: /url\n"unclosed title\n===',
+      '[a]: /url\n"t1\nt2" extra\n===',
+      '[a]: /url\n"t1\nt2"\n===',
+      "$$　\n# Heading\n$$",
+      ">\t$$\n>\t# Heading\n>\t$$",
     ];
 
     const checkEquivalence = (docText: string) => {
@@ -310,7 +326,7 @@ describe("editor historical-bug and invariant properties", () => {
         doc: docText,
         extensions: [markdown({ extensions: [GFM, frontmatterMarkdown, mathMarkdown] })],
       });
-      ensureSyntaxTree(state, state.doc.length, 100);
+      ensureSyntaxTree(state, state.doc.length, 5000);
       const fromLezer = extractHeadingsWithStatus(state).headings;
       const scan = createHeadingScanState(state.doc);
       while (!advanceHeadingScan(state.doc, scan, 1000)) {}
@@ -352,5 +368,169 @@ describe("editor historical-bug and invariant properties", () => {
       const html = await renderMarkdownPreview(`> [!${name}]\n> body`);
       expect(html).toContain("nicole-callout");
     });
+  });
+
+  it("frontmatter isolates Markdown syntax inside closed YAML from headings, code blocks, and leading marks (A11 / #109)", () => {
+    const fmLines = [
+      "title: # Not a heading",
+      "quote: > not a quote",
+      "task: - [ ] not a task",
+      "code: ```ts",
+      "table: | a | b |",
+      "math: $$x^2$$",
+    ];
+    const bodyBlocks = [
+      "# Real Heading",
+      "## Real Subheading",
+      "```js\nconst x = 1;\n```",
+      "- [ ] Real task",
+      "> Real quote",
+    ];
+    forAll(80, 0xa11f, (rng) => {
+      const opener = rng.bool(0.3) ? "\uFEFF---" : "---";
+      const closer = rng.bool() ? "---" : "...";
+      const fmBody = Array.from({ length: rng.int(1, 4) }, () => rng.pick(fmLines)).join("\n");
+      const body = Array.from({ length: rng.int(1, 3) }, () => rng.pick(bodyBlocks)).join("\n\n");
+      const doc = `${opener}\n${fmBody}\n${closer}\n\n${body}`;
+      const fm = scanFrontmatter(doc);
+      expect(fm?.closed).toBe(true);
+      const fmEnd = fm!.to;
+
+      const state = EditorState.create({
+        doc,
+        extensions: [markdown({ extensions: [GFM, frontmatterMarkdown, mathMarkdown] })],
+      });
+      ensureSyntaxTree(state, state.doc.length, 5000);
+      for (const h of extractHeadingsWithStatus(state).headings) {
+        expect(h.position).toBeGreaterThanOrEqual(fmEnd);
+      }
+      const scan = createHeadingScanState(state.doc);
+      while (!advanceHeadingScan(state.doc, scan, 1000)) {}
+      expect(scan.headings).toEqual(extractHeadingsWithStatus(state).headings);
+    });
+  });
+
+  it("task checkbox DOM node is reused across prefix edits and toggles the exact shifted marker (#6, #60)", () => {
+    const parent = mountParent();
+    try {
+      forAll(25, 0x606b, (rng) => {
+        const doc = "intro\n\n- [ ] task item\nfooter";
+        const handle = createEditor({ parent, doc, mode: "live" });
+        try {
+          handle.view.dispatch({ selection: { anchor: 0 } });
+          const beforeBox = parent.querySelector<HTMLInputElement>(".cm-nicole-checkbox-input");
+          expect(beforeBox).not.toBeNull();
+
+          const prefixInsert = `${rng.string("abc ", 1, 10)}\n`.repeat(rng.int(1, 3));
+          handle.view.dispatch({ changes: { from: 0, to: 0, insert: prefixInsert } });
+
+          const afterBox = parent.querySelector<HTMLInputElement>(".cm-nicole-checkbox-input");
+          expect(afterBox).toBe(beforeBox);
+          afterBox!.click();
+          const lines = handle.view.state.doc.toString().split("\n");
+          expect(lines.some((l) => l === "- [x] task item")).toBe(true);
+        } finally {
+          handle.destroy();
+        }
+      });
+    } finally {
+      parent.remove();
+    }
+  });
+
+  it("splitTableRow never drops a lone pipe row to zero cells (C13.2)", () => {
+    expect(splitTableRow("|")).toEqual([""]);
+    expect(splitTableRow(" | ")).toEqual([""]);
+    expect(splitTableRow("||")).toEqual([""]);
+    forAll(100, 0xc132, (rng) => {
+      const cols = rng.int(1, 6);
+      const cells = Array.from({ length: cols }, () => rng.string("abc ", 0, 5).trim());
+      const row = `| ${cells.join(" | ")} |`;
+      expect(splitTableRow(row)).toEqual(cells);
+    });
+  });
+
+  it("incremental Find match cache matches fresh full scan across arbitrary edits and boundaries", () => {
+    const parent = mountParent();
+    try {
+      const checkCase = (
+        initialDoc: string,
+        query: string,
+        caseSensitive: boolean,
+        edits: readonly { from: number; to: number; insert: string }[],
+      ) => {
+        const inc = createEditor({ parent, doc: initialDoc, mode: "source" });
+        try {
+          inc.search.open(false);
+          inc.search.setCaseSensitive(caseSensitive);
+          inc.search.setQuery(query);
+          for (const edit of edits) {
+            inc.view.dispatch({ changes: edit });
+            const curDoc = inc.view.state.doc.toString();
+            const fresh = createEditor({ parent, doc: curDoc, mode: "source" });
+            try {
+              fresh.search.open(false);
+              fresh.search.setCaseSensitive(caseSensitive);
+              fresh.search.setQuery(query);
+              const total = fresh.search.snapshot().total;
+              expect(inc.search.snapshot().total).toBe(total);
+              const incHasHighlight =
+                inc.view.contentDOM.querySelector(".cm-searchMatch") !== null;
+              const freshHasHighlight =
+                fresh.view.contentDOM.querySelector(".cm-searchMatch") !== null;
+              expect(incHasHighlight).toBe(freshHasHighlight);
+              if (total > 0 && total <= 10) {
+                inc.view.dispatch({ selection: { anchor: 0 } });
+                fresh.view.dispatch({ selection: { anchor: 0 } });
+                for (let step = 0; step < total; step += 1) {
+                  inc.search.next();
+                  fresh.search.next();
+                  expect(inc.view.state.selection.main.from).toBe(
+                    fresh.view.state.selection.main.from,
+                  );
+                  expect(inc.view.state.selection.main.to).toBe(
+                    fresh.view.state.selection.main.to,
+                  );
+                  expect(inc.search.snapshot().current).toBe(
+                    fresh.search.snapshot().current,
+                  );
+                }
+              }
+            } finally {
+              fresh.destroy();
+            }
+          }
+        } finally {
+          inc.destroy();
+        }
+      };
+
+      checkCase("foo b foo", "foo", true, [{ from: 5, to: 5, insert: "X" }]);
+      checkCase("foo\nfoo", "\\n", true, [{ from: 3, to: 4, insert: "\n\n" }]);
+      checkCase("aaa", "aa", false, [
+        { from: 1, to: 1, insert: "a" },
+        { from: 0, to: 2, insert: "" },
+      ]);
+
+      const alphabet = "fooabXFOO\n ";
+      const queries = ["foo", "aa", "o b", "F", "\\n"];
+      forAll(35, 0xf1d1, (rng) => {
+        const initial = rng.string(alphabet, 0, 24);
+        const query = rng.pick(queries);
+        const cs = rng.bool();
+        let len = initial.length;
+        const edits: { from: number; to: number; insert: string }[] = [];
+        for (let step = 0; step < 3; step += 1) {
+          const from = rng.int(0, len);
+          const to = rng.int(from, Math.min(len, from + 5));
+          const insert = rng.string(alphabet, 0, 4);
+          edits.push({ from, to, insert });
+          len = len - (to - from) + insert.length;
+        }
+        checkCase(initial, query, cs, edits);
+      });
+    } finally {
+      parent.remove();
+    }
   });
 });

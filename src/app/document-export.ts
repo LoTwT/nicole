@@ -93,7 +93,7 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 function safeStyleValue(value: string): boolean {
-  return !/[;{}<>\\\u0000-\u001f]|url\s*\(|@|expression\s*\(/i.test(value);
+  return !/[;{}<>\\\u0000-\u001f]|\/\*|\*\/|url\s*\(|(?:-webkit-)?image-set\s*\(|\bimage\s*\(|@|expression\s*\(/i.test(value);
 }
 
 function exportStyle(style: ExportReadingStyle): string {

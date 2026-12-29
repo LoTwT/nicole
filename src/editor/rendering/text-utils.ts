@@ -18,10 +18,25 @@ export const extraCodeHighlighter = tagHighlighter([
 export const codeHighlighters = [extraCodeHighlighter, classHighlighter];
 
 export function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (ch) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;",
-    '"': "&quot;", "'": "&#39;",
-  })[ch]!);
+  const len = text.length;
+  let last = 0;
+  let out = "";
+  for (let i = 0; i < len; i++) {
+    let entity: string;
+    switch (text.charCodeAt(i)) {
+      case 38: entity = "&amp;"; break;
+      case 60: entity = "&lt;"; break;
+      case 62: entity = "&gt;"; break;
+      case 34: entity = "&quot;"; break;
+      case 39: entity = "&#39;"; break;
+      default: continue;
+    }
+    if (i > last) out += text.slice(last, i);
+    out += entity;
+    last = i + 1;
+  }
+  if (last === 0) return text;
+  return last < len ? out + text.slice(last) : out;
 }
 
 export function stripCssComments(source: string): string {

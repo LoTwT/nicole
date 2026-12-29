@@ -208,27 +208,33 @@ const HEADING_SYNTAX_CHAR = /[\\&*_`~[\]<>!]/;
 
 function visibleHeadingSource(source: string): string {
   if (!HEADING_SYNTAX_CHAR.test(source)) return source;
+  const prefix = "x ";
+  const wrapped = prefix + source;
   const replacements: { from: number; to: number; text: string }[] = [];
-  markdownLanguage.parser.parse(source).iterate({
+  markdownLanguage.parser.parse(wrapped).iterate({
     enter(node) {
+      if (node.to <= prefix.length) return false;
+      const from = Math.max(0, node.from - prefix.length);
+      const to = node.to - prefix.length;
       if (SKIP_HEADING_NODES.has(node.name)) {
-        replacements.push({ from: node.from, to: node.to, text: "" });
+        replacements.push({ from, to, text: "" });
         return false;
       }
       if (node.name === "Escape") {
         replacements.push({
-          from: node.from,
-          to: node.to,
-          text: source.slice(node.from + 1, node.to),
+          from,
+          to,
+          text: source.slice(from + 1, to),
         });
         return false;
       }
       if (node.name === "Entity") {
         replacements.push({
-          from: node.from,
-          to: node.to,
+          from,
+          to,
           text:
-            decodeHeadingEntity(source, node) ?? source.slice(node.from, node.to),
+            decodeHeadingEntity(source, { name: node.name, from, to }) ??
+            source.slice(from, to),
         });
         return false;
       }

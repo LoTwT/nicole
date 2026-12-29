@@ -232,18 +232,36 @@ const editorSetup: Extension = [
   ]),
 ];
 
-class BulletWidget extends WidgetType {
+class StaticSpanWidget extends WidgetType {
+  constructor(
+    readonly className: string,
+    readonly text = "",
+  ) {
+    super();
+  }
+
   override eq(other: WidgetType) {
-    return other instanceof BulletWidget;
+    return (
+      other instanceof StaticSpanWidget &&
+      other.className === this.className &&
+      other.text === this.text
+    );
   }
 
   toDOM() {
-    const bullet = document.createElement("span");
-    bullet.className = "cm-nicole-bullet";
-    bullet.textContent = "•";
-    return bullet;
+    const span = document.createElement("span");
+    span.className = this.className;
+    if (this.text) span.textContent = this.text;
+    return span;
   }
 }
+
+const BULLET_DECO = Decoration.replace({
+  widget: new StaticSpanWidget("cm-nicole-bullet", "•"),
+});
+const HR_DECO = Decoration.replace({
+  widget: new StaticSpanWidget("cm-nicole-hr"),
+});
 
 class CheckboxWidget extends WidgetType {
   constructor(readonly checked: boolean) {
@@ -325,18 +343,6 @@ class ImageWidget extends WidgetType {
     image.decoding = "async";
     image.className = "cm-nicole-image";
     return image;
-  }
-}
-
-class HorizontalRuleWidget extends WidgetType {
-  override eq(other: WidgetType) {
-    return other instanceof HorizontalRuleWidget;
-  }
-
-  toDOM() {
-    const rule = document.createElement("span");
-    rule.className = "cm-nicole-hr";
-    return rule;
   }
 }
 
@@ -514,6 +520,12 @@ function buildDecorations(
   const ranges: { from: number; to: number; decoration: Decoration }[] = [];
   const add = (from: number, to: number, decoration: Decoration) =>
     ranges.push({ from, to, decoration });
+  const isSensitiveTouched = (from: number, to: number): boolean => {
+    if (!reveal) return false;
+    const touched = selectionTouchesRange(state, from, to);
+    sensitive.push({ from, to, touched });
+    return touched;
+  };
 
   for (const { from, to } of view.visibleRanges) {
     const visibleFromLine = state.doc.lineAt(from).number;
@@ -588,11 +600,7 @@ function buildDecorations(
             ) {
               return false;
             }
-            if (reveal) {
-              const touched = selectionTouchesRange(state, node.from, node.to);
-              sensitive.push({ from: node.from, to: node.to, touched });
-              if (touched) break;
-            }
+            if (isSensitiveTouched(node.from, node.to)) break;
             const marks = node.node.getChildren("LinkMark");
             const url = node.node.getChild("URL");
             const [open, close] = marks;
@@ -610,11 +618,7 @@ function buildDecorations(
             break;
           }
           case "Image": {
-            if (reveal) {
-              const touched = selectionTouchesRange(state, node.from, node.to);
-              sensitive.push({ from: node.from, to: node.to, touched });
-              if (touched) return false;
-            }
+            if (isSensitiveTouched(node.from, node.to)) return false;
             const url = node.node.getChild("URL");
             if (!url) return false;
             const raw = state.doc.sliceString(url.from, url.to);
@@ -645,11 +649,7 @@ function buildDecorations(
             } else if (
               /[-*+]/.test(state.doc.sliceString(node.from, node.to))
             ) {
-              add(
-                node.from,
-                node.to,
-                Decoration.replace({ widget: new BulletWidget() }),
-              );
+              add(node.from, node.to, BULLET_DECO);
             }
             break;
           }
@@ -669,11 +669,7 @@ function buildDecorations(
           case "HorizontalRule": {
             const line = state.doc.lineAt(node.from);
             if (active.has(line.number)) break;
-            add(
-              node.from,
-              node.to,
-              Decoration.replace({ widget: new HorizontalRuleWidget() }),
-            );
+            add(node.from, node.to, HR_DECO);
             break;
           }
         }

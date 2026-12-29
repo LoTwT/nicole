@@ -337,19 +337,19 @@ func readImages(sources []string) ([]pendingImage, error) {
 	return pending, nil
 }
 
-func readImageFile(source, ext string) ([]byte, error) {
+func readVerifiedLocalFile(source string, maxBytes int64, allowEmpty bool, errWrap error) ([]byte, error) {
 	info, err := os.Lstat(source)
 	if err != nil {
 		return nil, err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
-		return nil, fmt.Errorf("%w: %q is a symbolic link", errUnsupportedImage, source)
+		return nil, fmt.Errorf("%w: %q is a symbolic link", errWrap, source)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %q is not a file", errUnsupportedImage, source)
+		return nil, fmt.Errorf("%w: %q is not a regular file", errWrap, source)
 	}
-	if info.Size() > maxImageBytes {
-		return nil, fmt.Errorf("%w: %q is too large", errUnsupportedImage, source)
+	if (!allowEmpty && info.Size() == 0) || info.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: %q size out of range", errWrap, source)
 	}
 	file, err := os.OpenFile(source, os.O_RDONLY|searchOpenNonblock, 0)
 	if err != nil {
@@ -361,18 +361,26 @@ func readImageFile(source, ext string) ([]byte, error) {
 		return nil, err
 	}
 	if !os.SameFile(info, statInfo) || !statInfo.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %q changed during read", errUnsupportedImage, source)
+		return nil, fmt.Errorf("%w: %q changed during read", errWrap, source)
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxImageBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxImageBytes {
-		return nil, fmt.Errorf("%w: %q is too large", errUnsupportedImage, source)
+	if (!allowEmpty && len(data) == 0) || int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: %q size out of range", errWrap, source)
 	}
 	postInfo, err := os.Lstat(source)
 	if err != nil || !os.SameFile(info, postInfo) {
-		return nil, fmt.Errorf("%w: %q changed during read", errUnsupportedImage, source)
+		return nil, fmt.Errorf("%w: %q changed during read", errWrap, source)
+	}
+	return data, nil
+}
+
+func readImageFile(source, ext string) ([]byte, error) {
+	data, err := readVerifiedLocalFile(source, maxImageBytes, true, errUnsupportedImage)
+	if err != nil {
+		return nil, err
 	}
 	if !looksLikeImage(data, ext) {
 		return nil, fmt.Errorf("%w: %q", errUnsupportedImage, source)
@@ -399,23 +407,46 @@ func skipSVGDoctype(data []byte) ([]byte, bool) {
 	if len(data) <= len("<!doctype") || !isASCIIWhitespace(data[len("<!doctype")]) {
 		return nil, false
 	}
+	i := len("<!doctype") + 1
+	for i < len(data) && isASCIIWhitespace(data[i]) {
+		i++
+	}
+	if !hasFoldPrefix(data[i:], []byte("svg")) || i+3 >= len(data) {
+		return nil, false
+	}
+	afterName := data[i+3]
+	if !isASCIIWhitespace(afterName) && afterName != '[' && afterName != '>' {
+		return nil, false
+	}
+	i += 3
 	inBracket := false
 	seenBracket := false
 	var quote byte
-	for i := len("<!doctype") + 1; i < len(data); i++ {
+	for ; i < len(data); i++ {
 		b := data[i]
 		if quote != 0 {
+			if !inBracket && (b == '<' || b == '>') {
+				return nil, false
+			}
 			if b == quote {
 				quote = 0
 			}
 			continue
 		}
-		if b == '<' && bytes.HasPrefix(data[i:], []byte("<!--")) {
+		if inBracket && b == '<' && bytes.HasPrefix(data[i:], []byte("<!--")) {
 			end := bytes.Index(data[i+4:], []byte("-->"))
 			if end < 0 {
 				return nil, false
 			}
 			i += 4 + end + 2
+			continue
+		}
+		if inBracket && b == '<' && bytes.HasPrefix(data[i:], []byte("<?")) {
+			end := bytes.Index(data[i+2:], []byte("?>"))
+			if end < 0 {
+				return nil, false
+			}
+			i += 2 + end + 1
 			continue
 		}
 		switch b {

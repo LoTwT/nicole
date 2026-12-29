@@ -203,16 +203,12 @@ const showEmpty = computed(
     !(mode.value === "heading" && props.headingsTruncated),
 );
 
-const inputLabel = computed(() => {
-  switch (mode.value) {
-    case "command":
-      return "命令面板，输入命令名称";
-    case "file":
-      return "命令面板，输入文件名";
-    case "heading":
-      return "命令面板，输入标题";
-  }
-});
+const INPUT_LABELS = {
+  command: "命令面板，输入命令名称",
+  file: "命令面板，输入文件名",
+  heading: "命令面板，输入标题",
+} as const;
+const inputLabel = computed(() => INPUT_LABELS[mode.value]);
 
 function focusInput() {
   input.value?.focus();

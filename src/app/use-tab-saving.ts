@@ -80,21 +80,19 @@ export function useTabSaving(options: TabSavingOptions) {
   const writesInFlight = new Map<number, number>();
   let mounted = false;
 
-  function clearTabSaveTimer(id: number) {
-    const timer = saveTimers.get(id);
+  function clearMapTimer(
+    timers: Map<number, ReturnType<typeof setTimeout>>,
+    id: number,
+  ) {
+    const timer = timers.get(id);
     if (timer !== undefined) {
       clearTimeout(timer);
-      saveTimers.delete(id);
+      timers.delete(id);
     }
   }
 
-  function clearSavingDisplay(id: number) {
-    const timer = savingTimers.get(id);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      savingTimers.delete(id);
-    }
-  }
+  const clearTabSaveTimer = (id: number) => clearMapTimer(saveTimers, id);
+  const clearSavingDisplay = (id: number) => clearMapTimer(savingTimers, id);
 
   function clearTabTimers(id: number) {
     clearTabSaveTimer(id);
@@ -102,12 +100,8 @@ export function useTabSaving(options: TabSavingOptions) {
   }
 
   function clearAllTimers() {
-    for (const id of [...saveTimers.keys()]) {
-      clearTabSaveTimer(id);
-    }
-    for (const id of [...savingTimers.keys()]) {
-      clearSavingDisplay(id);
-    }
+    for (const id of [...saveTimers.keys()]) clearTabSaveTimer(id);
+    for (const id of [...savingTimers.keys()]) clearSavingDisplay(id);
   }
 
   function isWriteInFlight(tabId: number): boolean {
@@ -422,37 +416,32 @@ export function useTabSaving(options: TabSavingOptions) {
     }
   }
 
-  async function saveAllTabs(force = false): Promise<boolean> {
-    const ids = options.tabs.value
-      .filter(isDocumentTab)
-      .filter((tab) => tab.kind !== "preview")
-      .map((tab) => tab.id);
-    const results = await Promise.all(ids.map((id) => saveTab(id, force)));
-    return results.every(Boolean);
+  async function saveMatchingTabs(
+    predicate: (tab: TabModel) => boolean,
+    force = false,
+  ): Promise<boolean> {
+    const ids = options.tabs.value.filter(predicate).map((tab) => tab.id);
+    return (await Promise.all(ids.map((id) => saveTab(id, force)))).every(Boolean);
   }
 
-  async function saveWorkspaceTabs(): Promise<boolean> {
-    const ids = options.tabs.value
-      .filter((tab) => tab.kind === "workspace")
-      .map((tab) => tab.id);
-    const results = await Promise.all(ids.map((id) => saveTab(id)));
-    return results.every(Boolean);
-  }
-
-  function handleVisibilityChange() {
-    options.onFlushAuxiliary?.();
-    if (doc.visibilityState === "hidden") {
-      options.onBeforeExitSave?.();
-      void saveAllTabs();
-      options.onAfterExitSave?.();
-    }
-  }
+  const saveAllTabs = (force = false) =>
+    saveMatchingTabs((tab) => isDocumentTab(tab) && tab.kind !== "preview", force);
+  const saveWorkspaceTabs = () =>
+    saveMatchingTabs((tab) => tab.kind === "workspace");
 
   function saveBeforeExit() {
     options.onFlushAuxiliary?.();
     options.onBeforeExitSave?.();
     void saveAllTabs();
     options.onAfterExitSave?.();
+  }
+
+  function handleVisibilityChange() {
+    if (doc.visibilityState === "hidden") {
+      saveBeforeExit();
+    } else {
+      options.onFlushAuxiliary?.();
+    }
   }
 
   function mount() {

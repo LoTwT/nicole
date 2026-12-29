@@ -167,126 +167,110 @@ func (w *Workspace) ListDirectory(rel string) (DirectoryListing, error) {
 	return DirectoryListing{Path: dir, Entries: entries}, nil
 }
 
-func (w *Workspace) CreateFile(dir, name string, generation int) (string, error) {
+func (w *Workspace) withLockedRoot(generation int, fn func(root string, rootFS *os.Root) (string, error)) (string, error) {
 	w.referenceMu.Lock()
 	defer w.referenceMu.Unlock()
 	root, err := w.currentRoot(generation)
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(name) == "" {
-		return "", fmt.Errorf("workspace: invalid name: %q", name)
-	}
-	if filepath.Ext(name) == "" {
-		name += ".md"
-	}
-	if !isMarkdownName(name) {
-		return "", fmt.Errorf("%w: %q", errNotMarkdown, name)
-	}
-	target, err := resolveNewTreeEntry(root, dir, name)
-	if err != nil {
-		return "", err
-	}
-
 	rootFS, err := os.OpenRoot(root)
 	if err != nil {
 		return "", err
 	}
 	defer rootFS.Close()
+	return fn(root, rootFS)
+}
 
-	w.writes.record(target, nil)
-	file, err := rootFS.OpenFile(filepath.FromSlash(target), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
-	if err != nil {
-		w.writes.forget(target)
-		if errors.Is(err, fs.ErrExist) {
-			return "", fmt.Errorf("%w: %q", errTargetExists, target)
+func wrapTargetExists(err error, target string) error {
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%w: %q", errTargetExists, target)
+	}
+	return err
+}
+
+func (w *Workspace) CreateFile(dir, name string, generation int) (string, error) {
+	return w.withLockedRoot(generation, func(root string, rootFS *os.Root) (string, error) {
+		if strings.TrimSpace(name) == "" {
+			return "", fmt.Errorf("workspace: invalid name: %q", name)
 		}
-		return "", err
-	}
-	if err := file.Close(); err != nil {
-		w.writes.forget(target)
-		_ = rootFS.Remove(filepath.FromSlash(target))
-		return "", err
-	}
-	if err := syncRootDirectory(rootFS, path.Dir(target)); err != nil {
-		return "", err
-	}
-	return target, nil
+		if filepath.Ext(name) == "" {
+			name += ".md"
+		}
+		if !isMarkdownName(name) {
+			return "", fmt.Errorf("%w: %q", errNotMarkdown, name)
+		}
+		target, err := resolveNewTreeEntry(root, dir, name)
+		if err != nil {
+			return "", err
+		}
+		w.writes.record(target, nil)
+		file, err := rootFS.OpenFile(filepath.FromSlash(target), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+		if err != nil {
+			w.writes.forget(target)
+			return "", wrapTargetExists(err, target)
+		}
+		if err := file.Close(); err != nil {
+			w.writes.forget(target)
+			_ = rootFS.Remove(filepath.FromSlash(target))
+			return "", err
+		}
+		if err := syncRootDirectory(rootFS, path.Dir(target)); err != nil {
+			return "", err
+		}
+		return target, nil
+	})
 }
 
 func (w *Workspace) CreateFolder(dir, name string, generation int) (string, error) {
-	w.referenceMu.Lock()
-	defer w.referenceMu.Unlock()
-	root, err := w.currentRoot(generation)
-	if err != nil {
-		return "", err
-	}
-	target, err := resolveNewTreeEntry(root, dir, name)
-	if err != nil {
-		return "", err
-	}
-	rootFS, err := os.OpenRoot(root)
-	if err != nil {
-		return "", err
-	}
-	defer rootFS.Close()
-	if err := rootFS.Mkdir(filepath.FromSlash(target), 0o777); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return "", fmt.Errorf("%w: %q", errTargetExists, target)
+	return w.withLockedRoot(generation, func(root string, rootFS *os.Root) (string, error) {
+		target, err := resolveNewTreeEntry(root, dir, name)
+		if err != nil {
+			return "", err
 		}
-		return "", err
-	}
-	if err := syncRootDirectory(rootFS, path.Dir(target)); err != nil {
-		return "", err
-	}
-	return target, nil
+		if err := rootFS.Mkdir(filepath.FromSlash(target), 0o777); err != nil {
+			return "", wrapTargetExists(err, target)
+		}
+		if err := syncRootDirectory(rootFS, path.Dir(target)); err != nil {
+			return "", err
+		}
+		return target, nil
+	})
 }
 
 func (w *Workspace) RenameEntry(rel, name string, generation int) (string, error) {
-	w.referenceMu.Lock()
-	defer w.referenceMu.Unlock()
-	root, err := w.currentRoot(generation)
-	if err != nil {
-		return "", err
-	}
-	source, sourceInfo, err := resolveTreeEntry(root, rel)
-	if err != nil {
-		return "", err
-	}
-	if err := validateTreeName(name); err != nil {
-		return "", err
-	}
-	target := path.Join(path.Dir(source), name)
-	if target == source {
-		return source, nil
-	}
-	if err := validateTreePath(target); err != nil {
-		return "", err
-	}
-	rootFS, err := os.OpenRoot(root)
-	if err != nil {
-		return "", err
-	}
-	defer rootFS.Close()
-	if targetInfo, err := rootFS.Lstat(filepath.FromSlash(target)); err == nil {
-		if !strings.EqualFold(source, target) || !os.SameFile(sourceInfo, targetInfo) {
-			return "", fmt.Errorf("%w: %q", errTargetExists, target)
+	return w.withLockedRoot(generation, func(root string, rootFS *os.Root) (string, error) {
+		source, sourceInfo, err := resolveTreeEntry(root, rel)
+		if err != nil {
+			return "", err
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	if err := retryRename(func() error {
-		return rootFS.Rename(filepath.FromSlash(source), filepath.FromSlash(target))
-	}); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return "", fmt.Errorf("%w: %q", errTargetExists, target)
+		if err := validateTreeName(name); err != nil {
+			return "", err
 		}
-		return "", err
-	}
-	if err := syncRootDirectory(rootFS, path.Dir(target)); err != nil {
-		return "", err
-	}
-	return target, nil
+		target := path.Join(path.Dir(source), name)
+		if target == source {
+			return source, nil
+		}
+		if err := validateTreePath(target); err != nil {
+			return "", err
+		}
+		if targetInfo, err := rootFS.Lstat(filepath.FromSlash(target)); err == nil {
+			if !strings.EqualFold(source, target) || !os.SameFile(sourceInfo, targetInfo) {
+				return "", fmt.Errorf("%w: %q", errTargetExists, target)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if err := retryRename(func() error {
+			return rootFS.Rename(filepath.FromSlash(source), filepath.FromSlash(target))
+		}); err != nil {
+			return "", wrapTargetExists(err, target)
+		}
+		if err := syncRootDirectory(rootFS, path.Dir(target)); err != nil {
+			return "", err
+		}
+		return target, nil
+	})
 }
 
 func (w *Workspace) TrashEntry(rel string, generation int) error {

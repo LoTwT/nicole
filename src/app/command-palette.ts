@@ -94,13 +94,24 @@ export interface FilterPaletteFilesOptions {
   recentFiles?: readonly string[];
 }
 
-const sortedOrderCache = new WeakMap<
+interface IndexedPaletteFile {
+  readonly path: string;
+  readonly base: string;
+  readonly index: number;
+  readonly order: number;
+  readonly normalizedBase: string;
+  readonly normalizedPath: string;
+}
+
+const indexedFilesCache = new WeakMap<
   readonly string[],
-  Map<string, number>
+  readonly IndexedPaletteFile[]
 >();
 
-function pathSortOrder(files: readonly string[]): Map<string, number> {
-  const cached = sortedOrderCache.get(files);
+function indexedPaletteFiles(
+  files: readonly string[],
+): readonly IndexedPaletteFile[] {
+  const cached = indexedFilesCache.get(files);
   if (cached !== undefined) return cached;
   const sorted = [...files].sort((left, right) =>
     pathCollator.compare(left, right),
@@ -109,8 +120,33 @@ function pathSortOrder(files: readonly string[]): Map<string, number> {
   for (let i = 0; i < sorted.length; i += 1) {
     if (!order.has(sorted[i]!)) order.set(sorted[i]!, i);
   }
-  sortedOrderCache.set(files, order);
-  return order;
+  const indexed: IndexedPaletteFile[] = files.map((path, index) => {
+    const base = pathBaseName(path);
+    return {
+      path,
+      base,
+      index,
+      order: order.get(path) ?? 0,
+      normalizedBase: normalizeSearchText(base),
+      normalizedPath: normalizeSearchText(path),
+    };
+  });
+  indexedFilesCache.set(files, indexed);
+  return indexed;
+}
+
+function fastPlainRank(value: string, query: string, base: number): number | null {
+  if (!value) return null;
+  if (value.startsWith(query)) return base;
+  if (value.includes(query)) return base + 1;
+  let cursor = 0;
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === query[cursor]) {
+      cursor++;
+      if (cursor === query.length) return base + 2;
+    }
+  }
+  return null;
 }
 
 export function filterPaletteFiles(
@@ -120,54 +156,71 @@ export function filterPaletteFiles(
 ): string[] {
   const normalized = normalizeSearchText(query);
   const recent = options.recentFiles ?? [];
-  const recentIndex = new Map(recent.map((path, index) => [path, index]));
-  const order = pathSortOrder(files);
+  const recentIndex = recent.length
+    ? new Map(recent.map((path, index) => [path, index]))
+    : null;
+  const indexed = indexedPaletteFiles(files);
   if (!normalized) {
-    return [...files].sort((left, right) => {
-      const leftRecent = recentIndex.get(left);
-      const rightRecent = recentIndex.get(right);
-      if (leftRecent !== undefined || rightRecent !== undefined) {
-        if (leftRecent === undefined) return 1;
-        if (rightRecent === undefined) return -1;
-        return leftRecent - rightRecent;
-      }
-      return (order.get(left) ?? 0) - (order.get(right) ?? 0);
-    });
+    return [...indexed]
+      .sort((left, right) => {
+        const leftRecent = recentIndex?.get(left.path);
+        const rightRecent = recentIndex?.get(right.path);
+        if (leftRecent !== undefined || rightRecent !== undefined) {
+          if (leftRecent === undefined) return 1;
+          if (rightRecent === undefined) return -1;
+          return leftRecent - rightRecent;
+        }
+        return left.order - right.order || left.index - right.index;
+      })
+      .map((entry) => entry.path);
   }
 
   const matcher = options.matcher ?? null;
-  return files
-    .map((path, index) => {
-      const nameRank = textMatchRank(pathBaseName(path), normalized, matcher, 0);
-      const pathRank =
-        nameRank === 0 ? null : textMatchRank(path, normalized, matcher, 1);
-      const rank =
-        nameRank === null
-          ? pathRank
-          : pathRank === null
-            ? nameRank
-            : Math.min(nameRank, pathRank);
-      return {
-        path,
-        index,
-        order: order.get(path) ?? 0,
+  const matched: {
+    path: string;
+    index: number;
+    order: number;
+    rank: number;
+    recent: number | undefined;
+  }[] = [];
+  for (let i = 0; i < indexed.length; i++) {
+    const item = indexed[i]!;
+    const nameRank =
+      matcher === null
+        ? fastPlainRank(item.normalizedBase, normalized, 0)
+        : textMatchRank(item.base, normalized, matcher, 0);
+    const pathRank =
+      nameRank === 0
+        ? null
+        : matcher === null
+          ? fastPlainRank(item.normalizedPath, normalized, 1)
+          : textMatchRank(item.path, normalized, matcher, 1);
+    const rank =
+      nameRank === null
+        ? pathRank
+        : pathRank === null
+          ? nameRank
+          : Math.min(nameRank, pathRank);
+    if (rank !== null) {
+      matched.push({
+        path: item.path,
+        index: item.index,
+        order: item.order,
         rank,
-        recent: recentIndex.get(path),
-      };
-    })
-    .filter(
-      (entry): entry is typeof entry & { rank: number } => entry.rank !== null,
-    )
-    .sort((left, right) => {
-      if (left.rank !== right.rank) return left.rank - right.rank;
-      if (left.recent !== undefined || right.recent !== undefined) {
-        if (left.recent === undefined) return 1;
-        if (right.recent === undefined) return -1;
-        if (left.recent !== right.recent) return left.recent - right.recent;
-      }
-      return left.order - right.order || left.index - right.index;
-    })
-    .map((entry) => entry.path);
+        recent: recentIndex?.get(item.path),
+      });
+    }
+  }
+  matched.sort((left, right) => {
+    if (left.rank !== right.rank) return left.rank - right.rank;
+    if (left.recent !== undefined || right.recent !== undefined) {
+      if (left.recent === undefined) return 1;
+      if (right.recent === undefined) return -1;
+      if (left.recent !== right.recent) return left.recent - right.recent;
+    }
+    return left.order - right.order || left.index - right.index;
+  });
+  return matched.map((entry) => entry.path);
 }
 
 export function filterPaletteHeadings(
