@@ -103,7 +103,7 @@ function exportStyle(style: ExportReadingStyle): string {
   const custom = compileReadingCSS(style.css ?? "");
   if (custom.error) throw new Error(custom.error);
   return `:root{color-scheme:${style.theme === "dark" ? "dark" : "light"};--text-primary:#242128;--text-secondary:#625b68;--text-muted:#77717d;--text-accent:#7955a3;--surface-canvas:#fff;--surface-subtle:#f4f1f6;--border-subtle:#e6e2ec;--border-default:#d9d3df;--border-strong:#afa5ba;--status-info-fg:#526eaa;--status-warning-fg:#976311;--status-danger-fg:#b3424b;--status-success-fg:#39734f;${variables.map(([key, value]) => `${key}:${value}`).join(";")};--reading-font-body:${family};--reading-font-mono:${code};--reading-font-size:${clampReadingTypography("fontSize", style.fontSize)}px;--reading-line-height:${clampReadingTypography("lineHeight", style.lineHeight)}}
-html{background:var(--surface-canvas);color:var(--text-primary)}body{margin:0;padding:32px 24px}main{max-width:${clampReadingTypography("contentWidth", style.contentWidth)}ch;margin:auto}.nicole-reading-preview .nicole-export-missing-image{font-style:italic;color:var(--text-muted)}
+html{background:var(--surface-canvas);color:var(--text-primary)}body{margin:0;padding:32px 24px}main{max-width:${clampReadingTypography("contentWidth", style.contentWidth)}ch;margin:auto}
 ${readingCSS}
 ${custom.css}
 @page{size:A4}@media print{body{padding:0}main{max-width:100%}.nicole-reading-preview pre{white-space:pre-wrap;overflow-wrap:anywhere}.nicole-reading-preview table{display:table;width:100%;overflow:visible}.nicole-reading-preview th,.nicole-reading-preview td{min-width:0;overflow-wrap:anywhere}.nicole-reading-preview thead{display:table-header-group}.nicole-reading-preview tr,.nicole-reading-preview img,.nicole-mermaid{break-inside:avoid}.nicole-reading-preview h1,.nicole-reading-preview h2,.nicole-reading-preview h3{break-after:avoid}.nicole-reading-preview *{print-color-adjust:exact;-webkit-print-color-adjust:exact}.nicole-math-block,.nicole-mermaid{overflow:visible}}
@@ -206,15 +206,15 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
     }
     if (imageSpecs.size > 0) {
       const entries = [...imageSpecs.entries()];
-      const resolved = await Promise.all(
-        entries.map(([url, mime]) =>
-          load(url, mime).catch((error) => {
-            check();
-            throw new Error(`本地图片无法嵌入，导出未保存：${error instanceof Error ? error.message : String(error)}`);
-          }),
-        ),
-      );
-      const images = new Map(entries.map(([url], index) => [url, resolved[index]!]));
+      const images = new Map<string, string>();
+      for (const [url, mime] of entries) {
+        try {
+          images.set(url, await load(url, mime));
+        } catch (error) {
+          check();
+          throw new Error(`本地图片无法嵌入，导出未保存：${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
       for (const image of imageElements) {
         const url = image.getAttribute("src") ?? "";
         const embedded = images.get(url);

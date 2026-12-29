@@ -46,6 +46,34 @@ it("toggles writing modes without replacing the view or losing undo and selectio
   editor.setWritingPreferences({ focusMode: false, typewriterMode: false });
   expect(view.dom.querySelector(".cm-nicole-unfocused")).toBeNull();
 });
+it("maps focusMode unfocused line decorations during IME composition and rebuilds after composition ends", () => {
+  const editor = mount();
+  const view = editor.view;
+  editor.setWritingPreferences({ focusMode: true, typewriterMode: false });
+  view.dispatch({ selection: { anchor: 0 } });
+  const linesBefore = [...view.dom.querySelectorAll<HTMLElement>(".cm-line")];
+  expect(linesBefore[0]?.classList.contains("cm-nicole-unfocused")).toBe(false);
+  expect(linesBefore[2]?.classList.contains("cm-nicole-unfocused")).toBe(true);
+
+  let composing = true;
+  Object.defineProperty(view, "compositionStarted", {
+    configurable: true,
+    get: () => composing,
+  });
+  view.dispatch({
+    changes: { from: 3, insert: "\n\n新段" },
+    selection: { anchor: view.state.doc.length + 4 },
+  });
+  const linesDuring = [...view.dom.querySelectorAll<HTMLElement>(".cm-line")];
+  expect(linesDuring[0]?.classList.contains("cm-nicole-unfocused")).toBe(false);
+  expect(linesDuring.at(-1)?.classList.contains("cm-nicole-unfocused")).toBe(true);
+
+  composing = false;
+  view.dispatch({});
+  const linesAfter = [...view.dom.querySelectorAll<HTMLElement>(".cm-line")];
+  expect(linesAfter[0]?.classList.contains("cm-nicole-unfocused")).toBe(true);
+  expect(linesAfter.at(-1)?.classList.contains("cm-nicole-unfocused")).toBe(false);
+});
 it("refreshes shortcuts in the existing view and suppresses the former default", () => {
   const editor = mount(),
     view = editor.view;

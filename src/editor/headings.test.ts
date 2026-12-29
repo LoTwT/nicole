@@ -171,6 +171,22 @@ describe("extractHeadings", () => {
       "- List one",
       "  list two",
       "  ---",
+      "",
+      "Line one",
+      "    > foo",
+      "===",
+      "",
+      "> Quote one",
+      ">     > foo",
+      "> ---",
+      "",
+      "-   > Quote one",
+      "    > quote two",
+      "    > ---",
+      "",
+      "> *Quote one",
+      "> quote two*",
+      "> ---",
     ].join("\n");
 
     expect(extractHeadings(state(doc))).toEqual([
@@ -186,6 +202,30 @@ describe("extractHeadings", () => {
         text: "List one list two",
         position: doc.indexOf("- List one"),
         line: 9,
+      },
+      {
+        level: 1,
+        text: "Line one > foo",
+        position: doc.indexOf("Line one\n    > foo"),
+        line: 13,
+      },
+      {
+        level: 2,
+        text: "Quote one > foo",
+        position: doc.indexOf("> Quote one\n>     > foo"),
+        line: 17,
+      },
+      {
+        level: 2,
+        text: "Quote one quote two",
+        position: doc.indexOf("-   > Quote one"),
+        line: 21,
+      },
+      {
+        level: 2,
+        text: "*Quote one quote two*",
+        position: doc.indexOf("> *Quote one"),
+        line: 25,
       },
     ]);
   });
@@ -244,6 +284,11 @@ describe("extractHeadings", () => {
       "Intro\n| a |\n|---|\n| x |\n===\n",
       "Intro\n|a|b|\n|-|\n===\n",
       "> para\n| a |\n|---|\n===\n",
+      "Intro\n| a\n| ---\n===\n",
+      `Intro\n| a\n| ${"-".repeat(17_000)}\n===\n`,
+      "Line one\n    > foo\n===\n",
+      "> Quote one\n>     > foo\n> ---\n",
+      `$$${"x".repeat(20_000)}$$\n===\n`,
       "# A\u2028B\n",
       "\u3000章节\u3000\n===\n",
       "\u3000第一行\u3000\n\u00a0第二行\u00a0\n---\n",
@@ -270,19 +315,37 @@ describe("extractHeadings", () => {
           for (let c = node.node.firstChild; c; c = c.nextSibling) {
             if (c.name === "HeaderMark") marks.push(c);
           }
-          const text = node.name.startsWith("ATX")
-            ? doc
-                .sliceString(
-                  marks[0]?.to ?? node.from,
-                  marks.length > 1 ? marks[marks.length - 1]!.from : node.to,
-                )
-                .trim()
-            : doc
-                .sliceString(node.from, marks[0]?.from ?? node.to)
-                .split("\n")
-                .map((l) => l.replace(/^(?:[ \t]*>[ \t]?)+/, "").trim())
-                .join(" ")
-                .trim();
+          let text: string;
+          if (node.name.startsWith("ATX")) {
+            text = doc
+              .sliceString(
+                marks[0]?.to ?? node.from,
+                marks.length > 1 ? marks[marks.length - 1]!.from : node.to,
+              )
+              .trim();
+          } else {
+            const firstLine = doc.lineAt(node.from);
+            const lastLine = marks[0]
+              ? doc.lineAt(marks[0].from).number - 1
+              : doc.lineAt(node.to).number;
+            const quoteEnds = new Map<number, number>();
+            const stack = [node.node];
+            while (stack.length > 0) {
+              const cur = stack.pop()!;
+              if (cur.name === "QuoteMark") {
+                const ln = doc.lineAt(cur.from).number;
+                quoteEnds.set(ln, Math.max(quoteEnds.get(ln) ?? 0, cur.to));
+              }
+              for (let c = cur.firstChild; c; c = c.nextSibling) stack.push(c);
+            }
+            const parts: string[] = [];
+            for (let ln = firstLine.number; ln <= lastLine; ln++) {
+              const l = doc.line(ln);
+              const s = ln === firstLine.number ? node.from : (quoteEnds.get(ln) ?? l.from);
+              parts.push(doc.sliceString(s, l.to).trim());
+            }
+            text = parts.join(" ").trim();
+          }
           expected.push({
             level: Number(match[1]),
             text,

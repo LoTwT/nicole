@@ -194,6 +194,7 @@ export const mathMarkdown: MarkdownConfig = {
       const sameLine = rest.lastIndexOf("$$");
       if (sameLine >= 0 && rest.slice(sameLine + 2).trim() === "") {
         const close = from + 2 + sameLine;
+        if (close + 2 - from > 20_000) return false;
         cx.addElement(cx.elt("BlockMath", from, close + 2, [
           cx.elt("MathMark", from, from + 2),
           cx.elt("MathText", from + 2, close),

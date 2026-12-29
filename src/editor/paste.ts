@@ -1,5 +1,8 @@
 import type { EditorState } from "@codemirror/state";
+import { formatMarkdownDestination } from "../image-url";
 import { inExcludedContext, rangeInOrdinaryBody } from "./markdown-context";
+import { safeLink } from "./rendering/text-utils";
+import { splitEdgeWhitespace } from "./whitespace";
 
 const MAX_HTML_BYTES = 4 * 1024 * 1024;
 const MAX_NESTING_DEPTH = 48;
@@ -38,9 +41,6 @@ const BLOCK_CONTAINER_TAGS = new Set([
 
 const BLOCK_ELEMENT_SELECTOR =
   "p,div,h1,h2,h3,h4,h5,h6,ul,ol,table,pre,blockquote,hr,section,article,main,header,footer,aside,nav,figure,figcaption";
-
-const SAFE_URL_SCHEME = /^(?:https?:|mailto:)/i;
-const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 export type SmartPasteResult =
   | { readonly kind: "image" }
@@ -256,21 +256,8 @@ function styleMarks(el: Element): InlineStyleFlags {
 }
 
 function sanitizeHref(raw: string | null): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (/[\u0000-\u001f\u007f]/.test(trimmed) || trimmed.startsWith("//")) return null;
-  if (SAFE_URL_SCHEME.test(trimmed)) return trimmed;
-  if (
-    trimmed.startsWith("#") ||
-    trimmed.startsWith("/") ||
-    trimmed.startsWith("./") ||
-    trimmed.startsWith("../")
-  ) {
-    return trimmed;
-  }
-  if (!HAS_SCHEME.test(trimmed)) return trimmed;
-  return null;
+  const trimmed = raw?.trim() ?? "";
+  return trimmed && safeLink(trimmed) ? trimmed : null;
 }
 
 function escapeLinkLabel(label: string): string {
@@ -336,19 +323,24 @@ function extractPreText(node: Node): string {
 }
 
 function wrapInlineMark(text: string, marker: string): string {
-  if (!text.trim()) return text;
-  const leading = text.match(/^\s*/)?.[0] ?? "";
-  const trailing = text.match(/\s*$/)?.[0] ?? "";
-  const core = text.slice(leading.length, text.length - trailing.length);
+  const { leading, core, trailing } = splitEdgeWhitespace(text);
+  if (!core) return text;
   return `${leading}${marker}${core}${marker}${trailing}`;
 }
 
 function escapeTableCell(text: string): string {
-  return text
+  const normalized = text
     .replace(/\r\n?|\n/g, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .replace(/\|/g, "\\|");
+    .trim();
+  let result = "";
+  let backslashes = 0;
+  for (const character of normalized) {
+    if (character === "|" && backslashes % 2 === 0) result += "\\";
+    result += character;
+    backslashes = character === "\\" ? backslashes + 1 : 0;
+  }
+  return result;
 }
 
 function detectCellAlignment(
@@ -434,10 +426,7 @@ function serializeInline(
     }
     if (href && label) {
       state.rich = true;
-      const safeDest = /[\s()]/.test(href)
-        ? `<${href.replace(/[<>]/g, encodeURIComponent)}>`
-        : href;
-      return `[${escapeLinkLabel(label)}](${safeDest})`;
+      return `[${escapeLinkLabel(label)}](${formatMarkdownDestination(href)})`;
     }
     return inner;
   }

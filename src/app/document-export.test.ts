@@ -49,6 +49,7 @@ describe("standalone document export", () => {
     expect(dom.querySelector("style")?.textContent).toContain("[data-nicole-reading] .nicole-reading-preview { color: purple }");
     expect(dom.querySelector("[data-nicole-reading] .nicole-reading-preview")).not.toBeNull();
     expect(dom.querySelector("style")?.textContent).not.toContain("--unrelated");
+    expect(dom.querySelector("style")?.textContent).not.toContain("nicole-export-missing-image");
     expect(dom.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content")).toContain("script-src 'none'");
     expect(result.plainText).toContain("A\tB\n1\t2");
     expect(result.plainText).toContain("加粗与链接");
@@ -175,49 +176,119 @@ describe("standalone document export", () => {
     expect(disabledMain.hasAttribute("data-nicole-cjk-typography")).toBe(false);
   });
 
-  it("validates all local images before starting fetches and aborts sibling fetches on failure without unhandled rejections", async () => {
-    const unhandled: unknown[] = [];
-    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
-    const nodeProcess = (globalThis as {
-      process?: {
-        on(event: string, listener: (reason: unknown) => void): void;
-        off(event: string, listener: (reason: unknown) => void): void;
-      };
-    }).process;
-    nodeProcess?.on("unhandledRejection", onUnhandled);
-    try {
-      await expect(prepareDocumentExport({
-        source: "![one](a.png) ![two](b.bmp)",
-        title: "校验顺序",
-        resolveImage: (source) => `nicole-image://localhost/7/${source}`,
-        style: {},
-      })).rejects.toThrow("不支持的图片类型");
-      expect(fetchResource).not.toHaveBeenCalled();
+  it("validates all local images upfront, loads them sequentially, and stops on first failure", async () => {
+    await expect(prepareDocumentExport({
+      source: "![one](a.png) ![two](b.bmp)",
+      title: "校验顺序",
+      resolveImage: (source) => `nicole-image://localhost/7/${source}`,
+      style: {},
+    })).rejects.toThrow("不支持的图片类型");
+    expect(fetchResource).not.toHaveBeenCalled();
 
-      let siblingSignal: AbortSignal | undefined;
-      fetchResource.mockImplementation((input, init) => {
-        const url = String(input);
-        if (url.endsWith("fail.png")) {
-          return Promise.resolve(new Response(null, { status: 404 }));
-        }
-        siblingSignal = init?.signal ?? undefined;
-        return new Promise<Response>((_resolve, reject) => {
-          siblingSignal?.addEventListener("abort", () => {
-            reject(new DOMException("aborted", "AbortError"));
-          }, { once: true });
-        });
-      });
-      await expect(prepareDocumentExport({
-        source: "![slow](slow.png) ![fail](fail.png)",
-        title: "并行中止",
-        resolveImage: (source) => `nicole-image://localhost/7/${source}`,
-        style: {},
-      })).rejects.toThrow("本地图片无法嵌入，导出未保存");
-      expect(siblingSignal?.aborted).toBe(true);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(unhandled).toEqual([]);
-    } finally {
-      nodeProcess?.off("unhandledRejection", onUnhandled);
-    }
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const requested: string[] = [];
+    fetchResource.mockImplementation(async (input) => {
+      const url = String(input);
+      requested.push(url);
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return new Response(new Uint8Array([1, 2, 3]));
+    });
+    const ok = await prepareDocumentExport({
+      source: "![one](a.png) ![two](b.png) ![dup](a.png)",
+      title: "顺序读取",
+      resolveImage: (source) => `nicole-image://localhost/7/${source}`,
+      style: {},
+    });
+    expect(maxInFlight).toBe(1);
+    expect(requested).toEqual([
+      "nicole-image://localhost/7/a.png",
+      "nicole-image://localhost/7/b.png",
+    ]);
+    expect(parsed(ok.html).querySelectorAll("img")).toHaveLength(3);
+
+    requested.length = 0;
+    fetchResource.mockImplementation(async (input) => {
+      const url = String(input);
+      requested.push(url);
+      return url.endsWith("fail.png")
+        ? new Response(null, { status: 404 })
+        : new Response(new Uint8Array([1]));
+    });
+    await expect(prepareDocumentExport({
+      source: "![fail](fail.png) ![after](after.png)",
+      title: "失败即停",
+      resolveImage: (source) => `nicole-image://localhost/7/${source}`,
+      style: {},
+    })).rejects.toThrow("本地图片无法嵌入，导出未保存");
+    expect(requested).toEqual(["nicole-image://localhost/7/fail.png"]);
+  });
+
+  it("enforces the 16 MB per-resource cap, total export cap, sanitized SVG embedding, and custom CSS quote balance", async () => {
+    fetchResource.mockResolvedValueOnce(
+      new Response(new Uint8Array([1]), {
+        headers: { "content-length": String(16 * 1024 * 1024 + 1) },
+      }),
+    );
+    await expect(prepareDocumentExport({
+      source: "![big](big.png)",
+      title: "单资源头超限",
+      resolveImage: (s) => `nicole-image://localhost/7/${s}`,
+      style: {},
+    })).rejects.toThrow("单个导出资源不能超过 16 MB");
+
+    fetchResource.mockResolvedValueOnce(
+      new Response(new Uint8Array(16 * 1024 * 1024 + 1)),
+    );
+    await expect(prepareDocumentExport({
+      source: "![big](big.png)",
+      title: "单资源体超限",
+      resolveImage: (s) => `nicole-image://localhost/7/${s}`,
+      style: {},
+    })).rejects.toThrow("导出资源过大");
+
+    const chunk13M = new Uint8Array(13 * 1024 * 1024);
+    fetchResource.mockImplementation(async () => new Response(chunk13M));
+    await expect(prepareDocumentExport({
+      source: "![a](a.png) ![b](b.png) ![c](c.png)",
+      title: "总HTML超限",
+      resolveImage: (s) => `nicole-image://localhost/7/${s}`,
+      style: {},
+    })).rejects.toThrow("导出文档不能超过 48 MB");
+    await expect(prepareDocumentExport({
+      source: "![a](a.png) ![b](b.png) ![c](c.png) ![d](d.png)",
+      title: "总原始字节超限",
+      resolveImage: (s) => `nicole-image://localhost/7/${s}`,
+      style: {},
+    })).rejects.toThrow("导出资源过大");
+
+    const rawSvg =
+      '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"/></defs><script>alert(1)</script><rect fill="url(#g)" onclick="evil()"/><style>@import "//evil.test/a.css";</style><text>安全矢量</text></svg>';
+    fetchResource.mockResolvedValueOnce(
+      new Response(new TextEncoder().encode(rawSvg)),
+    );
+    const svgExport = await prepareDocumentExport({
+      source: "![矢量](diagram.svg)",
+      title: "本地SVG",
+      resolveImage: (s) => `nicole-image://localhost/7/${s}`,
+      style: {},
+    });
+    const src = parsed(svgExport.html).querySelector("img")?.getAttribute("src") ?? "";
+    expect(src.startsWith("data:image/svg+xml;base64,")).toBe(true);
+    const decodedSvg = new TextDecoder().decode(
+      Uint8Array.from(atob(src.slice("data:image/svg+xml;base64,".length)), (c) => c.charCodeAt(0)),
+    );
+    expect(decodedSvg).toContain("安全矢量");
+    expect(decodedSvg).toContain('fill="url(#g)"');
+    expect(decodedSvg).not.toMatch(/<script|onclick|@import/i);
+
+    await expect(prepareDocumentExport({
+      source: "正文",
+      title: "未闭合引号",
+      style: { css: 'p { font-family: "Georgia; }' },
+    })).rejects.toThrow("引号未闭合");
   });
 });

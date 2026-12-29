@@ -11,7 +11,7 @@ import {
   encodeWorkspaceLinkPath,
   relativeWorkspaceLinkPath,
 } from "../app/link-references";
-import { cachedFrontmatterLines } from "./markdown-context";
+import { frontmatterEnd } from "./markdown-context";
 
 export interface WorkspaceLinkCompletionOptions {
   getSource(): string | null;
@@ -23,7 +23,7 @@ const EXCLUDED =
   /^(?:FencedCode|CodeBlock|InlineCode|HTMLBlock|HTMLTag|Comment|CommentBlock|ProcessingInstruction|ProcessingInstructionBlock|Frontmatter|YAMLFrontmatter|CodeText)$/;
 
 function metadataEnd(state: EditorState): number {
-  return cachedFrontmatterLines(state.doc)?.closingEnd ?? 0;
+  return frontmatterEnd(state) ?? 0;
 }
 
 interface IndexedWorkspaceFile {

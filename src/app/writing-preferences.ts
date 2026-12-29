@@ -88,6 +88,20 @@ const allowedProperties =
 const unsafeReadingCSS =
   /@|url\s*\(|(?:-webkit-)?image-set\s*\(|\bimage\s*\(|expression\s*\(|javascript:|\\|<|>/i;
 
+function hasBalancedCssQuotes(value: string): boolean {
+  let quote = 0;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value.charCodeAt(i);
+    if (quote !== 0) {
+      if (ch === 10 || ch === 13 || ch === 12) return false;
+      if (ch === quote) quote = 0;
+    } else if (ch === 34 || ch === 39) {
+      quote = ch;
+    }
+  }
+  return quote === 0;
+}
+
 export function compileReadingCSS(source: string): {
   css: string;
   error: string | null;
@@ -99,12 +113,16 @@ export function compileReadingCSS(source: string): {
   const clean = stripCssComments(source).trim();
   if (unsafeReadingCSS.test(clean))
     return { css: "", error: "不支持外部资源或可执行 CSS" };
+  if (!hasBalancedCssQuotes(clean))
+    return { css: "", error: "引号未闭合，请检查自定义 CSS" };
   if (!clean) return { css: "", error: null };
   let rest = clean;
   const rules: string[] = [];
   while (rest.trim()) {
     const match = /^\s*([^{}]+)\{([^{}]*)\}/.exec(rest);
     if (!match) return { css: "", error: "请输入完整的 CSS 规则，不支持嵌套" };
+    if (!hasBalancedCssQuotes(match[2]!))
+      return { css: "", error: "引号未闭合，请检查自定义 CSS" };
     const selectors = match[1]!.split(",").map((value) => value.trim());
     if (
       selectors.some(
@@ -127,6 +145,9 @@ export function compileReadingCSS(source: string): {
         /[{}]/.test(property[2]!)
       ) {
         return { css: "", error: "仅支持文字、颜色、边框和间距属性" };
+      }
+      if (!hasBalancedCssQuotes(property[2]!)) {
+        return { css: "", error: "引号未闭合，请检查自定义 CSS" };
       }
     }
     rules.push(

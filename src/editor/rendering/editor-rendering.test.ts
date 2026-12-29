@@ -463,4 +463,13 @@ describe("rich content in the editor", () => {
     expect(lines[3]!.classList.contains("cm-nicole-callout-start")).toBe(true);
     expect(lines[3]!.classList.contains("cm-nicole-callout-end")).toBe(true);
   });
+
+  it("keeps single-line $$...$$ blocks exceeding 20,000 chars as ordinary source in preview modes", async () => {
+    const doc = "intro\n\n$$" + "x".repeat(20_001) + "$$\n\n# 标题";
+    const { editor, parent } = mount(doc);
+    editor.view.dispatch({ selection: { anchor: 0 } });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(parent.querySelector(".cm-nicole-rich-block,.katex")).toBeNull();
+    expect(editor.view.state.doc.toString()).toBe(doc);
+  });
 });

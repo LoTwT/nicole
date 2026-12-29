@@ -59,6 +59,10 @@ function installFrontmatter(md: MarkdownItInstance) {
   };
 }
 
+const MAX_BLOCK_MATH_SPAN = 20_000;
+const TASK_RAW_LINE =
+  /^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*[ \t]*\[[ xX]\][ \t]/;
+
 function installMath(md: MarkdownItInstance) {
   md.inline.ruler.after("escape", "nicole_math", (state, silent) => {
     const end = inlineMathEnd(state.src, state.pos);
@@ -72,25 +76,29 @@ function installMath(md: MarkdownItInstance) {
   });
   md.block.ruler.before("fence", "nicole_math_block", (state, start, end, silent) => {
     if (state.sCount[start]! - state.blkIndent > 3) return false;
-    const first = state.src.slice(
-      state.bMarks[start]! + state.tShift[start]!,
-      state.eMarks[start],
-    );
+    const from = state.bMarks[start]! + state.tShift[start]!;
+    const firstEnd = state.eMarks[start]!;
+    const first = state.src.slice(from, firstEnd);
     if (!first.startsWith("$$")) return false;
     let content = first.slice(2);
     let last = start;
     const sameLine = content.lastIndexOf("$$");
     if (sameLine >= 0 && content.slice(sameLine + 2).trim() === "") {
+      if (sameLine + 4 > MAX_BLOCK_MATH_SPAN) return false;
       content = content.slice(0, sameLine);
     } else {
       if (content.trim() !== "") return false;
+      const limit = from + MAX_BLOCK_MATH_SPAN;
+      if (firstEnd + 1 > limit) return false;
       let closed = false;
       for (last = start + 1; last < end; last++) {
-        if (state.sCount[last]! < state.blkIndent && state.src.slice(state.bMarks[last], state.eMarks[last]).trim()) break;
+        const lineEnd = state.eMarks[last]!;
+        if (lineEnd > limit) break;
+        if (state.sCount[last]! < state.blkIndent && state.src.slice(state.bMarks[last], lineEnd).trim()) break;
         if (state.sCount[last]! - state.blkIndent > 3) continue;
         const line = state.src.slice(
           state.bMarks[last]! + state.tShift[last]!,
-          state.eMarks[last],
+          lineEnd,
         );
         if (/^\$\$[ \t]*$/.test(line)) {
           content = state.getLines(start + 1, last, state.blkIndent, false);
@@ -164,20 +172,45 @@ function installCallouts(md: MarkdownItInstance) {
     }
   });
   md.core.ruler.after("nicole_callouts", "nicole_tasks", (state) => {
+    let lineIndex = 0;
+    let lineOffset = 0;
+    const rawLineAt = (targetLine: number): string => {
+      if (targetLine < lineIndex) {
+        lineIndex = 0;
+        lineOffset = 0;
+      }
+      while (lineIndex < targetLine && lineOffset < state.src.length) {
+        const nl = state.src.indexOf("\n", lineOffset);
+        if (nl === -1) {
+          lineOffset = state.src.length;
+          break;
+        }
+        lineOffset = nl + 1;
+        lineIndex += 1;
+      }
+      const nl = state.src.indexOf("\n", lineOffset);
+      return nl === -1
+        ? state.src.slice(lineOffset)
+        : state.src.slice(lineOffset, nl);
+    };
     for (let index = 2; index < state.tokens.length; index++) {
       const inline = state.tokens[index]!;
+      const paragraph = state.tokens[index - 1];
       if (
         inline.type !== "inline" ||
-        state.tokens[index - 1]?.type !== "paragraph_open" ||
+        paragraph?.type !== "paragraph_open" ||
         state.tokens[index - 2]?.type !== "list_item_open"
       ) continue;
       const first = inline.children?.[0];
-      const match = first?.type === "text" && /^\[([ xX])\]\s+/.exec(first.content);
+      const match = first?.type === "text" && /^\[([ xX])\](?:[ \t]+|$)/.exec(first.content);
       if (!match || !first) continue;
+      const startLine = paragraph.map?.[0];
+      if (startLine === undefined || !TASK_RAW_LINE.test(rawLineAt(startLine))) continue;
       first.content = first.content.slice(match[0].length);
       const checkbox = new state.Token("html_inline", "", 0);
       checkbox.content = '<input type="checkbox" disabled' +
-        (match[1]!.toLowerCase() === "x" ? " checked" : "") + "> ";
+        (match[1]!.toLowerCase() === "x" ? " checked" : "") +
+        (match[0].length > 3 ? "> " : ">");
       inline.children!.unshift(checkbox);
     }
   });

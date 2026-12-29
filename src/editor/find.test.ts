@@ -229,6 +229,27 @@ describe("find/replace controller", () => {
     expect(instance.view.state.doc.toString()).toBe("bar 中 bar 😀 bar");
   });
 
+  it("populates match decorations synchronously on open, query updates, and option toggles", () => {
+    const instance = mount("Alpha x alpha y ALPHA");
+    const view = instance.view;
+    const controller = instance.search;
+
+    view.dispatch({ selection: { anchor: 0, head: 5 } });
+    controller.open(false);
+    expect(view.contentDOM.querySelectorAll(".cm-searchMatch")).toHaveLength(3);
+    expect(
+      view.contentDOM.querySelectorAll(".cm-searchMatch-selected"),
+    ).toHaveLength(1);
+
+    controller.setCaseSensitive(true);
+    expect(view.contentDOM.querySelectorAll(".cm-searchMatch")).toHaveLength(1);
+
+    controller.setCaseSensitive(false);
+    controller.setRegexp(true);
+    controller.setQuery("alpha|y");
+    expect(view.contentDOM.querySelectorAll(".cm-searchMatch")).toHaveLength(4);
+  });
+
   it("highlights matches only while open and marks the selected match", async () => {
     const instance = mount("foo x foo");
     const controller = instance.search;
