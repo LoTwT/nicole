@@ -25,7 +25,7 @@
 
 | 检查项 | 命令 | 红线 | 说明 |
 | --- | --- | --- | --- |
-| 首屏静态 JS 与入口 CSS 闭包 | `bunx vite build && bun run check:bundle`（本地可用 `bun run build:web && bun run check:bundle`） | 首屏静态 JS 闭包 **≤ 950,000 B**（`--max-bytes 950000`，当前约 `883 KB`）；入口样式表（CSS）**≤ 120,000 B**（`--max-css-bytes 120000`） | 递归统计 `dist/index.html` 的入口模块、`modulepreload` 与全部静态 `import`/`export` 边，防止拆分同步 chunk 绕过，并统计全部 `rel="stylesheet"` 入口样式表字节；同时双向断言 21 项按需签名（`yaml`、`markdown-it`、`DOMPurify`、`katex`、`mermaid`、`headings-scanner`、`file-preview`、`code-lines`、`language-data`、`lang-html`、`lezer-css`、`lezer-javascript` 及按需视图/弹窗 `settings-view`、`comparison-pane`、`format-toolbar`、`unused-images-dialog`、`frontmatter-dialog`、`table-dialog`、`workspace-search`、`outline`）既不得泄漏进首屏静态闭包，又必须在非首屏懒加载 JS 产物中正向命中 |
+| 首屏静态 JS 与入口 CSS 闭包 | `bunx vite build && bun run check:bundle`（本地可用 `bun run build:web && bun run check:bundle`） | 首屏静态 JS 闭包 **≤ 950,000 B**（`--max-bytes 950000`，当前约 `883 KB`）；入口样式表（CSS）**≤ 120,000 B**（`--max-css-bytes 120000`） | 递归统计 `dist/index.html` 的入口模块、`modulepreload` 与全部静态 `import`/`export` 边，防止拆分同步 chunk 绕过，并统计全部 `rel="stylesheet"` 入口样式表字节；同时双向断言 20 项按需签名（`yaml`、`markdown-it`、`DOMPurify`、`katex`、`mermaid`、`headings-scanner`、`file-preview`、`code-lines`、`language-data`、`lang-html`、`lezer-css`、`lezer-javascript` 及按需视图/弹窗 `settings-view`、`comparison-pane`、`format-toolbar`、`unused-images-dialog`、`frontmatter-dialog`、`table-dialog`、`workspace-search`、`outline`）既不得泄漏进首屏静态闭包，又必须在非首屏懒加载 JS 产物中正向命中 |
 | 编辑器热路径回归 | `bun run test`（[performance.test.ts](../../src/editor/performance.test.ts)） | 全部通过 | 锁定 `getLayoutSnapshot()` 不序列化全文与历史、`frontmatterEnd` 按 `Text` 共享缓存、`rendering/index.ts` 选区未跨敏感块时零重建、`tables/index.ts` 与 `rendering/index.ts` 对大文档按视口缓冲窗口裁剪、长引用与全选裁剪视口、文内查找缓存匹配位置 |
 
 ### 2. 发版前 macOS 固定协议门禁
