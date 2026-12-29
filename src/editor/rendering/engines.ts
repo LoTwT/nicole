@@ -1,6 +1,6 @@
 import { highlightTree } from "@lezer/highlight";
 import { LanguageDescription } from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
+import { getCachedCodeLanguages, loadCodeLanguages } from "./code-languages";
 import {
   MAX_HIGHLIGHT_CHARS,
   MAX_HIGHLIGHT_SPANS,
@@ -170,9 +170,11 @@ export async function highlightCode(
   const cacheKey = `${name.toLowerCase()}\0${source}`;
   const cached = readLRU(highlightCache, cacheKey);
   if (cached !== undefined) return cached;
-  const description = LanguageDescription.matchLanguageName(languages, name, true);
-  if (!description) return escapeHtml(source);
   try {
+    const languages = getCachedCodeLanguages() ?? (await loadCodeLanguages());
+    throwIfAborted(signal);
+    const description = LanguageDescription.matchLanguageName(languages, name, true);
+    if (!description) return escapeHtml(source);
     const support = await description.load();
     throwIfAborted(signal);
     const parts: string[] = [];

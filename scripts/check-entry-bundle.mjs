@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const DEFAULT_MAX_BYTES = 1_100_000;
+const DEFAULT_MAX_BYTES = 950_000;
 const LAZY_ONLY_SIGNATURES = [
   { name: "yaml", pattern: /YAMLParseError/ },
   { name: "markdown-it", pattern: /markdown-it/ },
@@ -12,6 +12,9 @@ const LAZY_ONLY_SIGNATURES = [
   { name: "headings-scanner", pattern: /await-label/ },
   { name: "file-preview", pattern: /data-table-preview-grid|data-text-preview-code/ },
   { name: "code-lines", pattern: /gnumakefile|vagrantfile/ },
+  { name: "language-data", pattern: /Brainfuck/ },
+  { name: "lang-html", pattern: /beforeunload copy cut dragstart/ },
+  { name: "lezer-javascript", pattern: /PropertyDefinition/ },
   { name: "settings-view", pattern: /data-shortcut-settings|data-settings-code-theme/ },
   { name: "comparison-pane", pattern: /comparison-document/ },
   { name: "format-toolbar", pattern: /data-format-command/ },

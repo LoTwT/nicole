@@ -405,6 +405,41 @@ describe("rich content in the editor", () => {
     expect(parent.querySelector(".tok-keyword")?.textContent).toBe("const");
   });
 
+  it("lazily highlights html and markdown code fences and leaves unknown fences plain", async () => {
+    const fence = String.fromCharCode(96).repeat(3);
+    const doc = [
+      fence + "html",
+      '<div class="card">hi</div>',
+      fence,
+      "",
+      fence + "markdown",
+      "# Heading",
+      fence,
+      "",
+      fence + "unknown-lang-xyz",
+      "plain body",
+      fence,
+    ].join("\n");
+    const { editor, parent } = mount(doc, "source");
+    await settleUntil(
+      () =>
+        parent.querySelector(".tok-typeName") !== null &&
+        parent.querySelector(".tok-heading") !== null,
+    );
+    expect(parent.querySelector(".tok-typeName")?.textContent).toBe("div");
+    expect(
+      [...parent.querySelectorAll(".tok-heading")]
+        .map((node) => node.textContent)
+        .join(""),
+    ).toBe("# Heading");
+    const plainLine = [...parent.querySelectorAll<HTMLElement>(".cm-line")].find(
+      (line) => line.textContent === "plain body",
+    );
+    expect(plainLine).toBeDefined();
+    expect(plainLine?.querySelector('[class*="tok-"]')).toBeNull();
+    expect(editor.view.state.doc.toString()).toBe(doc);
+  });
+
   it("marks callout start/end lines for expanded and folded callouts", async () => {
     const doc = [
       "> [!NOTE] Expanded",

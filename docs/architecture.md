@@ -15,7 +15,7 @@
 | 桌面外壳 | MyGo Web 模式，Go 后端。要求 Go 1.27.3 以上；`GOTOOLCHAIN=auto` 会在本机版本较低时自动下载所需工具链。 |
 | 界面框架 | Vue 3 + Vite + **Tailwind CSS v4**（通过 `@tailwindcss/vite` 接入）。用户明确要求**不用 UnoCSS**。 |
 | 编辑器 | CodeMirror 6 + `@codemirror/lang-markdown`（GFM），自己实现 decorations 和 widgets。 |
-| 代码块高亮 | `@codemirror/language-data` 提供语言目录，按代码围栏中的语言名懒加载对应解析器；未知语言保留原文。 |
+| 代码块高亮 | `@codemirror/language-data` 按需懒加载语言目录（经 `src/editor/rendering/code-languages.ts`），并按代码围栏语言名懒加载对应解析器；未知语言保留原文。Markdown 编辑器直接基于 `markdownLanguage` 与 `@lezer/markdown` 的 `parseCode` 组装，不预载嵌入式 HTML/CSS/JS 解析器。 |
 | Slash 菜单与补全 | Slash 菜单由 `src/editor/slash.ts` 自定义 CodeMirror 扩展与 `src/components/SlashMenu.vue` 浮层实现；`@codemirror/autocomplete` 用于括号自动配对（`closeBrackets`）和工作区链接补全（`src/editor/link-completion.ts`）。 |
 | 公式和图表 | KaTeX、Mermaid，首次实际显示时懒加载；公式字体和 CSS 随 KaTeX 加载，不请求 CDN。 |
 | 导出 | markdown-it 加插件；PDF 用 WebView 自带的打印。用一组测试用例保证和编辑时（Lezer 解析）的渲染一致。 |
@@ -77,7 +77,6 @@ src/
     word-count.ts         字数口径、CJK 统计与恢复副本的字数差
     writing-preferences.ts  写作偏好持久化、阅读排版边界、阅读统计与 CSS 作用域编译
     frontmatter.ts        YAML 表单草稿与 CST 局部修改
-    format.ts             通用错误文案提取与字节大小格式化
     document-export.ts    安全 HTML、资源内嵌与导出样式快照
     link-references.ts    标准 Markdown 链接路径与重命名引用规划
     scroll-synchronization.ts  源行/比例双向同步与监听生命周期
@@ -148,7 +147,7 @@ src/
     theme.ts              编辑器语法高亮与 CSS 变量主题
     whitespace.ts         标记外首尾 Unicode 空白的统一切分
     wrap.ts               直接键入标记字符时的选区包裹规则
-    rendering/            Frontmatter/公式/图表/Callout 语法扩展、语言高亮与安全的只读 Markdown 预览
+    rendering/            Frontmatter/公式/图表/Callout 语法扩展、懒加载语言目录（`code-languages.ts`）与安全的只读 Markdown 预览
     tables/               GFM 表格网格、源码模型与有界草稿编辑
     writing.ts            专注与打字机模式，不改写文档
     types.ts              对外类型
