@@ -752,4 +752,29 @@ describe("slash menu positioning", () => {
       globalThis.ResizeObserver = OriginalResizeObserver;
     }
   });
+
+  it("refuses to open while readOnly and closes or blocks keyboard and click execution on readOnly transition", () => {
+    const view = mount();
+    editor!.setReadOnly(true);
+    view.dispatch({
+      changes: { from: 0, insert: "/" },
+      selection: { anchor: 1 },
+      userEvent: "input.type",
+    });
+    expect(state).toBeNull();
+
+    editor!.setReadOnly(false);
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: "" },
+      selection: { anchor: 0 },
+    });
+    type(view, "/");
+    expect(state).not.toBeNull();
+
+    editor!.setReadOnly(true);
+    expect(state).toBeNull();
+    controller?.execute(0);
+    key(view, "Enter", "Enter");
+    expect(view.state.doc.toString()).toBe("/");
+  });
 });

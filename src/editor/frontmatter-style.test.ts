@@ -73,4 +73,53 @@ describe("frontmatter metadata line styling", () => {
       expect(line.classList.contains("cm-nicole-frontmatter")).toBe(false);
     }
   });
+
+  it("maps frontmatter line decorations without rescanning during IME composition and rebuilds on composition end", () => {
+    const unclosedDoc = ["---", "title: 组合中", "# 正文"].join("\n");
+    const handle = mount(unclosedDoc, "live");
+    const linesOf = () => [
+      ...handle.view.dom.querySelectorAll<HTMLElement>(".cm-line"),
+    ];
+
+    Object.defineProperty(handle.view, "composing", {
+      configurable: true,
+      value: true,
+    });
+    const insertAt = handle.view.state.doc.line(2).to;
+    handle.view.dispatch({ changes: { from: insertAt, insert: "\n---" } });
+
+    for (const line of linesOf()) {
+      expect(line.classList.contains("cm-nicole-frontmatter")).toBe(false);
+    }
+
+    Object.defineProperty(handle.view, "composing", {
+      configurable: true,
+      value: false,
+    });
+    handle.view.dispatch({ selection: { anchor: 0 } });
+
+    expect(linesOf()[0]!.classList.contains("cm-nicole-frontmatter-start")).toBe(true);
+    expect(linesOf()[1]!.classList.contains("cm-nicole-frontmatter")).toBe(true);
+    expect(linesOf()[2]!.classList.contains("cm-nicole-frontmatter-end")).toBe(true);
+    expect(linesOf()[3]!.classList.contains("cm-nicole-frontmatter")).toBe(false);
+
+    Object.defineProperty(handle.view, "compositionStarted", {
+      configurable: true,
+      value: true,
+    });
+    handle.view.dispatch({
+      changes: { from: handle.view.state.doc.line(2).to, insert: "\nauthor: ni" },
+    });
+    expect(linesOf()[0]!.classList.contains("cm-nicole-frontmatter-start")).toBe(true);
+    expect(linesOf()[3]!.classList.contains("cm-nicole-frontmatter-end")).toBe(true);
+    expect(linesOf()[2]!.classList.contains("cm-nicole-frontmatter")).toBe(false);
+
+    Object.defineProperty(handle.view, "compositionStarted", {
+      configurable: true,
+      value: false,
+    });
+    handle.view.dispatch({ selection: { anchor: 0 } });
+    expect(linesOf()[2]!.classList.contains("cm-nicole-frontmatter")).toBe(true);
+    expect(linesOf()[3]!.classList.contains("cm-nicole-frontmatter-end")).toBe(true);
+  });
 });

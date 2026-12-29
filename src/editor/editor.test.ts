@@ -1768,4 +1768,184 @@ describe("async image insertion lifecycle guards", () => {
     second.insertImages(midComposeReadOnlyTicket, ["![](assets/mid.png)"]);
     expect(second.view.state.doc.toString()).toBe(doc);
   });
+
+  it("blocks task checkbox toggling while readOnly or composing and keeps DOM checked state synchronized", async () => {
+    const instance = await mountWithTask("live");
+    const view = instance.view;
+    const box = checkboxes(view)[0]!;
+    const input = box.querySelector<HTMLInputElement>("input")!;
+    expect(input.checked).toBe(false);
+
+    instance.setReadOnly(true);
+    const readOnlyClick = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+    });
+    input.click();
+    box.dispatchEvent(readOnlyClick);
+    expect(readOnlyClick.defaultPrevented).toBe(true);
+    expect(input.checked).toBe(false);
+    expect(box.classList.contains("cm-nicole-checkbox-checked")).toBe(false);
+    expect(view.state.doc.toString()).toContain("- [ ] 待办");
+
+    input.checked = true;
+    input.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
+    expect(input.checked).toBe(false);
+    expect(box.classList.contains("cm-nicole-checkbox-checked")).toBe(false);
+    expect(view.state.doc.toString()).toContain("- [ ] 待办");
+
+    instance.setReadOnly(false);
+    composition(view, "compositionstart");
+    input.click();
+    expect(input.checked).toBe(false);
+    expect(view.state.doc.toString()).toContain("- [ ] 待办");
+
+    composition(view, "compositionend");
+    await Promise.resolve();
+    await settle();
+    box.click();
+    expect(view.state.doc.toString()).toContain("- [x] 待办");
+  });
+
+  it("blocks immersive link/image edit popovers while readOnly but preserves modifier-click link opening", () => {
+    const onEditLinkImage = vi.fn();
+    const onOpenLink = vi.fn();
+    const text = "[外链](https://example.com) ![图](assets/a.png)\n";
+    const instance = createEditor({
+      parent,
+      doc: text,
+      mode: "immersive",
+      onEditLinkImage,
+      onOpenLink,
+    });
+    editor = instance;
+    instance.setReadOnly(true);
+
+    vi.spyOn(instance.view, "posAtCoords").mockReturnValue(2);
+    instance.view.contentDOM.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY: 10,
+      }),
+    );
+    expect(onEditLinkImage).not.toHaveBeenCalled();
+
+    instance.view.contentDOM.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY: 10,
+        metaKey: true,
+      }),
+    );
+    expect(onOpenLink).toHaveBeenCalledWith("https://example.com");
+    expect(onEditLinkImage).not.toHaveBeenCalled();
+
+    vi.spyOn(instance.view, "posAtCoords").mockReturnValue(
+      text.indexOf("![图]") + 2,
+    );
+    instance.view.contentDOM.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 20,
+        clientY: 10,
+      }),
+    );
+    expect(onEditLinkImage).not.toHaveBeenCalled();
+  });
+
+  it("blocks pasteURLAsLink and historyKeymap undoSelection/redoSelection shortcuts while readOnly or composing", async () => {
+    const onChange = vi.fn();
+    const instance = createEditor({
+      parent,
+      doc: "hello",
+      mode: "live",
+      onChange,
+    });
+    editor = instance;
+    const view = instance.view;
+
+    const dispatchURLPaste = (url: string) => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", {
+        value: {
+          files: [],
+          types: ["text/plain"],
+          getData: (type: string) => (type === "text/plain" ? url : ""),
+        },
+      });
+      view.contentDOM.dispatchEvent(event);
+      return event;
+    };
+
+    view.dispatch({ selection: { anchor: 0, head: 5 } });
+    instance.setReadOnly(true);
+    onChange.mockClear();
+
+    const readOnlyPaste = dispatchURLPaste("https://example.com");
+    expect(readOnlyPaste.defaultPrevented).toBe(true);
+    expect(view.state.doc.toString()).toBe("hello");
+    expect(onChange).not.toHaveBeenCalled();
+
+    instance.setReadOnly(false);
+    composition(view, "compositionstart");
+    dispatchURLPaste("https://example.com");
+    expect(view.state.doc.toString()).toBe("hello");
+    expect(onChange).not.toHaveBeenCalled();
+    composition(view, "compositionend");
+    await Promise.resolve();
+    await settle();
+
+    view.dispatch({
+      changes: { from: 5, insert: " world" },
+      selection: { anchor: 11 },
+      userEvent: "input.type",
+    });
+    expect(view.state.doc.toString()).toBe("hello world");
+
+    instance.setReadOnly(true);
+    onChange.mockClear();
+    pressKey(view.contentDOM, { key: "u", code: "KeyU", ctrlKey: true });
+    pressKey(view.contentDOM, { key: "u", code: "KeyU", metaKey: true });
+    expect(view.state.doc.toString()).toBe("hello world");
+    expect(onChange).not.toHaveBeenCalled();
+
+    instance.setReadOnly(false);
+    expect(instance.undo()).toBe(true);
+    expect(view.state.doc.toString()).toBe("hello");
+
+    instance.setReadOnly(true);
+    onChange.mockClear();
+    pressKey(view.contentDOM, { key: "u", code: "KeyU", altKey: true });
+    pressKey(view.contentDOM, {
+      key: "u",
+      code: "KeyU",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    pressKey(view.contentDOM, {
+      key: "u",
+      code: "KeyU",
+      metaKey: true,
+      shiftKey: true,
+    });
+    expect(view.state.doc.toString()).toBe("hello");
+    expect(onChange).not.toHaveBeenCalled();
+
+    instance.setReadOnly(false);
+    composition(view, "compositionstart");
+    pressKey(view.contentDOM, { key: "u", code: "KeyU", altKey: true });
+    expect(view.state.doc.toString()).toBe("hello");
+    composition(view, "compositionend");
+    await Promise.resolve();
+    await settle();
+
+    view.dispatch({ selection: { anchor: 0, head: 5 } });
+    dispatchURLPaste("https://example.com");
+    expect(view.state.doc.toString()).toBe("[hello](https://example.com)");
+  });
 });

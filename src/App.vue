@@ -42,7 +42,14 @@ import { errorText } from "./app/format";
 import { buildContextMenu } from "./app/context-menu";
 import { classifyLinkDestination, findHeadingByFragment } from "./app/link-navigation";
 import { OUTLINE_PANEL_WIDTH, outlinePlacement } from "./app/outline";
-import { planLinkReferenceUpdates } from "./app/link-references";
+import {
+  RenameCanceledError,
+  hasExcludedWorkspaceEntrySegment,
+  hasHiddenParentDirectory,
+  hasIgnoredParentDirectory,
+  hasNodeModulesParentDirectory,
+  planLinkReferenceUpdates,
+} from "./app/link-references";
 import type { FrontmatterDraft, FrontmatterField } from "./app/frontmatter";
 import { isolateHistory } from "@codemirror/commands";
 import {
@@ -3537,9 +3544,22 @@ function remapTabPath(
   return null;
 }
 
+function isVisibleMarkdownWorkspacePath(path: string): boolean {
+  return (
+    /\.md$/i.test(path) &&
+    !hasIgnoredParentDirectory(path) &&
+    !hasExcludedWorkspaceEntrySegment(path)
+  );
+}
+
 interface RenameTabPathsResult {
   remappedPreviewIds: Set<number>;
   promotedMarkdownIds: Set<number>;
+  demotedPreviewTargets: Array<{
+    target: DocumentTabModel;
+    wasActive: boolean;
+  }>;
+  closedTabIds: number[];
   mergedPreviewTargets: Array<{
     target: DocumentTabModel;
     replacedActive: boolean;
@@ -3556,8 +3576,14 @@ function renameTabPaths(
   isDir: boolean,
 ): RenameTabPathsResult {
   const mergedDuplicateIds = new Set<number>();
+  const closedTabIdSet = new Set<number>();
+  const closedTabIds: number[] = [];
   const remappedPreviewIds = new Set<number>();
   const promotedMarkdownIds = new Set<number>();
+  const demotedPreviewTargets: Array<{
+    target: DocumentTabModel;
+    wasActive: boolean;
+  }> = [];
   const mergedPreviewTargets: Array<{
     target: DocumentTabModel;
     replacedActive: boolean;
@@ -3575,75 +3601,156 @@ function renameTabPaths(
     if (updated === null) {
       continue;
     }
-    const markdown = tab.kind === "workspace";
-    if (!markdown) {
-      if (activeRoot !== null && /\.md$/i.test(updated)) {
-        const existingMarkdown = findOpenTabForWorkspacePathIn(
-          tabs.value.filter(
-            (candidate) =>
-              candidate.id !== tab.id && !mergedDuplicateIds.has(candidate.id),
-          ),
-          activeRoot,
-          updated,
+    if (tab.kind === "workspace") {
+      if (!isVisibleMarkdownWorkspacePath(updated)) {
+        if (isDirty(tab)) {
+          markExternalState(tab, "deleted");
+          clearTabSaveTimer(tab.id);
+          continue;
+        }
+        if (
+          hasIgnoredParentDirectory(updated) ||
+          hasExcludedWorkspaceEntrySegment(updated)
+        ) {
+          closedTabIdSet.add(tab.id);
+          closedTabIds.push(tab.id);
+          continue;
+        }
+        clearTabTimers(tab.id);
+        forgetRecoveryForTab(tab);
+        const existingPreview = tabs.value.find(
+          (candidate): candidate is DocumentTabModel =>
+            isDocumentTab(candidate) &&
+            candidate.kind === "preview" &&
+            candidate.id !== tab.id &&
+            !mergedDuplicateIds.has(candidate.id) &&
+            !closedTabIdSet.has(candidate.id) &&
+            candidate.path === updated,
         );
-        if (existingMarkdown !== undefined) {
+        if (existingPreview) {
           const replacedActive = activeTabId.value === tab.id;
+          existingPreview.previewMissing = false;
           if (replacedActive) {
-            activeTabId.value = existingMarkdown.id;
-            lastActiveDocumentId = existingMarkdown.id;
+            activeTabId.value = existingPreview.id;
+            lastActiveDocumentId = existingPreview.id;
+            lastWorkspaceActivePath = existingPreview.path;
           }
           mergedDuplicateIds.add(tab.id);
-          mergedMarkdownTargets.push({
-            target: existingMarkdown,
+          mergedPreviewTargets.push({
+            target: existingPreview,
             replacedActive,
           });
           continue;
         }
+        const wasActive = activeTabId.value === tab.id;
+        tab.kind = "preview";
+        tab.path = updated;
+        tab.name = absoluteBaseName(updated);
+        tab.text = "";
+        tab.originalText = "";
+        tab.lineEnding = "\n";
+        tab.mixedLineEndings = false;
+        tab.savePhase = "idle";
+        tab.saveError = null;
+        tab.saveErrorDetail = null;
+        tab.externalState = "none";
+        tab.restored = false;
+        tab.recoveryId = null;
+        tab.largeDocument = undefined;
+        tab.largeWarningDismissed = undefined;
+        tab.snapshot = null;
+        tab.previewSize = 0;
+        tab.previewFolder = previewFolderFor(updated);
+        tab.previewKind = normalizePreviewKind(
+          undefined,
+          updated,
+          tab.generation,
+        );
+        tab.previewOpenPolicy = undefined;
+        tab.previewMissing = false;
+        demotedPreviewTargets.push({ target: tab, wasActive });
+        continue;
       }
-      const existingTarget = tabs.value.find(
-        (candidate): candidate is DocumentTabModel =>
-          isDocumentTab(candidate) &&
-          candidate.kind === "preview" &&
-          candidate.id !== tab.id &&
-          !mergedDuplicateIds.has(candidate.id) &&
-          candidate.path === updated,
+      forgetRecoveryForTab(tab);
+      tab.path = updated;
+      tab.name = absoluteBaseName(updated);
+      if (needsRecoveryCopy(tab)) {
+        writeRecoveryCopy(tab.id);
+      }
+      continue;
+    }
+
+    if (
+      hasExcludedWorkspaceEntrySegment(updated) ||
+      hasNodeModulesParentDirectory(updated) ||
+      (!showAllFiles.value && hasHiddenParentDirectory(updated))
+    ) {
+      closedTabIdSet.add(tab.id);
+      closedTabIds.push(tab.id);
+      continue;
+    }
+    if (activeRoot !== null && isVisibleMarkdownWorkspacePath(updated)) {
+      const existingMarkdown = findOpenTabForWorkspacePathIn(
+        tabs.value.filter(
+          (candidate) =>
+            candidate.id !== tab.id &&
+            !mergedDuplicateIds.has(candidate.id) &&
+            !closedTabIdSet.has(candidate.id),
+        ),
+        activeRoot,
+        updated,
       );
-      if (existingTarget) {
+      if (existingMarkdown !== undefined) {
         const replacedActive = activeTabId.value === tab.id;
-        existingTarget.previewSize = tab.previewSize;
-        existingTarget.previewKind = tab.previewKind;
-        existingTarget.previewOpenPolicy = tab.previewOpenPolicy;
-        existingTarget.previewMissing = false;
         if (replacedActive) {
-          activeTabId.value = existingTarget.id;
-          lastActiveDocumentId = existingTarget.id;
+          activeTabId.value = existingMarkdown.id;
+          lastActiveDocumentId = existingMarkdown.id;
         }
         mergedDuplicateIds.add(tab.id);
-        mergedPreviewTargets.push({ target: existingTarget, replacedActive });
+        mergedMarkdownTargets.push({
+          target: existingMarkdown,
+          replacedActive,
+        });
         continue;
       }
     }
-    if (markdown) {
-      forgetRecoveryForTab(tab);
+    const existingTarget = tabs.value.find(
+      (candidate): candidate is DocumentTabModel =>
+        isDocumentTab(candidate) &&
+        candidate.kind === "preview" &&
+        candidate.id !== tab.id &&
+        !mergedDuplicateIds.has(candidate.id) &&
+        !closedTabIdSet.has(candidate.id) &&
+        candidate.path === updated,
+    );
+    if (existingTarget) {
+      const replacedActive = activeTabId.value === tab.id;
+      existingTarget.previewSize = tab.previewSize;
+      existingTarget.previewKind = tab.previewKind;
+      existingTarget.previewOpenPolicy = tab.previewOpenPolicy;
+      existingTarget.previewMissing = false;
+      if (replacedActive) {
+        activeTabId.value = existingTarget.id;
+        lastActiveDocumentId = existingTarget.id;
+      }
+      mergedDuplicateIds.add(tab.id);
+      mergedPreviewTargets.push({ target: existingTarget, replacedActive });
+      continue;
     }
     tab.path = updated;
     tab.name = absoluteBaseName(updated);
-    if (tab.kind === "preview") {
-      tab.previewFolder = previewFolderFor(updated);
-      tab.previewMissing = false;
-      remappedPreviewIds.add(tab.id);
-      if (/\.md$/i.test(updated)) {
-        promotedMarkdownIds.add(tab.id);
-      }
-    }
-    if (markdown && needsRecoveryCopy(tab)) {
-      writeRecoveryCopy(tab.id);
+    tab.previewFolder = previewFolderFor(updated);
+    tab.previewMissing = false;
+    remappedPreviewIds.add(tab.id);
+    if (isVisibleMarkdownWorkspacePath(updated)) {
+      promotedMarkdownIds.add(tab.id);
     }
   }
   if (mergedDuplicateIds.size > 0) {
     tabs.value = tabs.value.filter((tab) => !mergedDuplicateIds.has(tab.id));
     for (const id of mergedDuplicateIds) {
       externalReadSequence.delete(id);
+      pruneClosedTabRecovery(id);
     }
   }
   if (lastWorkspaceActivePath !== null) {
@@ -3654,7 +3761,26 @@ function renameTabPaths(
       isDir,
     );
     if (updated !== null) {
-      lastWorkspaceActivePath = updated;
+      const stillOpenAtUpdated = tabs.value.some(
+        (tab) =>
+          isDocumentTab(tab) &&
+          tab.kind !== "single" &&
+          !closedTabIdSet.has(tab.id) &&
+          tab.path === updated,
+      );
+      if (stillOpenAtUpdated) {
+        lastWorkspaceActivePath = updated;
+      } else if (
+        !tabs.value.some(
+          (tab) =>
+            isDocumentTab(tab) &&
+            tab.kind !== "single" &&
+            !closedTabIdSet.has(tab.id) &&
+            tab.path === lastWorkspaceActivePath,
+        )
+      ) {
+        lastWorkspaceActivePath = null;
+      }
     }
   }
   const root = workspace.value?.root;
@@ -3666,7 +3792,7 @@ function renameTabPaths(
         if (updated === null) {
           return [path];
         }
-        return /\.md$/i.test(updated) ? [updated] : [];
+        return isVisibleMarkdownWorkspacePath(updated) ? [updated] : [];
       }),
     );
     if (
@@ -3682,6 +3808,8 @@ function renameTabPaths(
   return {
     remappedPreviewIds,
     promotedMarkdownIds,
+    demotedPreviewTargets,
+    closedTabIds,
     mergedPreviewTargets,
     mergedMarkdownTargets,
   };
@@ -3715,9 +3843,14 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
   if (!isCurrentWorkspace(owner.root, owner.generation)) return;
   if (referenceRenamePhase.value !== null) { referenceRenameEvents.push(...events); return; }
 
-  const focusWasInPreviewCanvas =
-    document.activeElement?.closest("[data-file-preview]") !== null;
+  const focusWasInDocumentView =
+    document.activeElement?.closest(".cm-editor, [data-file-preview]") !== null;
   const selfRenamedPreviewEvents = new Map<number, Set<WorkspaceFileEvent>>();
+  const closedTabIds = new Set<number>();
+  const demotedPreviewTargets = new Map<
+    number,
+    { target: DocumentTabModel; wasActive: boolean }
+  >();
   const promotedMarkdownIds = new Set<number>();
   const mergedPreviewTargets = new Map<
     number,
@@ -3731,6 +3864,9 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
   for (const event of events) {
     if (event.op === "rename" && event.oldPath && event.oldPath !== event.path) {
       const renamed = renameTabPaths(event.oldPath, event.path, event.isDir);
+      for (const closedId of renamed.closedTabIds) {
+        closedTabIds.add(closedId);
+      }
       for (const tabId of renamed.remappedPreviewIds) {
         let ignored = selfRenamedPreviewEvents.get(tabId);
         if (!ignored) {
@@ -3738,6 +3874,19 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
           selfRenamedPreviewEvents.set(tabId, ignored);
         }
         ignored.add(event);
+      }
+      for (const demoted of renamed.demotedPreviewTargets) {
+        let ignored = selfRenamedPreviewEvents.get(demoted.target.id);
+        if (!ignored) {
+          ignored = new Set();
+          selfRenamedPreviewEvents.set(demoted.target.id, ignored);
+        }
+        ignored.add(event);
+        const existing = demotedPreviewTargets.get(demoted.target.id);
+        demotedPreviewTargets.set(demoted.target.id, {
+          target: demoted.target,
+          wasActive: (existing?.wasActive ?? false) || demoted.wasActive,
+        });
       }
       for (const tabId of renamed.promotedMarkdownIds) {
         promotedMarkdownIds.add(tabId);
@@ -3763,13 +3912,39 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
     }
   }
 
+  if (closedTabIds.size > 0) {
+    await closeTabsById([...closedTabIds], { record: false });
+    if (!isCurrentWorkspace(owner.root, owner.generation)) return;
+    if (referenceRenamePhase.value !== null) return;
+  }
+
+  for (const { target, wasActive } of demotedPreviewTargets.values()) {
+    if (
+      closedTabIds.has(target.id) ||
+      promotedMarkdownIds.has(target.id) ||
+      mergedPreviewTargets.has(target.id)
+    ) {
+      continue;
+    }
+    if (wasActive && activeTabId.value === target.id) {
+      clearEditor();
+      activatePreviewTab(target, focusWasInDocumentView);
+    }
+    void refreshPreviewTabFromDisk(target.id, owner, {
+      reloadOnFound: true,
+      markMissingIfAbsent: true,
+    });
+  }
+
   for (const tabId of promotedMarkdownIds) {
-    void promotePreviewTabToMarkdown(tabId, owner, focusWasInPreviewCanvas);
+    if (closedTabIds.has(tabId)) continue;
+    void promotePreviewTabToMarkdown(tabId, owner, focusWasInDocumentView);
   }
 
   for (const { target, replacedActive } of mergedMarkdownTargets.values()) {
-    if (replacedActive) {
-      void mountActive(focusWasInPreviewCanvas);
+    if (closedTabIds.has(target.id)) continue;
+    if (replacedActive && activeTabId.value === target.id) {
+      void mountActive(focusWasInDocumentView);
     }
     if (target.kind === "workspace") {
       void handleExternalModification(target.id);
@@ -3777,9 +3952,10 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
   }
 
   for (const { target, replacedActive } of mergedPreviewTargets.values()) {
-    if (replacedActive) {
+    if (closedTabIds.has(target.id)) continue;
+    if (replacedActive && activeTabId.value === target.id) {
       clearEditor();
-      activatePreviewTab(target, focusWasInPreviewCanvas);
+      activatePreviewTab(target, focusWasInDocumentView);
     }
     void refreshPreviewTabFromDisk(target.id, owner, {
       reloadOnFound: true,
@@ -3800,7 +3976,11 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
   for (const tab of tabs.value.filter(
     (item): item is DocumentTabModel => item.kind === "preview",
   )) {
-    if (mergedPreviewTargets.has(tab.id) || promotedMarkdownIds.has(tab.id)) {
+    if (
+      mergedPreviewTargets.has(tab.id) ||
+      promotedMarkdownIds.has(tab.id) ||
+      demotedPreviewTargets.has(tab.id)
+    ) {
       continue;
     }
     const ignored = selfRenamedPreviewEvents.get(tab.id);
@@ -5596,19 +5776,61 @@ function handleEntryRenameFailed(oldPath: string) {
   }
 }
 
-function reconcileRenamedTabs(
-  renamed: ReturnType<typeof renameTabPaths>,
+async function reconcileRenamedTabs(
+  renamed: RenameTabPathsResult,
   owner: { root: string; generation: number },
 ) {
+  const closedSet = new Set(renamed.closedTabIds);
+  if (renamed.closedTabIds.length > 0) {
+    await closeTabsById(renamed.closedTabIds, { record: false });
+    if (!isCurrentWorkspace(owner.root, owner.generation)) {
+      return;
+    }
+  }
+  for (const { target, wasActive } of renamed.demotedPreviewTargets) {
+    if (closedSet.has(target.id) || renamed.promotedMarkdownIds.has(target.id)) {
+      continue;
+    }
+    if (wasActive && activeTabId.value === target.id) {
+      clearEditor();
+      activatePreviewTab(target, false);
+    }
+    void refreshPreviewTabFromDisk(target.id, owner, {
+      reloadOnFound: true,
+      markMissingIfAbsent: true,
+    });
+  }
+  for (const { target, replacedActive } of renamed.mergedPreviewTargets) {
+    if (closedSet.has(target.id)) {
+      continue;
+    }
+    if (replacedActive && activeTabId.value === target.id) {
+      clearEditor();
+      activatePreviewTab(target, false);
+    }
+    void refreshPreviewTabFromDisk(target.id, owner, {
+      reloadOnFound: true,
+      markMissingIfAbsent: true,
+    });
+  }
   for (const tabId of renamed.promotedMarkdownIds) {
-    void promotePreviewTabToMarkdown(tabId, owner, false);
+    if (!closedSet.has(tabId)) {
+      void promotePreviewTabToMarkdown(tabId, owner, false);
+    }
   }
   for (const { target, replacedActive } of renamed.mergedMarkdownTargets) {
-    if (replacedActive) void mountActive(false);
-    if (target.kind === "workspace") void handleExternalModification(target.id);
+    if (closedSet.has(target.id)) {
+      continue;
+    }
+    if (replacedActive && activeTabId.value === target.id) {
+      void mountActive(false);
+    }
+    if (target.kind === "workspace") {
+      void handleExternalModification(target.id);
+    }
   }
   for (const tabId of renamed.remappedPreviewIds) {
-    if (!renamed.promotedMarkdownIds.has(tabId)) {
+    if (!closedSet.has(tabId) && !renamed.promotedMarkdownIds.has(tabId)) {
       void refreshPreviewTabFromDisk(tabId, owner, {
         reloadOnFound: false,
         markMissingIfAbsent: false,
@@ -5628,8 +5850,10 @@ async function handleEntryRenamed(
   }
   const owner = currentWorkspaceContext();
   const renamed = renameTabPaths(oldPath, newPath, isDir);
-  if (owner !== null) reconcileRenamedTabs(renamed, owner);
-  schedulePersistTabs();
+  if (owner !== null) await reconcileRenamedTabs(renamed, owner);
+  if (owner !== null && isCurrentWorkspace(owner.root, owner.generation)) {
+    schedulePersistTabs();
+  }
 }
 
 async function renameWithDocumentReferences(oldPath: string, name: string, isDir: boolean): Promise<string> {
@@ -5664,15 +5888,36 @@ async function renameWithDocumentReferences(oldPath: string, name: string, isDir
         throw new Error(`请先处理“${tab.name}”的外部修改、恢复或保存问题后再重命名。`);
       }
     }
-    const plans = planLinkReferenceUpdates(snapshot.files, oldPath, newPath, isDir);
-    const overlays = planLinkReferenceUpdates(opened.map((tab) => ({ path: tab.path, content: tab.text })), oldPath, newPath, isDir);
     const captured = opened.map((tab) => ({ tab, path: tab.path, text: tab.text, original: tab.originalText, revision: tab.revision }));
+    const leavingMarkdownSet = new Set(
+      opened.filter((tab) => {
+        const mapped = remapTabPath(tab.path, oldPath, newPath, isDir);
+        return mapped !== null && !isVisibleMarkdownWorkspacePath(mapped);
+      }),
+    );
+    const dirtyLeavingMarkdown = [...leavingMarkdownSet].filter((tab) => isDirty(tab));
+    if (dirtyLeavingMarkdown.length > 0) {
+      referenceRenamePhase.value = "confirming";
+      const choice = await askDialog({
+        title: "放弃未保存的更改并重命名？",
+        message: `将“${oldPath}”重命名为“${name}”后，以下未保存的更改将被丢弃。`,
+        details: dirtyLeavingMarkdown.map((tab) => tab.path),
+        actions: [
+          { value: "cancel", label: "取消", autofocus: true },
+          { value: "discard", label: "放弃更改并重命名", primary: true, danger: true },
+        ],
+      });
+      if (choice !== "discard") throw new RenameCanceledError();
+    }
+    const plans = planLinkReferenceUpdates(snapshot.files, oldPath, newPath, isDir);
+    const remainingOpened = opened.filter((tab) => !leavingMarkdownSet.has(tab));
+    const overlays = planLinkReferenceUpdates(remainingOpened.map((tab) => ({ path: tab.path, content: tab.text })), oldPath, newPath, isDir);
     const changed = plans.filter((plan) => plan.edits.length);
     const changedFiles = new Set([...changed.map((plan) => plan.path), ...overlays.filter((plan) => plan.edits.length).map((plan) => plan.path)]);
     if (changedFiles.size) {
       referenceRenamePhase.value = "confirming";
       const answer = await askDialog({ title: "重命名并更新引用", message: `将“${oldPath}”重命名为“${name}”，并更新 ${changedFiles.size} 个 Markdown 文件中的引用。未保存的编辑会保留。`, details: [...changedFiles], actions: [{ value: "cancel", label: "取消", autofocus: true }, { value: "rename", label: "重命名并更新", primary: true }] });
-      if (answer !== "rename") throw new Error("已取消重命名。");
+      if (answer !== "rename") throw new RenameCanceledError();
     }
     if (!currentOwner() || captured.some(({ tab, path, text, original, revision }) => !tabs.value.includes(tab) || tab.path !== path || tab.text !== text || tab.originalText !== original || tab.revision !== revision)) throw new Error("文档已变化，请重试重命名。");
     referenceRenamePhase.value = "writing";
@@ -5687,11 +5932,19 @@ async function renameWithDocumentReferences(oldPath: string, name: string, isDir
         tab.originalText !== before.original || tab.revision !== before.revision ||
         (tab.id === activeTabId.value && editor !== null && editor.view.state.doc.toString() !== before.text);
     }));
+    let renamed!: RenameTabPathsResult;
     applyingExternal = true;
     try {
-      reconcileRenamedTabs(renameTabPaths(oldPath, result.path, isDir), owner);
-      for (const { tab, path } of captured) {
+      for (const tab of dirtyLeavingMarkdown) {
         if (!tabs.value.includes(tab) || tab.kind !== "workspace" || unexpected.has(tab)) continue;
+        tab.text = tab.originalText;
+        tab.savePhase = "saved";
+        clearTabSaveTimer(tab.id);
+        forgetRecoveryForTab(tab);
+      }
+      renamed = renameTabPaths(oldPath, result.path, isDir);
+      for (const { tab, path } of captured) {
+        if (!tabs.value.includes(tab) || tab.kind !== "workspace" || unexpected.has(tab) || renamed.closedTabIds.includes(tab.id)) continue;
         const overlay = overlays.find((plan) => plan.path === path);
         const baseline = plans.find((plan) => plan.path === path);
         if (baseline) tab.originalText = normalizeLineEndings(baseline.updatedContent);
@@ -5720,12 +5973,14 @@ async function renameWithDocumentReferences(oldPath: string, name: string, isDir
         if (!isDirty(tab)) forgetRecoveryForTab(tab);
       }
       for (const tab of unexpected) {
+        if (tab.kind !== "workspace") continue;
         markExternalState(tab, tab.externalState === "deleted" ? "deleted" : "modified");
         clearTabSaveTimer(tab.id);
         tab.savePhase = "paused";
       }
     } finally { applyingExternal = false; }
-    schedulePersistTabs();
+    await reconcileRenamedTabs(renamed, owner);
+    if (currentOwner()) schedulePersistTabs();
     if (unexpected.size) showNotice("已重命名。部分文档在操作期间发生变化，已保留当前编辑并暂停自动保存，请核对外部修改。", "danger");
     else showNotice(`已重命名并更新 ${changedFiles.size} 个文件的引用`, "success");
     return result.path;
@@ -5747,17 +6002,24 @@ async function renameWithDocumentReferences(oldPath: string, name: string, isDir
   }
 }
 
+const TRASH_COUNT_ENTRY_LIMIT = 1000;
+
 async function requestTrash(entry: TreeNode) {
   if (!workspace.value) {
     return;
   }
-  const generation = workspace.value.generation;
+  const { root, generation } = workspace.value;
+  const isCurrent = () =>
+    workspace.value?.root === root && workspace.value?.generation === generation;
   if (entry.isDir) {
     let count: number | null = null;
     try {
-      count = await countFiles(entry.path);
+      count = await countFiles(entry.path, generation);
     } catch {
       count = null;
+    }
+    if (!isCurrent()) {
+      return;
     }
     const choice = await askDialog({
       title: "移到废纸篓？",
@@ -5775,17 +6037,28 @@ async function requestTrash(entry: TreeNode) {
         },
       ],
     });
-    if (choice !== "trash") {
+    if (choice !== "trash" || !isCurrent()) {
       return;
     }
+  }
+  if (!isCurrent()) {
+    return;
   }
   try {
     await trashEntry(entry.path, generation);
   } catch (error) {
-    showNotice(`移到废纸篓失败：${errorText(error)}`, "danger");
+    if (isCurrent()) {
+      showNotice(`移到废纸篓失败：${errorText(error)}`, "danger");
+    }
+    return;
+  }
+  if (!isCurrent()) {
     return;
   }
   await sidebar.value?.removePath(entry.path);
+  if (!isCurrent()) {
+    return;
+  }
   const affected = tabs.value.filter(
     (tab): tab is DocumentTabModel =>
       isDocumentTab(tab) &&
@@ -5805,20 +6078,43 @@ async function requestTrash(entry: TreeNode) {
   if (previewIds.length > 0) {
     await closeTabsById(previewIds, { record: false });
   }
-  schedulePersistTabs();
+  if (isCurrent()) {
+    schedulePersistTabs();
+  }
 }
 
-async function countFiles(path: string): Promise<number> {
-  let count = 0;
-  const listing = await listDirectory(path);
-  for (const entry of listing.entries) {
-    if (entry.isDir) {
-      count += await countFiles(entry.path);
-    } else {
-      count += 1;
+async function countFiles(
+  rootDirPath: string,
+  generation: number,
+): Promise<number | null> {
+  let fileCount = 0;
+  let scannedEntries = 0;
+  const pendingDirs = [rootDirPath];
+  while (pendingDirs.length > 0) {
+    if (workspace.value?.generation !== generation) {
+      return null;
+    }
+    const currentDir = pendingDirs.pop()!;
+    const listing = await listDirectory(currentDir);
+    if (workspace.value?.generation !== generation) {
+      return null;
+    }
+    scannedEntries += listing.entries.length;
+    if (scannedEntries > TRASH_COUNT_ENTRY_LIMIT) {
+      return null;
+    }
+    for (const item of listing.entries) {
+      if (item.isDir) {
+        pendingDirs.push(item.path);
+      } else {
+        fileCount += 1;
+        if (fileCount > TRASH_COUNT_ENTRY_LIMIT) {
+          return null;
+        }
+      }
     }
   }
-  return count;
+  return fileCount;
 }
 
 async function handleEntryCreated(path: string, isDir: boolean) {

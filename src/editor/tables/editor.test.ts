@@ -459,4 +459,30 @@ describe("table display and editing", () => {
     expect(styles).toContain("@media (prefers-reduced-motion: reduce)");
     expect(styles).toContain(":active:not(:disabled)");
   });
+
+  it("refuses to open table dialog while readOnly and blocks applying an already-open draft after entering readOnly", () => {
+    mount("live");
+    editor.setReadOnly(true);
+    click("编辑表格");
+    expect(tableEditorDialogOpen(host)).toBe(false);
+    host.querySelector<HTMLTableCellElement>(".cm-nicole-table td")!.dispatchEvent(
+      new MouseEvent("dblclick", { bubbles: true }),
+    );
+    expect(tableEditorDialogOpen(host)).toBe(false);
+    editor.view.dispatch({ selection: EditorSelection.cursor(source.indexOf("A")) });
+    expect(editTableAtCursor(editor.view)).toBe(false);
+
+    editor.setReadOnly(false);
+    editor.view.dispatch({ selection: EditorSelection.cursor(source.length) });
+    click("编辑表格");
+    expect(tableEditorDialogOpen(host)).toBe(true);
+    type(cell(1, 0), "只读阻断");
+
+    editor.setReadOnly(true);
+    click("应用修改");
+    cell(1, 0).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }),
+    );
+    expect(editor.view.state.doc.toString()).toBe(source);
+  });
 });

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  appSetupState,
   appState,
   button,
   buttons,
@@ -1418,5 +1419,84 @@ describe("opening guard lifecycle", () => {
     await settle();
 
     expect(mocks.completeOpeningGuard).toHaveBeenCalledWith(42);
+  });
+
+  it("caps folder file counting before trash confirmation and aborts stale trash requests across workspace generation switches", async () => {
+    await mountApp();
+    appState.tree = [
+      entry("huge", "huge", { isDir: true }),
+      entry("notes", "notes", { isDir: true }),
+    ];
+    let untouchedDirReads = 0;
+    mocks.listDirectory.mockImplementation(async (path: string) => {
+      if (path === ".") return { path: ".", entries: appState.tree };
+      if (path === "huge") {
+        const items = Array.from({ length: 1001 }, (_, index) =>
+          entry(`sub-${index}`, `huge/sub-${index}`, { isDir: true }),
+        );
+        return { path: "huge", entries: items };
+      }
+      if (path.startsWith("huge/sub-")) {
+        untouchedDirReads += 1;
+        return { path, entries: [entry("leaf.md", `${path}/leaf.md`)] };
+      }
+      if (path === "notes") {
+        return { path: "notes", entries: [entry("a.md", "notes/a.md")] };
+      }
+      return { path, entries: [] };
+    });
+    await openFolder();
+
+    const state = appSetupState();
+    const hugeTrashTask = state.requestTrash({
+      name: "huge",
+      path: "huge",
+      isDir: true,
+      isMarkdown: false,
+      size: 0,
+      expanded: false,
+      loading: false,
+      children: null,
+    });
+    await settle();
+
+    expect(untouchedDirReads).toBe(0);
+    expect(dialog()?.textContent).toContain(
+      "文件夹“huge”及其中的内容会被移到废纸篓。",
+    );
+    dialogButton("取消").click();
+    await hugeTrashTask;
+    await settle();
+
+    const pendingTrashDialogTask = state.requestTrash({
+      name: "notes",
+      path: "notes",
+      isDir: true,
+      isMarkdown: false,
+      size: 0,
+      expanded: false,
+      loading: false,
+      children: null,
+    });
+    await settle();
+    expect(dialog()?.textContent).toContain("1 个文件会被移到废纸篓");
+
+    mocks.listDirectory.mockResolvedValue({
+      path: ".",
+      entries: [entry("notes", "notes", { isDir: true }), entry("keep.md", "keep.md")],
+    });
+    mocks.listFiles.mockResolvedValue(["keep.md"]);
+    mocks.readFile.mockResolvedValue("# Keep\n");
+    state.applyWorkspaceState({ root: "/other", generation: 2 });
+    await openPath("/other/keep.md");
+    await settle();
+
+    dialogButton("移到废纸篓").click();
+    await pendingTrashDialogTask;
+    await settle();
+
+    expect(mocks.trashEntry).not.toHaveBeenCalled();
+    expect(appState.host.querySelector('[data-tree-path="notes"]')).not.toBeNull();
+    expect(state.tabs.map((tab: { path: string }) => tab.path)).toEqual(["keep.md"]);
   });
 });

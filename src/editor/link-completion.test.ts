@@ -183,4 +183,46 @@ describe("workspace link completion", () => {
       view.destroy();
     }
   });
+
+  it("returns null in readOnly state and refuses completion apply if view becomes readOnly", () => {
+    const { state, result } = fixture("[[tar|");
+    const readOnlyState = EditorState.create({
+      doc: state.doc.toString(),
+      selection: state.selection,
+      extensions: [markdown(), EditorState.readOnly.of(true)],
+    });
+    ensureSyntaxTree(readOnlyState, readOnlyState.doc.length, 1000);
+    const complete = createWorkspaceLinkCompletionSource({
+      getSource: () => "notes/source.md",
+      getFiles: () => ["notes/target.md"],
+    });
+    expect(
+      complete(
+        new CompletionContext(
+          readOnlyState,
+          readOnlyState.selection.main.head,
+          false,
+        ),
+      ),
+    ).toBeNull();
+
+    const completion = result!.options[0]!;
+    const readOnlyView = new EditorView({
+      state: readOnlyState,
+      parent: document.createElement("div"),
+    });
+    try {
+      if (typeof completion.apply === "function") {
+        completion.apply(
+          readOnlyView,
+          completion,
+          result!.from,
+          result!.to ?? readOnlyState.selection.main.head,
+        );
+      }
+      expect(readOnlyView.state.doc.toString()).toBe("[[tar");
+    } finally {
+      readOnlyView.destroy();
+    }
+  });
 });

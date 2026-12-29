@@ -25,6 +25,8 @@ func TestListDirectoryShowsFilesFoldersAndHiddenEntries(t *testing.T) {
 		"Thumbs.db",
 		"desktop.ini",
 		".nicole-0123456789abcdef.tmp",
+		".nicole-reference-backup-0123456789abcdef/0.before",
+		".nicole-reference-backup-0123456789abcdef/ghost.md",
 	} {
 		mustWriteFile(t, filepath.Join(root, filepath.FromSlash(name)), []byte("x"))
 	}
@@ -94,6 +96,63 @@ func TestListDirectoryShowsFilesFoldersAndHiddenEntries(t *testing.T) {
 	}
 	if len(nested.Entries) != 1 || nested.Entries[0].Path != "node_modules/pkg" {
 		t.Errorf("node_modules entries = %+v", nested.Entries)
+	}
+	markdownFiles, err := workspace.ListFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedMarkdown := []string{".draft.md", "README.md", "book.MD", "notes/daily.md"}
+	if !reflect.DeepEqual(markdownFiles, expectedMarkdown) {
+		t.Errorf("ListFiles() = %q, want %q", markdownFiles, expectedMarkdown)
+	}
+}
+
+func TestReferenceBackupDirectoryExcludedFromTreeFilesAndWatch(t *testing.T) {
+	root := t.TempDir()
+	backupDir := ".nicole-reference-backup-fedcba9876543210"
+	upperBackupDir := ".NICOLE-REFERENCE-BACKUP-0011223344556677"
+	mustWriteFile(t, filepath.Join(root, "visible.md"), []byte("# Visible\n"))
+	mustWriteFile(t, filepath.Join(root, backupDir, "manifest.json"), []byte("{}"))
+	mustWriteFile(t, filepath.Join(root, backupDir, "leaked.md"), []byte("# Leaked\n"))
+	mustWriteFile(t, filepath.Join(root, upperBackupDir, "leaked.md"), []byte("# Leaked\n"))
+
+	workspace := openTestWorkspace(t, root)
+	generation := workspace.openGeneration()
+
+	listing, err := workspace.ListDirectory(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Entries) != 1 || listing.Entries[0].Name != "visible.md" {
+		t.Fatalf("ListDirectory(.) = %+v, want only visible.md", listing.Entries)
+	}
+	for _, excluded := range []string{backupDir, backupDir + "/leaked.md", upperBackupDir} {
+		if _, err := workspace.ListDirectory(excluded); !errors.Is(err, errExcluded) {
+			t.Errorf("ListDirectory(%q) = %v, want %v", excluded, err, errExcluded)
+		}
+		if err := validateTreePath(excluded); !errors.Is(err, errExcluded) {
+			t.Errorf("validateTreePath(%q) = %v, want %v", excluded, err, errExcluded)
+		}
+	}
+	if _, err := workspace.CreateFolder(".", backupDir, generation); !errors.Is(err, errExcluded) {
+		t.Errorf("CreateFolder(%q) = %v, want %v", backupDir, err, errExcluded)
+	}
+	files, err := workspace.ListFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(files, []string{"visible.md"}) {
+		t.Fatalf("ListFiles() = %q, want [visible.md]", files)
+	}
+	snapshot, err := workspace.ReadReferenceSnapshot(generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Files) != 1 || snapshot.Files[0].Path != "visible.md" {
+		t.Fatalf("ReadReferenceSnapshot() = %+v, want only visible.md", snapshot.Files)
+	}
+	if !ignoreWatchEntry(backupDir, true) || !ignoreWatchEntry(backupDir, false) || !ignoreWatchEntry(upperBackupDir, false) {
+		t.Fatalf("ignoreWatchEntry failed to filter reference backup entry")
 	}
 }
 

@@ -553,8 +553,12 @@ func validateTreeName(name string) error {
 }
 
 func excludedTreeEntry(name string) bool {
-	switch strings.ToLower(name) {
+	lower := strings.ToLower(name)
+	switch lower {
 	case ".git", ".ds_store", "thumbs.db", "desktop.ini":
+		return true
+	}
+	if strings.HasPrefix(lower, referenceBackupPrefix) {
 		return true
 	}
 	return isWorkspaceTempName(name)

@@ -274,7 +274,9 @@ function placeNativeCaret(view: EditorView, head: number) {
 }
 
 function insertLineAboveImmersive(view: EditorView): boolean {
-  if (view.compositionStarted || view.composing) return false;
+  if (view.state.readOnly || view.compositionStarted || view.composing) {
+    return false;
+  }
   const selection = view.state.selection;
   if (selection.ranges.length !== 1 || !selection.main.empty) return false;
   const line = view.state.doc.lineAt(selection.main.head);
@@ -305,7 +307,9 @@ function insertLineAboveImmersive(view: EditorView): boolean {
 }
 
 function deleteMarkerImmersive(view: EditorView): boolean {
-  if (view.compositionStarted || view.composing) return false;
+  if (view.state.readOnly || view.compositionStarted || view.composing) {
+    return false;
+  }
   const selection = view.state.selection;
   if (selection.ranges.length === 1 && selection.main.empty) {
     const line = view.state.doc.lineAt(selection.main.head);
@@ -329,7 +333,9 @@ function deleteMarkerImmersive(view: EditorView): boolean {
 }
 
 function deleteBackwardImmersive(view: EditorView): boolean {
-  if (view.compositionStarted || view.composing) return false;
+  if (view.state.readOnly || view.compositionStarted || view.composing) {
+    return false;
+  }
   const selection = view.state.selection;
   if (selection.ranges.length === 1 && selection.main.empty) {
     const line = view.state.doc.lineAt(selection.main.head);
@@ -348,7 +354,9 @@ function deleteBackwardImmersive(view: EditorView): boolean {
 }
 
 function deleteGroupBackwardImmersive(view: EditorView): boolean {
-  if (view.compositionStarted || view.composing) return false;
+  if (view.state.readOnly || view.compositionStarted || view.composing) {
+    return false;
+  }
   const selection = view.state.selection;
   if (selection.ranges.length !== 1 || !selection.main.empty) {
     return deleteGroupBackward(view);
@@ -469,6 +477,7 @@ export function attachImmersiveBoundaryKeyHandler(
 ): () => void {
   const onBoundaryInsertKey = (event: KeyboardEvent) => {
     if (
+      view.state.readOnly ||
       options.getMode() !== "immersive" ||
       event.defaultPrevented ||
       options.isBlocked()

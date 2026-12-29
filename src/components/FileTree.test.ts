@@ -28,6 +28,7 @@ vi.mock("../services/clipboard", () => ({
 }));
 
 import FileTree from "./FileTree.vue";
+import { RenameCanceledError } from "../app/link-references";
 
 const rootEntries = [
   {
@@ -59,6 +60,8 @@ let host: HTMLElement;
 let app: ReturnType<typeof createApp> | null = null;
 let treeApi: InstanceType<typeof FileTree> | null = null;
 let mountedProps: {
+  rootPath: string;
+  generation: number;
   showAllFiles: boolean;
   hideMarkdownExtension: boolean;
 } | null = null;
@@ -84,6 +87,7 @@ function mountTree(
   initialExpanded: string[] = [],
   platform: "macos" | "windows" | "linux" = "macos",
   selectedPath: string | null = null,
+  renameWithReferences?: (path: string, name: string, isDir: boolean) => Promise<string>,
 ) {
   const props = reactive({
     rootPath: "/tmp/notes",
@@ -93,6 +97,7 @@ function mountTree(
     initialExpanded,
     showAllFiles: true,
     hideMarkdownExtension: false,
+    renameWithReferences,
   });
   mountedProps = props;
   events = {
@@ -1074,5 +1079,125 @@ describe("workspace-level tree actions", () => {
       "关闭工作区",
     ]);
     expect(events.runCommand).toHaveBeenCalledWith("app.close-workspace");
+  });
+
+  it("exits cleanly and restores tree focus without error status when rename confirmation is canceled", async () => {
+    mocks.popupNativeMenu.mockResolvedValue("rename");
+    const renameWithRefs = vi.fn().mockRejectedValue(new RenameCanceledError());
+    mountTree([], "macos", null, renameWithRefs);
+    await settle();
+
+    row("a.md").dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+    await settle();
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="重命名"]')!;
+    input.value = "renamed.md";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await settle();
+
+    expect(events.renameFailed).toHaveBeenCalledWith("a.md");
+    expect(events.status).not.toHaveBeenCalled();
+    expect(host.querySelector('input[aria-label="重命名"]')).toBeNull();
+    expect(document.activeElement).toBe(row("a.md"));
+  });
+
+  it("discards stale async directory reads, edits, and event refreshes across workspace generation changes and resets active inline edits", async () => {
+    let resolveExpand!: (value: { path: string; entries: typeof noteEntries }) => void;
+    let rejectRefresh!: (reason: unknown) => void;
+    let resolveRename!: (value: string) => void;
+
+    mocks.listDirectory.mockImplementation((path: string) => {
+      if (path === ".") {
+        const entries =
+          mountedProps?.generation === 4
+            ? [
+                {
+                  name: "fresh.md",
+                  path: "fresh.md",
+                  isDir: false,
+                  isMarkdown: true,
+                  size: 12,
+                },
+                {
+                  name: "notes",
+                  path: "notes",
+                  isDir: true,
+                  isMarkdown: false,
+                  size: 0,
+                },
+              ]
+            : rootEntries;
+        return Promise.resolve({ path: ".", entries });
+      }
+      if (path === "notes") {
+        return new Promise((resolve) => {
+          resolveExpand = resolve;
+        });
+      }
+      if (path === "stale-dir") {
+        return new Promise((_resolve, reject) => {
+          rejectRefresh = reject;
+        });
+      }
+      return Promise.resolve({ path, entries: [] });
+    });
+    mocks.renameEntry.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveRename = resolve;
+        }),
+    );
+
+    mountTree();
+    await settle();
+
+    row("notes").click();
+    await settle();
+
+    void treeApi!.refreshFromEvents([
+      { op: "create", path: "stale-dir/x.md", isDir: false },
+    ]);
+
+    mocks.popupNativeMenu.mockResolvedValue("rename");
+    row("a.md").dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+    await settle();
+    const renameInput = host.querySelector<HTMLInputElement>('input[aria-label="重命名"]')!;
+    renameInput.value = "old-renamed.md";
+    renameInput.dispatchEvent(new Event("input", { bubbles: true }));
+    renameInput.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await settle();
+
+    await treeApi!.startCreate("create-file", ".");
+    await settle();
+    expect(host.querySelector('input[aria-label="新建文件"]')).not.toBeNull();
+
+    events.expanded.mockClear();
+    events.status.mockClear();
+    mountedProps!.rootPath = "/tmp/other";
+    mountedProps!.generation = 4;
+    await settle();
+
+    expect(host.querySelector('input[aria-label="新建文件"]')).toBeNull();
+    expect(host.textContent).toContain("fresh.md");
+    expect(host.textContent).not.toContain("a.md");
+
+    resolveExpand({ path: "notes", entries: noteEntries });
+    rejectRefresh?.(new Error("old workspace gone"));
+    resolveRename("old-renamed.md");
+    await settle();
+
+    expect(host.textContent).toContain("fresh.md");
+    expect(host.textContent).not.toContain("b.md");
+    expect(host.textContent).not.toContain("old-renamed.md");
+    expect(events.renamed).not.toHaveBeenCalled();
+    expect(events.status).not.toHaveBeenCalled();
   });
 });

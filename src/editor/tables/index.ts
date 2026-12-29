@@ -257,7 +257,7 @@ class TableController {
   }
 
   open(range: TableRange, startRow = 0, startColumn = 0): boolean {
-    if (!this.valid(range) || range.sourceOnly || this.view.compositionStarted || this.view.composing) return false;
+    if (!this.valid(range) || range.sourceOnly || this.view.state.readOnly || this.view.compositionStarted || this.view.composing) return false;
     this.close();
     this.session = range;
     const draft = cloneMarkdownTable(range.table);
@@ -288,7 +288,7 @@ class TableController {
     };
     const source = () => this.source(range);
     const apply = () => {
-      if (composing || !this.valid(range) || this.session !== range) return;
+      if (composing || this.view.state.readOnly || !this.valid(range) || this.session !== range) return;
       const text = serializeMarkdownTable(draft, range.table);
       this.close();
       if (text !== range.table.source) {
@@ -427,6 +427,7 @@ class TableController {
 }
 
 export function editTableAtCursor(view: EditorView): boolean {
+  if (view.state.readOnly) return false;
   const controller = controllers.get(view);
   if (!controller) return false;
   const range = controller.rangeAtPosition(view.state.selection.main.head);

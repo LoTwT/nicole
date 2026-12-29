@@ -28,6 +28,71 @@ export interface ReferenceDocumentUpdate extends ReferenceDocument {
   updatedContent: string;
 }
 
+export class RenameCanceledError extends Error {
+  readonly renameCanceled = true;
+
+  constructor(message = "已取消重命名。") {
+    super(message);
+    this.name = "RenameCanceledError";
+  }
+}
+
+export function isRenameCanceledError(error: unknown): boolean {
+  return (
+    (typeof error === "object" &&
+      error !== null &&
+      "renameCanceled" in error &&
+      (error as { renameCanceled?: unknown }).renameCanceled === true) ||
+    (error instanceof Error && error.message === "已取消重命名。")
+  );
+}
+
+const EXCLUDED_WORKSPACE_ENTRY_NAMES = new Set([
+  ".git",
+  ".ds_store",
+  "thumbs.db",
+  "desktop.ini",
+]);
+const WORKSPACE_TEMP_FILE_PATTERN = /^\.nicole-[0-9a-f]{16}\.tmp$/i;
+const REFERENCE_BACKUP_PREFIX = ".nicole-reference-backup-";
+
+export function isExcludedWorkspaceEntryName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    EXCLUDED_WORKSPACE_ENTRY_NAMES.has(lower) ||
+    lower.startsWith(REFERENCE_BACKUP_PREFIX) ||
+    WORKSPACE_TEMP_FILE_PATTERN.test(name)
+  );
+}
+
+export function hasExcludedWorkspaceEntrySegment(path: string): boolean {
+  return path.split("/").some(isExcludedWorkspaceEntryName);
+}
+
+export function isHiddenDirectorySegment(segment: string): boolean {
+  return segment.startsWith(".");
+}
+
+export function isNodeModulesSegment(segment: string): boolean {
+  return segment.toLowerCase() === "node_modules";
+}
+
+export function isIgnoredDirectorySegment(segment: string): boolean {
+  return isHiddenDirectorySegment(segment) || isNodeModulesSegment(segment);
+}
+
+export function hasHiddenParentDirectory(path: string): boolean {
+  return path.split("/").slice(0, -1).some(isHiddenDirectorySegment);
+}
+
+export function hasNodeModulesParentDirectory(path: string): boolean {
+  return path.split("/").slice(0, -1).some(isNodeModulesSegment);
+}
+
+export function hasIgnoredParentDirectory(path: string): boolean {
+  return path.split("/").slice(0, -1).some(isIgnoredDirectorySegment);
+}
+
 export function renamedReferencePath(
   source: string,
   oldPath: string,
@@ -72,6 +137,16 @@ function rewriteDestination(
   const target = resolveWorkspaceRelativePath(destination, source);
   if (!target) return null;
   const movedTarget = renamedReferencePath(target, oldPath, newPath, isDir);
+  const movedTargetName = movedTarget.slice(movedTarget.lastIndexOf("/") + 1);
+  if (
+    hasExcludedWorkspaceEntrySegment(movedTarget) ||
+    hasIgnoredParentDirectory(movedTarget) ||
+    (isDir &&
+      movedTarget === newPath &&
+      isIgnoredDirectorySegment(movedTargetName))
+  ) {
+    return null;
+  }
   if (
     destination.startsWith("/")
       ? movedTarget === target

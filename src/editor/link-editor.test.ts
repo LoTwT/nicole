@@ -732,4 +732,32 @@ describe("popover placement", () => {
     expect(narrow.left + narrowWidth).toBe(small.right - 8);
     expect(narrow.top).toBe(small.top + 8);
   });
+
+  it("refuses session complete and remove transactions while editor is readOnly", () => {
+    const doc = "[文字](https://example.com)";
+    const editor = createEditor({
+      parent: parent(),
+      doc,
+      mode: "immersive",
+      platform: "macos",
+    });
+    try {
+      const target = inlineTargetAt(editor.view.state, 2)!;
+      const session = createLinkImageEditorSession(
+        editor.view,
+        target,
+        false,
+        () => {},
+      );
+      editor.setReadOnly(true);
+
+      expect(
+        session.complete([{ text: "修改", url: "https://changed.example" }]),
+      ).toBe(false);
+      expect(session.remove()).toBe(false);
+      expect(editor.view.state.doc.toString()).toBe(doc);
+    } finally {
+      editor.destroy();
+    }
+  });
 });

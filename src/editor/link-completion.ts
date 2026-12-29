@@ -107,6 +107,7 @@ export function createWorkspaceLinkCompletionSource(
   options: WorkspaceLinkCompletionOptions,
 ): CompletionSource {
   return (context: CompletionContext): CompletionResult | null => {
+    if (context.state.readOnly || context.view?.state.readOnly) return null;
     const source = options.getSource();
     if (!source) return null;
     const line = context.state.doc.lineAt(context.pos);
@@ -197,6 +198,7 @@ export function createWorkspaceLinkCompletionSource(
         detail: "工作区文件",
         apply(view, _completion, start, end) {
           if (
+            view.state.readOnly ||
             view.composing ||
             view.compositionStarted ||
             options.getSource() !== source ||
