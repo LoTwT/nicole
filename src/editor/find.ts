@@ -166,57 +166,28 @@ function buildDecorations(
   const query = getSearchQuery(view.state);
   if (!query.valid) return Decoration.none;
 
-  const selection = view.state.selection.ranges;
   const cachedMatches = controllers.get(view)?.getMatches(view.state, query);
-  if (cachedMatches !== undefined) {
-    if (cachedMatches.length === 0) return Decoration.none;
-    const builder = new RangeSetBuilder<Decoration>();
-    let lastAdded = -1;
-    for (const visible of view.visibleRanges) {
-      let i = Math.max(lastAdded + 1, firstMatchEndingAfter(cachedMatches, visible.from));
-      for (; i < cachedMatches.length; i++) {
-        const match = cachedMatches[i]!;
-        if (match.from > visible.to) break;
-        if (match.to <= match.from || match.to < visible.from) continue;
-        const current = selection.some(
-          (range) => range.from === match.from && range.to === match.to,
-        );
-        builder.add(
-          match.from,
-          match.to,
-          current ? selectedMatchMark : matchMark,
-        );
-        lastAdded = i;
-      }
-    }
-    return builder.finish();
-  }
+  if (!cachedMatches || cachedMatches.length === 0) return Decoration.none;
 
-  const matches = new Map<string, { from: number; to: number }>();
-  const margin = 250;
-  for (const visible of view.visibleRanges) {
-    const from = Math.max(0, visible.from - margin);
-    const to = Math.min(view.state.doc.length, visible.to + margin);
-    forEachMatch(query, view.state, from, to, (match) => {
-      if (match.to <= match.from) return;
-      if (match.to < visible.from || match.from > visible.to) return;
-      matches.set(`${match.from}:${match.to}`, match);
-    });
-  }
-
-  const sorted = [...matches.values()].sort(
-    (left, right) => left.from - right.from || left.to - right.to,
-  );
+  const selection = view.state.selection.ranges;
   const builder = new RangeSetBuilder<Decoration>();
-  for (const match of sorted) {
-    const current = selection.some(
-      (range) => range.from === match.from && range.to === match.to,
-    );
-    builder.add(
-      match.from,
-      match.to,
-      current ? selectedMatchMark : matchMark,
-    );
+  let lastAdded = -1;
+  for (const visible of view.visibleRanges) {
+    let i = Math.max(lastAdded + 1, firstMatchEndingAfter(cachedMatches, visible.from));
+    for (; i < cachedMatches.length; i++) {
+      const match = cachedMatches[i]!;
+      if (match.from > visible.to) break;
+      if (match.to <= match.from || match.to < visible.from) continue;
+      const current = selection.some(
+        (range) => range.from === match.from && range.to === match.to,
+      );
+      builder.add(
+        match.from,
+        match.to,
+        current ? selectedMatchMark : matchMark,
+      );
+      lastAdded = i;
+    }
   }
   return builder.finish();
 }
@@ -649,7 +620,7 @@ export function createFindReplaceController(
       return;
     }
     if (!open) return;
-    if (update.docChanged) {
+    if (update.docChanged && update.view.compositionStarted) {
       updateMatchCacheIncrementally(update);
     }
     if (
@@ -741,16 +712,17 @@ export function createFindReplaceController(
     state: EditorState,
     activeQuery: SearchQuery,
   ): readonly { from: number; to: number }[] | undefined {
-    if (!open || matchCache === null) return undefined;
+    if (!open) return undefined;
     if (
-      matchCache.doc === state.doc &&
-      matchCache.search === activeQuery.search &&
-      matchCache.caseSensitive === activeQuery.caseSensitive &&
-      matchCache.regexp === activeQuery.regexp
+      matchCache === null ||
+      matchCache.doc !== state.doc ||
+      matchCache.search !== activeQuery.search ||
+      matchCache.caseSensitive !== activeQuery.caseSensitive ||
+      matchCache.regexp !== activeQuery.regexp
     ) {
-      return matchCache.matches;
+      matchCache = scanMatches(state, activeQuery);
     }
-    return undefined;
+    return matchCache.matches;
   }
 
   controllers.set(view, {

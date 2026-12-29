@@ -43,11 +43,13 @@ describe("writing preferences", () => {
       ).toBe(true);
     }
   });
-  it("scopes accepted CSS and rejects resource and layout escapes", () => {
+  it("scopes accepted CSS and rejects resource, layout, and unbalanced-quote escapes", () => {
     expect(
-      compileReadingCSS(".cm-content, p { color: red; margin: 1rem; }"),
+      compileReadingCSS(
+        "/* reader's note */ .cm-content, p { color: red; font-family: \"Playfair's Display\", 'PingFang SC', serif; margin: 1rem; }",
+      ),
     ).toEqual({
-      css: "[data-nicole-reading] .cm-content,[data-nicole-reading] p { color: red;margin: 1rem }",
+      css: "[data-nicole-reading] .cm-content,[data-nicole-reading] p { color: red;font-family: \"Playfair's Display\", 'PingFang SC', serif;margin: 1rem }",
       error: null,
     });
     for (const source of [
@@ -58,8 +60,14 @@ describe("writing preferences", () => {
       "p { color: red;",
       "p { background-color: u\\72l(x); }",
       "p { --image: u/**/rl(https://example.test/image.png); }",
+      'p { font-family: "Georgia; }',
+      "p { font-family: 'Georgia; }",
+      'p { font-family: "Georgia; color: red"; }',
+      'p { font-family: "Georgia; }\nh1 { font-family: Arial"; }',
+      'p { font-family: "\'" \'"; }',
+      'p { font-family: "Georgia\n"; }',
     ])
-      expect(compileReadingCSS(source).error).not.toBeNull();
+      expect(compileReadingCSS(source).error, source).not.toBeNull();
   });
   it("counts document and selection without stripping Markdown", () => {
     expect(writingStatistics("你好 hello world", "你好")).toEqual({

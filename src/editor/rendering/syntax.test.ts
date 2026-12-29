@@ -55,4 +55,70 @@ describe("math syntax boundaries", () => {
     expect(dom.querySelector(".katex-display")).toBeNull();
     expect(dom.querySelector("h1")?.textContent).toBe("标题");
   });
+
+  it("caps single-line and multi-line BlockMath at 20,000 chars so distant stray delimiters keep intermediate Markdown intact", async () => {
+    const atLimitSingle = "$$x" + " ".repeat(19_994) + "y$$";
+    expect(
+      parser.configure([GFM, mathMarkdown]).parse(atLimitSingle).toString(),
+    ).toContain("BlockMath");
+
+    for (const exactMulti of [
+      "$$\nx" + " ".repeat(19_992) + "y\n$$\n===\n",
+      "> $$\n> x" + " ".repeat(19_988) + "y\n> $$\n> ===\n",
+    ]) {
+      const exactTree = parser
+        .configure([GFM, mathMarkdown])
+        .parse(exactMulti)
+        .toString();
+      expect(exactTree).toContain("BlockMath");
+      expect(exactTree).not.toContain("SetextHeading1");
+      const exactDom = document.createElement("div");
+      exactDom.innerHTML = await renderMarkdownPreview(exactMulti);
+      expect(exactDom.querySelector(".nicole-math-block")).not.toBeNull();
+      expect(exactDom.querySelector("h1")).toBeNull();
+    }
+
+    const overLimitMulti = "$$\nx" + " ".repeat(19_993) + "y\n$$\n===\n";
+    const overMultiTree = parser
+      .configure([GFM, mathMarkdown])
+      .parse(overLimitMulti)
+      .toString();
+    expect(overMultiTree).not.toContain("BlockMath");
+    expect(overMultiTree).toContain("SetextHeading1");
+    const overMultiDom = document.createElement("div");
+    overMultiDom.innerHTML = await renderMarkdownPreview(overLimitMulti);
+    expect(overMultiDom.querySelector(".nicole-math-block")).toBeNull();
+    expect(overMultiDom.querySelector("h1")).not.toBeNull();
+
+    const overLimitSingle = "$$" + "x".repeat(19_997) + "$$\n\n# 单行后标题\n";
+    const singleTree = parser
+      .configure([GFM, mathMarkdown])
+      .parse(overLimitSingle)
+      .toString();
+    expect(singleTree).not.toContain("BlockMath");
+    expect(singleTree).toContain("ATXHeading1");
+    const singleDom = document.createElement("div");
+    singleDom.innerHTML = await renderMarkdownPreview(overLimitSingle);
+    expect(singleDom.querySelector(".nicole-math-block,.katex")).toBeNull();
+    expect(singleDom.querySelector("h1")?.textContent).toBe("单行后标题");
+    expect(singleDom.textContent).toContain("x".repeat(100));
+
+    const distantStray =
+      "$$\n\n# 中间标题\n\n[链接](https://example.com)\n\n" +
+      "普通段落内容。".repeat(3_000) +
+      "\n\n$$\n";
+    const multiTree = parser
+      .configure([GFM, mathMarkdown])
+      .parse(distantStray)
+      .toString();
+    expect(multiTree).not.toContain("BlockMath");
+    expect(multiTree).toContain("ATXHeading1");
+    const multiDom = document.createElement("div");
+    multiDom.innerHTML = await renderMarkdownPreview(distantStray);
+    expect(multiDom.querySelector(".nicole-math-block,.katex")).toBeNull();
+    expect(multiDom.querySelector("h1")?.textContent).toBe("中间标题");
+    expect(multiDom.querySelector("a")?.getAttribute("href")).toBe(
+      "https://example.com",
+    );
+  });
 });

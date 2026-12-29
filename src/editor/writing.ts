@@ -70,6 +70,7 @@ const plugin = ViewPlugin.fromClass(
     decorations: DecorationSet;
     activeRange: { from: number; to: number } | null = null;
     hadNonEmptySelection = false;
+    staleFocus = false;
     timer: ReturnType<typeof setTimeout> | null = null;
     userScrollUntil = 0;
     pointerGlance = false;
@@ -90,17 +91,33 @@ const plugin = ViewPlugin.fromClass(
       const turnedTypewriterOn =
         changed && typewriterOn && !update.startState.facet(modes).typewriterMode;
       if (!focusOn) {
-        if (changed) {
+        if (changed || this.staleFocus) {
           this.decorations = Decoration.none;
           this.activeRange = null;
           this.hadNonEmptySelection = false;
+          this.staleFocus = false;
+        }
+      } else if (this.view.compositionStarted) {
+        if (update.docChanged) {
+          this.decorations = this.decorations.map(update.changes);
+        }
+        if (
+          changed ||
+          update.docChanged ||
+          update.viewportChanged ||
+          update.selectionSet ||
+          syntaxTree(update.startState) !== syntaxTree(update.state)
+        ) {
+          this.staleFocus = true;
         }
       } else if (
+        this.staleFocus ||
         update.docChanged ||
         update.viewportChanged ||
         changed ||
         syntaxTree(update.startState) !== syntaxTree(update.state)
       ) {
+        this.staleFocus = false;
         this.activeRange = activeParagraph(this.view);
         this.hadNonEmptySelection = hasNonEmptySelection(this.view);
         this.decorations = focusDecorations(this.view, this.activeRange);

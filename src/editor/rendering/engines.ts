@@ -52,7 +52,8 @@ export async function renderMath(
 ): Promise<string> {
   throwIfAborted(signal);
   if (source.length > MAX_FORMULA_LENGTH) {
-    return '<code class="nicole-render-error">公式过长，保留源码</code>';
+    return '<code class="nicole-render-error" title="公式过长，保留源码">公式过长，保留源码\n' +
+      escapeHtml(source.slice(0, MAX_FORMULA_LENGTH)) + "</code>";
   }
   const cacheKey = (displayMode ? "1:" : "0:") + source;
   const cached = readLRU(mathCache, cacheKey);

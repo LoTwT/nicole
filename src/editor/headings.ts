@@ -83,15 +83,49 @@ function atxText(state: EditorState, node: HeadingNode): string {
   return state.doc.sliceString(start, end).trim();
 }
 
+function collectQuoteMarkEndsByLine(
+  doc: Text,
+  root: HeadingNode,
+  quoteEndByLine: Map<number, number>,
+): void {
+  const stack: HeadingNode[] = [];
+  for (let child = root.firstChild; child; child = child.nextSibling) {
+    stack.push(child);
+  }
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current.name === "QuoteMark") {
+      const lineNo = doc.lineAt(current.from).number;
+      const prev = quoteEndByLine.get(lineNo) ?? 0;
+      if (current.to > prev) quoteEndByLine.set(lineNo, current.to);
+    }
+    for (let child = current.firstChild; child; child = child.nextSibling) {
+      stack.push(child);
+    }
+  }
+}
+
 function setextText(state: EditorState, node: HeadingNode): string {
+  const doc = state.doc;
   const underline = headerMarks(node)[0];
-  const end = underline?.from ?? node.to;
-  return state.doc
-    .sliceString(node.from, end)
-    .split("\n")
-    .map((line) => line.replace(/^(?:[ \t]*>[ \t]?)+/, "").trim())
-    .join(" ")
-    .trim();
+  const firstLine = doc.lineAt(node.from);
+  const lastContentLine = underline
+    ? doc.lineAt(underline.from).number - 1
+    : doc.lineAt(node.to).number;
+  const quoteEndByLine = new Map<number, number>();
+  if (lastContentLine > firstLine.number) {
+    collectQuoteMarkEndsByLine(doc, node, quoteEndByLine);
+  }
+  const parts: string[] = [];
+  for (let lineNo = firstLine.number; lineNo <= lastContentLine; lineNo++) {
+    const line = lineNo === firstLine.number ? firstLine : doc.line(lineNo);
+    const start =
+      lineNo === firstLine.number
+        ? node.from
+        : (quoteEndByLine.get(lineNo) ?? line.from);
+    parts.push(doc.sliceString(start, line.to).trim());
+  }
+  return parts.join(" ").trim();
 }
 
 function readHeadingsFromTree(

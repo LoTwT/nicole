@@ -2,10 +2,11 @@ import DOMPurify from "dompurify";
 import {
   escapeHtml,
   normalizeCssForInspection,
+  safeLink,
   throwIfAborted,
 } from "./text-utils";
 
-export { escapeHtml, normalizeCssForInspection, throwIfAborted };
+export { escapeHtml, normalizeCssForInspection, safeLink, throwIfAborted };
 
 const SUSPECT_CSS_RESOURCE = /[\\(@]/;
 
@@ -78,13 +79,6 @@ export function sanitizeSvg(source: string): string {
     (svg as Element).append(theme);
   }
   return serializeFragment(fragment);
-}
-
-export function safeLink(source: string): boolean {
-  const value = source.trim();
-  if (/[\u0000-\u001f\u007f]/.test(value) || value.startsWith("//")) return false;
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(value);
-  return !scheme || /^(https?|mailto)$/i.test(scheme[1]!);
 }
 
 export function sanitizePreview(source: string): string {

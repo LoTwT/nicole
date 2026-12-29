@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { renderMath } from "./engines";
 import { renderInlineMarkdownPreview, renderMarkdownPreview } from "./preview";
 import { sanitizeSvg } from "./sanitize";
 
@@ -290,5 +291,57 @@ describe("safe Markdown preview", () => {
     });
     blockController.abort();
     await expect(blockPending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("preserves a bounded escaped source snippet when renderMath exceeds 20,000 chars", async () => {
+    const prefix = "<script>alert(1)</script>";
+    const huge = prefix + "x".repeat(25_000) + "TAIL_BEYOND_CAP";
+    const html = await renderMath(huge, true);
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toContain("TAIL_BEYOND_CAP");
+    const dom = fragment(html);
+    expect(dom.querySelector("script")).toBeNull();
+    const code = dom.querySelector("code.nicole-render-error");
+    expect(code?.getAttribute("title")).toBe("公式过长，保留源码");
+    expect(code?.textContent).toContain("公式过长，保留源码\n" + prefix);
+    expect(code?.textContent).not.toContain("TAIL_BEYOND_CAP");
+  });
+
+  it("renders empty GFM task list items with trailing whitespace while keeping space-less brackets literal", async () => {
+    const dom = fragment(
+      await renderMarkdownPreview(
+        [
+          "- [ ] ",
+          "- [ ]\t",
+          "1. [x] ",
+          "- [ ]",
+          "2. [x]",
+          "- [ ]\n  续行",
+          "- \\[ ] ",
+        ].join("\n"),
+      ),
+    );
+    const items = [...dom.querySelectorAll("li")];
+    expect(items).toHaveLength(7);
+    expect(items[0]?.querySelector("input[type='checkbox']")).toMatchObject({
+      disabled: true,
+      checked: false,
+    });
+    expect(items[1]?.querySelector("input[type='checkbox']")).toMatchObject({
+      disabled: true,
+      checked: false,
+    });
+    expect(items[2]?.querySelector("input[type='checkbox']")).toMatchObject({
+      disabled: true,
+      checked: true,
+    });
+    expect(items[3]?.querySelector("input")).toBeNull();
+    expect(items[3]?.textContent).toBe("[ ]");
+    expect(items[4]?.querySelector("input")).toBeNull();
+    expect(items[4]?.textContent).toBe("[x]");
+    expect(items[5]?.querySelector("input")).toBeNull();
+    expect(items[5]?.textContent).toContain("[ ]");
+    expect(items[6]?.querySelector("input")).toBeNull();
+    expect(items[6]?.textContent?.trim()).toBe("[ ]");
   });
 });

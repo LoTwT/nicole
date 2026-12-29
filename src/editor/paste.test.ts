@@ -1,5 +1,6 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
+import { GFM, parser } from "@lezer/markdown";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -135,6 +136,31 @@ describe("htmlToMarkdown", () => {
     );
   });
 
+  it("preserves already-escaped pipes in table cells without breaking GFM cell boundaries and formats complex link destinations", () => {
+    const html =
+      '<table><tr><th>表达式</th><th>链接</th></tr><tr><td><code>foo\\|bar</code> a\\\\|b</td><td><a href="https://example.com/wiki/A_(B)">平衡括号</a> <a href="https://example.com/a (b">非平衡</a> <a href="//evil.test/x">协议相对</a></td></tr></table>';
+    const result = htmlToMarkdown(html);
+    expect(result.rich).toBe(true);
+    expect(result.markdown).toBe(
+      "| 表达式 | 链接 |\n| --- | --- |\n| `foo\\|bar` a\\\\\\|b | [平衡括号](https://example.com/wiki/A_(B)) [非平衡](<https://example.com/a (b>) 协议相对 |",
+    );
+    const cells: string[] = [];
+    const tree = parser.configure([GFM]).parse(result.markdown);
+    tree.iterate({
+      enter(node) {
+        if (node.name === "TableCell") {
+          cells.push(result.markdown.slice(node.from, node.to));
+        }
+      },
+    });
+    expect(cells).toEqual([
+      "表达式",
+      "链接",
+      "`foo\\|bar` a\\\\\\|b",
+      "[平衡括号](https://example.com/wiki/A_(B)) [非平衡](<https://example.com/a (b>) 协议相对",
+    ]);
+  });
+
   it("recognizes inline CSS bold/italic/strikethrough and strips unsafe links/scripts", () => {
     const html =
       '<p><span style="font-weight: 700">粗</span> <a href="javascript:alert(1)">坏链</a><script>evil()</script></p>';
@@ -177,8 +203,8 @@ describe("htmlToMarkdown", () => {
 
 describe("tsvToMarkdownTable", () => {
   it("converts uniform tab-separated rows into a GFM pipe table", () => {
-    expect(tsvToMarkdownTable("名称\t值\nA\t1\nB\t2|3\n")).toBe(
-      "| 名称 | 值 |\n| --- | --- |\n| A | 1 |\n| B | 2\\|3 |",
+    expect(tsvToMarkdownTable("名称\t值\nA\tfoo\\|bar\nB\t2|3\n")).toBe(
+      "| 名称 | 值 |\n| --- | --- |\n| A | foo\\|bar |\n| B | 2\\|3 |",
     );
   });
 

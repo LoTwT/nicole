@@ -103,15 +103,24 @@ function exportStyle(style: ExportReadingStyle): string {
   const custom = compileReadingCSS(style.css ?? "");
   if (custom.error) throw new Error(custom.error);
   return `:root{color-scheme:${style.theme === "dark" ? "dark" : "light"};--text-primary:#242128;--text-secondary:#625b68;--text-muted:#77717d;--text-accent:#7955a3;--surface-canvas:#fff;--surface-subtle:#f4f1f6;--border-subtle:#e6e2ec;--border-default:#d9d3df;--border-strong:#afa5ba;--status-info-fg:#526eaa;--status-warning-fg:#976311;--status-danger-fg:#b3424b;--status-success-fg:#39734f;${variables.map(([key, value]) => `${key}:${value}`).join(";")};--reading-font-body:${family};--reading-font-mono:${code};--reading-font-size:${clampReadingTypography("fontSize", style.fontSize)}px;--reading-line-height:${clampReadingTypography("lineHeight", style.lineHeight)}}
-html{background:var(--surface-canvas);color:var(--text-primary)}body{margin:0;padding:32px 24px}main{max-width:${clampReadingTypography("contentWidth", style.contentWidth)}ch;margin:auto}.nicole-reading-preview .nicole-export-missing-image{font-style:italic;color:var(--text-muted)}
+html{background:var(--surface-canvas);color:var(--text-primary)}body{margin:0;padding:32px 24px}main{max-width:${clampReadingTypography("contentWidth", style.contentWidth)}ch;margin:auto}
 ${readingCSS}
 ${custom.css}
 @page{size:A4}@media print{body{padding:0}main{max-width:100%}.nicole-reading-preview pre{white-space:pre-wrap;overflow-wrap:anywhere}.nicole-reading-preview table{display:table;width:100%;overflow:visible}.nicole-reading-preview th,.nicole-reading-preview td{min-width:0;overflow-wrap:anywhere}.nicole-reading-preview thead{display:table-header-group}.nicole-reading-preview tr,.nicole-reading-preview img,.nicole-mermaid{break-inside:avoid}.nicole-reading-preview h1,.nicole-reading-preview h2,.nicole-reading-preview h3{break-after:avoid}.nicole-reading-preview *{print-color-adjust:exact;-webkit-print-color-adjust:exact}.nicole-math-block,.nicole-mermaid{overflow:visible}}
 `;
 }
 
-function dataURL(buffer: ArrayBuffer, mime: string): string {
-  const bytes = new Uint8Array(buffer);
+type Base64CapableBytes = Uint8Array & { toBase64?: () => string };
+
+function encodedDataUrlBytes(byteLength: number, mime: string): number {
+  return 13 + mime.length + Math.ceil(byteLength / 3) * 4;
+}
+
+function dataURL(bytes: Uint8Array, mime: string): string {
+  const capable = bytes as Base64CapableBytes;
+  if (typeof capable.toBase64 === "function") {
+    return `data:${mime};base64,${capable.toBase64()}`;
+  }
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 0x4000) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x4000));
@@ -165,13 +174,17 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
     if (length > MAX_RESOURCE_BYTES) throw new Error("单个导出资源不能超过 16 MB");
     const bytes = await abortable(response.arrayBuffer(), signal);
     check();
-    consumed += bytes.byteLength;
-    if (bytes.byteLength > MAX_RESOURCE_BYTES || consumed > MAX_DOCUMENT_BYTES) throw new Error("导出资源过大");
+    if (bytes.byteLength > MAX_RESOURCE_BYTES) throw new Error("导出资源过大");
     if (mime === "image/svg+xml") {
-      const safe = sanitizeSvg(new TextDecoder().decode(bytes));
-      return dataURL(new TextEncoder().encode(safe).buffer, mime);
+      if (consumed + bytes.byteLength > MAX_DOCUMENT_BYTES) throw new Error("导出资源过大");
+      const safeBytes = new TextEncoder().encode(sanitizeSvg(new TextDecoder().decode(bytes)));
+      consumed += encodedDataUrlBytes(safeBytes.byteLength, mime);
+      if (consumed > MAX_DOCUMENT_BYTES) throw new Error("导出资源过大");
+      return dataURL(safeBytes, mime);
     }
-    return dataURL(bytes, mime);
+    consumed += encodedDataUrlBytes(bytes.byteLength, mime);
+    if (consumed > MAX_DOCUMENT_BYTES) throw new Error("导出资源过大");
+    return dataURL(new Uint8Array(bytes), mime);
   };
   const imageResolver: ImageResolver = (source) => {
     const resolved = options.resolveImage ? options.resolveImage(source) : source;
@@ -206,15 +219,21 @@ export async function prepareDocumentExport(options: DocumentExportOptions): Pro
     }
     if (imageSpecs.size > 0) {
       const entries = [...imageSpecs.entries()];
-      const resolved = await Promise.all(
-        entries.map(([url, mime]) =>
-          load(url, mime).catch((error) => {
-            check();
-            throw new Error(`本地图片无法嵌入，导出未保存：${error instanceof Error ? error.message : String(error)}`);
-          }),
-        ),
-      );
-      const images = new Map(entries.map(([url], index) => [url, resolved[index]!]));
+      const images = new Map<string, string>();
+      for (const [url, mime] of entries) {
+        try {
+          images.set(url, await load(url, mime));
+        } catch (error) {
+          check();
+          throw new Error(`本地图片无法嵌入，导出未保存：${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      let embeddedBytes = 0;
+      for (const image of imageElements) {
+        const url = image.getAttribute("src") ?? "";
+        embeddedBytes += (images.get(url) ?? (url.startsWith("data:") ? url : "")).length;
+        if (embeddedBytes > MAX_DOCUMENT_BYTES) throw new Error("导出文档不能超过 48 MB");
+      }
       for (const image of imageElements) {
         const url = image.getAttribute("src") ?? "";
         const embedded = images.get(url);

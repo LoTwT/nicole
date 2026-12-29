@@ -98,6 +98,13 @@ export function normalizeCssForInspection(source: string): string {
   return decodeCssEscapes(stripCssComments(source));
 }
 
+export function safeLink(source: string): boolean {
+  const value = source.trim();
+  if (/[\u0000-\u001f\u007f]/.test(value) || value.startsWith("//")) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(value);
+  return !scheme || /^(https?|mailto)$/i.test(scheme[1]!);
+}
+
 export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException("Preview cancelled", "AbortError");
 }

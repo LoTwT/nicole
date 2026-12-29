@@ -88,6 +88,11 @@ describe("workspace link completion", () => {
     expect(fixture("[[unknown|").result?.options).toEqual([]);
   });
 
+  it("keeps wiki and standard link completions after an unclosed leading horizontal rule", () => {
+    expect(apply("---\n\n[[tar|")).toBe("---\n\n[target](target.md)");
+    expect(apply("---\n\n[label](tar|)")).toBe("---\n\n[label](target.md)");
+  });
+
   it("yields in code, HTML, metadata, escaped and invalid link contexts", () => {
     for (const text of [
       "`[[tar|`",

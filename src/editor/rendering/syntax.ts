@@ -194,6 +194,7 @@ export const mathMarkdown: MarkdownConfig = {
       const sameLine = rest.lastIndexOf("$$");
       if (sameLine >= 0 && rest.slice(sameLine + 2).trim() === "") {
         const close = from + 2 + sameLine;
+        if (close + 2 - from > 20_000) return false;
         cx.addElement(cx.elt("BlockMath", from, close + 2, [
           cx.elt("MathMark", from, from + 2),
           cx.elt("MathText", from + 2, close),
@@ -206,19 +207,20 @@ export const mathMarkdown: MarkdownConfig = {
       const input = advancingInput;
       if (!input) return false;
       const nextLineFrom = cx.lineStart + line.text.length + 1;
-      const limit = Math.min(input.length, from + 20_000);
-      if (nextLineFrom > limit) return false;
-      const tail = input.read(
-        Math.min(nextLineFrom, input.length),
-        limit,
-      );
+      const spanLimit = from + 20_000;
+      if (nextLineFrom > spanLimit || nextLineFrom > input.length) return false;
+      const readLimit = Math.min(input.length, spanLimit + 1);
+      const tail = input.read(nextLineFrom, readLimit);
       const prefix = continuationPrefix(line.text.slice(0, line.basePos));
       let closingLineFrom = nextLineFrom;
       let close = -1;
       const following = tail.split("\n");
       for (let index = 0; index < following.length; index++) {
         const text = following[index]!;
-        if (index === following.length - 1 && limit < input.length) break;
+        if (
+          closingLineFrom + text.length > spanLimit ||
+          (index === following.length - 1 && readLimit < input.length)
+        ) break;
         const start = continuationStart(text, prefix);
         if (start === null) return false;
         if (/^ {0,3}\$\$[ \t]*\r?$/.test(text.slice(start))) {
