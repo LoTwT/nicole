@@ -3,6 +3,7 @@ package app
 import (
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,6 +17,9 @@ import (
 const (
 	imageScheme           = "nicole-image"
 	backgroundRoutePrefix = "/app/background/"
+	appFrontendScheme     = "mygo"
+	appFrontendHost       = "localhost"
+	defaultDevOrigin      = "http://localhost:5173"
 )
 
 var imageContentTypes = map[string]string{
@@ -157,17 +161,64 @@ func writeImageHeaders(w http.ResponseWriter, contentType string) {
 	w.Header().Set("Cache-Control", "private, no-cache")
 }
 
-func blockImageNavigation(page *mygo.Page) {
+func lockMainWindowNavigation(page *mygo.Page, dev bool) {
 	if page == nil {
 		return
 	}
 	page.OnWillNavigate(func(event *mygo.NavigateEvent) {
-		if isImageURL(event.URL) {
-			event.PreventDefault()
-		}
+		guardMainWindowNavigation(event, dev)
 	})
+	page.SetWindowOpenHandler(denyMainWindowOpen)
 }
 
-func isImageURL(rawURL string) bool {
-	return strings.HasPrefix(strings.ToLower(rawURL), imageScheme+":")
+func denyMainWindowOpen(mygo.WindowOpenRequest) *mygo.WindowOptions {
+	return nil
+}
+
+func guardMainWindowNavigation(event *mygo.NavigateEvent, dev bool) {
+	if event == nil {
+		return
+	}
+	if !isAllowedMainNavigationURL(event.URL, dev) {
+		event.PreventDefault()
+	}
+}
+
+func isAllowedMainNavigationURL(rawURL string, dev bool) bool {
+	if strings.IndexFunc(rawURL, func(character rune) bool {
+		return character < 0x20 || character == 0x7f
+	}) != -1 {
+		return false
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Opaque != "" || parsed.User != nil || parsed.Host == "" || parsed.Hostname() == "" {
+		return false
+	}
+	if strings.EqualFold(parsed.Scheme, appFrontendScheme) && strings.EqualFold(parsed.Host, appFrontendHost) {
+		return true
+	}
+	if !dev {
+		return false
+	}
+	devScheme, devHost, ok := activeDevOrigin()
+	if !ok {
+		return false
+	}
+	return strings.EqualFold(parsed.Scheme, devScheme) && strings.EqualFold(parsed.Host, devHost)
+}
+
+func activeDevOrigin() (scheme, host string, ok bool) {
+	raw := strings.TrimSpace(os.Getenv("MYGO_DEV_URL"))
+	if raw == "" {
+		raw = defaultDevOrigin
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Opaque != "" || parsed.User != nil || parsed.Host == "" || parsed.Hostname() == "" {
+		return "", "", false
+	}
+	lowerScheme := strings.ToLower(parsed.Scheme)
+	if lowerScheme != "http" && lowerScheme != "https" {
+		return "", "", false
+	}
+	return lowerScheme, parsed.Host, true
 }

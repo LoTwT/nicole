@@ -167,10 +167,12 @@ func Run() {
 
 	mygo.App.WhenReady(func() {
 		window := mygo.NewWindow(mainWindowOptions())
+		dev := mygo.IsDev()
 		if page := window.Page(); page != nil {
 			page.OnContextMenu(func(event *mygo.ContextMenuEvent) {
-				trimPageContextMenu(event, mygo.IsDev())
+				trimPageContextMenu(event, dev)
 			})
+			lockMainWindowNavigation(page, dev)
 		}
 
 		window.OnClose(func(event *mygo.CloseEvent) {
@@ -182,7 +184,6 @@ func Run() {
 		window.OnFileDrop(newAssetDropHandler(assets, workspace, func(drop AssetDrop) error {
 			return assetFileDrop.Emit(window, drop)
 		}))
-		blockImageNavigation(window.Page())
 	})
 
 	if err := mygo.App.Run(); err != nil {
