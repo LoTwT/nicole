@@ -482,11 +482,17 @@ func (w *Workspace) rollbackReferenceRename(root *os.Root, rootPath, source, tar
 	var failures []error
 	inCompleted := make(map[string]bool, len(completed))
 	rolledBack := make(map[string]bool, len(completed))
+	forgetHash := func(rel string) {
+		if w.hashes != nil {
+			w.hashes.forget(filepath.Join(rootPath, filepath.FromSlash(rel)))
+		}
+	}
 	for index := len(completed) - 1; index >= 0; index-- {
 		entry := completed[index]
 		inCompleted[entry.Path] = true
 		current, info, err := readReferenceBytes(root, entry.NewPath)
 		if err != nil || !bytes.Equal(current, []byte(updates[entry.Path])) {
+			forgetHash(entry.NewPath)
 			failures = append(failures, fmt.Errorf("%s 有更新，未覆盖", entry.NewPath))
 			continue
 		}
@@ -494,6 +500,7 @@ func (w *Workspace) rollbackReferenceRename(root *os.Root, rootPath, source, tar
 		dir := path.Dir(entry.NewPath)
 		tempPath, err := createRootTempFileWithMode(root, dir, original, info.Mode().Perm(), nil)
 		if err != nil {
+			forgetHash(entry.NewPath)
 			failures = append(failures, err)
 			continue
 		}
@@ -503,6 +510,7 @@ func (w *Workspace) rollbackReferenceRename(root *os.Root, rootPath, source, tar
 		}); err != nil {
 			_ = root.Remove(tempPath)
 			w.writes.forget(entry.NewPath)
+			forgetHash(entry.NewPath)
 			failures = append(failures, err)
 			continue
 		}
@@ -514,6 +522,7 @@ func (w *Workspace) rollbackReferenceRename(root *os.Root, rootPath, source, tar
 			failures = append(failures, err)
 		}
 	}
+	reversed := false
 	current, statErr := root.Lstat(filepath.FromSlash(target))
 	if err := referenceTargetAbsent(root, target, current, source); err != nil {
 		failures = append(failures, err)
@@ -531,31 +540,45 @@ func (w *Workspace) rollbackReferenceRename(root *os.Root, rootPath, source, tar
 		}); err != nil {
 			failures = append(failures, err)
 		} else {
-			for file, content := range expected {
-				moved := renamedWorkspaceReferencePath(file, source, target, sourceInfo.IsDir())
-				if moved == file {
-					continue
-				}
-				if w.hashes != nil {
-					w.hashes.forget(filepath.Join(rootPath, filepath.FromSlash(moved)))
-				}
+			reversed = true
+		}
+	}
+	if reversed {
+		for file, content := range expected {
+			moved := renamedWorkspaceReferencePath(file, source, target, sourceInfo.IsDir())
+			if moved == file {
 				if inCompleted[file] && !rolledBack[file] {
-					if w.hashes != nil {
-						w.hashes.forget(filepath.Join(rootPath, filepath.FromSlash(file)))
-					}
-				} else if validateWorkspaceFile(file) == nil {
-					w.recordDiskHash(rootPath, file, file, []byte(content))
+					forgetHash(file)
 				}
+				continue
 			}
-			targetDir := path.Dir(target)
-			if err := syncRootDirectory(root, targetDir); err != nil {
+			forgetHash(moved)
+			if inCompleted[file] && !rolledBack[file] {
+				forgetHash(file)
+			} else if validateWorkspaceFile(file) == nil {
+				w.recordDiskHash(rootPath, file, file, []byte(content))
+			}
+		}
+		targetDir := path.Dir(target)
+		if err := syncRootDirectory(root, targetDir); err != nil {
+			failures = append(failures, err)
+		}
+		if sourceDir := path.Dir(source); sourceDir != targetDir {
+			if err := syncRootDirectory(root, sourceDir); err != nil {
 				failures = append(failures, err)
 			}
-			if sourceDir := path.Dir(source); sourceDir != targetDir {
-				if err := syncRootDirectory(root, sourceDir); err != nil {
-					failures = append(failures, err)
+		}
+	} else {
+		for file := range expected {
+			moved := renamedWorkspaceReferencePath(file, source, target, sourceInfo.IsDir())
+			if moved == file {
+				if inCompleted[file] && !rolledBack[file] {
+					forgetHash(file)
 				}
+				continue
 			}
+			forgetHash(file)
+			forgetHash(moved)
 		}
 	}
 	return errors.Join(failures...)

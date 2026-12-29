@@ -408,4 +408,81 @@ func TestReferenceRenameStagesSameDirTempsRetainsFullBackupAndRestoresDiskHashes
 			t.Fatalf("notes/locked/x.md = %q, %v", gotX, err)
 		}
 	})
+
+	t.Run("forgets stale diskHashes when completed file rollback is skipped or fails or reverse rename is blocked", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "a.md"), []byte("[b](b.md)\n"))
+		mustWriteFile(t, filepath.Join(root, "b.md"), []byte("# B\n"))
+		mustWriteFile(t, filepath.Join(root, "z.md"), []byte("[b](b.md)\n"))
+
+		workspace := openTestWorkspace(t, root)
+		hashes := newDiskHashes()
+		workspace.useDiskHashes(hashes)
+		resolvedRoot := workspace.openRoot()
+
+		for _, rel := range []string{"a.md", "b.md", "z.md"} {
+			if _, err := workspace.ReadFile(rel); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		request := referenceRequest(t, workspace, "b.md", "renamed.md", []WorkspaceReferenceDocument{
+			{Path: "a.md", Content: "[b](renamed.md)\n"},
+			{Path: "z.md", Content: "[b](renamed.md)\n"},
+		})
+		_, err := workspace.renameEntryWithReferences(request, func(index int, _ string) error {
+			if index == 1 {
+				mustWriteFile(t, filepath.Join(resolvedRoot, "a.md"), []byte("external concurrent edit\n"))
+				mustWriteFile(t, filepath.Join(resolvedRoot, "b.md"), []byte("occupying source path\n"))
+				return errors.New("abort before z.md")
+			}
+			return nil
+		})
+		if err == nil {
+			t.Fatal("expected failure")
+		}
+		for _, stale := range []string{"a.md", "b.md", "renamed.md"} {
+			if sum, ok := hashes.lookup(filepath.Join(resolvedRoot, stale)); ok {
+				t.Fatalf("expected stale diskHash for %s to be forgotten, got %q", stale, sum)
+			}
+		}
+
+		if runtime.GOOS != "windows" {
+			writeFailRoot := t.TempDir()
+			mustWriteFile(t, filepath.Join(writeFailRoot, "sub", "a.md"), []byte("[b](../b.md)\n"))
+			mustWriteFile(t, filepath.Join(writeFailRoot, "b.md"), []byte("# B\n"))
+			mustWriteFile(t, filepath.Join(writeFailRoot, "z.md"), []byte("[b](b.md)\n"))
+
+			wfWorkspace := openTestWorkspace(t, writeFailRoot)
+			wfHashes := newDiskHashes()
+			wfWorkspace.useDiskHashes(wfHashes)
+			wfResolved := wfWorkspace.openRoot()
+			subDir := filepath.Join(wfResolved, "sub")
+			t.Cleanup(func() { _ = os.Chmod(subDir, 0o755) })
+
+			if _, err := wfWorkspace.ReadFile("sub/a.md"); err != nil {
+				t.Fatal(err)
+			}
+			wfReq := referenceRequest(t, wfWorkspace, "b.md", "renamed.md", []WorkspaceReferenceDocument{
+				{Path: "sub/a.md", Content: "[b](../renamed.md)\n"},
+				{Path: "z.md", Content: "[b](renamed.md)\n"},
+			})
+			_, wfErr := wfWorkspace.renameEntryWithReferences(wfReq, func(index int, _ string) error {
+				if index == 1 {
+					if chmodErr := os.Chmod(subDir, 0o555); chmodErr != nil {
+						t.Fatal(chmodErr)
+					}
+					return errors.New("fail after sub/a.md replaced")
+				}
+				return nil
+			})
+			_ = os.Chmod(subDir, 0o755)
+			if wfErr == nil {
+				t.Fatal("expected failure")
+			}
+			if sum, ok := wfHashes.lookup(filepath.Join(wfResolved, "sub", "a.md")); ok {
+				t.Fatalf("expected sub/a.md diskHash to be forgotten after rollback write failure, got %q", sum)
+			}
+		}
+	})
 }

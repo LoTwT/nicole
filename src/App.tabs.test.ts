@@ -1238,4 +1238,57 @@ describe("tab persistence on close", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
   });
+
+  it("remaps dirty dotfile markdown tabs across visible parent folder renames and downgrades clean markdown renamed to dotfile non-markdown", async () => {
+    vi.useFakeTimers();
+    await mountApp();
+    await setupWorkspace({
+      "notes/.draft.md": "# Draft\n",
+      "plain.md": "# Plain\n",
+    });
+    mocks.inspectTreeFile.mockResolvedValue({
+      name: ".plain.txt",
+      path: ".plain.txt",
+      isDir: false,
+      isMarkdown: false,
+      size: 32,
+      previewKind: "text",
+      openPolicy: "direct",
+    });
+    mocks.readPreviewText.mockResolvedValue({
+      content: "# Plain\n",
+      size: 32,
+      openPolicy: "direct",
+    });
+    appSetupState().showAllFiles = false;
+
+    await openPath("/notes/plain.md");
+    await openPath("/notes/notes/.draft.md");
+    replaceEditorText("# Draft dirty\n");
+
+    appState.watchEvents?.([
+      { op: "rename", oldPath: "notes", path: "archive", isDir: true },
+      { op: "rename", oldPath: "plain.md", path: ".plain.txt", isDir: false },
+    ]);
+    await settle();
+
+    const draftTab = appSetupState().tabs.find(
+      (tab: { path: string }) => tab.path === "archive/.draft.md",
+    );
+    expect(draftTab?.kind).toBe("workspace");
+    expect(draftTab?.externalState).toBe("none");
+    expect(draftTab?.text).toBe("# Draft dirty\n");
+
+    const previewTab = appSetupState().tabs.find(
+      (tab: { path: string }) => tab.path === ".plain.txt",
+    );
+    expect(previewTab?.kind).toBe("preview");
+
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(mocks.writeFile).toHaveBeenCalledWith(
+      "archive/.draft.md",
+      "# Draft dirty\n",
+      1,
+    );
+  });
 });

@@ -1264,39 +1264,41 @@ describe("link and image editing", () => {
     );
   });
 
-  it("guards dirty tabs before renaming to non-markdown or hidden/node_modules and suppresses link rewrites to hidden targets", async () => {
+  it("guards dirty tabs before renaming into hidden or node_modules directories and suppresses link rewrites to hidden directories", async () => {
     await mountApp();
-    await setupWorkspace({
-      "a.md": "# A\n",
-      "b.md": "[A](a.md)\n",
-    });
-    mocks.inspectTreeFile.mockResolvedValue({
-      name: "a.txt",
-      path: "a.txt",
-      isDir: false,
-      isMarkdown: false,
-      size: 16,
-      previewKind: "text",
-      openPolicy: "direct",
-    });
-    mocks.readPreviewText.mockResolvedValue({
-      content: "# A\n",
-      size: 16,
-      openPolicy: "direct",
-    });
+    mocks.listFiles.mockResolvedValue(["notes/a.md", "b.md"]);
+    appState.tree = [
+      entry("notes", "notes", { isDir: true }),
+      entry("b.md", "b.md"),
+    ];
+    const contents: Record<string, string> = {
+      "notes/a.md": "# A\n",
+      "b.md": "[A](notes/a.md)\n",
+    };
+    mocks.readFile.mockImplementation(async (rel: string) => contents[rel] ?? "");
+    mocks.listDirectory.mockImplementation(async (rel: string) => ({
+      path: rel,
+      entries:
+        rel === "."
+          ? appState.tree
+          : rel === "notes"
+            ? [entry("a.md", "notes/a.md")]
+            : [],
+    }));
+    await openFolder();
 
-    await openPath("/notes/a.md");
+    await openPath("/notes/notes/a.md");
     replaceEditorText("# A dirty\n");
 
     mocks.popupNativeMenu.mockResolvedValue("rename");
     const treeRow = () =>
-      appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!;
+      appState.host.querySelector<HTMLElement>('[data-tree-path="notes"]')!;
     treeRow().dispatchEvent(
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
     );
     await settle();
     let input = appState.host.querySelector<HTMLInputElement>('input[aria-label="重命名"]')!;
-    input.value = ".a.md";
+    input.value = ".notes";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     pressEnter(input);
     await settle();
@@ -1317,7 +1319,7 @@ describe("link and image editing", () => {
     );
     await settle();
     input = appState.host.querySelector<HTMLInputElement>('input[aria-label="重命名"]')!;
-    input.value = ".a.md";
+    input.value = "NODE_MODULES";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     pressEnter(input);
     await settle();
@@ -1328,11 +1330,143 @@ describe("link and image editing", () => {
     expect(dialog()).toBeNull();
     expect(mocks.renameEntryWithReferences).toHaveBeenCalledWith(
       expect.objectContaining({
-        source: "a.md",
-        name: ".a.md",
+        source: "notes",
+        name: "NODE_MODULES",
         updates: [],
       }),
     );
     expect(appSetupState().tabs).toHaveLength(0);
+  });
+
+  it("keeps dotfile markdown tabs editable with unsaved edits and rewrites references when renaming a visible parent folder or file to dotfile markdown", async () => {
+    vi.useFakeTimers();
+    await mountApp();
+    mocks.listFiles.mockResolvedValue(["notes/.draft.md", "a.md", "index.md"]);
+    appState.tree = [
+      entry("notes", "notes", { isDir: true }),
+      entry("a.md", "a.md"),
+      entry("index.md", "index.md"),
+    ];
+    const contents: Record<string, string> = {
+      "notes/.draft.md": "# Draft\n",
+      "a.md": "# A\n",
+      "index.md": "[Draft](notes/.draft.md) [A](a.md)\n",
+    };
+    mocks.readFile.mockImplementation(async (rel: string) => contents[rel] ?? "");
+    mocks.listDirectory.mockImplementation(async (rel: string) => ({
+      path: rel,
+      entries:
+        rel === "."
+          ? appState.tree
+          : rel === "notes"
+            ? [entry(".draft.md", "notes/.draft.md")]
+            : rel === "archive"
+              ? [entry(".draft.md", "archive/.draft.md")]
+              : [],
+    }));
+    await openFolder();
+
+    await openPath("/notes/notes/.draft.md");
+    replaceEditorText("# Draft unsaved\n");
+
+    mocks.popupNativeMenu.mockResolvedValue("rename");
+    appState.host
+      .querySelector<HTMLElement>('[data-tree-path="notes"]')!
+      .dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      );
+    await settle();
+    let input = appState.host.querySelector<HTMLInputElement>('input[aria-label="重命名"]')!;
+    input.value = "archive";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    pressEnter(input);
+    await settle();
+
+    expect(dialog()?.textContent).toContain("重命名并更新引用");
+    expect(dialog()?.textContent).not.toContain("未保存的更改将被丢弃");
+    appState.tree = [
+      entry("archive", "archive", { isDir: true }),
+      entry("a.md", "a.md"),
+      entry("index.md", "index.md"),
+    ];
+    contents["archive/.draft.md"] = "# Draft\n";
+    delete contents["notes/.draft.md"];
+    contents["index.md"] = "[Draft](archive/.draft.md) [A](a.md)\n";
+    mocks.listFiles.mockResolvedValue(["archive/.draft.md", "a.md", "index.md"]);
+    dialogButton("重命名并更新").click();
+    await settle();
+
+    expect(mocks.renameEntryWithReferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        source: "notes",
+        name: "archive",
+        updates: [
+          {
+            path: "index.md",
+            content: "[Draft](archive/.draft.md) [A](a.md)\n",
+          },
+        ],
+      }),
+    );
+    const draftTab = appSetupState().tabs.find(
+      (tab: { path: string }) => tab.path === "archive/.draft.md",
+    );
+    expect(draftTab?.kind).toBe("workspace");
+    expect(draftTab?.text).toBe("# Draft unsaved\n");
+    expect(editorView().state.doc.toString()).toBe("# Draft unsaved\n");
+
+    await openPath("/notes/a.md");
+    replaceEditorText("# A unsaved\n");
+    mocks.popupNativeMenu.mockResolvedValue("rename");
+    appState.host
+      .querySelector<HTMLElement>('[data-tree-path="a.md"]')!
+      .dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      );
+    await settle();
+    input = appState.host.querySelector<HTMLInputElement>('input[aria-label="重命名"]')!;
+    input.value = ".a.md";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    pressEnter(input);
+    await settle();
+
+    expect(dialog()?.textContent).toContain("重命名并更新引用");
+    expect(dialog()?.textContent).not.toContain("未保存的更改将被丢弃");
+    appState.tree = [
+      entry("archive", "archive", { isDir: true }),
+      entry(".a.md", ".a.md"),
+      entry("index.md", "index.md"),
+    ];
+    contents[".a.md"] = "# A\n";
+    delete contents["a.md"];
+    contents["index.md"] = "[Draft](archive/.draft.md) [A](.a.md)\n";
+    mocks.listFiles.mockResolvedValue(["archive/.draft.md", ".a.md", "index.md"]);
+    dialogButton("重命名并更新").click();
+    await settle();
+
+    expect(mocks.renameEntryWithReferences).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        source: "a.md",
+        name: ".a.md",
+        updates: [
+          {
+            path: "index.md",
+            content: "[Draft](archive/.draft.md) [A](.a.md)\n",
+          },
+        ],
+      }),
+    );
+    const dotATab = appSetupState().tabs.find(
+      (tab: { path: string }) => tab.path === ".a.md",
+    );
+    expect(dotATab?.kind).toBe("workspace");
+    expect(dotATab?.text).toBe("# A unsaved\n");
+
+    await vi.advanceTimersByTimeAsync(1_500);
+    await settle();
+    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
+      ".a.md",
+      "archive/.draft.md",
+    ]);
   });
 });

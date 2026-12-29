@@ -1857,4 +1857,95 @@ describe("async image insertion lifecycle guards", () => {
     );
     expect(onEditLinkImage).not.toHaveBeenCalled();
   });
+
+  it("blocks pasteURLAsLink and historyKeymap undoSelection/redoSelection shortcuts while readOnly or composing", async () => {
+    const onChange = vi.fn();
+    const instance = createEditor({
+      parent,
+      doc: "hello",
+      mode: "live",
+      onChange,
+    });
+    editor = instance;
+    const view = instance.view;
+
+    const dispatchURLPaste = (url: string) => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", {
+        value: {
+          files: [],
+          types: ["text/plain"],
+          getData: (type: string) => (type === "text/plain" ? url : ""),
+        },
+      });
+      view.contentDOM.dispatchEvent(event);
+      return event;
+    };
+
+    view.dispatch({ selection: { anchor: 0, head: 5 } });
+    instance.setReadOnly(true);
+    onChange.mockClear();
+
+    const readOnlyPaste = dispatchURLPaste("https://example.com");
+    expect(readOnlyPaste.defaultPrevented).toBe(true);
+    expect(view.state.doc.toString()).toBe("hello");
+    expect(onChange).not.toHaveBeenCalled();
+
+    instance.setReadOnly(false);
+    composition(view, "compositionstart");
+    dispatchURLPaste("https://example.com");
+    expect(view.state.doc.toString()).toBe("hello");
+    expect(onChange).not.toHaveBeenCalled();
+    composition(view, "compositionend");
+    await Promise.resolve();
+    await settle();
+
+    view.dispatch({
+      changes: { from: 5, insert: " world" },
+      selection: { anchor: 11 },
+      userEvent: "input.type",
+    });
+    expect(view.state.doc.toString()).toBe("hello world");
+
+    instance.setReadOnly(true);
+    onChange.mockClear();
+    pressKey(view.contentDOM, { key: "u", code: "KeyU", ctrlKey: true });
+    pressKey(view.contentDOM, { key: "u", code: "KeyU", metaKey: true });
+    expect(view.state.doc.toString()).toBe("hello world");
+    expect(onChange).not.toHaveBeenCalled();
+
+    instance.setReadOnly(false);
+    expect(instance.undo()).toBe(true);
+    expect(view.state.doc.toString()).toBe("hello");
+
+    instance.setReadOnly(true);
+    onChange.mockClear();
+    pressKey(view.contentDOM, { key: "u", code: "KeyU", altKey: true });
+    pressKey(view.contentDOM, {
+      key: "u",
+      code: "KeyU",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    pressKey(view.contentDOM, {
+      key: "u",
+      code: "KeyU",
+      metaKey: true,
+      shiftKey: true,
+    });
+    expect(view.state.doc.toString()).toBe("hello");
+    expect(onChange).not.toHaveBeenCalled();
+
+    instance.setReadOnly(false);
+    composition(view, "compositionstart");
+    pressKey(view.contentDOM, { key: "u", code: "KeyU", altKey: true });
+    expect(view.state.doc.toString()).toBe("hello");
+    composition(view, "compositionend");
+    await Promise.resolve();
+    await settle();
+
+    view.dispatch({ selection: { anchor: 0, head: 5 } });
+    dispatchURLPaste("https://example.com");
+    expect(view.state.doc.toString()).toBe("[hello](https://example.com)");
+  });
 });

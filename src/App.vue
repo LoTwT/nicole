@@ -44,9 +44,10 @@ import { classifyLinkDestination, findHeadingByFragment } from "./app/link-navig
 import { OUTLINE_PANEL_WIDTH, outlinePlacement } from "./app/outline";
 import {
   RenameCanceledError,
-  hasHiddenOrNodeModulesSegment,
-  hasHiddenSegment,
-  hasNodeModulesSegment,
+  hasExcludedWorkspaceEntrySegment,
+  hasHiddenParentDirectory,
+  hasIgnoredParentDirectory,
+  hasNodeModulesParentDirectory,
   planLinkReferenceUpdates,
 } from "./app/link-references";
 import type { FrontmatterDraft, FrontmatterField } from "./app/frontmatter";
@@ -3544,7 +3545,11 @@ function remapTabPath(
 }
 
 function isVisibleMarkdownWorkspacePath(path: string): boolean {
-  return /\.md$/i.test(path) && !hasHiddenOrNodeModulesSegment(path);
+  return (
+    /\.md$/i.test(path) &&
+    !hasIgnoredParentDirectory(path) &&
+    !hasExcludedWorkspaceEntrySegment(path)
+  );
 }
 
 interface RenameTabPathsResult {
@@ -3603,7 +3608,10 @@ function renameTabPaths(
           clearTabSaveTimer(tab.id);
           continue;
         }
-        if (hasHiddenOrNodeModulesSegment(updated)) {
+        if (
+          hasIgnoredParentDirectory(updated) ||
+          hasExcludedWorkspaceEntrySegment(updated)
+        ) {
           closedTabIdSet.add(tab.id);
           closedTabIds.push(tab.id);
           continue;
@@ -3673,8 +3681,9 @@ function renameTabPaths(
     }
 
     if (
-      hasNodeModulesSegment(updated) ||
-      (!showAllFiles.value && hasHiddenSegment(updated))
+      hasExcludedWorkspaceEntrySegment(updated) ||
+      hasNodeModulesParentDirectory(updated) ||
+      (!showAllFiles.value && hasHiddenParentDirectory(updated))
     ) {
       closedTabIdSet.add(tab.id);
       closedTabIds.push(tab.id);

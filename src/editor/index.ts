@@ -209,6 +209,46 @@ export type {
   LinkImageFieldValues,
 } from "./link-editor";
 
+function guardHistoryCommand(
+  fn: ((view: EditorView) => boolean) | undefined,
+): ((view: EditorView) => boolean) | undefined {
+  if (!fn) return undefined;
+  return (view) => {
+    if (
+      view.compositionStarted ||
+      view.composing ||
+      isEditorComposing(view.state)
+    ) {
+      return false;
+    }
+    if (view.state.readOnly) {
+      return true;
+    }
+    return fn(view);
+  };
+}
+
+const guardedHistoryKeymap = historyKeymap.map((binding) => ({
+  ...binding,
+  run: guardHistoryCommand(binding.run),
+  shift: guardHistoryCommand(binding.shift),
+  any: binding.any
+    ? (view: EditorView, event: KeyboardEvent) => {
+        if (
+          view.compositionStarted ||
+          view.composing ||
+          isEditorComposing(view.state)
+        ) {
+          return false;
+        }
+        if (view.state.readOnly) {
+          return true;
+        }
+        return binding.any!(view, event);
+      }
+    : undefined,
+}));
+
 const editorSetup: Extension = [
   highlightSpecialChars(),
   history(),
@@ -226,7 +266,7 @@ const editorSetup: Extension = [
   keymap.of([
     ...closeBracketsKeymap,
     ...defaultKeymap,
-    ...historyKeymap,
+    ...guardedHistoryKeymap,
     ...completionKeymap,
     { key: "Mod-Shift-l", run: selectSelectionMatches },
     { key: "Mod-d", run: selectNextOccurrence, preventDefault: true },
@@ -817,10 +857,20 @@ if (!(markdownParser instanceof MarkdownParser)) {
 const guardedMarkdownKeymap = markdownKeymap.map((binding) => ({
   ...binding,
   run: binding.run
-    ? (view: EditorView) => !view.state.readOnly && binding.run!(view)
+    ? (view: EditorView) =>
+        !view.state.readOnly &&
+        !view.compositionStarted &&
+        !view.composing &&
+        !isEditorComposing(view.state) &&
+        binding.run!(view)
     : undefined,
   shift: binding.shift
-    ? (view: EditorView) => !view.state.readOnly && binding.shift!(view)
+    ? (view: EditorView) =>
+        !view.state.readOnly &&
+        !view.compositionStarted &&
+        !view.composing &&
+        !isEditorComposing(view.state) &&
+        binding.shift!(view)
     : undefined,
 }));
 
@@ -1347,6 +1397,20 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
           const target = inlineTargetAtEvent(editorView, event);
           if (!target) return false;
           presentLinkImage(target, true);
+          return false;
+        },
+        paste(event, editorView) {
+          if (destroyed || editorView.state.readOnly) {
+            event.preventDefault();
+            return true;
+          }
+          if (
+            editorView.compositionStarted ||
+            editorView.composing ||
+            isEditorComposing(editorView.state)
+          ) {
+            return true;
+          }
           return false;
         },
       }),
