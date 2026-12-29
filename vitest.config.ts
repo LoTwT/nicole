@@ -1,7 +1,10 @@
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vitest/config";
 
+import { decoupleMarkdownCodeLanguage } from "./vite.config";
+
 const nodeUnitTests = [
+  "src/app/app-state.property.test.ts",
   "src/app/background.test.ts",
   "src/app/command-palette.test.ts",
   "src/app/context-menu.test.ts",
@@ -20,9 +23,11 @@ const nodeUnitTests = [
   "src/app/status.test.ts",
   "src/app/tabs.test.ts",
   "src/app/use-crash-recovery.test.ts",
+  "src/app/use-workspace-navigation.test.ts",
   "src/app/watch-events.test.ts",
   "src/app/word-count.test.ts",
   "src/app/workspace-search.test.ts",
+  "src/app/writing-preferences.test.ts",
   "src/commands/registry.test.ts",
   "src/commands/search.test.ts",
   "src/commands/shortcuts.test.ts",
@@ -37,7 +42,7 @@ const nodeUnitTests = [
 ];
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [decoupleMarkdownCodeLanguage(), vue()],
   test: {
     projects: [
       {

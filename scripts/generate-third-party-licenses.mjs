@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -149,7 +149,25 @@ function goStandardLibrary() {
   };
 }
 
-run("bun", ["run", "vite", "build"]);
+let skipBuild = false;
+for (const arg of process.argv.slice(2)) {
+  if (arg === "--skip-build") {
+    skipBuild = true;
+  } else {
+    process.stderr.write(`ERROR: unknown argument: ${arg}\n`);
+    process.exit(1);
+  }
+}
+
+const licenseManifest = join(root, "dist", ".vite", "licenses.json");
+if (!skipBuild) {
+  run("bun", ["run", "vite", "build"]);
+} else if (!existsSync(licenseManifest)) {
+  process.stderr.write(
+    `ERROR: ${licenseManifest} not found; run vite build first or omit --skip-build\n`,
+  );
+  process.exit(1);
+}
 
 const frontend = frontendEntries();
 const modules = goModules();
