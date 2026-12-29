@@ -1,5 +1,5 @@
-import { commandShortcut } from "../commands/registry";
-import type { NativeMenuItem } from "../services/mygo";
+import { getCommand, nativeAccelerator } from "../commands/registry";
+import type { NativeMenuItem } from "../services/backend";
 import { revealLabel, trashLabel, type AppPlatform } from "./platform";
 
 export type MenuTarget =
@@ -20,8 +20,9 @@ export interface ContextMenuOptions {
   canReopen?: boolean;
 }
 
-function accelerator(id: string, platform: AppPlatform): string {
-  return commandShortcut(id, platform);
+function accelerator(id: string, platform: AppPlatform): string | undefined {
+  const command = getCommand(id);
+  return command ? (nativeAccelerator(command, platform) ?? undefined) : undefined;
 }
 
 export function buildContextMenu(

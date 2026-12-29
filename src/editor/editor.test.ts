@@ -813,13 +813,13 @@ describe("task checkbox", () => {
     expect(document.activeElement).toBe(view.contentDOM);
 
     input.focus();
-    const next = pressKey(input, {
+    const unboundCtrlG = pressKey(input, {
       key: "g",
       code: "KeyG",
       ctrlKey: true,
     });
-    expect(next.defaultPrevented).toBe(true);
-    expect(instance.search.snapshot().open).toBe(true);
+    expect(unboundCtrlG.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(input);
   });
 
   it("forwards Ctrl-H, F3 and Shift-F3 from a focused task box", async () => {
@@ -1052,11 +1052,56 @@ describe("task checkbox", () => {
         shiftKey: true,
       });
 
-      expect(previous.defaultPrevented).toBe(true);
-      expect(document.activeElement).toBe(view.contentDOM);
+      expect(previous.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(nextInput);
       instance.destroy();
       editor = undefined as never;
     }
+  });
+
+  it("keeps focus on the task box when find-next or find-previous returns false", async () => {
+    const runNext = vi.fn(() => false);
+    const runPrevious = vi.fn(() => false);
+    const instance = createEditor({
+      parent,
+      doc,
+      mode: "live",
+      platform: "windows",
+      commands: [
+        {
+          id: "test.closed-find-next",
+          label: "Closed Find Next",
+          group: "app",
+          scope: "editor",
+          keys: [{ key: "F3" }],
+          run: runNext,
+        },
+        {
+          id: "test.closed-find-prev",
+          label: "Closed Find Prev",
+          group: "app",
+          scope: "editor",
+          keys: [{ key: "Shift-F3" }],
+          run: runPrevious,
+        },
+      ],
+    });
+    editor = instance;
+    const view = instance.view;
+    instance.search.destroy();
+    await waitForTaskBoxes(view);
+    const input = checkboxes(view)[0]!.querySelector("input")!;
+    input.focus();
+
+    const next = pressKey(input, { key: "F3", code: "F3" });
+    expect(next.defaultPrevented).toBe(true);
+    expect(runNext).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(input);
+
+    const previous = pressKey(input, { key: "F3", code: "F3", shiftKey: true });
+    expect(previous.defaultPrevented).toBe(true);
+    expect(runPrevious).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(input);
   });
 
   it("keeps macOS Control shortcuts away from editor commands", async () => {

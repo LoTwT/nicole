@@ -35,7 +35,7 @@ const SLASH_MENU_GAP = 4;
 
 type SlashTrigger = "/" | "、";
 
-interface SlashAnchor {
+export interface SlashAnchor {
   left: number;
   top: number;
   bottom: number;
@@ -52,6 +52,8 @@ export interface SlashMenuState {
   trigger: SlashTrigger;
   query: string;
   anchor: SlashAnchor;
+  readAnchor?: () => SlashAnchor;
+  subscribe?: (listener: () => void) => () => void;
   items: readonly SlashMenuItem[];
   selectedIndex: number;
   loading: boolean;
@@ -132,6 +134,25 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
   let commandsLoading = false;
   let imeKeyPending = false;
   let imeKeyTimer: ReturnType<typeof setTimeout> | null = null;
+  const geometryListeners = new Set<() => void>();
+  let hostObserver: ResizeObserver | null = null;
+
+  function notifyGeometry() {
+    if (!open || destroyed) return;
+    for (const listener of geometryListeners) listener();
+  }
+
+  function subscribe(listener: () => void): () => void {
+    geometryListeners.add(listener);
+    return () => {
+      geometryListeners.delete(listener);
+    };
+  }
+
+  if (typeof ResizeObserver !== "undefined") {
+    hostObserver = new ResizeObserver(notifyGeometry);
+    hostObserver.observe(view.dom);
+  }
 
   function anchorAtCursor(): SlashAnchor {
     const position = view.state.selection.main.head;
@@ -145,10 +166,13 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
 
   function snapshot(): SlashMenuState | null {
     if (!open) return null;
+    const currentAnchor = anchorAtCursor();
     return {
       trigger: triggerCharacter,
       query,
-      anchor: anchorAtCursor(),
+      anchor: currentAnchor,
+      readAnchor: () => (open && !destroyed ? anchorAtCursor() : currentAnchor),
+      subscribe,
       items,
       selectedIndex,
       loading: commandsLoading,
@@ -438,7 +462,13 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
       }
       return;
     }
-    if (update.selectionSet) syncFromView(update);
+    if (update.selectionSet) {
+      syncFromView(update);
+      return;
+    }
+    if (open && (update.geometryChanged || update.viewportChanged)) {
+      notifyGeometry();
+    }
   });
 
   const menuKeys = Prec.highest(
@@ -513,6 +543,9 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
       if (imeKeyTimer !== null) clearTimeout(imeKeyTimer);
       imeKeyTimer = null;
       imeKeyPending = false;
+      hostObserver?.disconnect();
+      hostObserver = null;
+      geometryListeners.clear();
       view.contentDOM.removeEventListener("compositionend", compositionEnd);
       view.contentDOM.removeEventListener("blur", blur);
       view.dispatch({ effects: compartment.reconfigure([]) });

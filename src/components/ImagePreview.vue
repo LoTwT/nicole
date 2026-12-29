@@ -294,10 +294,11 @@ async function applyZoomWithAnchor(
 }
 
 function setManualScale(scale: number, clientX?: number, clientY?: number) {
+  const nextScale = clampScale(scale);
   void applyZoomWithAnchor(
     () => {
       zoomMode.value = "manual";
-      manualScale.value = scale;
+      manualScale.value = nextScale;
     },
     clientX,
     clientY,
@@ -412,7 +413,13 @@ function handleGestureStart(raw: Event) {
 function handleGestureChange(raw: Event) {
   const event = raw as WebKitGestureEvent;
   event.preventDefault();
-  if (!canZoomControls.value || typeof event.scale !== "number" || event.scale <= 0) return;
+  if (
+    !canZoomControls.value ||
+    typeof event.scale !== "number" ||
+    !Number.isFinite(event.scale) ||
+    event.scale <= 0
+  )
+    return;
   setManualScale(gestureStartScale * event.scale, event.clientX, event.clientY);
 }
 

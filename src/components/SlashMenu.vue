@@ -29,19 +29,25 @@ const showLoading = computed(
 const estimatedHeight = computed(
   () => 40 + props.state.items.length * 32 + (showLoading.value ? 32 : 0),
 );
+function currentAnchor() {
+  return props.state.readAnchor ? props.state.readAnchor() : props.state.anchor;
+}
+
 const position = ref<SlashMenuPlacement>(
   placeSlashMenu(
-    props.state.anchor,
+    currentAnchor(),
     { width: SLASH_MENU_WIDTH, height: estimatedHeight.value },
     { width: window.innerWidth, height: window.innerHeight },
   ),
 );
+let resizeObserver: ResizeObserver | null = null;
+let unsubscribe: (() => void) | null = null;
 
 function updatePosition() {
   const rect = menu.value?.getBoundingClientRect();
   const width = rect && rect.width > 0 ? rect.width : SLASH_MENU_WIDTH;
   const height = rect && rect.height > 0 ? rect.height : estimatedHeight.value;
-  position.value = placeSlashMenu(props.state.anchor, { width, height }, {
+  position.value = placeSlashMenu(currentAnchor(), { width, height }, {
     width: window.innerWidth,
     height: window.innerHeight,
   });
@@ -51,17 +57,45 @@ function selectedItem() {
   return menu.value?.querySelector<HTMLElement>('[aria-selected="true"]');
 }
 
+watch(
+  () => props.state.subscribe,
+  (sub, _previous, onCleanup) => {
+    unsubscribe?.();
+    unsubscribe = sub ? sub(updatePosition) : null;
+    onCleanup(() => {
+      unsubscribe?.();
+      unsubscribe = null;
+    });
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
   updatePosition();
+  document.addEventListener("scroll", updatePosition, true);
   window.addEventListener("resize", updatePosition);
+  if (typeof ResizeObserver !== "undefined" && menu.value) {
+    resizeObserver = new ResizeObserver(updatePosition);
+    resizeObserver.observe(menu.value);
+  }
 });
 
 onBeforeUnmount(() => {
+  unsubscribe?.();
+  unsubscribe = null;
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+  document.removeEventListener("scroll", updatePosition, true);
   window.removeEventListener("resize", updatePosition);
 });
 
 watch(
-  () => [props.state.query, props.state.items.length],
+  () => [
+    props.state,
+    props.state.query,
+    props.state.items.length,
+    props.state.loading,
+  ],
   async () => {
     await nextTick();
     updatePosition();
