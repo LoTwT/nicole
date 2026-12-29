@@ -10,11 +10,13 @@ import {
   editorView,
   entry,
   folder,
+  linkImageDialog,
   mocks,
   mountApp,
   openFile,
   openFolder,
   openPath,
+  pressMod,
   replaceEditorText,
   settle,
   setupAppTestHarness,
@@ -22,6 +24,7 @@ import {
   sidebarButton,
   tabElements,
   tabNamed,
+  typeLinkImageField,
 } from "./test-app-harness";
 
 setupAppTestHarness();
@@ -1067,5 +1070,126 @@ describe("external changes", () => {
     expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# A\n", 1);
     expect(appState.host.textContent).not.toContain("此文件已在磁盘上被删除或移走");
     expect(appState.host.querySelector('[data-tree-path="a.md"]')).not.toBeNull();
+  });
+
+  it("protects open TableDialog, FrontmatterDialog, and dirty LinkImageEditor drafts against silent external replacement", async () => {
+    const initial = "---\ntitle: 原文\n---\n\n[链接](https://example.com)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    await openFile("a.md", initial);
+    mocks.readFile.mockResolvedValue("# Disk Overwrite\n");
+
+    const editTableBtn = [
+      ...appState.host.querySelectorAll<HTMLButtonElement>(".cm-nicole-table button"),
+    ].find((btn) => btn.textContent === "编辑表格")!;
+    editTableBtn.click();
+    await settle();
+    const tableCell = document.querySelector<HTMLInputElement>(
+      '[data-nicole-table-dialog] input[data-table-row="1"][data-table-column="0"]',
+    )!;
+    tableCell.value = "表格草稿";
+    tableCell.dispatchEvent(new Event("input", { bubbles: true }));
+
+    appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
+    await settle();
+    expect(document.querySelector("[data-nicole-table-dialog]")).not.toBeNull();
+    expect(tableCell.value).toBe("表格草稿");
+    expect(editorView().state.doc.toString()).toBe(initial);
+    expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
+
+    dialogButton("取消").click();
+    await settle();
+    mocks.readFile.mockResolvedValueOnce(initial);
+    button("载入磁盘版本").click();
+    await settle();
+    expect(appState.host.textContent).not.toContain("此文件已在 Nicole 之外被修改");
+
+    window.dispatchEvent(
+      new CustomEvent("nicole:run-command", { detail: "document.frontmatter" }),
+    );
+    await settle();
+    const fmValue = document.querySelector<HTMLTextAreaElement>(
+      '[data-frontmatter-dialog] [aria-label="字段 1 值"]',
+    )!;
+    fmValue.value = "Frontmatter 草稿";
+    fmValue.dispatchEvent(new Event("input", { bubbles: true }));
+
+    mocks.readFile.mockResolvedValue("# Disk Overwrite 2\n");
+    appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
+    await settle();
+    expect(document.querySelector("[data-frontmatter-dialog]")).not.toBeNull();
+    expect(fmValue.value).toBe("Frontmatter 草稿");
+    expect(editorView().state.doc.toString()).toBe(initial);
+    expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
+
+    dialogButton("取消").click();
+    await settle();
+    mocks.readFile.mockResolvedValueOnce(initial);
+    button("载入磁盘版本").click();
+    await settle();
+
+    const linkPos = initial.indexOf("链接");
+    editorView().focus();
+    editorView().dispatch({ selection: { anchor: linkPos } });
+    pressMod("k", "KeyK", "macos");
+    await settle();
+    expect(linkImageDialog()).not.toBeNull();
+    typeLinkImageField("文本", "未提交链接草稿");
+    await settle();
+
+    mocks.readFile.mockResolvedValue("# Disk Overwrite 3\n");
+    appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
+    await settle();
+    expect(linkImageDialog()).not.toBeNull();
+    expect(
+      linkImageDialog()?.querySelector<HTMLInputElement>('input[aria-label="文本"]')?.value,
+    ).toBe("未提交链接草稿");
+    expect(editorView().state.doc.toString()).toBe(initial);
+    expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
+  });
+
+  it("reloads silently when LinkImageEditor is untouched, but protects first-time IME composition drafts before compositionend", async () => {
+    const initial = "# 标题\n\n[链接](https://example.com)\n";
+    const reloaded = "# 标题（磁盘更新）\n\n[链接](https://example.com)\n";
+    await openFile("a.md", initial);
+
+    editorView().focus();
+    editorView().dispatch({ selection: { anchor: initial.indexOf("链接") } });
+    pressMod("k", "KeyK", "macos");
+    await settle();
+    expect(linkImageDialog()).not.toBeNull();
+
+    mocks.readFile.mockResolvedValueOnce(reloaded);
+    appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
+    await settle();
+    expect(linkImageDialog()).toBeNull();
+    expect(editorView().state.doc.toString()).toBe(reloaded);
+    expect(appState.host.textContent).not.toContain("此文件已在 Nicole 之外被修改");
+
+    editorView().focus();
+    editorView().dispatch({ selection: { anchor: reloaded.indexOf("链接") } });
+    pressMod("k", "KeyK", "macos");
+    await settle();
+    const textInput = linkImageDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="文本"]',
+    )!;
+    expect(textInput).not.toBeNull();
+
+    textInput.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+    textInput.value = "zhongwen";
+    textInput.dispatchEvent(
+      new InputEvent("input", { bubbles: true, isComposing: true }),
+    );
+
+    mocks.readFile.mockResolvedValueOnce("# Disk Overwrite During IME\n");
+    appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
+    await settle();
+    expect(linkImageDialog()).not.toBeNull();
+    expect(
+      linkImageDialog()?.querySelector<HTMLInputElement>('input[aria-label="文本"]')
+        ?.value,
+    ).toBe("zhongwen");
+    expect(editorView().state.doc.toString()).toBe(reloaded);
+    expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
   });
 });

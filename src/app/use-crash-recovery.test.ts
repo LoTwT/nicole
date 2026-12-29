@@ -242,6 +242,40 @@ describe("useCrashRecovery", () => {
     );
   });
 
+  it("flushes a queued recovery write in finally when a clean tab is marked externally deleted", async () => {
+    const firstWrite = deferred<string>();
+    const saveRecovery = vi
+      .fn()
+      .mockReturnValueOnce(firstWrite.promise)
+      .mockResolvedValueOnce("rec-deleted");
+    const tab = makeDocTab({ id: 1, text: "v1", originalText: "v0" });
+    const { controller } = createHarness({
+      tabs: [tab],
+      backend: { saveRecovery },
+    });
+
+    controller.writeRecoveryCopy(1);
+    expect(saveRecovery).toHaveBeenCalledTimes(1);
+
+    tab.originalText = "v1";
+    tab.externalState = "deleted";
+    controller.writeRecoveryCopy(1);
+    expect(saveRecovery).toHaveBeenCalledTimes(1);
+
+    firstWrite.resolve("rec-initial");
+    await flushMicrotasks();
+
+    expect(saveRecovery).toHaveBeenCalledTimes(2);
+    expect(saveRecovery).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: "v1",
+        baselineUnconfirmed: true,
+      }),
+      1,
+    );
+    expect(tab.recoveryId).toBe("rec-deleted");
+  });
+
   it("deletes orphaned in-flight copy when epoch is invalidated by forgetRecoveryForTab", async () => {
     const writeGate = deferred<string>();
     const tab = makeDocTab({ id: 1, text: "v1", originalText: "v0" });

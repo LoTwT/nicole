@@ -1257,4 +1257,92 @@ describe("paste-plain and unused images cleanup", () => {
     );
   });
 
+  it("blocks native undo, redo, and paste-plain from mutating CodeMirror while Frontmatter, Table, or App modals are open", async () => {
+    await mountApp();
+    const initial = "---\ntitle: 原文\n---\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    await setupWorkspace({ "a.md": initial });
+    await openPath("/notes/a.md");
+
+    const view = editorView();
+    view.focus();
+    view.dispatch({
+      changes: { from: 0, insert: "" },
+      selection: { anchor: initial.length },
+    });
+    type appendFn = () => void;
+    const appendBang: appendFn = () => {
+      view.dispatch({
+        changes: { from: view.state.doc.length, insert: "!\n" },
+        userEvent: "input.type",
+      });
+    };
+    appendBang();
+    const editedDoc = view.state.doc.toString();
+    mocks.readClipboardText.mockResolvedValue("CLIPBOARD");
+
+    window.dispatchEvent(
+      new CustomEvent("nicole:run-command", { detail: "document.frontmatter" }),
+    );
+    await settle();
+    expect(document.querySelector("[data-frontmatter-dialog]")).not.toBeNull();
+    document.body.focus();
+    for (const detail of ["undo", "redo", "paste-plain"] as const) {
+      window.dispatchEvent(new CustomEvent("nicole:edit-command", { detail }));
+    }
+    await settle();
+    expect(view.state.doc.toString()).toBe(editedDoc);
+    dialogButton("取消").click();
+    await settle();
+
+    const editTableBtn = [
+      ...appState.host.querySelectorAll<HTMLButtonElement>(".cm-nicole-table button"),
+    ].find((btn) => btn.textContent === "编辑表格")!;
+    editTableBtn.click();
+    await settle();
+    expect(document.querySelector("[data-nicole-table-dialog]")).not.toBeNull();
+    document.body.focus();
+    for (const detail of ["undo", "redo", "paste-plain"] as const) {
+      window.dispatchEvent(new CustomEvent("nicole:edit-command", { detail }));
+    }
+    await settle();
+    expect(view.state.doc.toString()).toBe(editedDoc);
+    dialogButton("取消").click();
+    await settle();
+
+    appState.pendingFiles = ["/outside/modal-check.md"];
+    appState.openHandler?.();
+    await settle();
+    expect(dialog()?.textContent).toContain("这个文件不在已打开的文件夹中");
+    for (const detail of ["undo", "redo", "paste-plain"] as const) {
+      window.dispatchEvent(new CustomEvent("nicole:edit-command", { detail }));
+    }
+    await settle();
+    expect(view.state.doc.toString()).toBe(editedDoc);
+    dialogButton("取消").click();
+    await settle();
+  });
+
+  it("settles late-resolving opening guard tokens when a preview tab emits settled before beginOpeningGuard resolves", async () => {
+    await mountApp();
+    appState.tree = [
+      entry("manual.pdf", "manual.pdf", { isMarkdown: false, size: 1024 }),
+    ];
+    await openFolder();
+
+    const slowBegin = deferred<number>();
+    mocks.beginOpeningGuard.mockReturnValueOnce(slowBegin.promise);
+    mocks.completeOpeningGuard.mockClear();
+
+    appState.host
+      .querySelector<HTMLElement>('[data-tree-path="manual.pdf"]')!
+      .click();
+    await settle();
+    expect(appState.host.textContent).toContain("无法预览此类型的文件");
+    expect(mocks.completeOpeningGuard).not.toHaveBeenCalled();
+
+    slowBegin.resolve(314);
+    await settle();
+    expect(mocks.completeOpeningGuard).toHaveBeenCalledWith(314);
+  });
+
 });

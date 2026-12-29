@@ -148,11 +148,6 @@ body {
   position: relative;
 }
 
-main:has([data-nicole-table-dialog]),
-[data-editor-host]:has([data-nicole-table-dialog]) {
-  z-index: var(--z-modal);
-}
-
 @keyframes nicole-scrim-in {
   from {
     opacity: 0;
@@ -286,7 +281,6 @@ main:has([data-nicole-table-dialog]),
 
   .cm-scroller,
   .cm-tooltip-autocomplete > ul,
-  .cm-nicole-table-editor,
   .cm-nicole-table-scroll {
     @apply scrollbar-thin;
   }

@@ -54,13 +54,13 @@ describe("multi-tab shell", () => {
     expect(edit).toBeDefined();
     edit!.click();
     await settle();
-    const field = appState.host.querySelector<HTMLInputElement>("[data-nicole-table-dialog] input")!;
+    const field = document.querySelector<HTMLInputElement>("[data-nicole-table-dialog] input")!;
     expect(field).not.toBeNull();
     field.focus();
     const shortcut = new KeyboardEvent("keydown", { key: "w", code: "KeyW", metaKey: true, bubbles: true, cancelable: true });
     field.dispatchEvent(shortcut);
     expect(shortcut.defaultPrevented).toBe(true);
-    expect(appState.host.querySelector("[data-nicole-table-dialog]")).not.toBeNull();
+    expect(document.querySelector("[data-nicole-table-dialog]")).not.toBeNull();
     expect(editorView()).toBe(view);
     const doc = view.state.doc;
     const original = Object.getOwnPropertyDescriptor(document, "execCommand");
@@ -74,6 +74,10 @@ describe("multi-tab shell", () => {
       if (original) Object.defineProperty(document, "execCommand", original);
       else delete (document as unknown as { execCommand?: unknown }).execCommand;
     }
+    dialogButton("取消").click();
+    await settle();
+    expect(document.querySelector("[data-nicole-table-dialog]")).toBeNull();
+    expect(view.contentDOM.contains(document.activeElement)).toBe(true);
   });
 
   it("reorders tabs and opens read-only comparison without replacing the active editor", async () => {
@@ -1290,5 +1294,32 @@ describe("tab persistence on close", () => {
       "# Draft dirty\n",
       1,
     );
+  });
+
+  it("copies Windows backslash absolute paths from tab context menus", async () => {
+    await mountApp();
+    await setupWorkspace({ "sub/a.md": "# Win\n" }, "C:\\Users\\alice\\ws");
+    await openPath("C:\\Users\\alice\\ws\\sub\\a.md");
+
+    mocks.popupNativeMenu.mockResolvedValueOnce("copy-path");
+    tabNamed("a.md").dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+    await settle();
+    expect(mocks.copyText).toHaveBeenLastCalledWith(
+      "C:\\Users\\alice\\ws\\sub\\a.md",
+    );
+  });
+
+  it("copies Windows drive-root absolute paths without double backslashes", async () => {
+    await mountApp();
+    await setupWorkspace({ "sub/b.md": "# Root\n" }, "C:\\");
+    await openPath("C:\\sub\\b.md");
+    mocks.popupNativeMenu.mockResolvedValueOnce("copy-path");
+    tabNamed("b.md").dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+    await settle();
+    expect(mocks.copyText).toHaveBeenLastCalledWith("C:\\sub\\b.md");
   });
 });

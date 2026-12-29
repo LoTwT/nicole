@@ -1499,4 +1499,66 @@ describe("opening guard lifecycle", () => {
     expect(appState.host.querySelector('[data-tree-path="notes"]')).not.toBeNull();
     expect(state.tabs.map((tab: { path: string }) => tab.path)).toEqual(["keep.md"]);
   });
+
+  it("processes all pending opened files sequentially and dismisses every offer ID in finally", async () => {
+    await mountApp();
+    await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
+
+    mocks.acceptSingleFile.mockRejectedValueOnce(new Error("offer denied"));
+    appState.pendingFiles = [
+      { path: "/notes/a.md", offerId: "offer-ws-a" },
+      { path: "/outside/fail.md", offerId: "offer-fail" },
+      { path: "/notes/b.md", offerId: "offer-ws-b" },
+    ];
+    appState.openHandler?.();
+    await settle();
+
+    expect(dialog()?.textContent).toContain("这个文件不在已打开的文件夹中");
+    dialogButton("只打开这个文件").click();
+    await settle();
+
+    expect(mocks.dismissOfferedFile).toHaveBeenCalledWith(
+      "/notes/a.md",
+      "offer-ws-a",
+    );
+    expect(mocks.dismissOfferedFile).toHaveBeenCalledWith(
+      "/outside/fail.md",
+      "offer-fail",
+    );
+    expect(mocks.dismissOfferedFile).toHaveBeenCalledWith(
+      "/notes/b.md",
+      "offer-ws-b",
+    );
+    expect(editorView().state.doc.toString()).toBe("# B\n");
+    expect(
+      [...appState.host.querySelectorAll('[role="tab"]')].map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(["a.md", "b.md"]);
+  });
+
+  it("unconditionally prevents default WebView navigation on dragover and drop before startup and outside startState", async () => {
+    const settingsGate = deferred<ReturnType<typeof defaultSettings>>();
+    mocks.getSettings.mockReturnValueOnce(settingsGate.promise);
+    await mountApp();
+
+    const preReadyOver = new Event("dragover", { bubbles: true, cancelable: true });
+    const preReadyDrop = new Event("drop", { bubbles: true, cancelable: true });
+    window.dispatchEvent(preReadyOver);
+    window.dispatchEvent(preReadyDrop);
+    expect(preReadyOver.defaultPrevented).toBe(true);
+    expect(preReadyDrop.defaultPrevented).toBe(true);
+
+    settingsGate.resolve(defaultSettings());
+    await settle();
+
+    await openFile("a.md", "# Open\n");
+    const root = appState.host.firstElementChild as HTMLElement;
+    const activeOver = new Event("dragover", { bubbles: true, cancelable: true });
+    const activeDrop = new Event("drop", { bubbles: true, cancelable: true });
+    root.dispatchEvent(activeOver);
+    root.dispatchEvent(activeDrop);
+    expect(activeOver.defaultPrevented).toBe(true);
+    expect(activeDrop.defaultPrevented).toBe(true);
+  });
 });

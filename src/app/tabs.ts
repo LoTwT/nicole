@@ -1,5 +1,5 @@
 import { history, historyField, isolateHistory } from "@codemirror/commands";
-import { ChangeSet, EditorState } from "@codemirror/state";
+import { ChangeSet, EditorState, Transaction } from "@codemirror/state";
 
 import type { SavedSelection, EditorRestoreState } from "../editor";
 import type { LargeDocumentAssessment } from "../editor/large-document";
@@ -106,8 +106,8 @@ export function tabCloseProblems(model: DocumentTabModel): string[] {
 }
 
 function parentName(path: string): string {
-  const slash = path.lastIndexOf("/");
-  return slash === -1 ? "" : path.slice(0, slash);
+  const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return slash <= 0 ? "" : path.slice(0, slash);
 }
 
 export interface DistinguishablePath {
@@ -180,6 +180,51 @@ function clamp(value: number, length: number): number {
   return Math.max(0, Math.min(length, value));
 }
 
+function hasSavedSelection(
+  selection: SavedSelection | null | undefined,
+): selection is SavedSelection {
+  return (
+    Boolean(selection) &&
+    Array.isArray(selection?.ranges) &&
+    selection.ranges.length > 0
+  );
+}
+
+function normalizeSnapshotSelection(
+  selection: SavedSelection | null | undefined,
+  docLength: number,
+): SavedSelection {
+  if (!hasSavedSelection(selection)) {
+    return { ranges: [{ anchor: 0, head: 0 }], main: 0 };
+  }
+  const ranges = selection.ranges.map((range) => {
+    const anchor = clamp(
+      typeof range.anchor === "number" && Number.isFinite(range.anchor)
+        ? Math.trunc(range.anchor)
+        : 0,
+      docLength,
+    );
+    const rawHead = range.head ?? range.anchor;
+    const head = clamp(
+      typeof rawHead === "number" && Number.isFinite(rawHead)
+        ? Math.trunc(rawHead)
+        : anchor,
+      docLength,
+    );
+    return { anchor, head };
+  });
+  const main = Math.min(
+    Math.max(
+      0,
+      typeof selection.main === "number" && Number.isInteger(selection.main)
+        ? selection.main
+        : 0,
+    ),
+    ranges.length - 1,
+  );
+  return { ranges, main };
+}
+
 export function mapSnapshotForReplacement(
   snapshot: EditorRestoreState | null,
   oldText: string,
@@ -214,29 +259,49 @@ export function mapSnapshotForReplacement(
   );
 
   let selection: SavedSelection | null = null;
-  if (
-    snapshot.selection &&
-    Array.isArray(snapshot.selection.ranges) &&
-    snapshot.selection.ranges.length > 0
-  ) {
-    const ranges = snapshot.selection.ranges.map((range) => {
-      const anchor = clamp(
-        changes.mapPos(clamp(range.anchor, oldText.length)),
-        newText.length,
-      );
-      const head = clamp(
-        changes.mapPos(clamp(range.head ?? range.anchor, oldText.length)),
-        newText.length,
-      );
-      return { anchor, head };
-    });
+  if (hasSavedSelection(snapshot.selection)) {
+    const normalized = normalizeSnapshotSelection(
+      snapshot.selection,
+      oldText.length,
+    );
+    const ranges = normalized.ranges.map((range) => ({
+      anchor: clamp(changes.mapPos(range.anchor), newText.length),
+      head: clamp(changes.mapPos(range.head ?? range.anchor), newText.length),
+    }));
     selection = {
       ranges,
-      main: Math.min(
-        Math.max(0, snapshot.selection.main),
-        ranges.length - 1,
-      ),
+      main: normalized.main,
     };
+  }
+
+  let mappedHistory: unknown = null;
+  if (snapshot.history != null) {
+    try {
+      const state = EditorState.fromJSON(
+        {
+          doc: oldText,
+          selection: normalizeSnapshotSelection(
+            snapshot.selection,
+            oldText.length,
+          ),
+          history: snapshot.history,
+        },
+        {
+          extensions: [
+            history(),
+            EditorState.allowMultipleSelections.of(true),
+          ],
+        },
+        { history: historyField },
+      );
+      const next = state.update({
+        changes,
+        annotations: Transaction.addToHistory.of(false),
+      }).state;
+      mappedHistory = next.toJSON({ history: historyField }).history ?? null;
+    } catch {
+      mappedHistory = null;
+    }
   }
 
   const scrollTopLine =
@@ -252,7 +317,7 @@ export function mapSnapshotForReplacement(
 
   return {
     selection,
-    history: null,
+    history: mappedHistory,
     scrollTopLine,
     scrollTopOffset: snapshot.scrollTopOffset,
   };
@@ -283,24 +348,23 @@ export function referenceUpdatedSnapshot(
     update.content,
     update.updatedContent,
   )!;
-  const maxPos = update.content.length;
-  const clampedSelection = snapshot.selection
-    ? {
-        ...snapshot.selection,
-        ranges: snapshot.selection.ranges.map((r) => ({
-          anchor: Math.min(maxPos, Math.max(0, r.anchor)),
-          head: Math.min(maxPos, Math.max(0, r.head ?? r.anchor)),
-        })),
-      }
-    : undefined;
+  const hadSelection = hasSavedSelection(snapshot.selection);
   try {
     const state = EditorState.fromJSON(
       {
         doc: update.content,
-        ...(clampedSelection ? { selection: clampedSelection } : {}),
-        ...(snapshot.history ? { history: snapshot.history } : {}),
+        selection: normalizeSnapshotSelection(
+          snapshot.selection,
+          update.content.length,
+        ),
+        ...(snapshot.history != null ? { history: snapshot.history } : {}),
       },
-      { extensions: [history()] },
+      {
+        extensions: [
+          history(),
+          EditorState.allowMultipleSelections.of(true),
+        ],
+      },
       { history: historyField },
     );
     const next = state.update({
@@ -314,10 +378,15 @@ export function referenceUpdatedSnapshot(
     }).state;
     return {
       ...mapped,
-      selection: next.selection.toJSON(),
-      history: next.toJSON({ history: historyField }).history,
+      selection: hadSelection
+        ? (next.selection.toJSON() as SavedSelection)
+        : null,
+      history: next.toJSON({ history: historyField }).history ?? null,
     };
   } catch {
-    return mapped;
+    return {
+      ...mapped,
+      history: null,
+    };
   }
 }
