@@ -13,17 +13,15 @@ jobs:
   draft-release:
     name: Validate the tag and create the draft release
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       version: ${{ steps.validate.outputs.version }}
       tag_prefix: ${{ steps.validate.outputs.tag_prefix }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Bun
+      - name: Set up toolchain
         uses: ./.github/actions/setup-toolchain
-        with:
-          go: "false"
       - name: Validate the tag, the changelog and the update configuration
         id: validate
         shell: bash
@@ -119,11 +117,68 @@ jobs:
           '
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag_prefix=$prefix" >> "$GITHUB_OUTPUT"
-      - name: Create the draft release
+      - name: Reject existing non-draft release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          set -eu
+          set -o pipefail
+          err_file=$(mktemp)
+          trap 'rm -f "$err_file"' EXIT
+          if existing=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,url 2>"$err_file"); then
+            if ! printf '%s\n' "$existing" | jq -e '.isDraft == true' > /dev/null; then
+              url=$(printf '%s\n' "$existing" | jq -r '.url // empty' 2>/dev/null || true)
+              echo "ERROR: release $GITHUB_REF_NAME already exists and is not a draft${url:+ ($url)}" >&2
+              exit 1
+            fi
+          else
+            err_msg=$(cat "$err_file")
+            if [ "$err_msg" != "release not found" ]; then
+              printf 'ERROR: failed to query release %s:\n%s\n' "$GITHUB_REF_NAME" "$err_msg" >&2
+              exit 1
+            fi
+          fi
+      - name: Run pre-release checks
+        shell: bash
+        run: |
+          set -eu
+          bun run typecheck
+          bunx vite build
+          bun run check:bundle
+          bun run test
+          bun scripts/generate-third-party-licenses.mjs --skip-build
+          git diff --exit-code
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "gofmt found unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
+          go vet ./...
+          go test ./...
+      - name: Create the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          set -o pipefail
+          err_file=$(mktemp)
+          trap 'rm -f "$err_file"' EXIT
+          if existing=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,url 2>"$err_file"); then
+            if ! printf '%s\n' "$existing" | jq -e '.isDraft == true' > /dev/null; then
+              url=$(printf '%s\n' "$existing" | jq -r '.url // empty' 2>/dev/null || true)
+              echo "ERROR: release $GITHUB_REF_NAME already exists and is not a draft${url:+ ($url)}" >&2
+              exit 1
+            fi
+            echo "Reusing existing draft release for $GITHUB_REF_NAME"
+          else
+            err_msg=$(cat "$err_file")
+            if [ "$err_msg" != "release not found" ]; then
+              printf 'ERROR: failed to query release %s:\n%s\n' "$GITHUB_REF_NAME" "$err_msg" >&2
+              exit 1
+            fi
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
               --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
           fi
@@ -518,12 +573,12 @@ jobs:
           fi
           gh release upload "$tag" "$sums_dir/SHA256SUMS" --repo "$repo" --clobber
           verify_dir=$(mktemp -d)
-          gh release download "$tag" --repo "$repo" --dir "$verify_dir" --clobber
+          gh release download "$tag" --repo "$repo" --pattern SHA256SUMS --dir "$verify_dir" --clobber
           if ! cmp -s "$sums_dir/SHA256SUMS" "$verify_dir/SHA256SUMS"; then
             echo "ERROR: the uploaded SHA256SUMS differs from the regenerated file — re-run this publish job"
             exit 1
           fi
-          if ! ( cd "$verify_dir" && sha256sum -c --strict SHA256SUMS ); then
+          if ! ( cd "$sums_dir" && sha256sum -c --strict "$verify_dir/SHA256SUMS" ); then
             echo "ERROR: an asset does not match SHA256SUMS — re-run this publish job"
             exit 1
           fi
@@ -554,7 +609,7 @@ jobs:
             echo "ERROR: SHA256SUMS has no line for $stored — re-run the $(platform_job "$name") job"
             fail=1
           done
-          for f in "$verify_dir"/*.delta; do
+          for f in "$sums_dir"/*.delta; do
             if [ ! -e "$f" ]; then
               continue
             fi

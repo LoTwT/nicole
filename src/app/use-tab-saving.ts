@@ -70,8 +70,11 @@ export function useTabSaving(options: TabSavingOptions) {
     writeSingleFile,
     ...options.backend,
   };
-  const win = options.windowTarget ?? window;
-  const doc = options.documentTarget ?? document;
+  const win =
+    options.windowTarget ?? (typeof window === "undefined" ? null : window);
+  const doc =
+    options.documentTarget ??
+    (typeof document === "undefined" ? null : document);
 
   let saveQueue: Promise<boolean> = Promise.resolve(true);
   const saveTimers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -437,7 +440,7 @@ export function useTabSaving(options: TabSavingOptions) {
   }
 
   function handleVisibilityChange() {
-    if (doc.visibilityState === "hidden") {
+    if (doc?.visibilityState === "hidden") {
       saveBeforeExit();
     } else {
       options.onFlushAuxiliary?.();
@@ -447,17 +450,17 @@ export function useTabSaving(options: TabSavingOptions) {
   function mount() {
     if (mounted) return;
     mounted = true;
-    win.addEventListener("beforeunload", saveBeforeExit);
-    win.addEventListener("pagehide", saveBeforeExit);
-    doc.addEventListener("visibilitychange", handleVisibilityChange);
+    win?.addEventListener("beforeunload", saveBeforeExit);
+    win?.addEventListener("pagehide", saveBeforeExit);
+    doc?.addEventListener("visibilitychange", handleVisibilityChange);
   }
 
   function dispose() {
     if (mounted) {
       mounted = false;
-      win.removeEventListener("beforeunload", saveBeforeExit);
-      win.removeEventListener("pagehide", saveBeforeExit);
-      doc.removeEventListener("visibilitychange", handleVisibilityChange);
+      win?.removeEventListener("beforeunload", saveBeforeExit);
+      win?.removeEventListener("pagehide", saveBeforeExit);
+      doc?.removeEventListener("visibilitychange", handleVisibilityChange);
     }
     clearAllTimers();
   }

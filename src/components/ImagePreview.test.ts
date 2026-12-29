@@ -315,6 +315,75 @@ describe("ImagePreview", () => {
     ).toBeGreaterThan(afterGesture);
   });
 
+  it("clamps wheel and WebKit gesture zooming strictly within 25%–400%", async () => {
+    const mounted = mountPreview();
+    const canvas = mounted.host.querySelector<HTMLElement>(
+      "[data-image-preview-canvas]",
+    )!;
+    const img = mounted.host.querySelector<HTMLImageElement>("img")!;
+    setCanvasMetrics(canvas, { clientWidth: 848, clientHeight: 648 });
+    await simulateImageLoad(img, 400, 400);
+
+    const scaleText = () =>
+      mounted.host.querySelector("[data-image-scale]")?.textContent?.trim();
+    const zoomOutBtn = () =>
+      mounted.host.querySelector<HTMLButtonElement>('button[aria-label="缩小 -"]')!;
+    const zoomInBtn = () =>
+      mounted.host.querySelector<HTMLButtonElement>('button[aria-label="放大 +"]')!;
+
+    for (let index = 0; index < 8; index++) {
+      canvas.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaY: 100,
+          metaKey: true,
+          cancelable: true,
+        }),
+      );
+      await nextTick();
+    }
+    expect(scaleText()).toBe("25%");
+    expect(img.style.width).toBe("100px");
+    expect(zoomOutBtn().disabled).toBe(true);
+
+    for (let index = 0; index < 12; index++) {
+      canvas.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaY: -100,
+          ctrlKey: true,
+          cancelable: true,
+        }),
+      );
+      await nextTick();
+    }
+    expect(scaleText()).toBe("400%");
+    expect(img.style.width).toBe("1600px");
+    expect(zoomInBtn().disabled).toBe(true);
+
+    canvas.dispatchEvent(
+      Object.assign(new Event("gesturestart", { cancelable: true }), {
+        scale: 1,
+      }),
+    );
+    canvas.dispatchEvent(
+      Object.assign(new Event("gesturechange", { cancelable: true }), {
+        scale: 0.01,
+      }),
+    );
+    await nextTick();
+    expect(scaleText()).toBe("25%");
+    expect(img.style.width).toBe("100px");
+
+    canvas.dispatchEvent(
+      Object.assign(new Event("gesturechange", { cancelable: true }), {
+        scale: 50,
+      }),
+    );
+    await nextTick();
+    expect(scaleText()).toBe("400%");
+    expect(img.style.width).toBe("1600px");
+    canvas.dispatchEvent(new Event("gestureend", { cancelable: true }));
+  });
+
   it("pans only when clicking inside the scroll viewport and not on scrollbars", async () => {
     const mounted = mountPreview();
     const canvas = mounted.host.querySelector<HTMLElement>(

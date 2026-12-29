@@ -299,7 +299,7 @@ Go（internal/app/，由根目录 main.go 启动）
 - 文件树的“用默认应用打开”在 Go 端按白名单分类：图片、PDF、纯文本和常见办公文档可直接打开；已知启动器类型（PATHEXT、macOS 脚本/快捷方式、Linux `.desktop` 等）直接拒绝；其他类型和 Unix 可执行文件必须先经过 Go 弹出的原生确认框，页面无法绕过。详见[文件操作](specs/workspace.md#打开方式的安全规则)。
 - 链接打开先经过 `src/app/link-navigation.ts` 的只读分类，不把任意地址直接交给系统或文件接口。HTTP(S) 只走 `Application.OpenExternalURL` 的 Go URL 校验和 `Shell.OpenExternal`；工作区 Markdown 相对/根相对路径归一后进入原有 `ReadFile` 根、隐藏目录、`node_modules`、普通文件和符号链接守卫，已授权且同物理路径的单文件标签只复用内存、不重新授权；工作区可见目录内的非 Markdown 本地文件经词法可见守卫与 `InspectVisibleFile` 校验后在应用内打开对应只读预览标签或占位页（不在正文直拉外部程序，不存在、目录或符号链接仅提示且不建空标签）；单文件标签页不获得任何相对文件读取或打开授权。路径/fragment 各只做一次 URI 解码，Markdown 转义和字符引用在分类前单遍解释，且只有完整命名引用会解码；标题锚点未完整解析时不当作缺失。见[链接导航](specs/workspace.md#链接导航)。
 - 系统“打开方式”传入的路径先记为带独立 offer ID 的“已提供”，不会自动授权；`AcceptSingleFile` 只接受路径和当前 offer ID 都匹配的提供项，页面不能凭任意字符串自行授权，旧确认也不能消费后来到达的新 offer。打开父目录是一次性授权，成功打开后由 Go 消耗，取消或失败后由页面按 ID 调用 `DismissOfferedFile` 消耗；当授权来源只是系统文件时，根目录、盘符根目录和主目录在前后端都拒绝。`app:open-file` 只是“有新文件”的信号，页面收到后调用 `TakePendingOpenedFilesWithOffers` 清空队列，避免事件与启动时读取重复交付。
-- 原生右键菜单只接收菜单项 ID、文字、快捷键、禁用状态和页面坐标，不接收命令或文件内容；菜单项由 Go 组装，选择结果只把 ID 返回页面。正文与图片预览的 WebView 右键菜单删除“重新载入”“后退”“前进”以及“在新窗口打开图像”“下载图像”“拷贝图像地址”（保留原生“拷贝图像”），非开发构建还删除“检查元素”。
+- 原生右键菜单只接收菜单项 ID、文字、快捷键、禁用状态和页面坐标，不接收命令或文件内容；菜单项由 Go 组装，选择结果只把 ID 返回页面。正文与图片预览的 WebView 右键菜单删除“重新载入”“后退”“前进”、“打开链接”“在新窗口打开链接”“下载链接”以及“在新窗口打开图像”“下载图像”“拷贝图像地址”（保留原生“拷贝链接”与“拷贝图像”），非开发构建还删除“检查元素”。
 - 文件关联只让系统把 `.md` 路径交给 `App.OnOpenFile`；在用户于页面确认“只打开这个文件”之前，Go 不读写该文件。
 - 设置存储、标签页布局、单文件授权和恢复副本都只使用 Go 的文件接口；测试和开发构建通过 `NICOLE_USER_DATA_DIR` 指向临时目录，避免修改用户正在使用的数据（见[开发](development.md#数据隔离)）。标签页布局只接受当前根目录，路径只用于显示和恢复，不能授权访问文件。应用启动时请求单实例锁；不同的 `NICOLE_USER_DATA_DIR` 使用独立的锁命名空间，因此隔离的测试/开发实例不会被误转交给安装版。
 - 图片协议只映射当前工作区，handler 在启动时注册，运行时读取可替换的工作区状态。
@@ -308,7 +308,7 @@ Go（internal/app/，由根目录 main.go 启动）
 - 工作区可以在运行时关闭。`CloseWorkspace` 清空根并递增 `generation`，依赖根目录的服务返回“没有打开工作区”或 404，内存中的磁盘哈希被清除；`WorkspaceTabs` 和 `Recovery` 不再读写该根的记录，页面不能借关闭后的旧 `generation` 访问原目录。见[工作区与文件](specs/workspace.md#没有打开的根目录)。
 - 协议只接受 `.png`、`.jpg`、`.jpeg`、`.gif`、`.webp`、`.svg`，只接受 GET 和 HEAD；路径经过与文件读写相同的检查并用 `os.Root` 打开，越界、隐藏目录、`node_modules`、符号链接逃逸和目录都返回 404。
 - 响应显式设置 `Content-Type`、`X-Content-Type-Options: nosniff` 和 `Cache-Control: private, no-cache`，不会把伪装成图片的 HTML 当页面执行；URL 中的 `generation` 保证切换工作区不命中旧目录缓存，同时允许对原地修改的图片重新校验生效。
-- **顶层导航**：MyGo 把已注册协议的页面当作受信任页面，因此窗口通过 `OnWillNavigate` 取消任何顶层导航到 `nicole-image:` 的请求。图片只在 `<img>` 中加载，不会被打开成可调用 Go 的文档。
+- **顶层导航与宿主信任边界**：MyGo 默认把自定义协议、`file:` 和 `about:` 页面当作可调用 Go 方法的受信任页面。主窗口通过 `OnWillNavigate` 只放行应用自身前端源 `mygo://localhost`（开发模式下额外放行当前 Vite `devUrl` 源），取消 `nicole-image:`、`file:`、`about:`、`data:`、`blob:` 与外部 `http(s):` 等其余顶层导航，并通过 `SetWindowOpenHandler` 拒绝打开新窗口，既防止本地文件或图片协议借导航取得 Go IPC 权限，也避免拖拽或原生链接动作在未触发 `OnClose` 保存前卸载页面。PDF 导出的隐藏打印窗口同时启用临时会话与 `PageOptions.Untrusted`（并锁定 `about:blank`、拒绝新窗口），使 `about:blank` 打印页不能调用 Go IPC 或接收广播事件，宿主自身的 `EvalContext` 与 `PrintToPDF` 仍正常工作；导出保存对话框以 `CallerWindow(ctx)` 绑定发起窗口。
 - **SVG**：SVG 可能内嵌脚本。页面只用 `<img>` 加载图片；导入时去掉 BOM、XML 声明、注释和 DOCTYPE 后要求第一个元素是 `<svg`。协议响应同时设置 `Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; sandbox`，即使直接访问 SVG，脚本也不会执行，外部资源和内嵌对象也不会加载。因此允许显示工作区里的 SVG，但禁止它成为可执行页面。
 
 ## 主要风险

@@ -192,6 +192,10 @@ func TestTrimPageContextMenu(t *testing.T) {
 		{ID: mygo.ContextMenuReload, Label: "Reload"},
 		{ID: mygo.ContextMenuBack, Label: "Back"},
 		{ID: mygo.ContextMenuForward, Label: "Forward"},
+		{ID: mygo.ContextMenuOpenLink, Label: "Open Link"},
+		{ID: mygo.ContextMenuOpenLinkInNewWindow, Label: "Open Link in New Window"},
+		{ID: mygo.ContextMenuDownloadLink, Label: "Download Linked File"},
+		{ID: mygo.ContextMenuCopyLink, Label: "Copy Link"},
 		{ID: mygo.ContextMenuOpenImageInNewWindow, Label: "Open Image"},
 		{ID: mygo.ContextMenuDownloadImage, Label: "Download Image"},
 		{ID: mygo.ContextMenuCopyImageURL, Label: "Copy Image URL"},
@@ -204,6 +208,9 @@ func TestTrimPageContextMenu(t *testing.T) {
 		mygo.ContextMenuReload,
 		mygo.ContextMenuBack,
 		mygo.ContextMenuForward,
+		mygo.ContextMenuOpenLink,
+		mygo.ContextMenuOpenLinkInNewWindow,
+		mygo.ContextMenuDownloadLink,
 		mygo.ContextMenuOpenImageInNewWindow,
 		mygo.ContextMenuDownloadImage,
 		mygo.ContextMenuCopyImageURL,
@@ -215,6 +222,9 @@ func TestTrimPageContextMenu(t *testing.T) {
 	}
 	if menu.ItemByID(mygo.ContextMenuUndo) == nil {
 		t.Error("context menu lost Undo")
+	}
+	if menu.ItemByID(mygo.ContextMenuCopyLink) == nil {
+		t.Error("context menu lost Copy Link")
 	}
 	if menu.ItemByID(mygo.ContextMenuCopyImage) == nil {
 		t.Error("context menu lost Copy Image")

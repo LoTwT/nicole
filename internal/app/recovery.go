@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -60,14 +59,25 @@ func newDiskHashes() *diskHashes {
 	return &diskHashes{hashes: map[string]string{}}
 }
 
+func hashBytesHex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 func (h *diskHashes) record(absolute string, data []byte) {
 	if h == nil || absolute == "" {
 		return
 	}
-	sum := sha256.Sum256(data)
+	h.recordHex(absolute, hashBytesHex(data))
+}
+
+func (h *diskHashes) recordHex(absolute, sum string) {
+	if h == nil || absolute == "" {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.hashes[filepath.Clean(absolute)] = hex.EncodeToString(sum[:])
+	h.hashes[filepath.Clean(absolute)] = sum
 }
 
 func (h *diskHashes) lookup(absolute string) (string, bool) {
@@ -423,6 +433,9 @@ func hasUnsafeWorkspaceAncestor(root, rel string) bool {
 		candidate := filepath.Join(root, filepath.FromSlash(dir))
 		resolved, err := filepath.EvalSymlinks(candidate)
 		if err == nil {
+			if info, statErr := os.Stat(resolved); statErr != nil || !info.IsDir() {
+				return true
+			}
 			resolvedRel := relativeToRoot(root, resolved)
 			if resolvedRel == "" {
 				return true
@@ -454,45 +467,38 @@ func (r *Recovery) workspaceDiskState(entry storedRecovery, root string) (string
 		return "", recoveryStateChanged, false, "无法读取文件夹"
 	}
 	defer rootFS.Close()
-	relOS := filepath.FromSlash(entry.Path)
-	info, err := rootFS.Lstat(relOS)
-	if errors.Is(err, fs.ErrNotExist) {
-		if hasUnsafeWorkspaceAncestor(root, entry.Path) {
-			return "", recoveryStateChanged, false, "路径已不可用"
-		}
-		return "", recoveryStateMissing, true, ""
-	}
+
+	candidate := filepath.Join(root, filepath.FromSlash(entry.Path))
+	target, err := resolveExistingFile(root, entry.Path)
 	if err != nil {
-		return "", recoveryStateChanged, false, "无法读取文件"
-	}
-	if _, err := resolveExistingFile(root, entry.Path); err != nil {
-		return "", recoveryStateChanged, false, "符号链接无法读取"
-	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		info, err = rootFS.Stat(relOS)
-		if err != nil {
+		if linfo, lerr := os.Lstat(candidate); lerr == nil && linfo.Mode()&fs.ModeSymlink != 0 {
 			return "", recoveryStateChanged, false, "符号链接无法读取"
 		}
-	}
-	if !info.Mode().IsRegular() {
-		return "", recoveryStateChanged, false, "不是普通文件"
-	}
-	if info.Size() > maxRecoveryFileBytes {
-		return "", recoveryStateChanged, false, "文件过大"
-	}
-	file, err := rootFS.Open(relOS)
-	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			if hasUnsafeWorkspaceAncestor(root, entry.Path) {
+				return "", recoveryStateChanged, false, "路径已不可用"
+			}
+			return "", recoveryStateMissing, true, ""
+		}
+		if errors.Is(err, errPathOutside) || errors.Is(err, errIgnoredFolder) || errors.Is(err, errNotMarkdown) {
+			return "", recoveryStateChanged, false, "符号链接无法读取"
+		}
 		return "", recoveryStateChanged, false, "无法读取文件"
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxRecoveryFileBytes+1))
+
+	data, _, err := readVerifiedRegularFile(rootFS, target, maxRecoveryFileBytes, nil)
 	if err != nil {
-		return "", recoveryStateChanged, false, "无法读取文件"
+		switch {
+		case errors.Is(err, errFileReadLimit):
+			return "", recoveryStateChanged, false, "文件过大"
+		case errors.Is(err, errVerifiedNotRegular):
+			return "", recoveryStateChanged, false, "不是普通文件"
+		default:
+			return "", recoveryStateChanged, false, "无法读取文件"
+		}
 	}
-	if len(data) > maxRecoveryFileBytes {
-		return "", recoveryStateChanged, false, "文件过大"
-	}
-	return string(data), recoveryDiskState(entry, string(data)), true, ""
+	text := string(data)
+	return text, recoveryDiskState(entry, text), true, ""
 }
 
 func (r *Recovery) singleDiskState(entry storedRecovery) (string, string, bool, string) {
@@ -517,14 +523,13 @@ func checkRestorableSinglePath(value string) (bool, error) {
 	}
 	info, err := os.Lstat(clean)
 	if errors.Is(err, fs.ErrNotExist) {
-		parent, evalErr := filepath.EvalSymlinks(filepath.Dir(clean))
-		if evalErr == nil && filepath.Clean(filepath.Join(parent, filepath.Base(clean))) != clean {
-			return false, fmt.Errorf("%w: %q changed location", errRecoveryUnrestorable, clean)
+		if err := checkRestorableSingleAncestor(filepath.Dir(clean)); err != nil {
+			return false, err
 		}
 		return false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %v", errRecoveryUnrestorable, err)
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
 		return false, fmt.Errorf("%w: %q is a symbolic link", errRecoveryUnrestorable, clean)
@@ -539,14 +544,39 @@ func checkRestorableSinglePath(value string) (bool, error) {
 	return true, nil
 }
 
+func checkRestorableSingleAncestor(dir string) error {
+	ancestor := filepath.Clean(dir)
+	for {
+		info, err := os.Lstat(ancestor)
+		if errors.Is(err, fs.ErrNotExist) {
+			parent := filepath.Dir(ancestor)
+			if parent == ancestor {
+				return fmt.Errorf("%w: %q has no existing parent", errRecoveryUnrestorable, dir)
+			}
+			ancestor = parent
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %v", errRecoveryUnrestorable, err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("%w: %q changed location", errRecoveryUnrestorable, dir)
+		}
+		resolved, err := filepath.EvalSymlinks(ancestor)
+		if err != nil || filepath.Clean(resolved) != ancestor {
+			return fmt.Errorf("%w: %q changed location", errRecoveryUnrestorable, dir)
+		}
+		return nil
+	}
+}
+
 func (r *Recovery) RestoreSingleFile(id string) (SingleFile, error) {
 	if !validRecoveryID(id) {
 		return SingleFile{}, fmt.Errorf("%w: %q", errRecoveryInvalidID, id)
 	}
 	r.consumedMu.Lock()
-	consumed := r.consumed[id]
-	r.consumedMu.Unlock()
-	if consumed {
+	defer r.consumedMu.Unlock()
+	if r.consumed[id] {
 		return SingleFile{}, fmt.Errorf("%w: %q", errRecoveryConsumed, id)
 	}
 	entry, err := r.store.get(id)
@@ -564,9 +594,7 @@ func (r *Recovery) RestoreSingleFile(id string) (SingleFile, error) {
 		return SingleFile{}, fmt.Errorf("%w: single-file service unavailable", errRecoveryNotAllowed)
 	}
 	r.singleFiles.grantRecovered(clean)
-	r.consumedMu.Lock()
 	r.consumed[id] = true
-	r.consumedMu.Unlock()
 	return SingleFile{Path: clean, Name: filepath.Base(clean)}, nil
 }
 

@@ -327,10 +327,12 @@ export function inspectKeybinding(
     };
   }
   const primary = platform === "macos" ? "meta" : "ctrl";
+  const reservedKeys =
+    platform === "macos"
+      ? ["c", "x", "v", "a", ",", "q", "h", "m"]
+      : ["c", "x", "v", "a", ","];
   if (
-    ["c", "x", "v", "a", "q", "h", "m", ","].some(
-      (key) => canonical === `${primary}-${key}`,
-    ) ||
+    reservedKeys.some((key) => canonical === `${primary}-${key}`) ||
     /^(?:alt|meta)-tab$/.test(canonical)
   ) {
     return { kind: "error", message: "此快捷键由系统或基础文本操作保留" };

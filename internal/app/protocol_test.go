@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo"
 )
 
 func imageRequest(state *workspaceState, method, target string) *httptest.ResponseRecorder {
@@ -149,19 +151,70 @@ func TestImageProtocolWithoutWorkspace(t *testing.T) {
 	}
 }
 
-func TestIsImageURL(t *testing.T) {
+func TestMainWindowNavigationGuard(t *testing.T) {
+	t.Setenv("MYGO_DEV_URL", "")
+
 	for _, test := range []struct {
-		url  string
-		want bool
+		url          string
+		allowRelease bool
+		allowDev     bool
 	}{
-		{"nicole-image://localhost/1/assets/a.png", true},
-		{"NICOLE-IMAGE://localhost/1/assets/a.svg", true},
-		{"mygo://localhost/", false},
-		{"https://example.com/a.png", false},
-		{"nicole-images://localhost/a.png", false},
+		{"mygo://localhost/", true, true},
+		{"mygo://localhost/index.html#heading", true, true},
+		{"MYGO://LOCALHOST/?tab=1", true, true},
+		{"http://localhost:5173/", false, true},
+		{"http://localhost:5173/src/main.ts", false, true},
+		{"http://localhost:8080/", false, false},
+		{"https://localhost:5173/", false, false},
+		{"nicole-image://localhost/1/assets/a.png", false, false},
+		{"NICOLE-IMAGE://localhost/1/assets/a.svg", false, false},
+		{"file:///tmp/evil.html", false, false},
+		{"file://localhost/tmp/evil.svg", false, false},
+		{"about:blank", false, false},
+		{"about:srcdoc", false, false},
+		{"data:text/html,<script>alert(1)</script>", false, false},
+		{"blob:mygo://localhost/1234", false, false},
+		{"blob:http://localhost:5173/1234", false, false},
+		{"https://example.com/docs", false, false},
+		{"javascript:alert(1)", false, false},
+		{"mygo://user@localhost/", false, false},
+		{"mygo://localhost:5173/", false, false},
+		{"mygo://elsewhere/", false, false},
+		{"mygo://localhost/\nnext", false, false},
+		{"", false, false},
 	} {
-		if got := isImageURL(test.url); got != test.want {
-			t.Errorf("isImageURL(%q) = %v, want %v", test.url, got, test.want)
+		releaseEvent := &mygo.NavigateEvent{URL: test.url}
+		guardMainWindowNavigation(releaseEvent, false)
+		if gotAllowed := !releaseEvent.DefaultPrevented(); gotAllowed != test.allowRelease {
+			t.Errorf("release navigation %q allowed = %v, want %v", test.url, gotAllowed, test.allowRelease)
+		}
+
+		devEvent := &mygo.NavigateEvent{URL: test.url}
+		guardMainWindowNavigation(devEvent, true)
+		if gotAllowed := !devEvent.DefaultPrevented(); gotAllowed != test.allowDev {
+			t.Errorf("dev navigation %q allowed = %v, want %v", test.url, gotAllowed, test.allowDev)
 		}
 	}
+
+	t.Setenv("MYGO_DEV_URL", "http://127.0.0.1:5173")
+	if !isAllowedMainNavigationURL("http://127.0.0.1:5173/", true) {
+		t.Error("configured MYGO_DEV_URL origin was blocked in dev mode")
+	}
+	if isAllowedMainNavigationURL("http://127.0.0.1:5173/", false) {
+		t.Error("configured MYGO_DEV_URL origin was allowed in release mode")
+	}
+	if isAllowedMainNavigationURL("http://localhost:5173/", true) {
+		t.Error("default dev origin remained allowed when MYGO_DEV_URL overrode it")
+	}
+
+	t.Setenv("MYGO_DEV_URL", "file:///tmp/dev")
+	if isAllowedMainNavigationURL("file:///tmp/dev", true) {
+		t.Error("non-HTTP(S) MYGO_DEV_URL was allowed")
+	}
+
+	if got := denyMainWindowOpen(mygo.WindowOpenRequest{URL: "https://example.com", UserInitiated: true}); got != nil {
+		t.Errorf("denyMainWindowOpen returned %+v, want nil", got)
+	}
+	lockMainWindowNavigation(nil, false)
+	guardMainWindowNavigation(nil, false)
 }

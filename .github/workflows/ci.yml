@@ -26,13 +26,13 @@ jobs:
         run: bun run typecheck
       - name: Check entry bundle closure
         run: |
-          bun run build:web
+          bunx vite build
           bun run check:bundle
       - name: Test frontend
         run: bun run test
       - name: Check generated third-party licenses
         run: |
-          bun run licenses
+          bun scripts/generate-third-party-licenses.mjs --skip-build
           git diff --exit-code
       - name: Check formatting
         shell: bash

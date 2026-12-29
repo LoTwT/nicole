@@ -704,4 +704,52 @@ describe("slash menu positioning", () => {
       }),
     ).toEqual({ left: 8, top: 8, placement: "below" });
   });
+
+  it("exposes live cursor coordinates and notifies geometry subscribers on host resize", () => {
+    const observed: { callback: ResizeObserverCallback; target: Element }[] = [];
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    class FakeResizeObserver {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        observed.push({ callback: this.callback, target });
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver =
+      FakeResizeObserver as unknown as typeof ResizeObserver;
+
+    try {
+      const view = mount();
+      let currentCoords = { left: 120, right: 128, top: 180, bottom: 200 };
+      const coordsSpy = vi
+        .spyOn(view, "coordsAtPos")
+        .mockImplementation(() => currentCoords);
+
+      type(view, "/");
+      expect(state?.anchor).toEqual({ left: 120, top: 180, bottom: 200 });
+      expect(state?.readAnchor?.()).toEqual({ left: 120, top: 180, bottom: 200 });
+
+      const onGeometry = vi.fn();
+      const unsubscribe = state?.subscribe?.(onGeometry);
+
+      currentCoords = { left: 160, right: 168, top: 90, bottom: 110 };
+      expect(state?.readAnchor?.()).toEqual({ left: 160, top: 90, bottom: 110 });
+
+      const hostEntry = observed.find((entry) => entry.target === view.dom);
+      expect(hostEntry).toBeDefined();
+      hostEntry?.callback([], {} as ResizeObserver);
+      expect(onGeometry).toHaveBeenCalledTimes(1);
+
+      unsubscribe?.();
+      hostEntry?.callback([], {} as ResizeObserver);
+      expect(onGeometry).toHaveBeenCalledTimes(1);
+      coordsSpy.mockRestore();
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver;
+    }
+  });
 });

@@ -3,11 +3,14 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 )
 
@@ -15,7 +18,7 @@ func exportForTest(t *testing.T, format string) (*DocumentExports, ExportDestina
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "中文."+format)
 	e := NewDocumentExports()
-	e.pick = func(_, _ string) (string, error) { return path, nil }
+	e.pick = func(_ context.Context, _, _ string) (string, error) { return path, nil }
 	destination, err := e.Pick(context.Background(), format, "中文.md")
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +44,7 @@ func TestExportHTMLChosenDestinationIsSingleUse(t *testing.T) {
 
 func TestExportPickCancellationAndSourceExtension(t *testing.T) {
 	e := NewDocumentExports()
-	e.pick = func(_, name string) (string, error) {
+	e.pick = func(_ context.Context, _, name string) (string, error) {
 		if name != "中文.html" {
 			t.Errorf("default name: %q", name)
 		}
@@ -51,7 +54,9 @@ func TestExportPickCancellationAndSourceExtension(t *testing.T) {
 	if err != nil || !result.Canceled || result.Token != "" {
 		t.Fatalf("cancel: %+v, %v", result, err)
 	}
-	e.pick = func(_, _ string) (string, error) { return filepath.Join(t.TempDir(), "source.md"), nil }
+	e.pick = func(_ context.Context, _, _ string) (string, error) {
+		return filepath.Join(t.TempDir(), "source.md"), nil
+	}
 	if _, err := e.Pick(context.Background(), "html", "中文"); err == nil {
 		t.Fatal("accepted Markdown as export target")
 	}
@@ -143,5 +148,110 @@ func TestExportClipboardOffersHTMLAndPlainTextTogether(t *testing.T) {
 	}
 	if err := e.CopyRichText("<p><strong>中文</strong></p>", "中文"); err == nil || !strings.Contains(err.Error(), "clipboard denied") {
 		t.Fatalf("copy error: %v", err)
+	}
+}
+
+func TestValidateExportHTML(t *testing.T) {
+	if err := validateExportHTML(""); err == nil {
+		t.Error("accepted empty HTML")
+	}
+	if err := validateExportHTML(string([]byte{'<', 'p', '>', 0xff, '<', '/', 'p', '>'})); err == nil {
+		t.Error("accepted invalid UTF-8 HTML")
+	}
+	if err := validateExportHTML(strings.Repeat("a", maxExportBytes)); err != nil {
+		t.Errorf("rejected HTML at 48 MiB limit: %v", err)
+	}
+	if err := validateExportHTML(strings.Repeat("a", maxExportBytes+1)); err == nil {
+		t.Error("accepted HTML over 48 MiB limit")
+	}
+}
+
+func TestExportGrantLifetimeAndPendingCap(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	e := NewDocumentExports()
+	e.now = func() time.Time { return now }
+
+	index := 0
+	e.pick = func(_ context.Context, format, _ string) (string, error) {
+		index++
+		return filepath.Join(dir, fmt.Sprintf("out-%d.%s", index, format)), nil
+	}
+
+	tokens := make([]string, 0, 8)
+	for range 8 {
+		dest, err := e.Pick(context.Background(), "html", "笔记.md")
+		if err != nil {
+			t.Fatalf("Pick within 8-grant cap failed: %v", err)
+		}
+		tokens = append(tokens, dest.Token)
+	}
+	if _, err := e.Pick(context.Background(), "html", "笔记.md"); err == nil {
+		t.Fatal("accepted 9th pending export grant")
+	}
+
+	now = now.Add(exportGrantLifetime + time.Second)
+	if _, err := e.SaveHTML(context.Background(), tokens[0], "<p>expired</p>"); err == nil {
+		t.Fatal("accepted expired export grant")
+	}
+
+	canceledExpired := 0
+	e.grants[tokens[1]].cancel = func() { canceledExpired++ }
+	fresh, err := e.Pick(context.Background(), "html", "笔记.md")
+	if err != nil {
+		t.Fatalf("Pick after grant expiry failed to prune expired grants: %v", err)
+	}
+	if canceledExpired != 1 || len(e.grants) != 1 || e.grants[fresh.Token] == nil {
+		t.Fatalf("grants after expiry prune: len=%d canceled=%d", len(e.grants), canceledExpired)
+	}
+}
+
+func TestExportPickUsesCallerWindowAndUntrustedPrintPage(t *testing.T) {
+	originalCallerWindow := exportCallerWindow
+	originalSaveDialog := exportSaveDialog
+	t.Cleanup(func() {
+		exportCallerWindow = originalCallerWindow
+		exportSaveDialog = originalSaveDialog
+	})
+
+	type callerCtxKey struct{}
+	ctx := context.WithValue(context.Background(), callerCtxKey{}, "export-caller")
+	expectedWindow := &mygo.Window{}
+	targetPath := filepath.Join(t.TempDir(), "测试.pdf")
+
+	var sawCallerCtx bool
+	exportCallerWindow = func(got context.Context) *mygo.Window {
+		sawCallerCtx = got == ctx
+		return expectedWindow
+	}
+	var gotParent *mygo.Window
+	var gotDefaultPath string
+	exportSaveDialog = func(options mygo.SaveDialogOptions) (string, error) {
+		gotParent = options.Parent
+		gotDefaultPath = options.DefaultPath
+		return targetPath, nil
+	}
+
+	e := NewDocumentExports()
+	dest, err := e.Pick(ctx, "pdf", "测试.md")
+	if err != nil || dest.Token == "" {
+		t.Fatalf("Pick = %+v, %v", dest, err)
+	}
+	if !sawCallerCtx || gotParent != expectedWindow {
+		t.Fatalf("dialog parent did not come from CallerWindow(ctx): sawCtx=%v gotParent=%p want=%p", sawCallerCtx, gotParent, expectedWindow)
+	}
+	if gotDefaultPath != "测试.pdf" {
+		t.Errorf("DefaultPath = %q, want %q", gotDefaultPath, "测试.pdf")
+	}
+
+	printOptions := exportPrintWindowOptions()
+	if !printOptions.Hidden || !printOptions.SkipTaskbar {
+		t.Errorf("print window visibility = Hidden:%v SkipTaskbar:%v, want both true", printOptions.Hidden, printOptions.SkipTaskbar)
+	}
+	if !printOptions.Page.Untrusted {
+		t.Error("PDF print window PageOptions.Untrusted is false, want true")
+	}
+	if printOptions.Page.Session == nil || !printOptions.Page.Session.IsEphemeral() {
+		t.Error("PDF print window PageOptions.Session is not ephemeral")
 	}
 }
