@@ -58,6 +58,7 @@ import {
   containsRelativePath,
   displayPath,
   isInFolder,
+  joinWorkspacePath,
   relativeParent,
   relativePath,
 } from "./app/paths";
@@ -94,6 +95,10 @@ import {
   useCrashRecovery,
 } from "./app/use-crash-recovery";
 import { useGlobalShortcuts } from "./app/use-global-shortcuts";
+import {
+  useOpeningGuard,
+  type OpeningGuardHandle,
+} from "./app/use-opening-guard";
 import { usePopoversAndFocus } from "./app/use-popovers-and-focus";
 import { useSettingsStore } from "./app/use-settings-store";
 import { useTabSaving } from "./app/use-tab-saving";
@@ -163,10 +168,11 @@ import {
   type LinkImageEditorSession,
   type LinkImageFieldValues,
   type SavedSelection,
+  type TableEditorSession,
 } from "./editor";
 import { EMPTY_FIND_OPTIONS } from "./editor/find";
 import { isTaskCheckboxFocused } from "./editor/checkbox-focus";
-import { TABLE_DIALOG_EVENT, tableEditorDialogOpen } from "./editor/tables";
+import type { MarkdownTable } from "./editor/tables/model";
 import {
   extractHeadingsWithStatus,
   pendingHeadingScanner,
@@ -188,12 +194,10 @@ import {
 } from "./image-url";
 import {
   acceptSingleFile,
-  beginOpeningGuard,
   cancelDocumentExport,
   checkForUpdates as checkForUpdatesInGo,
   chooseDocumentExport,
   closeWorkspace as closeWorkspaceInGo,
-  completeOpeningGuard,
   copyRichDocument,
   dismissOfferedFile,
   finishClose,
@@ -297,6 +301,7 @@ const topBar = ref<InstanceType<typeof TopBar> | null>(null);
 const palette = ref<InstanceType<typeof CommandPalette> | null>(null);
 const frontmatterDialogComponent: ShallowRef<Component | null> =
   shallowRef(null);
+const tableDialogComponent: ShallowRef<Component | null> = shallowRef(null);
 const unusedImagesDialogComponent: ShallowRef<Component | null> =
   shallowRef(null);
 let loadingUnusedImagesDialog = false;
@@ -321,6 +326,14 @@ const frontmatterSession = shallowRef<{
   draft: FrontmatterDraft;
   applyFrontmatter: ApplyFrontmatterFn;
 } | null>(null);
+const tableDialogState = shallowRef<{
+  id: number;
+  tabId: number;
+  session: TableEditorSession;
+} | null>(null);
+let nextTableDialogId = 1;
+let tableDialogOpenSequence = 0;
+let pendingTableDialogTabId: number | null = null;
 const exportJob = shallowRef<{ controller: AbortController; token: string; current: () => boolean } | null>(null);
 const referenceRenamePhase = ref<"preparing" | "confirming" | "writing" | null>(null);
 const referenceRenameEvents: WorkspaceFileEvent[] = [];
@@ -475,70 +488,19 @@ const shortcutRecording = ref(false);
 setCommandKeybindings({}, () => { void shortcutRevision.value; });
 
 let interruptedOpening: OpeningRecord | null = null;
-let activeOpeningToken: number | null = null;
-let openingCompleteFrame: number | null = null;
-let openingCompleteFallback: ReturnType<typeof setTimeout> | null = null;
-let activePreviewGuard: {
-  tabId: number;
-  settled: boolean;
-  token: number | null;
-} | null = null;
+const openingGuard = useOpeningGuard();
 let pendingPreviewFocusTabId: number | null = null;
 
 const FilePreview = defineAsyncComponent({
   loader: () => import("./components/FilePreview.vue"),
   onError(_error, _retry, fail) {
-    if (activePreviewGuard !== null) {
-      handlePreviewSettled(activePreviewGuard.tabId);
-    }
+    openingGuard.cancelCurrent();
     fail();
   },
 });
 const filePreviewRef = ref<{ focusPreview: () => void } | null>(null);
 const imageBackdrop = ref<ImageBackdrop>("checker");
 const previewWordWrap = ref(false);
-
-function cancelOpeningGuardTimers() {
-  if (openingCompleteFrame !== null) {
-    cancelAnimationFrame(openingCompleteFrame);
-    openingCompleteFrame = null;
-  }
-  if (openingCompleteFallback !== null) {
-    clearTimeout(openingCompleteFallback);
-    openingCompleteFallback = null;
-  }
-}
-
-function finishActiveOpeningGuard() {
-  cancelOpeningGuardTimers();
-  const token = activeOpeningToken;
-  activeOpeningToken = null;
-  if (token !== null) {
-    void completeOpeningGuard(token).catch(() => {});
-  }
-}
-
-function scheduleOpeningGuardFallback(token: number, delayMs = 4000) {
-  cancelOpeningGuardTimers();
-  activeOpeningToken = token;
-  openingCompleteFallback = setTimeout(() => {
-    if (activeOpeningToken !== token) return;
-    finishActiveOpeningGuard();
-  }, delayMs);
-}
-
-function scheduleOpeningGuardComplete(token: number) {
-  cancelOpeningGuardTimers();
-  activeOpeningToken = token;
-  const finish = () => {
-    if (activeOpeningToken !== token) return;
-    finishActiveOpeningGuard();
-  };
-  openingCompleteFallback = setTimeout(finish, 2000);
-  openingCompleteFrame = requestAnimationFrame(() => {
-    openingCompleteFrame = requestAnimationFrame(finish);
-  });
-}
 
 interface UnusedImagesState {
   generation: number;
@@ -785,13 +747,19 @@ async function pastePlainText() {
     target.view.state.readOnly ||
     target.view.compositionStarted ||
     target.view.composing ||
-    documentDialogOpen()
+    isAnyModalBlocking({ includeDocumentDialog: true })
   ) {
     return;
   }
   try {
     const text = await readClipboardText();
-    if (editor !== target || !text) return;
+    if (
+      editor !== target ||
+      !text ||
+      isAnyModalBlocking({ includeDocumentDialog: true })
+    ) {
+      return;
+    }
     target.insertPlainText(text);
   } catch {
     showNotice("无法读取剪贴板文字", "danger");
@@ -1834,11 +1802,17 @@ function tabKey(tab: Pick<DocumentTabModel, "kind" | "path">): string {
 }
 
 function workspaceAbsolutePath(root: string, path: string): string {
-  return `${root.replace(/[\\/]+$/, "")}/${path}`;
+  return joinWorkspacePath(root, path);
 }
 
 function sameFilePath(left: string, right: string): boolean {
-  return left.replace(/\\/g, "/") === right.replace(/\\/g, "/");
+  const normalize = (value: string) => {
+    const slashed = value.replace(/\\/g, "/");
+    return /^[a-z]:(?=\/|$)/.test(slashed)
+      ? `${slashed[0]!.toUpperCase()}${slashed.slice(1)}`
+      : slashed;
+  };
+  return normalize(left) === normalize(right);
 }
 
 function isTabForWorkspacePath(
@@ -2098,7 +2072,7 @@ function previewFolderFor(path: string): string {
   const parent = relativeParent(path);
   return parent === "."
     ? displayPath(root, homeDir.value)
-    : displayPath(`${root}/${parent}`, homeDir.value);
+    : displayPath(workspaceAbsolutePath(root, parent), homeDir.value);
 }
 
 function normalizePreviewKind(
@@ -2184,10 +2158,19 @@ function snapshotActiveEditor() {
   });
 }
 
-function clearEditor() {
-  activePreviewGuard = null;
+function clearEditor(options?: { preserveGuardId?: number }) {
   pendingPreviewFocusTabId = null;
-  finishActiveOpeningGuard();
+  if (
+    options?.preserveGuardId === undefined ||
+    openingGuard.currentId() !== options.preserveGuardId
+  ) {
+    openingGuard.cancelCurrent();
+  }
+  tableDialogOpenSequence += 1;
+  pendingTableDialogTabId = null;
+  const openTable = tableDialogState.value;
+  tableDialogState.value = null;
+  openTable?.session.dispose();
   frontmatterSession.value = null;
   closeLinkImageEditor({ restoreFocus: false });
   slashMenu?.destroy();
@@ -2219,17 +2202,12 @@ function clearEditor() {
 async function mountActive(
   focus = true,
   navigationIntent?: number,
-  preAcquiredOpeningToken?: number | null,
+  preAcquiredGuard?: OpeningGuardHandle | null,
 ): Promise<WorkspaceActivation | null> {
   const sequence = ++mountSequence;
-  clearEditor();
+  clearEditor({ preserveGuardId: preAcquiredGuard?.id });
   const releasePreAcquired = () => {
-    if (
-      typeof preAcquiredOpeningToken === "number" &&
-      preAcquiredOpeningToken > 0
-    ) {
-      void completeOpeningGuard(preAcquiredOpeningToken).catch(() => {});
-    }
+    preAcquiredGuard?.cancel();
   };
   const target = findTab(activeTabId.value);
   if (target === null || !isEditableTab(target)) {
@@ -2254,113 +2232,85 @@ async function mountActive(
   }
   const restore = tab.snapshot;
   tab.snapshot = null;
-  const openingToken =
-    typeof preAcquiredOpeningToken === "number" && preAcquiredOpeningToken > 0
-      ? preAcquiredOpeningToken
-      : null;
-  const guardPromise =
-    openingToken === null && tab.kind === "workspace"
-      ? beginOpeningGuard(
-          "workspace",
-          workspace.value?.root ?? "",
-          tab.path,
-        ).catch(() => 0)
-      : null;
-  host.replaceChildren();
-  editor = createEditor({
-    parent: host,
-    doc: tab.text,
-    mode: effectiveEditorMode.value,
-    writingPreferences: writingPreference.value,
-    platform: platform.value,
-    restore: restore ?? undefined,
-    find: findOptions,
-    linkCompletion: {
-      getSource: () => tab.kind === "workspace" && currentMarkdown.value?.id === tab.id && workspace.value?.generation === tab.generation ? tab.path : null,
-      getFiles: () => linkCompletionFiles.value,
-      getIdentity: () => `${workspace.value?.root}:${workspace.value?.generation}:${tab.id}:${tab.path}`,
-    },
-    resolveImage: (src) =>
-      tab.kind === "workspace"
-        ? resolveImageUrl(src, tab.path, tab.generation)
-        : null,
-    onPasteImage: (ticket) => imageInsertion.handlePaste(ticket),
-    onChange: (text) => {
-      handleEditorChange(tab.id, text);
-      refreshWritingStatistics();
-    },
-    onCompositionStart: () => handleEditorCompositionStart(tab.id),
-    onCompositionEnd: () => handleEditorCompositionEnd(tab.id),
-    onSelectionChange: handleWritingSelectionChange,
-    onEditLinkImage: handleEditLinkImage,
-    onOpenLink: (source) => {
-      void openLinkAddress(source);
-    },
-  });
-  mountedEditorTabId = tab.id;
-  mountedEditorForceSource = isForceSource.value;
-  if (referenceRenamePhase.value !== null) editor.setReadOnly(true);
-  editorComposing.value = false;
-  refreshFormatToolbarState();
-  refreshWritingStatistics();
-  const activation =
-    navigationIntent === undefined
-      ? null
-      : captureWorkspaceActivation(tab, navigationIntent);
-  editorRevision.value += 1;
-  slashMenu = createSlashMenu({
-    view: editor.view,
-    platform: platform.value,
-    commands: () => slashCommandList(workspaceSnippetCommands.value),
-    enabled: () => slashEnabled.value[effectiveEditorMode.value],
-    onOpen: () => {
-      void refreshSnippetCommands();
-    },
-    onClose: () => {
-      clearSnippetCommands();
-    },
-    onChange: (state) => {
-      slashState.value = state;
-    },
-  });
-  findController.value = editor.search;
-  if (focus) {
-    editor.focus();
-  }
-  const mountedEditor = editor;
-  if (openingToken !== null) {
-    scheduleOpeningGuardComplete(openingToken);
-  } else if (guardPromise !== null) {
-    let guardSettled = false;
-    let guardToken: number | null = null;
-    const markSettled = () => {
-      guardSettled = true;
-      if (guardToken !== null) {
-        const token = guardToken;
-        guardToken = null;
-        if (activeOpeningToken === token) {
-          finishActiveOpeningGuard();
-        } else {
-          void completeOpeningGuard(token).catch(() => {});
-        }
-      }
-    };
-    cancelOpeningGuardTimers();
-    openingCompleteFallback = setTimeout(markSettled, 2000);
-    openingCompleteFrame = requestAnimationFrame(() => {
-      openingCompleteFrame = requestAnimationFrame(markSettled);
+  const guard =
+    preAcquiredGuard ??
+    (tab.kind === "workspace"
+      ? openingGuard.begin({
+          tabId: tab.id,
+          kind: "workspace",
+          root: workspace.value?.root ?? "",
+          path: tab.path,
+        })
+      : null);
+  try {
+    host.replaceChildren();
+    editor = createEditor({
+      parent: host,
+      doc: tab.text,
+      mode: effectiveEditorMode.value,
+      writingPreferences: writingPreference.value,
+      platform: platform.value,
+      restore: restore ?? undefined,
+      find: findOptions,
+      linkCompletion: {
+        getSource: () => tab.kind === "workspace" && currentMarkdown.value?.id === tab.id && workspace.value?.generation === tab.generation ? tab.path : null,
+        getFiles: () => linkCompletionFiles.value,
+        getIdentity: () => `${workspace.value?.root}:${workspace.value?.generation}:${tab.id}:${tab.path}`,
+      },
+      resolveImage: (src) =>
+        tab.kind === "workspace"
+          ? resolveImageUrl(src, tab.path, tab.generation)
+          : null,
+      onPasteImage: (ticket) => imageInsertion.handlePaste(ticket),
+      onChange: (text) => {
+        handleEditorChange(tab.id, text);
+        refreshWritingStatistics();
+      },
+      onCompositionStart: () => handleEditorCompositionStart(tab.id),
+      onCompositionEnd: () => handleEditorCompositionEnd(tab.id),
+      onSelectionChange: handleWritingSelectionChange,
+      onEditLinkImage: handleEditLinkImage,
+      onEditTable: handleEditTable,
+      onOpenLink: (source) => {
+        void openLinkAddress(source);
+      },
     });
-    void guardPromise.then((token) => {
-      if (typeof token !== "number" || token <= 0) return;
-      if (editor !== mountedEditor || guardSettled) {
-        void completeOpeningGuard(token).catch(() => {});
-        return;
-      }
-      guardToken = token;
-      activeOpeningToken = token;
+    mountedEditorTabId = tab.id;
+    mountedEditorForceSource = isForceSource.value;
+    if (referenceRenamePhase.value !== null) editor.setReadOnly(true);
+    editorComposing.value = false;
+    refreshFormatToolbarState();
+    refreshWritingStatistics();
+    const activation =
+      navigationIntent === undefined
+        ? null
+        : captureWorkspaceActivation(tab, navigationIntent);
+    editorRevision.value += 1;
+    slashMenu = createSlashMenu({
+      view: editor.view,
+      platform: platform.value,
+      commands: () => slashCommandList(workspaceSnippetCommands.value),
+      enabled: () => slashEnabled.value[effectiveEditorMode.value],
+      onOpen: () => {
+        void refreshSnippetCommands();
+      },
+      onClose: () => {
+        clearSnippetCommands();
+      },
+      onChange: (state) => {
+        slashState.value = state;
+      },
     });
+    findController.value = editor.search;
+    if (focus) {
+      editor.focus();
+    }
+    guard?.scheduleAfterPaint(2000);
+    return activation;
+  } catch (error) {
+    guard?.cancel();
+    throw error;
   }
-  return activation;
 }
 
 function executeSlashCommand(index: number) {
@@ -2419,14 +2369,7 @@ function requestPreviewFocus(tabId: number) {
 }
 
 function handlePreviewSettled(tabId: number) {
-  const guard = activePreviewGuard;
-  if (guard === null || guard.tabId !== tabId) {
-    return;
-  }
-  guard.settled = true;
-  if (guard.token !== null) {
-    scheduleOpeningGuardComplete(guard.token);
-  }
+  openingGuard.settleTab(tabId);
 }
 
 function handlePreviewMetaUpdate(
@@ -2451,46 +2394,20 @@ function handlePreviewMetaUpdate(
 function activatePreviewTab(
   tab: DocumentTabModel,
   focus: boolean,
-  preAcquiredOpeningToken?: number | null,
+  preAcquiredGuard?: OpeningGuardHandle | null,
 ) {
   if (focus) {
     requestPreviewFocus(tab.id);
   }
-  const token =
-    typeof preAcquiredOpeningToken === "number" && preAcquiredOpeningToken > 0
-      ? preAcquiredOpeningToken
-      : null;
-  const guard = {
-    tabId: tab.id,
-    settled: false,
-    token,
-  };
-  activePreviewGuard = guard;
-  if (token !== null) {
-    scheduleOpeningGuardFallback(token);
-    return;
-  }
-  const root = workspace.value?.root ?? "";
-  if (root === "") {
-    return;
-  }
-  void beginOpeningGuard("workspace", root, tab.path)
-    .catch(() => 0)
-    .then((acquired) => {
-      if (typeof acquired !== "number" || acquired <= 0) {
-        return;
-      }
-      if (activePreviewGuard !== guard || activeTabId.value !== tab.id) {
-        void completeOpeningGuard(acquired).catch(() => {});
-        return;
-      }
-      guard.token = acquired;
-      if (guard.settled) {
-        scheduleOpeningGuardComplete(acquired);
-      } else {
-        scheduleOpeningGuardFallback(acquired);
-      }
+  const guard =
+    preAcquiredGuard ??
+    openingGuard.begin({
+      tabId: tab.id,
+      kind: "workspace",
+      root: workspace.value?.root ?? "",
+      path: tab.path,
     });
+  guard.armFallback(4000);
 }
 
 function isMissingInspectError(error: unknown): boolean {
@@ -3231,36 +3148,31 @@ async function applyWorkspace(folder: {
       if (active?.kind === "workspace") {
         rememberRecentWorkspaceFile(context.root, active.path);
       }
-      let restoredOpeningToken: number | null = null;
+      let restoredGuard: OpeningGuardHandle | null = null;
       const shouldGuardRestored =
         active?.kind === "workspace" || active?.kind === "preview";
       if (active !== null && shouldGuardRestored) {
-        try {
-          const token = await beginOpeningGuard(
-            "workspace",
-            context.root,
-            active.path,
-          );
-          restoredOpeningToken =
-            typeof token === "number" && token > 0 ? token : null;
-        } catch {
-          restoredOpeningToken = null;
-        }
+        restoredGuard = openingGuard.begin({
+          tabId: active.id,
+          kind: "workspace",
+          root: context.root,
+          path: active.path,
+          fallbackMs: 4000,
+        });
+        await restoredGuard.waitReady();
         if (
           !isCurrentWorkspace(context.root, context.generation) ||
           activeTabId.value !== active.id
         ) {
-          if (restoredOpeningToken !== null) {
-            void completeOpeningGuard(restoredOpeningToken).catch(() => {});
-          }
+          restoredGuard.cancel();
           return true;
         }
       }
       if (active?.kind === "preview") {
-        clearEditor();
-        activatePreviewTab(active, true, restoredOpeningToken);
+        clearEditor({ preserveGuardId: restoredGuard?.id });
+        activatePreviewTab(active, true, restoredGuard);
       } else {
-        await mountActive(true, undefined, restoredOpeningToken);
+        await mountActive(true, undefined, restoredGuard);
       }
     } else if (keepSingle && lastWorkspaceActivePath === null) {
       lastWorkspaceActivePath = restored.activePath;
@@ -4045,6 +3957,49 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
   schedulePersistTabs();
 }
 
+function hasUncommittedLinkImageDraft(tabId: number): boolean {
+  const state = linkImageEditor.value;
+  if (
+    state === null ||
+    !state.session.valid ||
+    mountedEditorTabId !== tabId ||
+    activeTabId.value !== tabId ||
+    state.fieldRevision === 0
+  ) {
+    return false;
+  }
+  const dialogEl = document.querySelector<HTMLElement>(
+    "[data-link-image-editor]",
+  );
+  if (dialogEl === null) {
+    return true;
+  }
+  const inputs = dialogEl.querySelectorAll<HTMLInputElement>(
+    "[data-link-image-fields] input",
+  );
+  if (inputs.length !== state.initialFields.length * 2) {
+    return true;
+  }
+  return state.initialFields.some(
+    (initial, index) =>
+      inputs[index * 2]?.value !== initial.text ||
+      inputs[index * 2 + 1]?.value !== initial.url,
+  );
+}
+
+function hasOpenDocumentOverlayDraft(tabId: number): boolean {
+  if (frontmatterSession.value?.tabId === tabId) {
+    return true;
+  }
+  if (
+    tableDialogState.value?.tabId === tabId ||
+    pendingTableDialogTabId === tabId
+  ) {
+    return true;
+  }
+  return hasUncommittedLinkImageDraft(tabId);
+}
+
 async function handleExternalModification(tabId: number) {
   const tab = findTab(tabId);
   if (tab === null || tab.kind !== "workspace") {
@@ -4056,6 +4011,7 @@ async function handleExternalModification(tabId: number) {
   if (
     isWriteInFlight(tabId) ||
     isDirty(tab) ||
+    hasOpenDocumentOverlayDraft(tabId) ||
     tab.saveError !== null ||
     tab.mixedLineEndings
   ) {
@@ -4094,6 +4050,7 @@ async function handleExternalModification(tabId: number) {
   if (
     current.text !== captured.text ||
     isDirty(current) ||
+    hasOpenDocumentOverlayDraft(tabId) ||
     current.saveError !== null ||
     isWriteInFlight(tabId)
   ) {
@@ -4685,17 +4642,37 @@ async function receiveOpenedFiles() {
     .then(async () => {
       await waitForDialogClosed();
       const entries = await runAfterReferenceRename(takePendingOpenedEntries);
-      const last = entries.at(-1);
-      if (last) {
+      for (const item of entries) {
         try {
-          await runAfterReferenceRename(() => handleOpenedPath(last.path, last.offerId));
+          await waitForDialogClosed();
+          await runAfterReferenceRename(() =>
+            handleOpenedPath(item.path, item.offerId),
+          );
+        } catch {
         } finally {
-          await dismissOfferedFile(last.path, last.offerId).catch(() => {});
+          await dismissOfferedFile(item.path, item.offerId).catch(() => {});
         }
       }
     })
     .catch(() => {});
   await openedFilesQueue;
+}
+
+function isNativeTextField(
+  element: Element | null,
+): element is HTMLInputElement | HTMLTextAreaElement {
+  if (element instanceof HTMLTextAreaElement) return true;
+  if (!(element instanceof HTMLInputElement)) return false;
+  const type = element.type.toLowerCase();
+  return (
+    type !== "checkbox" &&
+    type !== "radio" &&
+    type !== "range" &&
+    type !== "button" &&
+    type !== "submit" &&
+    type !== "reset" &&
+    type !== "file"
+  );
 }
 
 function handleEditCommand(event: Event) {
@@ -4704,7 +4681,20 @@ function handleEditCommand(event: Event) {
     return;
   }
   const activeElement = document.activeElement;
+  const modalBlocking = isAnyModalBlocking({ includeDocumentDialog: true });
+  const activeTextField =
+    isNativeTextField(activeElement) &&
+    (!modalBlocking ||
+      activeElement.closest('[role="dialog"][aria-modal="true"]') !== null)
+      ? activeElement
+      : null;
   if (command === "paste-plain") {
+    if (modalBlocking) {
+      if (activeTextField !== null) {
+        void pastePlainTextIntoInput(activeTextField);
+      }
+      return;
+    }
     const target = editor;
     if (target !== null && isTaskCheckboxFocused(target.view)) {
       return;
@@ -4713,23 +4703,24 @@ function handleEditCommand(event: Event) {
       return;
     }
     const editorFocused =
-      !documentDialogOpen() &&
       target !== null &&
       (target.view.hasFocus || target.view.dom.contains(activeElement));
     if (editorFocused) {
       void pastePlainText();
       return;
     }
-    if (
-      activeElement instanceof HTMLInputElement ||
-      activeElement instanceof HTMLTextAreaElement
-    ) {
-      void pastePlainTextIntoInput(activeElement);
+    if (activeTextField !== null) {
+      void pastePlainTextIntoInput(activeTextField);
     }
     return;
   }
-  if (documentDialogOpen()) {
-    document.execCommand(command);
+  if (modalBlocking) {
+    if (
+      activeTextField !== null &&
+      typeof document.execCommand === "function"
+    ) {
+      document.execCommand(command);
+    }
     return;
   }
   const target = editor;
@@ -4740,7 +4731,9 @@ function handleEditCommand(event: Event) {
     target !== null &&
     (target.view.hasFocus || target.view.dom.contains(activeElement));
   if (!editorFocused) {
-    document.execCommand(command);
+    if (typeof document.execCommand === "function") {
+      document.execCommand(command);
+    }
     return;
   }
   if (command === "undo") {
@@ -4769,7 +4762,7 @@ function runChromeCommand(id: string) {
 }
 
 function runToolbarCommand(id: string) {
-  if (editorComposing.value || documentDialogOpen()) return;
+  if (editorComposing.value || isAnyModalBlocking({ includeDocumentDialog: true })) return;
   const command = getCommand(id);
   if (
     command === undefined ||
@@ -4797,8 +4790,12 @@ function dragHasFiles(event: DragEvent): boolean {
   return Array.from(event.dataTransfer?.types ?? []).includes("Files");
 }
 
+function preventWindowDragNavigation(event: DragEvent) {
+  event.preventDefault();
+}
+
 function handleDragEnter(event: DragEvent) {
-  if (!startState.value || !dragHasFiles(event)) {
+  if (!appReady || !startState.value || !dragHasFiles(event)) {
     return;
   }
   event.preventDefault();
@@ -4807,10 +4804,10 @@ function handleDragEnter(event: DragEvent) {
 }
 
 function handleDragOver(event: DragEvent) {
-  if (!startState.value || !dragHasFiles(event)) {
+  event.preventDefault();
+  if (!appReady || !startState.value || !dragHasFiles(event)) {
     return;
   }
-  event.preventDefault();
   if (event.dataTransfer !== null) {
     event.dataTransfer.dropEffect = "copy";
   }
@@ -4828,9 +4825,6 @@ function handleDragLeave() {
 }
 
 function handleDomDrop(event: DragEvent) {
-  if (!startState.value) {
-    return;
-  }
   event.preventDefault();
   dragDepth = 0;
   dropActive.value = false;
@@ -4838,6 +4832,7 @@ function handleDomDrop(event: DragEvent) {
 
 async function handleFolderDrop(drop: AssetDrop) {
   if (
+    !appReady ||
     !startState.value ||
     isAnyModalBlocking({ includeRecoveryChecking: true })
   ) {
@@ -5720,23 +5715,114 @@ function documentDialogOpen(): boolean {
   return (
     referenceRenamePhase.value !== null ||
     frontmatterSession.value !== null ||
-    unusedImagesDialog.value !== null ||
-    (editor !== null && tableEditorDialogOpen(editor.view.dom))
+    tableDialogState.value !== null ||
+    unusedImagesDialog.value !== null
   );
 }
 
-function handleTableDialogChange(event: Event) {
-  if (!(event instanceof CustomEvent) || event.detail?.open !== true) return;
-  if (event.target !== editor?.view.dom) return;
-  closePopovers({
-    linkImage: true,
-    slash: true,
-    modeMenu: true,
-    formatToolbar: true,
-    outline: "focus-toggle",
-    palette: true,
-    find: "keep-focus",
+function handleEditTable(session: TableEditorSession | null) {
+  if (session === null) {
+    tableDialogOpenSequence += 1;
+    pendingTableDialogTabId = null;
+    tableDialogState.value = null;
+    return;
+  }
+  const tab = currentMarkdown.value;
+  if (
+    tab === null ||
+    editor?.view !== session.view ||
+    isAppModalOpen() ||
+    referenceRenamePhase.value !== null ||
+    frontmatterSession.value !== null
+  ) {
+    session.dispose();
+    return;
+  }
+  const request = ++tableDialogOpenSequence;
+  const openResolved = () => {
+    pendingTableDialogTabId = null;
+    closePopovers({
+      linkImage: true,
+      slash: true,
+      modeMenu: true,
+      formatToolbar: true,
+      outline: "focus-toggle",
+      palette: true,
+      find: "keep-focus",
+    });
+    tableDialogState.value = {
+      id: nextTableDialogId++,
+      tabId: tab.id,
+      session,
+    };
+  };
+  if (tableDialogComponent.value !== null) {
+    openResolved();
+    return;
+  }
+  pendingTableDialogTabId = tab.id;
+  void import("./components/TableDialog.vue")
+    .then((mod) => {
+      tableDialogComponent.value = markRaw(mod.default);
+      if (
+        request !== tableDialogOpenSequence ||
+        !session.valid ||
+        currentMarkdown.value?.id !== tab.id ||
+        editor?.view !== session.view ||
+        isAnyModalBlocking({ includeDocumentDialog: true })
+      ) {
+        if (request === tableDialogOpenSequence) {
+          pendingTableDialogTabId = null;
+        }
+        session.dispose();
+        return;
+      }
+      openResolved();
+    })
+    .catch((cause) => {
+      if (request === tableDialogOpenSequence) {
+        pendingTableDialogTabId = null;
+      }
+      session.dispose();
+      showNotice(`无法打开编辑表格：${errorText(cause)}`, "danger");
+    });
+}
+
+function restoreTableEditorFocus(tabId: number, view: EditorView) {
+  void nextTick(() => {
+    if (
+      currentMarkdown.value?.id === tabId &&
+      editor?.view === view &&
+      !isAnyModalBlocking({ includeDocumentDialog: true }) &&
+      paletteSession.value === null
+    ) {
+      view.focus();
+    }
   });
+}
+
+function cancelTableDialog() {
+  const current = tableDialogState.value;
+  if (current === null) return;
+  tableDialogState.value = null;
+  current.session.cancel();
+  restoreTableEditorFocus(current.tabId, current.session.view);
+}
+
+function editTableSource() {
+  const current = tableDialogState.value;
+  if (current === null) return;
+  tableDialogState.value = null;
+  current.session.editSource();
+  restoreTableEditorFocus(current.tabId, current.session.view);
+}
+
+function applyTableDialog(draft: MarkdownTable) {
+  const current = tableDialogState.value;
+  if (current === null) return;
+  tableDialogState.value = null;
+  current.session.apply(draft);
+  restoreTableEditorFocus(current.tabId, current.session.view);
 }
 
 async function newFile() {
@@ -6290,7 +6376,10 @@ async function openTabMenu(id: number, x: number, y: number) {
       const absolute =
         documentTab !== null && documentTab.kind === "single"
           ? documentTab.path
-          : `${workspace.value?.root ?? ""}/${documentTab?.path ?? ""}`;
+          : workspaceAbsolutePath(
+              workspace.value?.root ?? "",
+              documentTab?.path ?? "",
+            );
       if (!(await copyText(absolute))) {
         showNotice("复制失败", "danger");
       }
@@ -6331,8 +6420,9 @@ onMounted(async () => {
   syncWritingEditorAndKeybindings();
   tabSaving.mount();
   window.addEventListener("resize", handleResize);
+  window.addEventListener("dragover", preventWindowDragNavigation);
+  window.addEventListener("drop", preventWindowDragNavigation);
   shortcuts.mount();
-  window.addEventListener(TABLE_DIALOG_EVENT, handleTableDialogChange);
   popovers.mount();
   window.addEventListener("nicole:edit-command", handleEditCommand);
   window.addEventListener("nicole:run-command", handleRunCommand);
@@ -6344,12 +6434,12 @@ onMounted(async () => {
     void receiveOpenedFiles();
   });
   offFileDrop = onWindowFileDrop((drop) => {
-    if (documentDialogOpen()) return;
+    if (isAnyModalBlocking({ includeDocumentDialog: true })) return;
     imageInsertion.handleDrop(drop);
     void handleFolderDrop(drop);
   });
   offSaveBeforeClose = onSaveBeforeClose(async (token) => {
-    finishActiveOpeningGuard();
+    openingGuard.dispose();
     const started = Date.now();
     cancelOpenDialog();
     writeAllRecoveryCopies();
@@ -6394,7 +6484,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  finishActiveOpeningGuard();
+  openingGuard.dispose();
   abortDocumentExport();
   if (statisticsTimer !== null) clearTimeout(statisticsTimer);
   clearLargeDocumentTimer();
@@ -6404,7 +6494,8 @@ onBeforeUnmount(() => {
   popovers.dispose();
   navigation.dispose();
   window.removeEventListener("resize", handleResize);
-  window.removeEventListener(TABLE_DIALOG_EVENT, handleTableDialogChange);
+  window.removeEventListener("dragover", preventWindowDragNavigation);
+  window.removeEventListener("drop", preventWindowDragNavigation);
   window.removeEventListener("nicole:edit-command", handleEditCommand);
   window.removeEventListener("nicole:run-command", handleRunCommand);
   offOpenFile?.();
@@ -6808,6 +6899,18 @@ defineExpose({
       :apply-frontmatter="frontmatterSession.applyFrontmatter"
       @cancel="frontmatterSession = null"
       @apply="applyFrontmatterChange"
+    />
+
+    <component
+      :is="tableDialogComponent"
+      v-if="tableDialogState && tableDialogComponent"
+      :key="tableDialogState.id"
+      :table="tableDialogState.session.table"
+      :start-row="tableDialogState.session.startRow"
+      :start-column="tableDialogState.session.startColumn"
+      @cancel="cancelTableDialog"
+      @source="editTableSource"
+      @apply="applyTableDialog"
     />
 
     <component

@@ -375,9 +375,8 @@ describe("primary button contract", () => {
     expect(rule(":root[data-theme-switching]")).toMatch(
       /--motion-duration-feedback:\s*var\(--duration-instant\);/,
     );
-    expect(css).toMatch(
-      /\[data-editor-host\]:has\(\[data-nicole-table-dialog\]\)\s*\{\s*z-index:\s*var\(--z-modal\);/,
-    );
+    expect(css).not.toContain("[data-nicole-table-dialog]");
+    expect(css).not.toContain(".cm-nicole-table-editor");
     expect(css).toMatch(
       /\.app-modal-scrim::before,\s*\.command-palette-scrim::before\s*\{[^}]*background:\s*var\(--scrim\);/s,
     );

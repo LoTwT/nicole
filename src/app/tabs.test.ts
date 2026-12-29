@@ -1,3 +1,5 @@
+import { history, historyField, redo, undo } from "@codemirror/commands";
+import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
 import type { EditorRestoreState } from "../editor";
@@ -5,6 +7,7 @@ import {
   distinguishingSuffixes,
   insertionIndex,
   mapSnapshotForReplacement,
+  referenceUpdatedSnapshot,
   reorderTabs,
   tabBadge,
   tabCloseProblems,
@@ -40,17 +43,67 @@ function model(overrides: Partial<DocumentTabModel> = {}): DocumentTabModel {
 function snapshot(overrides: Partial<EditorRestoreState> = {}): EditorRestoreState {
   return {
     selection: { ranges: [{ anchor: 0, head: 0 }], main: 0 },
-    history: { done: [], undone: [] },
+    history: null,
     scrollTopLine: 1,
     scrollTopOffset: 0,
     ...overrides,
   };
 }
 
+function createStateWithUndoStep(initialDoc: string, insertAt: number, inserted: string) {
+  const base = EditorState.create({
+    doc: initialDoc,
+    extensions: [history(), EditorState.allowMultipleSelections.of(true)],
+  });
+  const edited = base.update({
+    changes: { from: insertAt, insert: inserted },
+    userEvent: "input.type",
+  }).state;
+  return {
+    doc: edited.doc.toString(),
+    history: edited.toJSON({ history: historyField }).history,
+  };
+}
+
+function applyUndoOnRestored(doc: string, restored: EditorRestoreState): string[] {
+  let current = EditorState.fromJSON(
+    {
+      doc,
+      selection: restored.selection ?? { ranges: [{ anchor: 0, head: 0 }], main: 0 },
+      ...(restored.history != null ? { history: restored.history } : {}),
+    },
+    { extensions: [history(), EditorState.allowMultipleSelections.of(true)] },
+    { history: historyField },
+  );
+  const steps: string[] = [];
+  while (
+    undo({
+      state: current,
+      dispatch(tr) {
+        current = tr.state;
+      },
+    })
+  ) {
+    steps.push(current.doc.toString());
+  }
+  const redone: string[] = [];
+  while (
+    redo({
+      state: current,
+      dispatch(tr) {
+        current = tr.state;
+      },
+    })
+  ) {
+    redone.push(current.doc.toString());
+  }
+  return [...steps, ...redone];
+}
+
 describe("tab presentation", () => {
-  it("adds a parent-folder suffix only for duplicated names", () => {
+  it("adds a parent-folder suffix only for duplicated names across POSIX and Windows separators", () => {
     const essay = model({ path: "随笔/README.md", name: "README.md" });
-    const travel = model({ path: "旅行/README.md", name: "README.md" });
+    const travel = model({ path: "旅行\\README.md", name: "README.md" });
     const unique = model({ path: "notes.md", name: "notes.md" });
     const suffixes = distinguishingSuffixes(
       [essay, travel, unique],
@@ -61,16 +114,25 @@ describe("tab presentation", () => {
     expect(suffixes.has(unique.id)).toBe(false);
   });
 
-  it("uses the folder name for a same-named single file", () => {
+  it("uses the folder name for same-named POSIX and Windows single files", () => {
     const workspace = model({ path: "README.md", name: "README.md" });
-    const single = model({
+    const posixSingle = model({
       kind: "single",
       path: "/Users/me/blog/README.md",
       name: "README.md",
     });
-    const suffixes = distinguishingSuffixes([workspace, single], "写作");
+    const winSingle = model({
+      kind: "single",
+      path: "C:\\Users\\alice\\journal\\README.md",
+      name: "README.md",
+    });
+    const suffixes = distinguishingSuffixes(
+      [workspace, posixSingle, winSingle],
+      "写作",
+    );
     expect(suffixes.get(workspace.id)).toBe("写作");
-    expect(suffixes.get(single.id)).toBe("blog");
+    expect(suffixes.get(posixSingle.id)).toBe("blog");
+    expect(suffixes.get(winSingle.id)).toBe("journal");
   });
 
   it("builds the full path tooltip", () => {
@@ -134,32 +196,122 @@ describe("tab presentation", () => {
 });
 
 describe("background snapshot mapping", () => {
-  it("maps selections through an insertion and drops incompatible history", () => {
+  it("maps selections and preserves undo history through an external insertion, falling back to null when incompatible", () => {
+    const recorded = createStateWithUndoStep("one\ntwo\n", 7, "!");
+    expect(recorded.doc).toBe("one\ntwo!\n");
+
     const mapped = mapSnapshotForReplacement(
       snapshot({
         selection: {
           ranges: [
-            { anchor: 4, head: 7 },
+            { anchor: 4, head: 8 },
             { anchor: 0, head: 2 },
           ],
           main: 1,
         },
+        history: recorded.history,
         scrollTopLine: 2,
         scrollTopOffset: 6,
       }),
-      "one\ntwo\n",
-      "zero\none\ntwo\n",
+      "one\ntwo!\n",
+      "zero\none\ntwo!\n",
     );
     expect(mapped?.selection).toEqual({
       ranges: [
-        { anchor: 9, head: 12 },
+        { anchor: 9, head: 13 },
         { anchor: 0, head: 7 },
       ],
       main: 1,
     });
     expect(mapped?.scrollTopLine).toBe(3);
     expect(mapped?.scrollTopOffset).toBe(6);
-    expect(mapped?.history).toBeNull();
+    expect(mapped?.history).not.toBeNull();
+    expect(applyUndoOnRestored("zero\none\ntwo!\n", mapped!)).toEqual([
+      "zero\none\ntwo\n",
+      "zero\none\ntwo!\n",
+    ]);
+
+    const incompatible = mapSnapshotForReplacement(
+      snapshot({ history: recorded.history }),
+      "different length doc\n",
+      "zero\ndifferent length doc\n",
+    );
+    expect(incompatible?.history).toBeNull();
+  });
+
+  it("preserves history across referenceUpdatedSnapshot for both null/empty and non-empty selections", () => {
+    const recorded = createStateWithUndoStep("[A](a.md)\nbody", 14, "!");
+    expect(recorded.doc).toBe("[A](a.md)\nbody!");
+
+    const update = {
+      path: "b.md",
+      newPath: "b.md",
+      content: "[A](a.md)\nbody!",
+      updatedContent: "[A](renamed.md)\nbody!",
+      edits: [{ from: 4, to: 8, before: "a.md", after: "renamed.md" }],
+    };
+
+    const withNullSelection = referenceUpdatedSnapshot(
+      snapshot({
+        selection: null,
+        history: recorded.history,
+        scrollTopLine: 2,
+        scrollTopOffset: 4,
+      }),
+      update,
+    );
+    expect(withNullSelection?.selection).toBeNull();
+    expect(withNullSelection?.history).not.toBeNull();
+    expect(
+      applyUndoOnRestored("[A](renamed.md)\nbody!", withNullSelection!),
+    ).toEqual([
+      "[A](a.md)\nbody!",
+      "[A](a.md)\nbody",
+      "[A](a.md)\nbody!",
+      "[A](renamed.md)\nbody!",
+    ]);
+
+    const withRangeSelection = referenceUpdatedSnapshot(
+      snapshot({
+        selection: {
+          ranges: [
+            { anchor: 0, head: 0 },
+            { anchor: 10, head: 15 },
+          ],
+          main: 1,
+        },
+        history: recorded.history,
+      }),
+      update,
+    );
+    expect(withRangeSelection?.selection).toEqual({
+      ranges: [
+        { anchor: 0, head: 0 },
+        { anchor: 16, head: 21 },
+      ],
+      main: 1,
+    });
+    expect(
+      applyUndoOnRestored("[A](renamed.md)\nbody!", withRangeSelection!),
+    ).toEqual([
+      "[A](a.md)\nbody!",
+      "[A](a.md)\nbody",
+      "[A](a.md)\nbody!",
+      "[A](renamed.md)\nbody!",
+    ]);
+
+    const withCorruptHistory = referenceUpdatedSnapshot(
+      snapshot({
+        selection: { ranges: [{ anchor: 10, head: 15 }], main: 0 },
+        history: { done: "corrupt" },
+      }),
+      update,
+    );
+    expect(withCorruptHistory?.history).toBeNull();
+    expect(withCorruptHistory?.selection).toEqual({
+      ranges: [{ anchor: 16, head: 21 }],
+      main: 0,
+    });
   });
 
   it("returns the same snapshot when the text did not change", () => {

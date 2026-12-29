@@ -1,16 +1,45 @@
+function normalizeDriveAndSlashes(value: string): string {
+  const slashed = value.replace(/\\/g, "/");
+  return /^[a-z]:(?=\/|$)/.test(slashed)
+    ? `${slashed[0]!.toUpperCase()}${slashed.slice(1)}`
+    : slashed;
+}
+
 export function displayPath(path: string, homeDir: string): string {
   if (homeDir === "") {
     return path;
   }
-  const normalizedHome = homeDir.replace(/[\\/]+$/, "");
-  if (path === normalizedHome) {
+  const cleanHome = homeDir.replace(/[\\/]+$/, "");
+  if (cleanHome === "" || /^[a-zA-Z]:$/.test(cleanHome)) {
+    return path;
+  }
+  const comparableHome = normalizeDriveAndSlashes(cleanHome);
+  const comparablePath = normalizeDriveAndSlashes(path);
+  if (comparablePath === comparableHome) {
     return "~";
   }
-  const prefix = `${normalizedHome}/`;
-  if (path.startsWith(prefix)) {
-    return `~/${path.slice(prefix.length)}`;
+  if (comparablePath.startsWith(`${comparableHome}/`)) {
+    const tail = path.slice(cleanHome.length);
+    const sep = tail[0] === "\\" ? "\\" : path.includes("\\") && !tail.includes("/") ? "\\" : tail[0] || "/";
+    const rest = tail.replace(/^[\\/]+/, "");
+    return rest === "" ? "~" : `~${sep}${rest}`;
   }
   return path;
+}
+
+export function joinWorkspacePath(root: string, relative: string): string {
+  const sep = root.includes("\\") ? "\\" : "/";
+  const trimmedRoot = root.replace(/[\\/]+$/, "");
+  const cleanRel = relative.replace(/^[\\/]+/, "").replace(/[\\/]+/g, sep);
+  if (cleanRel === "") {
+    if (trimmedRoot === "" && root.startsWith("/")) return "/";
+    if (/^[a-zA-Z]:$/.test(trimmedRoot)) return `${trimmedRoot}${sep}`;
+    return trimmedRoot;
+  }
+  if (trimmedRoot === "") {
+    return root.startsWith("/") ? `/${cleanRel}` : cleanRel;
+  }
+  return `${trimmedRoot}${sep}${cleanRel}`;
 }
 
 export function absoluteBaseName(path: string): string {
@@ -32,19 +61,24 @@ export function isInFolder(root: string, path: string): boolean {
   if (root === "") {
     return false;
   }
-  const normalizedRoot = root.replace(/[\\/]+$/, "");
-  if (path === normalizedRoot) {
+  const normalizedRoot = normalizeDriveAndSlashes(root).replace(/\/+$/, "");
+  const normalizedPath = normalizeDriveAndSlashes(path).replace(/\/+$/, "");
+  if (normalizedRoot === "") {
+    return path.startsWith("/");
+  }
+  if (normalizedPath === normalizedRoot) {
     return true;
   }
-  return path.startsWith(`${normalizedRoot}/`) || path.startsWith(`${normalizedRoot}\\`);
+  return normalizedPath.startsWith(`${normalizedRoot}/`);
 }
 
 export function relativePath(root: string, path: string): string {
   if (!isInFolder(root, path)) {
     return path;
   }
+  const normalizedRoot = normalizeDriveAndSlashes(root).replace(/\/+$/, "");
   return path
-    .slice(root.replace(/[\\/]+$/, "").length)
+    .slice(normalizedRoot.length)
     .replace(/^[\\/]+/, "")
     .replace(/\\/g, "/");
 }

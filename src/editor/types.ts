@@ -4,6 +4,7 @@ import type { AppPlatform } from "../app/platform";
 import type { CommandDefinition } from "../commands/types";
 import type { FindReplaceController, FindReplaceOptions } from "./find";
 import type { LinkImageEditorSession } from "./link-editor";
+import type { TableEditorSession } from "./tables";
 import type { WritingModeOptions } from "./writing";
 
 export type EditorMode = "live" | "immersive" | "source";
@@ -48,6 +49,7 @@ export interface CreateEditorOptions {
   onCompositionStart?: () => void;
   onSelectionChange?: () => void;
   onEditLinkImage?: (session: LinkImageEditorSession | null) => void;
+  onEditTable?: (session: TableEditorSession | null) => void;
   onOpenLink?: (source: string) => void;
 }
 

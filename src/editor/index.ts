@@ -113,7 +113,7 @@ function createTableInlineRenderer(cache: Map<string, string>) {
 import { calloutHeading } from "./rendering/syntax";
 import { resolveFencedCodeParser } from "./rendering/code-languages";
 import type { SyntaxNode } from "@lezer/common";
-import { tableEditing } from "./tables";
+import { tableEditing, type TableEditorSession } from "./tables";
 
 import type { AppPlatform } from "../app/platform";
 import { commandRegistry } from "../commands/registry";
@@ -208,6 +208,7 @@ export type {
   LinkImageEditorSession,
   LinkImageFieldValues,
 } from "./link-editor";
+export type { TableEditorSession } from "./tables";
 
 function guardHistoryCommand(
   fn: ((view: EditorView) => boolean) | undefined,
@@ -893,8 +894,14 @@ function modeExtension(
   resolveImage: ImageResolver,
   renderInline: ReturnType<typeof createTableInlineRenderer>,
   onOpenLink?: (source: string) => void,
+  onEditTable?: (session: TableEditorSession | null) => void,
 ): Extension {
-  const tables = tableEditing(mode, { resolveImage, onOpenLink, renderInline });
+  const tables = tableEditing(mode, {
+    resolveImage,
+    onOpenLink,
+    renderInline,
+    onEditTable,
+  });
   switch (mode) {
     case "source":
       return tables;
@@ -1030,6 +1037,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     onCompositionStart,
     onSelectionChange,
     onEditLinkImage,
+    onEditTable,
     onOpenLink,
   } = options;
 
@@ -1575,7 +1583,15 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
         scheduleInsertion();
       }
     }),
-    modeCompartment.of(modeExtension(mode, resolveImage, renderTableInline, onOpenLink)),
+    modeCompartment.of(
+      modeExtension(
+        mode,
+        resolveImage,
+        renderTableInline,
+        onOpenLink,
+        onEditTable,
+      ),
+    ),
   ];
 
   let initialState: EditorState | null = null;
@@ -1654,7 +1670,13 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       mode = next;
       view.dispatch({
         effects: modeCompartment.reconfigure(
-          modeExtension(next, resolveImage, renderTableInline, onOpenLink),
+          modeExtension(
+            next,
+            resolveImage,
+            renderTableInline,
+            onOpenLink,
+            onEditTable,
+          ),
         ),
       });
       if (next === "immersive") {

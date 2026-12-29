@@ -173,7 +173,7 @@ A 红绿灯（macOS）　B 隐藏侧栏　C 标签页　D 模式切换与大纲�
 | 文本 | 用它创建新的 `EditorView` |
 | 选区，包括多选区 | 创建时作为初始选区 |
 | 滚动位置 | 记录可见区域顶部那一行的行号和行内偏移；行号按扣除 `documentPadding.top` 后再加 `1px` 偏移计算（CodeMirror 的 `lineBlockAtHeight` 恰好落在行边界时会返回上一行），偏移为有符号像素值。新视图完成测量后把这一行滚动回同样的偏移，并在行高测量稳定前继续校正：最多 6 个动画帧（弥补首次测量前 `documentPadding.top` 为 `0`、视口外行高为估算值且测量期间会重锚定估算位置），连续两帧写入的值不变即停。用户滚动或按键（wheel、touchstart、pointerdown、keydown）、文档改变、视图销毁或开始新的恢复时立即停止校正；文档改变不映射锚点，由新的恢复或用户操作接管 |
-| 撤销历史 | 只在内存中按标签页保留：同一标签页切到后台再切回时，用 `EditorState.toJSON` 序列化 `historyField` 并恢复（反序列化失败时捕获异常并回退为同文本、空历史打开，不阻止标签挂载）；后台标签页收到外部重载时，新旧文本按单次变更映射已保存选区并丢弃旧 `historyField`（旧历史事务仅对旧文档有效）；沿用 CodeMirror 默认的 `minDepth: 100`，不放大。不写入 `tabs.json`，切换文件夹后重新打开或重启后不恢复，见[记住标签页](#记住标签页)。后台标签页的这部分占用计入[性能](performance.md#预算)中“打开 10 篇文档”的场景 |
+| 撤销历史 | 只在内存中按标签页保留：同一标签页切到后台再切回时，用 `EditorState.toJSON` 序列化 `historyField` 并恢复（反序列化失败时捕获异常并回退为同文本、空历史打开，不阻止标签挂载）；后台标签页收到外部重载（`mapSnapshotForReplacement`）或引用重命名更新（`referenceUpdatedSnapshot`，含空选区与多选区）时，同步映射并保留 `historyField`（仅在反序列化或映射失败时安全回退为空历史）；沿用 CodeMirror 默认的 `minDepth: 100`，不放大。不写入 `tabs.json`，切换文件夹后重新打开或重启后不恢复，见[记住标签页](#记住标签页)。后台标签页的这部分占用计入[性能](performance.md#预算)中“打开 10 篇文档”的场景 |
 | 查找条件 | 全局共享，不按标签页保存 |
 
 编辑模式是全局的，切回的标签页使用当前模式；用户的选择写入全局设置并在重启后恢复，缺失或非法时默认实时预览（见[编辑模式](editor-modes.md#三种模式)）。
@@ -408,7 +408,7 @@ A 红绿灯（macOS）　B 隐藏侧栏　C 标签页　D 模式切换与大纲�
 
 ### 外部修改与删除
 
-- **外部修改，本地没有待保存内容**：直接载入磁盘上的新内容。载入时按新旧文本的差异生成一次修改，把选区映射到新内容上；载入前可见区域顶部那一行的开头也按同一次修改映射到新内容，滚动后这一行回到原来的行内偏移；这一行被删除时，映射到删除位置之后最近的一行。载入后在状态栏短暂显示“已载入磁盘上的新内容”，3 秒后恢复为保存状态。Nicole 自己写入引起的变化不触发这个提示。
+- **外部修改，本地没有待保存内容**：直接载入磁盘上的新内容（若目标标签当前正打开着 `TableDialog`、`FrontmatterDialog`，或挂载着含有未提交修改的 `LinkImageEditor` 草稿，则按下一条冲突保护处理，不静默替换并冲掉草稿）。载入时按新旧文本的差异生成一次修改，把选区映射到新内容上；载入前可见区域顶部那一行的开头也按同一次修改映射到新内容，滚动后这一行回到原来的行内偏移；这一行被删除时，映射到删除位置之后最近的一行。载入后在状态栏短暂显示“已载入磁盘上的新内容”，3 秒后恢复为保存状态。Nicole 自己写入引起的变化不触发这个提示。
 - **外部修改，本地有待保存内容或保存失败**：暂停这个标签页的自动保存，编辑区顶部显示横幅：“此文件已在 Nicole 之外被修改”，按钮为“载入磁盘版本”和“保留我的版本”。选择“保留我的版本”后，下一次保存覆盖磁盘内容。
 - **外部删除或移走**：暂停这个标签页的自动保存，横幅为“此文件已在磁盘上被删除或移走，内容仍保留在这个标签页中”，按钮为“重新保存”和“关闭标签页”。标签页显示红点。点击“重新保存”在原路径重建文件并立即刷新文件树。
 - **根目录不可用**（例如移动硬盘被拔出）：文件树区域显示“无法读取文件夹”和重试按钮，这个根目录下的标签页显示删除横幅。
@@ -516,8 +516,8 @@ A 红绿灯（macOS）　B 隐藏侧栏　C 标签页　D 模式切换与大纲�
 
 - 同一时间只显示一个 `--z-popover` 层级的浮层，只有查找替换可以和 slash 菜单、链接弹框同时存在。打开命令面板时，先关闭所有 `--z-popover` 浮层和窄窗口浮出的侧栏；打开对话框时关闭 slash 菜单、模式菜单和临时大纲，浮出侧栏保持打开并留在对话框下方，以便关闭对话框后焦点回到发起操作的控件。Nicole 依赖这条“先关闭”规则，不依赖 z-index 顺序。
 - `@ayingott/theme` 0.7.0 的 z-index 数值顺序仍是 `--z-popover`（1000）高于 `--z-modal`（900）和 `--z-overlay`（800），与“后打开的界面在上”不一致。浮出侧栏使用 `--z-header`（200），低于 overlay 和 modal，作为漏关时的兜底，不作为 popover 层使用。`src/style.css` 中 `.sidebar` 必须声明在 `.sidebar--overlay` 之前（两者均为单类选择器，后者靠层叠顺序覆盖定位，避免浮出侧栏退回布局流）。
-- 编辑器宿主建立独立的层叠上下文（`isolation: isolate`），把 CodeMirror 的 panel 和 tooltip 的 z-index 限制在编辑区内。PR9 起 CodeMirror 内置查找面板不再显示，`.cm-panels` 也不参与布局，因此不会再盖住 `--z-header` 的浮出侧栏。表格编辑模态框挂载在编辑器 DOM 内，打开期间通过 `src/style.css` 的 `:has([data-nicole-table-dialog])` 将宿主层叠上下文临时提升至 `--z-modal`，保证其位于浮出侧栏与对照区之上。
-- Esc 只关闭最上层的浮层或临时界面，处理顺序（不是 z-index 顺序）从上到下为：对话框、命令面板、`--z-popover` 浮层、临时浮出的大纲、窄窗口下浮出的侧栏、全文搜索视图。都没有时，Nicole 不处理 Esc，交给编辑器（例如折叠多选区、取消输入法组合）。窗口级 `keydown` 由 `useGlobalShortcuts` 按固定阶段与顺序注册四段监听：`noteSlashEscape`（capture，先于 CodeMirror 消费并清空 `slashState` 前记录本键归属，防止一次 Esc 连关两层）→ `handleLinkImageCapture`（capture，沉浸弹框 Esc/Tab 接管）→ `handleGlobalKeydown`（bubble，导出取消、IME 兜底探测、命令面板与 Esc 级联）→ `handleAppShortcutCapture`（capture，注册表应用快捷键优先于 CodeMirror）。侧栏搜索输入框有意不自带 Esc 处理，以便即使查找面板打开时也参与统一浮层 Esc 顺序（行内重命名等输入框则自行消费 Esc）。
+- 编辑器宿主建立独立的层叠上下文（`isolation: isolate`），把 CodeMirror 的 panel 和 tooltip 的 z-index 限制在编辑区内。PR9 起 CodeMirror 内置查找面板不再显示，`.cm-panels` 也不参与布局，因此不会再盖住 `--z-header` 的浮出侧栏。`TableDialog`、`FrontmatterDialog` 等模态对话框均复用 `AppDialog` 通过 `<Teleport to="body">` 挂载在 `document.body` 的 `--z-modal` 层，脱离编辑器宿主的局部层叠上下文，避免被右侧大纲、对照面板或底部状态栏遮挡，并在组合输入期间删除行、列或字段导致活动输入控件卸载时重置组合态。
+- Esc 只关闭最上层的浮层或临时界面，处理顺序（不是 z-index 顺序）从上到下为：对话框、命令面板、`--z-popover` 浮层、进行中的文档导出、临时浮出的大纲、窄窗口下浮出的侧栏、全文搜索视图。都没有时，Nicole 不处理 Esc，交给编辑器（例如折叠多选区、取消输入法组合）。窗口级 `keydown` 由 `useGlobalShortcuts` 按固定阶段与顺序注册四段监听：`noteSlashEscape`（capture，先于 CodeMirror 消费并清空 `slashState` 前按事件实例记录本键归属，防止一次 Esc 连关两层或误取消导出）→ `handleLinkImageCapture`（capture，沉浸弹框 Esc/Tab 接管）→ `handleGlobalKeydown`（bubble，IME 兜底探测与 `isComposing` / `keyCode === 229` 守卫、命令面板、Slash 消费核对、导出取消与 Esc 级联）→ `handleAppShortcutCapture`（capture，注册表应用快捷键优先于 CodeMirror）。侧栏搜索输入框有意不自带 Esc 处理，以便即使查找面板打开时也参与统一浮层 Esc 顺序（行内重命名等输入框则自行消费 Esc）。
 - 所有浮层在窗口边缘内保留 8px 间距，不超出窗口；链接与图片弹框还受编辑器宿主边界约束，不覆盖固定大纲等宿主外区域。
 - 浮层打开时焦点进入浮层，关闭后焦点回到打开前的位置（外部点击的焦点恢复须推迟到宏任务而非微任务判定，因为浏览器对 `mousedown` 的默认聚焦/失焦发生在 `pointerdown`/`mousedown` 监听器之后，最终焦点落回 `body` 才恢复打开前控件）。slash 菜单和沉浸模式下点击链接显示的弹框不抢焦点。
 - 输入法组合期间（`KeyboardEvent.isComposing` 为真，或 `keyCode` 为 229），slash 菜单、命令面板和上面的 Esc 关闭顺序都不处理这次按键，Enter、↑、↓、Esc 等一律交给输入法。

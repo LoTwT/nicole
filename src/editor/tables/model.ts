@@ -3,6 +3,12 @@ import type { SyntaxNode } from "@lezer/common";
 
 export type TableAlignment = "left" | "center" | "right" | null;
 
+export const MAX_TABLE_CELLS = 2_000;
+
+export function exceedsCellLimit(columns: number, bodyRows: number): boolean {
+  return columns * (bodyRows + 1) > MAX_TABLE_CELLS;
+}
+
 export interface MarkdownTable {
   source: string;
   headers: string[];

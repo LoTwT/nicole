@@ -88,7 +88,7 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
   const registry = options.commands ?? commandRegistry;
 
   const handledAppShortcutEvents = new WeakSet<KeyboardEvent>();
-  let slashHandledEscape = false;
+  const slashHandledEscapeEvents = new WeakSet<KeyboardEvent>();
   let mounted = false;
 
   function settingsControlOwnsGlobalShortcut(
@@ -138,9 +138,14 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
   }
 
   function noteSlashEscape(event: KeyboardEvent) {
-    if (event.key !== ESCAPE_HELP.eventKey) return;
-    slashHandledEscape =
-      options.isSlashOpen() && !event.isComposing && event.keyCode !== 229;
+    if (
+      event.key === ESCAPE_HELP.eventKey &&
+      options.isSlashOpen() &&
+      !event.isComposing &&
+      event.keyCode !== 229
+    ) {
+      slashHandledEscapeEvents.add(event);
+    }
   }
 
   function handleLinkImageCapture(event: KeyboardEvent) {
@@ -234,16 +239,8 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
   }
 
   function handleGlobalKeydown(event: KeyboardEvent) {
+    const handledBySlash = slashHandledEscapeEvents.delete(event);
     if (isShortcutRecordingTarget(event.target, doc)) {
-      return;
-    }
-    if (
-      event.key === "Escape" &&
-      !event.isComposing &&
-      options.hasActiveExport()
-    ) {
-      options.abortDocumentExport();
-      event.preventDefault();
       return;
     }
     if (options.isDocumentDialogOpen()) return;
@@ -268,9 +265,12 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
       return;
     }
     if (event.key === ESCAPE_HELP.eventKey) {
-      const handledBySlash = slashHandledEscape;
-      slashHandledEscape = false;
       if (handledBySlash) {
+        return;
+      }
+      if (options.hasActiveExport()) {
+        options.abortDocumentExport();
+        event.preventDefault();
         return;
       }
       if (options.isFindOpen()) {
@@ -335,7 +335,6 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
   function dispose() {
     if (!mounted) return;
     mounted = false;
-    slashHandledEscape = false;
     win.removeEventListener("keydown", noteSlashEscape, true);
     win.removeEventListener("keydown", handleLinkImageCapture, true);
     win.removeEventListener("keydown", handleGlobalKeydown);

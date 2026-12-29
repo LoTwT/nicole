@@ -22,6 +22,7 @@ const LAZY_ONLY_SIGNATURES = [
   { name: "format-toolbar", pattern: /data-format-command/ },
   { name: "unused-images-dialog", pattern: /data-unused-images-loading/ },
   { name: "frontmatter-dialog", pattern: /data-frontmatter-dialog/ },
+  { name: "table-dialog", pattern: /data-nicole-table-dialog/ },
   { name: "workspace-search", pattern: /data-search-match/ },
   { name: "outline", pattern: /data-outline-heading/ },
 ];

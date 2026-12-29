@@ -46,12 +46,21 @@ export function synchronizeReadingScroll(view: EditorView, preview: HTMLElement,
   let disposed = false;
   let expected: { element: HTMLElement; top: number } | null = null;
   let anchors: ScrollAnchor[] | null = null;
-  const invalidate = () => { anchors = null; };
-  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(invalidate);
+  let observedFirstChild: Element | null = preview.firstElementChild;
+  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => { anchors = null; });
   observer?.observe(preview);
-  if (preview.firstElementChild) observer?.observe(preview.firstElementChild);
-  const mutations = new MutationObserver(invalidate);
-  mutations.observe(preview, { subtree: true, childList: true, attributes: true });
+  if (observedFirstChild) observer?.observe(observedFirstChild);
+  const invalidate = () => {
+    anchors = null;
+    const nextFirstChild = preview.firstElementChild;
+    if (observer && nextFirstChild !== observedFirstChild) {
+      if (observedFirstChild) observer.unobserve(observedFirstChild);
+      observedFirstChild = nextFirstChild;
+      if (observedFirstChild) observer.observe(observedFirstChild);
+    }
+  };
+  const mutations = typeof MutationObserver === "undefined" ? null : new MutationObserver(invalidate);
+  mutations?.observe(preview, { subtree: true, childList: true, attributes: true });
   preview.addEventListener("load", invalidate, true);
 
   function sourceAnchors(): ScrollAnchor[] {
@@ -119,19 +128,20 @@ export function synchronizeReadingScroll(view: EditorView, preview: HTMLElement,
       expected = { element: to, top: to.scrollTop };
     });
   }
+  const win = typeof window === "undefined" ? null : window;
   editor.addEventListener("scroll", scroll, { passive: true });
   preview.addEventListener("scroll", scroll, { passive: true });
   preview.addEventListener("toggle", invalidate, true);
-  window.addEventListener("resize", invalidate);
+  win?.addEventListener("resize", invalidate);
   return () => {
     disposed = true;
     cancelAnimationFrame(frame);
     observer?.disconnect();
-    mutations.disconnect();
+    mutations?.disconnect();
     editor.removeEventListener("scroll", scroll);
     preview.removeEventListener("scroll", scroll);
     preview.removeEventListener("load", invalidate, true);
     preview.removeEventListener("toggle", invalidate, true);
-    window.removeEventListener("resize", invalidate);
+    win?.removeEventListener("resize", invalidate);
   };
 }

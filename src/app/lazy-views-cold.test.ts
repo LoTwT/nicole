@@ -33,6 +33,7 @@ interface ColdGates {
   outline?: ColdGate;
   workspaceSearch?: ColdGate;
   frontmatterDialog?: ColdGate;
+  tableDialog?: ColdGate;
   unusedImagesDialog?: ColdGate;
 }
 
@@ -94,6 +95,16 @@ async function mountColdApp(gates: ColdGates = {}) {
       >("../components/FrontmatterDialog.vue");
     });
   }
+  if (gates.tableDialog) {
+    const gate = gates.tableDialog;
+    vi.doMock("../components/TableDialog.vue", async () => {
+      gate.started.resolve();
+      await gate.release.promise;
+      return vi.importActual<typeof import("../components/TableDialog.vue")>(
+        "../components/TableDialog.vue",
+      );
+    });
+  }
   if (gates.unusedImagesDialog) {
     const gate = gates.unusedImagesDialog;
     vi.doMock("../components/UnusedImagesDialog.vue", async () => {
@@ -120,6 +131,7 @@ afterEach(() => {
   vi.doUnmock("../components/Outline.vue");
   vi.doUnmock("../components/WorkspaceSearch.vue");
   vi.doUnmock("../components/FrontmatterDialog.vue");
+  vi.doUnmock("../components/TableDialog.vue");
   vi.doUnmock("../components/UnusedImagesDialog.vue");
 });
 
@@ -390,5 +402,60 @@ describe("lazy views cold-load boundaries", () => {
     pressAppShortcut("p");
     await settle();
     expect(document.activeElement).toBe(paletteInput());
+  });
+
+  it("focuses the requested TableDialog cell after cold load and recovers cleanly when chunk load fails", async () => {
+    const failGate = createColdGate();
+    await mountColdApp({ tableDialog: failGate });
+    await setupWorkspace({
+      "a.md": "前文\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n",
+    });
+
+    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
+    await settle();
+
+    const editBtn = [
+      ...appState.host.querySelectorAll<HTMLButtonElement>(".cm-nicole-table button"),
+    ].find((btn) => btn.textContent === "编辑表格")!;
+    editBtn.click();
+    await failGate.started.promise;
+    failGate.release.reject(new Error("table chunk failed"));
+
+    await vi.waitFor(() => {
+      expect(appState.host.textContent).toContain("无法打开编辑表格");
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    pressAppShortcut("p");
+    await settle();
+    expect(document.activeElement).toBe(paletteInput());
+
+    appState.app?.unmount();
+    appState.app = null;
+    vi.doUnmock("../components/TableDialog.vue");
+
+    const okGate = createColdGate();
+    await mountColdApp({ tableDialog: okGate });
+    await setupWorkspace({
+      "a.md": "前文\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n",
+    });
+    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
+    await settle();
+
+    const secondCell = appState.host.querySelectorAll<HTMLTableCellElement>(
+      ".cm-nicole-table td",
+    )[1]!;
+    secondCell.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await okGate.started.promise;
+    expect(document.querySelector("[data-nicole-table-dialog]")).toBeNull();
+
+    okGate.release.resolve();
+    await vi.waitFor(() => {
+      const target = document.querySelector<HTMLInputElement>(
+        '[data-nicole-table-dialog] input[data-table-row="1"][data-table-column="1"]',
+      );
+      expect(target).not.toBeNull();
+      expect(document.activeElement).toBe(target);
+    });
   });
 });

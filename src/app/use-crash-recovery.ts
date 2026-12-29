@@ -393,8 +393,7 @@ export function useCrashRecovery(options: CrashRecoveryOptions) {
         if (
           currentState.queued &&
           current !== null &&
-          isDocumentTab(current) &&
-          isDirty(current)
+          needsRecoveryCopy(current)
         ) {
           currentState.queued = false;
           writeRecoveryCopy(tabId);
