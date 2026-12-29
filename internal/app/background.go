@@ -13,7 +13,6 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	"image/png"
-	"io"
 	"io/fs"
 	"math"
 	"net/http"
@@ -368,39 +367,9 @@ func prepareBackgroundImage(sourcePath string) ([]byte, string, string, error) {
 	if !backgroundImageExtensions[ext] {
 		return nil, "", "", fmt.Errorf("%w: unsupported extension %q", errInvalidBackgroundImage, ext)
 	}
-	lstatInfo, err := os.Lstat(sourcePath)
+	data, err := readVerifiedLocalFile(sourcePath, maxBackgroundImageBytes, false, errInvalidBackgroundImage)
 	if err != nil {
 		return nil, "", "", err
-	}
-	if lstatInfo.Mode()&fs.ModeSymlink != 0 {
-		return nil, "", "", fmt.Errorf("%w: symbolic links are not allowed", errInvalidBackgroundImage)
-	}
-	if !lstatInfo.Mode().IsRegular() {
-		return nil, "", "", fmt.Errorf("%w: source is not a regular file", errInvalidBackgroundImage)
-	}
-	if lstatInfo.Size() == 0 || lstatInfo.Size() > maxBackgroundImageBytes {
-		return nil, "", "", fmt.Errorf("%w: file size out of range", errInvalidBackgroundImage)
-	}
-
-	file, err := os.Open(sourcePath)
-	if err != nil {
-		return nil, "", "", err
-	}
-	defer file.Close()
-	statInfo, err := file.Stat()
-	if err != nil {
-		return nil, "", "", err
-	}
-	if !os.SameFile(lstatInfo, statInfo) || !statInfo.Mode().IsRegular() {
-		return nil, "", "", fmt.Errorf("%w: source changed during read", errInvalidBackgroundImage)
-	}
-
-	data, err := io.ReadAll(io.LimitReader(file, maxBackgroundImageBytes+1))
-	if err != nil {
-		return nil, "", "", err
-	}
-	if len(data) == 0 || len(data) > maxBackgroundImageBytes {
-		return nil, "", "", fmt.Errorf("%w: file size out of range", errInvalidBackgroundImage)
 	}
 	if !strings.HasPrefix(http.DetectContentType(data), "image/") {
 		return nil, "", "", fmt.Errorf("%w: unrecognized image content", errInvalidBackgroundImage)

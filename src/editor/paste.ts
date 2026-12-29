@@ -220,23 +220,13 @@ function isHiddenElement(el: Element): boolean {
 }
 
 interface InlineStyleFlags {
-  bold: boolean;
-  boldReset: boolean;
-  italic: boolean;
-  italicReset: boolean;
-  strike: boolean;
-  strikeReset: boolean;
+  bold: boolean | null;
+  italic: boolean | null;
+  strike: boolean | null;
 }
 
 function styleMarks(el: Element): InlineStyleFlags {
-  const flags: InlineStyleFlags = {
-    bold: false,
-    boldReset: false,
-    italic: false,
-    italicReset: false,
-    strike: false,
-    strikeReset: false,
-  };
+  const flags: InlineStyleFlags = { bold: null, italic: null, strike: null };
   const style = el.getAttribute("style");
   if (!style) return flags;
   for (const decl of style.split(";")) {
@@ -245,40 +235,21 @@ function styleMarks(el: Element): InlineStyleFlags {
     const prop = decl.slice(0, colon).trim().toLowerCase();
     const val = decl.slice(colon + 1).trim().toLowerCase();
     if (prop === "font-weight") {
-      if (val === "bold" || val === "bolder") {
-        flags.bold = true;
-        flags.boldReset = false;
-      } else if (val === "normal" || val === "lighter") {
-        flags.bold = false;
-        flags.boldReset = true;
-      } else {
+      if (val === "bold" || val === "bolder") flags.bold = true;
+      else if (val === "normal" || val === "lighter") flags.bold = false;
+      else {
         const numeric = Number.parseInt(val, 10);
         if (!Number.isNaN(numeric)) {
-          if (numeric >= 600) {
-            flags.bold = true;
-            flags.boldReset = false;
-          } else if (numeric <= 500) {
-            flags.bold = false;
-            flags.boldReset = true;
-          }
+          if (numeric >= 600) flags.bold = true;
+          else if (numeric <= 500) flags.bold = false;
         }
       }
     } else if (prop === "font-style") {
-      if (val === "italic" || val === "oblique") {
-        flags.italic = true;
-        flags.italicReset = false;
-      } else if (val === "normal") {
-        flags.italic = false;
-        flags.italicReset = true;
-      }
+      if (val === "italic" || val === "oblique") flags.italic = true;
+      else if (val === "normal") flags.italic = false;
     } else if (prop === "text-decoration" || prop === "text-decoration-line") {
-      if (/\bline-through\b/.test(val)) {
-        flags.strike = true;
-        flags.strikeReset = false;
-      } else if (val === "none") {
-        flags.strike = false;
-        flags.strikeReset = true;
-      }
+      if (/\bline-through\b/.test(val)) flags.strike = true;
+      else if (val === "none") flags.strike = false;
     }
   }
   return flags;
@@ -288,7 +259,7 @@ function sanitizeHref(raw: string | null): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed) || trimmed.startsWith("//")) return null;
   if (SAFE_URL_SCHEME.test(trimmed)) return trimmed;
   if (
     trimmed.startsWith("#") ||
@@ -476,19 +447,11 @@ function serializeInline(
   }
 
   const css = styleMarks(el);
-  const isBold =
-    ((tag === "STRONG" || tag === "B") && !css.boldReset) || css.bold;
+  const isBold = css.bold ?? (tag === "STRONG" || tag === "B");
   const isItalic =
-    ((tag === "EM" ||
-      tag === "I" ||
-      tag === "CITE" ||
-      tag === "DFN" ||
-      tag === "VAR") &&
-      !css.italicReset) ||
-    css.italic;
-  const isStrike =
-    ((tag === "DEL" || tag === "S" || tag === "STRIKE") && !css.strikeReset) ||
-    css.strike;
+    css.italic ??
+    (tag === "EM" || tag === "I" || tag === "CITE" || tag === "DFN" || tag === "VAR");
+  const isStrike = css.strike ?? (tag === "DEL" || tag === "S" || tag === "STRIKE");
 
   let result = inner;
   if (result.trim() !== "") {

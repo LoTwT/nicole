@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from "vue";
 
 import {
   formatSearchSummary,
@@ -32,7 +32,7 @@ const query = ref("");
 const caseSensitive = ref(false);
 const regex = ref(false);
 const composing = ref(false);
-const groups = ref<SearchFileGroup[]>([]);
+const groups = shallowRef<SearchFileGroup[]>([]);
 const status = ref<SearchStatus>("idle");
 const errorText = ref("");
 const summaryFiles = ref(0);
@@ -106,9 +106,11 @@ function startSearch() {
           };
           groupByPath.set(line.path, created);
           groups.value.push(created);
+          triggerRef(groups);
         } else {
           existing.matchCount += line.matches.length;
           existing.lines.push(line);
+          triggerRef(groups);
         }
       },
     );

@@ -131,13 +131,12 @@ class TableWidget extends WidgetType {
     const body = table.createTBody();
     const controller = new AbortController();
     tableWidgetControllers.set(wrapper, controller);
-    const cell = (row: HTMLTableRowElement, value: string, column: number, heading: boolean, rowIndex: number) => {
+    const cell = (row: HTMLTableRowElement, value: string, column: number, heading: boolean) => {
       const target = row.appendChild(document.createElement(heading ? "th" : "td"));
       const alignment = this.table.alignments[column];
       if (alignment) target.style.textAlign = alignment;
       const inlineSource = value.replace(/\\\|/g, "|");
       target.textContent = inlineSource;
-      target.addEventListener("dblclick", () => controllers.get(view)?.openAtDOM(wrapper, rowIndex, column));
       if (this.options.renderInline) {
         const signal = controller.signal;
         const rendered = this.options.renderInline(inlineSource, { resolveImage: this.options.resolveImage, signal });
@@ -153,10 +152,16 @@ class TableWidget extends WidgetType {
         }
       }
     };
-    this.table.headers.forEach((value, column) => cell(head, value, column, true, 0));
-    this.table.rows.forEach((values, rowIndex) => {
+    this.table.headers.forEach((value, column) => cell(head, value, column, true));
+    this.table.rows.forEach((values) => {
       const row = body.insertRow();
-      this.table.headers.forEach((_, column) => cell(row, values[column] ?? "", column, false, rowIndex + 1));
+      this.table.headers.forEach((_, column) => cell(row, values[column] ?? "", column, false));
+    });
+    table.addEventListener("dblclick", (event) => {
+      const target = (event.target as Element | null)?.closest<HTMLTableCellElement>("th, td");
+      const row = target?.parentElement as HTMLTableRowElement | null;
+      if (!target || !row || target.cellIndex < 0 || row.rowIndex < 0) return;
+      controllers.get(view)?.openAtDOM(wrapper, row.rowIndex, target.cellIndex);
     });
     wrapper.addEventListener("click", (event) => {
       const link = (event.target as Element).closest("a");

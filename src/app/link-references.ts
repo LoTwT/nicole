@@ -111,6 +111,38 @@ function rewriteDestination(
   return shell ? `<${rewritten}>` : rewritten;
 }
 
+function destinationWindowMayMatch(
+  content: string,
+  targetSegment: string,
+): boolean {
+  const checkFrom = (marker: string): boolean => {
+    let offset = 0;
+    for (;;) {
+      const idx = content.indexOf(marker, offset);
+      if (idx < 0) return false;
+      const start = idx + 2;
+      let nl = content.indexOf("\n", start);
+      if (nl >= 0) {
+        const nl2 = content.indexOf("\n", nl + 1);
+        nl = nl2 >= 0 ? nl2 : content.length;
+      } else {
+        nl = content.length;
+      }
+      const slice = content.slice(start, nl);
+      if (
+        slice.includes(targetSegment) ||
+        slice.includes("%") ||
+        slice.includes("\\") ||
+        slice.includes("&")
+      ) {
+        return true;
+      }
+      offset = start;
+    }
+  };
+  return checkFrom("](") || checkFrom("]:");
+}
+
 export function planLinkReferenceUpdates(
   documents: readonly ReferenceDocument[],
   oldPath: string,
@@ -142,16 +174,15 @@ export function planLinkReferenceUpdates(
     if (
       movedSource === document.path &&
       targetSegment.length > 0 &&
-      !document.content.includes(targetSegment) &&
-      !document.content.includes("%") &&
-      !document.content.includes("\\") &&
-      !document.content.includes("&")
+      !destinationWindowMayMatch(document.content, targetSegment)
     ) {
       continue;
     }
     const edits: ReferenceTextEdit[] = [];
     const metadataEnd = frontmatterEnd(document.content);
-    markdownLanguage.parser.parse(document.content.slice(metadataEnd)).iterate({
+    const parseInput =
+      metadataEnd === 0 ? document.content : document.content.slice(metadataEnd);
+    markdownLanguage.parser.parse(parseInput).iterate({
       enter(node) {
         if (node.name !== "URL") return;
         const parentName = node.node.parent?.name;

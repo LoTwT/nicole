@@ -395,24 +395,11 @@ function handleImageError() {
 }
 
 function handleWheel(event: WheelEvent) {
-  if (!(event.metaKey || event.ctrlKey)) {
-    return;
-  }
+  if (!(event.metaKey || event.ctrlKey)) return;
   event.preventDefault();
-  if (gestureActive || !canZoomControls.value) {
-    return;
-  }
+  if (gestureActive || !canZoomControls.value) return;
   const clampedDelta = Math.sign(event.deltaY) * Math.min(Math.abs(event.deltaY), 100);
-  const factor = Math.exp(-clampedDelta * 0.004);
-  const target = clampScale(effectiveScale.value * factor);
-  void applyZoomWithAnchor(
-    () => {
-      zoomMode.value = "manual";
-      manualScale.value = target;
-    },
-    event.clientX,
-    event.clientY,
-  );
+  setManualScale(effectiveScale.value * Math.exp(-clampedDelta * 0.004), event.clientX, event.clientY);
 }
 
 function handleGestureStart(raw: Event) {
@@ -425,18 +412,8 @@ function handleGestureStart(raw: Event) {
 function handleGestureChange(raw: Event) {
   const event = raw as WebKitGestureEvent;
   event.preventDefault();
-  if (!canZoomControls.value || typeof event.scale !== "number" || event.scale <= 0) {
-    return;
-  }
-  const target = clampScale(gestureStartScale * event.scale);
-  void applyZoomWithAnchor(
-    () => {
-      zoomMode.value = "manual";
-      manualScale.value = target;
-    },
-    event.clientX,
-    event.clientY,
-  );
+  if (!canZoomControls.value || typeof event.scale !== "number" || event.scale <= 0) return;
+  setManualScale(gestureStartScale * event.scale, event.clientX, event.clientY);
 }
 
 function handleGestureEnd(raw: Event) {

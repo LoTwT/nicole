@@ -4,7 +4,7 @@ import { tags } from "@lezer/highlight";
 
 let advancingInput: Input | null = null;
 
-function continuationStart(text: string, prefix: string): number | null {
+export function continuationStart(text: string, prefix: string): number | null {
   if (!text.trim() && !prefix.includes(">")) return text.length;
   let at = 0;
   for (let index = 0; index < prefix.length;) {
@@ -31,7 +31,7 @@ function continuationStart(text: string, prefix: string): number | null {
   return at;
 }
 
-function continuationPrefix(prefix: string): string {
+export function continuationPrefix(prefix: string): string {
   let column = 0;
   return prefix.replace(/./g, (character) => {
     const width = character === "\t" ? 4 - column % 4 : 1;

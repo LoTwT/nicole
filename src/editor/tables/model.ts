@@ -26,8 +26,15 @@ export function splitTableRow(line: string): string[] {
     backslashes = character === "\\" ? backslashes + 1 : 0;
   }
   parts.push(line.slice(start).trim());
-  if (line.trimStart().startsWith("|")) parts.shift();
-  if (line.trimEnd().endsWith("|") && backslashesBeforeLastPipe(line) % 2 === 0) {
+  const trimmedStart = line.trimStart();
+  const trimmedEnd = line.trimEnd();
+  const hasLeadingPipe = trimmedStart.startsWith("|");
+  if (hasLeadingPipe) parts.shift();
+  if (
+    trimmedEnd.endsWith("|") &&
+    backslashesBeforeLastPipe(line) % 2 === 0 &&
+    (!hasLeadingPipe || trimmedEnd.length - 1 > line.length - trimmedStart.length)
+  ) {
     parts.pop();
   }
   return parts;

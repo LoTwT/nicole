@@ -57,16 +57,23 @@ export function synchronizeReadingScroll(view: EditorView, preview: HTMLElement,
   function sourceAnchors(): ScrollAnchor[] {
     if (anchors) return anchors;
     const top = preview.getBoundingClientRect().top;
+    const maxLine = view.state.doc.lines;
     const byLine = new Map<number, number>();
     byLine.set(1, 0);
     for (const element of preview.querySelectorAll<HTMLElement>("[data-source-line]")) {
       const line = Number(element.dataset.sourceLine);
-      if (!Number.isFinite(line) || line < 1 || byLine.has(line)) continue;
+      if (!Number.isFinite(line) || line < 1 || line > maxLine || byLine.has(line)) continue;
       if (!element.getClientRects().length) continue;
       byLine.set(line, element.getBoundingClientRect().top - top + preview.scrollTop);
     }
-    byLine.set(view.state.doc.lines + 1, preview.scrollHeight);
-    anchors = [...byLine].sort((a, b) => a[0] - b[0]).map(([source, target]) => ({ source, target }));
+    byLine.set(maxLine + 1, preview.scrollHeight);
+    let highTarget = 0;
+    anchors = [...byLine]
+      .sort((a, b) => a[0] - b[0])
+      .map(([source, rawTarget]) => {
+        highTarget = Math.max(highTarget, rawTarget);
+        return { source, target: highTarget };
+      });
     return anchors;
   }
 

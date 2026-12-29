@@ -573,63 +573,39 @@ export function useCrashRecovery(options: CrashRecoveryOptions) {
     item: RecoveryItem,
     mode: "review" | "restore",
   ): Promise<TabModel | null> {
-    if (!item.restorable) {
-      return null;
-    }
+    if (!item.restorable) return null;
+    let existing: DocumentTabModel | undefined;
+    let tabOptions: { generation?: number } | undefined;
     if (item.kind === "workspace") {
       const current = options.workspace.value;
-      if (current === null || current.root !== item.root) {
+      if (current === null || current.root !== item.root) return null;
+      existing = options.findOpenTabForWorkspacePath(current.root, item.path);
+      tabOptions = { generation: current.generation };
+    } else {
+      try {
+        await api.restoreRecoverySingleFile(item.id);
+      } catch {
         return null;
       }
-      const existing = options.findOpenTabForWorkspacePath(
-        current.root,
-        item.path,
+      existing = options.tabs.value.find(
+        (tab): tab is DocumentTabModel =>
+          isDocumentTab(tab) &&
+          tab.kind === "single" &&
+          sameFilePath(tab.path, item.path),
       );
-      if (existing !== undefined) {
-        if (isDirty(existing) && existing.recoveryId === null) {
-          return null;
-        }
-        setRecoveredContent(existing, item, mode, true);
-        await options.activateTab(existing.id, false);
-        return existing;
-      }
-      const tab = options.makeMarkdownTab(
-        "workspace",
-        item.path,
-        item.name,
-        item.text,
-        { generation: current.generation },
-      );
-      setRecoveredContent(tab, item, mode, false);
-      options.insertTab(tab);
-      await options.activateTab(tab.id, false);
-      return tab;
     }
-
-    try {
-      await api.restoreRecoverySingleFile(item.id);
-    } catch {
-      return null;
-    }
-    const existing = options.tabs.value.find(
-      (tab): tab is DocumentTabModel =>
-        isDocumentTab(tab) &&
-        tab.kind === "single" &&
-        sameFilePath(tab.path, item.path),
-    );
     if (existing !== undefined) {
-      if (isDirty(existing) && existing.recoveryId === null) {
-        return null;
-      }
+      if (isDirty(existing) && existing.recoveryId === null) return null;
       setRecoveredContent(existing, item, mode, true);
       await options.activateTab(existing.id, false);
       return existing;
     }
     const tab = options.makeMarkdownTab(
-      "single",
+      item.kind === "workspace" ? "workspace" : "single",
       item.path,
       item.name,
       item.text,
+      tabOptions,
     );
     setRecoveredContent(tab, item, mode, false);
     options.insertTab(tab);
@@ -748,19 +724,14 @@ export function useCrashRecovery(options: CrashRecoveryOptions) {
         current.restored = false;
         return;
       }
-      if (item !== null) {
-        if (!item.restorable) {
-          applyRecoveryDiskChange(current, item);
-          return;
-        }
-        if (item.diskState === "missing") {
-          applyRecoveryDiskChange(current, item);
-          return;
-        }
-        if (normalizeLineEndings(item.diskText) !== current.originalText) {
-          applyRecoveryDiskChange(current, item);
-          return;
-        }
+      if (
+        item !== null &&
+        (!item.restorable ||
+          item.diskState === "missing" ||
+          normalizeLineEndings(item.diskText) !== current.originalText)
+      ) {
+        applyRecoveryDiskChange(current, item);
+        return;
       }
     }
     tab.restored = false;

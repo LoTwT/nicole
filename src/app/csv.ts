@@ -28,7 +28,8 @@ export function parseDelimitedTable(
   const maxCols = options.maxCols ?? DEFAULT_MAX_COLS;
   const maxCells = options.maxCells ?? DEFAULT_MAX_CELLS;
 
-  const trimmedSource = source.endsWith("\n") ? source.slice(0, -1) : source;
+  const normalized = source.includes("\r") ? source.replace(/\r\n?/g, "\n") : source;
+  const trimmedSource = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
   if (trimmedSource === "") {
     return {
       headers: [],

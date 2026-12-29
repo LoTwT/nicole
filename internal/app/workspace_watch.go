@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -96,6 +97,7 @@ func ignoreWatchEntry(rel string, isDir bool) bool {
 
 type selfWriteRecord struct {
 	digest [sha256.Size]byte
+	size   int64
 	at     time.Time
 }
 
@@ -124,7 +126,7 @@ func (s *selfWrites) record(rel string, data []byte) {
 			delete(s.records, name)
 		}
 	}
-	s.records[rel] = selfWriteRecord{digest: sha256.Sum256(data), at: now}
+	s.records[rel] = selfWriteRecord{digest: sha256.Sum256(data), size: int64(len(data)), at: now}
 }
 
 func (s *selfWrites) forget(rel string) {
@@ -150,8 +152,30 @@ func (s *selfWrites) suppress(root string, event mygo.FileEvent) bool {
 	if !ok || now.Sub(record.at) > selfWriteWindow {
 		return false
 	}
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(event.Path)))
+	if validateRelativePath(event.Path) != nil {
+		return false
+	}
+	rootFS, err := os.OpenRoot(root)
 	if err != nil {
+		return false
+	}
+	defer rootFS.Close()
+	relOS := filepath.FromSlash(event.Path)
+	info, err := rootFS.Lstat(relOS)
+	if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() != record.size {
+		return false
+	}
+	file, err := rootFS.Open(relOS)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	statInfo, err := file.Stat()
+	if err != nil || !os.SameFile(info, statInfo) || !statInfo.Mode().IsRegular() {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(file, record.size+1))
+	if err != nil || int64(len(data)) != record.size {
 		return false
 	}
 	return sha256.Sum256(data) == record.digest

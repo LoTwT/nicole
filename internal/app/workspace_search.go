@@ -128,7 +128,7 @@ type searchMatcher struct {
 	hasNewline       bool
 }
 
-func isASCIIString(s string) bool {
+func isASCII[T ~string | ~[]byte](s T) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= 0x80 {
 			return false
@@ -137,13 +137,126 @@ func isASCIIString(s string) bool {
 	return true
 }
 
-func isASCIIBytes(b []byte) bool {
-	for i := 0; i < len(b); i++ {
-		if b[i] >= 0x80 {
+func hasASCIIFoldPrefix[T ~string | ~[]byte](s T, lowerNeedle string) bool {
+	if len(s) < len(lowerNeedle) {
+		return false
+	}
+	for i := 0; i < len(lowerNeedle); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerNeedle[i] {
 			return false
 		}
 	}
 	return true
+}
+
+type caseFoldScanner struct {
+	lower     byte
+	upper     byte
+	nextLower int
+	nextUpper int
+}
+
+func newCaseFoldScanner(lower, upper byte) caseFoldScanner {
+	return caseFoldScanner{lower: lower, upper: upper, nextLower: -1, nextUpper: -1}
+}
+
+func (s *caseFoldScanner) nextByte(data []byte, offset int) int {
+	if s.lower == s.upper {
+		if idx := bytes.IndexByte(data[offset:], s.lower); idx >= 0 {
+			return offset + idx
+		}
+		return -1
+	}
+	if s.nextLower != -2 && s.nextLower < offset {
+		if idx := bytes.IndexByte(data[offset:], s.lower); idx >= 0 {
+			s.nextLower = offset + idx
+		} else {
+			s.nextLower = -2
+		}
+	}
+	if s.nextUpper != -2 && s.nextUpper < offset {
+		if idx := bytes.IndexByte(data[offset:], s.upper); idx >= 0 {
+			s.nextUpper = offset + idx
+		} else {
+			s.nextUpper = -2
+		}
+	}
+	if s.nextLower == -2 {
+		if s.nextUpper == -2 {
+			return -1
+		}
+		return s.nextUpper
+	}
+	if s.nextUpper == -2 || s.nextLower < s.nextUpper {
+		return s.nextLower
+	}
+	return s.nextUpper
+}
+
+func (s *caseFoldScanner) nextString(text string, offset int) int {
+	if s.lower == s.upper {
+		if idx := strings.IndexByte(text[offset:], s.lower); idx >= 0 {
+			return offset + idx
+		}
+		return -1
+	}
+	if s.nextLower != -2 && s.nextLower < offset {
+		if idx := strings.IndexByte(text[offset:], s.lower); idx >= 0 {
+			s.nextLower = offset + idx
+		} else {
+			s.nextLower = -2
+		}
+	}
+	if s.nextUpper != -2 && s.nextUpper < offset {
+		if idx := strings.IndexByte(text[offset:], s.upper); idx >= 0 {
+			s.nextUpper = offset + idx
+		} else {
+			s.nextUpper = -2
+		}
+	}
+	if s.nextLower == -2 {
+		if s.nextUpper == -2 {
+			return -1
+		}
+		return s.nextUpper
+	}
+	if s.nextUpper == -2 || s.nextLower < s.nextUpper {
+		return s.nextLower
+	}
+	return s.nextUpper
+}
+
+func runParallel(n int, stop func() bool, fn func(index int, scratch *[]byte) bool) {
+	if n <= 0 {
+		return
+	}
+	workers := min(max(runtime.GOMAXPROCS(0), 1), n)
+	var nextIndex atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			var scratch []byte
+			for {
+				if stop != nil && stop() {
+					return
+				}
+				i := int(nextIndex.Add(1) - 1)
+				if i >= n {
+					return
+				}
+				if !fn(i, &scratch) {
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func compileSearchMatcher(request SearchRequest) (*searchMatcher, error) {
@@ -168,7 +281,7 @@ func compileSearchMatcher(request SearchRequest) (*searchMatcher, error) {
 			m.literal = request.Query
 			m.literalBytes = []byte(request.Query)
 			m.literalFast = true
-		} else if isASCIIString(request.Query) {
+		} else if isASCII(request.Query) {
 			lower := strings.ToLower(request.Query)
 			m.lowerASCII = lower
 			m.firstLower = lower[0]
@@ -184,37 +297,6 @@ func compileSearchMatcher(request SearchRequest) (*searchMatcher, error) {
 	return m, nil
 }
 
-func indexCaseFoldByteSlice(b []byte, lower, upper byte) int {
-	if lower == upper {
-		return bytes.IndexByte(b, lower)
-	}
-	i1 := bytes.IndexByte(b, lower)
-	i2 := bytes.IndexByte(b, upper)
-	if i1 < 0 {
-		return i2
-	}
-	if i2 < 0 || i1 < i2 {
-		return i1
-	}
-	return i2
-}
-
-func hasASCIIFoldPrefixBytes(b []byte, lowerNeedle string) bool {
-	if len(b) < len(lowerNeedle) {
-		return false
-	}
-	for i := 0; i < len(lowerNeedle); i++ {
-		c := b[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != lowerNeedle[i] {
-			return false
-		}
-	}
-	return true
-}
-
 func (m *searchMatcher) mayMatchBytes(data []byte) bool {
 	if !m.literalFast {
 		if bytes.IndexByte(data, '\r') >= 0 {
@@ -228,58 +310,24 @@ func (m *searchMatcher) mayMatchBytes(data []byte) bool {
 	if m.caseSensitive {
 		return bytes.Contains(data, m.literalBytes)
 	}
-	if m.needsUnicodeFold && !isASCIIBytes(data) {
+	if m.needsUnicodeFold && !isASCII(data) {
 		return true
 	}
 	needle := m.lowerASCII
 	nLen := len(needle)
 	offset := 0
+	scanner := newCaseFoldScanner(m.firstLower, m.firstUpper)
 	for offset+nLen <= len(data) {
-		idx := indexCaseFoldByteSlice(data[offset:], m.firstLower, m.firstUpper)
-		if idx < 0 {
+		pos := scanner.nextByte(data, offset)
+		if pos < 0 || pos+nLen > len(data) {
 			return false
 		}
-		pos := offset + idx
-		if pos+nLen > len(data) {
-			return false
-		}
-		if hasASCIIFoldPrefixBytes(data[pos:], needle) {
+		if hasASCIIFoldPrefix(data[pos:], needle) {
 			return true
 		}
 		offset = pos + 1
 	}
 	return false
-}
-
-func indexCaseFoldByte(s string, lower, upper byte) int {
-	if lower == upper {
-		return strings.IndexByte(s, lower)
-	}
-	i1 := strings.IndexByte(s, lower)
-	i2 := strings.IndexByte(s, upper)
-	if i1 < 0 {
-		return i2
-	}
-	if i2 < 0 || i1 < i2 {
-		return i1
-	}
-	return i2
-}
-
-func hasASCIIFoldPrefix(s, lowerNeedle string) bool {
-	if len(s) < len(lowerNeedle) {
-		return false
-	}
-	for i := 0; i < len(lowerNeedle); i++ {
-		b := s[i]
-		if b >= 'A' && b <= 'Z' {
-			b += 'a' - 'A'
-		}
-		if b != lowerNeedle[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func (m *searchMatcher) hasMatch(text string) bool {
@@ -289,19 +337,16 @@ func (m *searchMatcher) hasMatch(text string) bool {
 	if m.caseSensitive {
 		return strings.Contains(text, m.literal)
 	}
-	if m.needsUnicodeFold && !isASCIIString(text) {
+	if m.needsUnicodeFold && !isASCII(text) {
 		return m.re.FindStringIndex(text) != nil
 	}
 	needle := m.lowerASCII
 	nLen := len(needle)
 	offset := 0
+	scanner := newCaseFoldScanner(m.firstLower, m.firstUpper)
 	for offset+nLen <= len(text) {
-		idx := indexCaseFoldByte(text[offset:], m.firstLower, m.firstUpper)
-		if idx < 0 {
-			return false
-		}
-		pos := offset + idx
-		if pos+nLen > len(text) {
+		pos := scanner.nextString(text, offset)
+		if pos < 0 || pos+nLen > len(text) {
 			return false
 		}
 		if hasASCIIFoldPrefix(text[pos:], needle) {
@@ -312,17 +357,21 @@ func (m *searchMatcher) hasMatch(text string) bool {
 	return false
 }
 
+func (m *searchMatcher) findAllRegex(text string, limit int) [][2]int {
+	raw := m.re.FindAllStringIndex(text, limit)
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([][2]int, len(raw))
+	for i, loc := range raw {
+		out[i] = [2]int{loc[0], loc[1]}
+	}
+	return out
+}
+
 func (m *searchMatcher) findAll(text string, limit int) [][2]int {
-	if !m.literalFast {
-		raw := m.re.FindAllStringIndex(text, limit)
-		if len(raw) == 0 {
-			return nil
-		}
-		out := make([][2]int, len(raw))
-		for i, loc := range raw {
-			out[i] = [2]int{loc[0], loc[1]}
-		}
-		return out
+	if !m.literalFast || (!m.caseSensitive && m.needsUnicodeFold && !isASCII(text)) {
+		return m.findAllRegex(text, limit)
 	}
 	if m.caseSensitive {
 		needle := m.literal
@@ -340,28 +389,14 @@ func (m *searchMatcher) findAll(text string, limit int) [][2]int {
 		}
 		return out
 	}
-	if m.needsUnicodeFold && !isASCIIString(text) {
-		raw := m.re.FindAllStringIndex(text, limit)
-		if len(raw) == 0 {
-			return nil
-		}
-		out := make([][2]int, len(raw))
-		for i, loc := range raw {
-			out[i] = [2]int{loc[0], loc[1]}
-		}
-		return out
-	}
 	needle := m.lowerASCII
 	nLen := len(needle)
 	var out [][2]int
 	offset := 0
+	scanner := newCaseFoldScanner(m.firstLower, m.firstUpper)
 	for len(out) < limit && offset+nLen <= len(text) {
-		idx := indexCaseFoldByte(text[offset:], m.firstLower, m.firstUpper)
-		if idx < 0 {
-			break
-		}
-		pos := offset + idx
-		if pos+nLen > len(text) {
+		pos := scanner.nextString(text, offset)
+		if pos < 0 || pos+nLen > len(text) {
 			break
 		}
 		if hasASCIIFoldPrefix(text[pos:], needle) {
@@ -434,10 +469,6 @@ func searchRootMatched(
 		err       error
 	}
 
-	workers := runtime.GOMAXPROCS(0)
-	if workers < 1 {
-		workers = 1
-	}
 	const batchSize = 64
 
 	dirCache := newVerifiedDirCache(root)
@@ -455,65 +486,48 @@ func searchRootMatched(
 		remaining := searchMatchLimit - total
 
 		outcomes := make([]fileSearchOutcome, len(batch))
-		workerCount := workers
-		if workerCount > len(batch) {
-			workerCount = len(batch)
-		}
-		var nextIndex atomic.Int64
-		var wg sync.WaitGroup
-		wg.Add(workerCount)
-		for w := 0; w < workerCount; w++ {
-			go func() {
-				defer wg.Done()
-				var scratch []byte
-				for {
-					i := int(nextIndex.Add(1) - 1)
-					if i >= len(batch) {
-						return
-					}
-					if stop() {
-						outcomes[i].err = errSearchStopped
-						return
-					}
-					name := batch[i]
-					data, readErr := readRegularFileCached(dirCache, name, 0, stop, scratch[:0])
-					if readErr != nil {
-						if errors.Is(readErr, errSearchSkip) || errors.Is(readErr, fs.ErrNotExist) {
-							continue
-						}
-						outcomes[i].err = readErr
-						return
-					}
-					if cap(data) <= 512*1024 {
-						scratch = data
-					}
-					if !matcher.mayMatchBytes(data) {
-						continue
-					}
-					text := normalizeNewlines(string(data))
-					var parts []SearchPart
-					found, fileTruncated, searchErr := searchFile(
-						name,
-						text,
-						matcher,
-						remaining,
-						func(part SearchPart) error {
-							parts = append(parts, part)
-							return nil
-						},
-						stop,
-					)
-					outcomes[i] = fileSearchOutcome{
-						text:      text,
-						parts:     parts,
-						found:     found,
-						truncated: fileTruncated,
-						err:       searchErr,
-					}
+		runParallel(len(batch), nil, func(i int, scratch *[]byte) bool {
+			if stop() {
+				outcomes[i].err = errSearchStopped
+				return false
+			}
+			name := batch[i]
+			data, readErr := readRegularFileCached(dirCache, name, 0, stop, (*scratch)[:0])
+			if readErr != nil {
+				if errors.Is(readErr, errSearchSkip) || errors.Is(readErr, fs.ErrNotExist) {
+					return true
 				}
-			}()
-		}
-		wg.Wait()
+				outcomes[i].err = readErr
+				return false
+			}
+			if cap(data) <= 512*1024 {
+				*scratch = data
+			}
+			if !matcher.mayMatchBytes(data) {
+				return true
+			}
+			text := normalizeNewlines(string(data))
+			var parts []SearchPart
+			found, fileTruncated, searchErr := searchFile(
+				name,
+				text,
+				matcher,
+				remaining,
+				func(part SearchPart) error {
+					parts = append(parts, part)
+					return nil
+				},
+				stop,
+			)
+			outcomes[i] = fileSearchOutcome{
+				text:      text,
+				parts:     parts,
+				found:     found,
+				truncated: fileTruncated,
+				err:       searchErr,
+			}
+			return true
+		})
 
 		for i, outcome := range outcomes {
 			if stop() {
@@ -870,6 +884,60 @@ func readRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool
 	return data, nil
 }
 
+type searchCursor struct {
+	bytePos       int
+	line          int
+	lineStartByte int
+	lineStartUnit int
+	unitInLine    int
+}
+
+func (c *searchCursor) advanceTo(text string, target int, stop func() bool) error {
+	pos := c.bytePos
+	line := c.line
+	lineStartByte := c.lineStartByte
+	lineStartUnit := c.lineStartUnit
+	unitInLine := c.unitInLine
+	nextCheck := pos + searchCheckInterval
+	for pos < target {
+		if pos >= nextCheck {
+			if stop() {
+				return errSearchStopped
+			}
+			nextCheck = pos + searchCheckInterval
+		}
+		b := text[pos]
+		if b < utf8.RuneSelf {
+			if b == '\n' {
+				line++
+				lineStartByte = pos + 1
+				lineStartUnit += unitInLine + 1
+				unitInLine = 0
+			} else {
+				unitInLine++
+			}
+			pos++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(text[pos:])
+		unitInLine += runeUTF16Length(r)
+		pos += size
+	}
+	c.bytePos = pos
+	c.line = line
+	c.lineStartByte = lineStartByte
+	c.lineStartUnit = lineStartUnit
+	c.unitInLine = unitInLine
+	return nil
+}
+
+func lineEndFrom(text string, lineStartByte int) int {
+	if nl := strings.IndexByte(text[lineStartByte:], '\n'); nl >= 0 {
+		return lineStartByte + nl
+	}
+	return len(text)
+}
+
 func searchFile(
 	path string,
 	text string,
@@ -889,25 +957,24 @@ func searchFile(
 	}
 
 	var (
-		lineStartBytes   []int
-		lineStartUnits   []int
+		cursor           searchCursor
 		lineFingerprints = map[int]string{}
 		pending          *SearchPart
 		pendingMatches   []SearchMatch
 		pendingStart     int
 		pendingLength    int
 		currentLine      = -1
+		currentLineEnd   int
 	)
-	lineFingerprint := func(index int) (string, error) {
-		if fingerprint, ok := lineFingerprints[index]; ok {
+	lineFingerprint := func(lineIdx, lineStart, lineEnd int) (string, error) {
+		if fingerprint, ok := lineFingerprints[lineIdx]; ok {
 			return fingerprint, nil
 		}
-		lineText := text[lineStartBytes[index]:lineEndByte(lineStartBytes, index, len(text))]
-		fingerprint, err := searchSignature(lineText, stop)
+		fingerprint, err := searchSignature(text[lineStart:lineEnd], stop)
 		if err != nil {
 			return "", err
 		}
-		lineFingerprints[index] = fingerprint
+		lineFingerprints[lineIdx] = fingerprint
 		return fingerprint, nil
 	}
 	flush := func() error {
@@ -944,37 +1011,35 @@ func searchFile(
 		}
 		start := location[0]
 		end := location[1]
-		if lineStartBytes == nil {
-			var err error
-			lineStartBytes, lineStartUnits, err = lineOffsets(text, stop)
-			if err != nil {
-				return found, false, err
-			}
-		}
-		line := lineIndexAt(lineStartBytes, start)
-		startDelta, err := utf16LengthChecked(text[lineStartBytes[line]:start], stop)
-		if err != nil {
+		if err := cursor.advanceTo(text, start, stop); err != nil {
 			return found, false, err
 		}
-		startUnit := lineStartUnits[line] + startDelta
-		endLine := lineIndexAt(lineStartBytes, end)
-		endDelta, err := utf16LengthChecked(text[lineStartBytes[endLine]:end], stop)
-		if err != nil {
+		line := cursor.line
+		lineStartByte := cursor.lineStartByte
+		lineStartUnit := cursor.lineStartUnit
+		startUnit := lineStartUnit + cursor.unitInLine
+
+		endCursor := cursor
+		if err := endCursor.advanceTo(text, end, stop); err != nil {
 			return found, false, err
 		}
-		endUnit := lineStartUnits[endLine] + endDelta
+		endLine := endCursor.line
+		endLineStartByte := endCursor.lineStartByte
+		endUnit := endCursor.lineStartUnit + endCursor.unitInLine
+
 		if line != currentLine {
 			if err := flush(); err != nil {
 				return found, false, err
 			}
 			currentLine = line
-			lineText := text[lineStartBytes[line]:lineEndByte(lineStartBytes, line, len(text))]
-			firstInLine := startUnit - lineStartUnits[line]
+			currentLineEnd = lineEndFrom(text, lineStartByte)
+			lineText := text[lineStartByte:currentLineEnd]
+			firstInLine := startUnit - lineStartUnit
 			snippet, snippetStart, snippetEnd, prefix, suffix, err := snippetWindow(lineText, firstInLine, stop)
 			if err != nil {
 				return found, false, err
 			}
-			fingerprint, err := lineFingerprint(line)
+			fingerprint, err := lineFingerprint(line, lineStartByte, currentLineEnd)
 			if err != nil {
 				return found, false, err
 			}
@@ -990,7 +1055,6 @@ func searchFile(
 			pendingStart = snippetStart
 			pendingLength = snippetEnd - snippetStart
 		}
-		lineStartUnit := lineStartUnits[line]
 		highlightStart := startUnit - lineStartUnit - pendingStart
 		highlightEnd := endUnit - lineStartUnit - pendingStart
 		if highlightStart < 0 || highlightStart > pendingLength {
@@ -1003,11 +1067,16 @@ func searchFile(
 		if err != nil {
 			return found, false, err
 		}
-		endLineFingerprint, err := lineFingerprint(endLine)
+		var endLineEnd int
+		if endLine == line {
+			endLineEnd = currentLineEnd
+		} else {
+			endLineEnd = lineEndFrom(text, endLineStartByte)
+		}
+		endLineFingerprint, err := lineFingerprint(endLine, endLineStartByte, endLineEnd)
 		if err != nil {
 			return found, false, err
 		}
-		endLineEnd := lineEndByte(lineStartBytes, endLine, len(text))
 		pendingMatches = append(pendingMatches, SearchMatch{
 			Column:                startUnit - lineStartUnit,
 			Length:                endUnit - startUnit,
@@ -1015,7 +1084,7 @@ func searchFile(
 			EndLine:               endLine + 1,
 			EndLineFingerprint:    endLineFingerprint,
 			StartsAtDocumentStart: start == 0,
-			StartsAtLineStart:     start == lineStartBytes[line],
+			StartsAtLineStart:     start == lineStartByte,
 			EndsAtDocumentEnd:     end == len(text),
 			EndsAtLineEnd:         end == endLineEnd,
 			HighlightStart:        highlightStart,
@@ -1034,41 +1103,6 @@ func normalizeNewlines(text string) string {
 		return text
 	}
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-}
-
-func lineOffsets(text string, stop func() bool) ([]int, []int, error) {
-	bytes := []int{0}
-	units := []int{0}
-	unit := 0
-	seen := 0
-	for index, r := range text {
-		if seen%searchCheckInterval == 0 && stop() {
-			return nil, nil, errSearchStopped
-		}
-		seen++
-		if r == '\n' {
-			bytes = append(bytes, index+1)
-			units = append(units, unit+1)
-		}
-		unit += runeUTF16Length(r)
-	}
-	if stop() {
-		return nil, nil, errSearchStopped
-	}
-	return bytes, units, nil
-}
-
-func lineEndByte(starts []int, index, textLength int) int {
-	if index+1 < len(starts) {
-		return starts[index+1] - 1
-	}
-	return textLength
-}
-
-func lineIndexAt(starts []int, offset int) int {
-	return sort.Search(len(starts), func(index int) bool {
-		return starts[index] > offset
-	}) - 1
 }
 
 func snippetWindow(line string, firstStart int, stop func() bool) (string, int, int, bool, bool, error) {

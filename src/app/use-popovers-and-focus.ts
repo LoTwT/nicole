@@ -307,54 +307,16 @@ export function usePopoversAndFocus(options: PopoversAndFocusOptions) {
     }
   }
 
-  function closePopoverMenus() {
-    closePopovers({
-      linkImage: true,
-      slash: true,
-      modeMenu: true,
-      formatToolbar: true,
-      outline: "focus-toggle",
-    });
-  }
-
-  function handleModeMenuWillOpen() {
-    closePopovers({
-      linkImage: true,
-      find: "keep-focus",
-      formatToolbar: true,
-      outline: "focus-toggle",
-    });
-  }
-
-  function handleFormatToolbarMenuWillOpen() {
-    closePopovers({
-      linkImage: true,
-      slash: true,
-      modeMenu: true,
-      find: "keep-focus",
-      outline: "focus-toggle",
-    });
-  }
-
-  function handleFindOpened() {
-    closePopovers({
-      modeMenu: true,
-      formatToolbar: true,
-      outline: true,
-    });
-  }
-
-  function closePalettePopovers() {
-    closePopovers({
-      linkImage: true,
-      slash: true,
-      modeMenu: true,
-      formatToolbar: true,
-      outline: "focus-toggle",
-      find: "restore-focus",
-      overlaySidebar: true,
-    });
-  }
+  const closePopoverMenus = () =>
+    closePopovers({ linkImage: true, slash: true, modeMenu: true, formatToolbar: true, outline: "focus-toggle" });
+  const handleModeMenuWillOpen = () =>
+    closePopovers({ linkImage: true, find: "keep-focus", formatToolbar: true, outline: "focus-toggle" });
+  const handleFormatToolbarMenuWillOpen = () =>
+    closePopovers({ linkImage: true, slash: true, modeMenu: true, find: "keep-focus", outline: "focus-toggle" });
+  const handleFindOpened = () =>
+    closePopovers({ modeMenu: true, formatToolbar: true, outline: true });
+  const closePalettePopovers = () =>
+    closePopovers({ linkImage: true, slash: true, modeMenu: true, formatToolbar: true, outline: "focus-toggle", find: "restore-focus", overlaySidebar: true });
 
   function askDialog(state: DialogState): Promise<string> {
     closePopoverMenus();
@@ -604,57 +566,42 @@ export function usePopoversAndFocus(options: PopoversAndFocusOptions) {
     );
   }
 
-  const stopOverlayWatch = watch(overlaySidebar, (open) => {
-    if (open) {
-      overlaySidebarFocus.capture();
-      focusOutlineToggleIfInside();
-      closeOutlineOverlay(false);
-    }
-  });
-
-  const stopSidebarShownWatch = watch(sidebarShown, () => {
-    const removed = focusedControl(doc);
-    void nextTick().then(() => {
-      if (overlayDismissal !== null || options.isPaletteOpen.value) {
-        return;
-      }
-      if (focusedControl(doc) !== null) {
-        return;
-      }
-      focusAfterRemovedSidebarControl(removed, doc);
-    });
-  });
-
-  const stopOutlineWideWatch = watch(options.outlineWide, () => {
+  const closeOutlineForLayout = () => {
     focusOutlineToggleIfInside();
     closeOutlineOverlay(false);
-  });
+  };
 
-  const stopMarkdownOpenWatch = watch(options.isMarkdownOpen, (enabled) => {
-    if (!enabled) {
-      focusOutlineToggleIfInside();
-      closeOutlineOverlay(false);
-    }
-  });
-
-  const stopSlashOpenWatch = watch(options.isSlashOpen, (open) => {
-    if (open) {
-      closePopovers({ linkImage: true, outline: true });
-    }
-  });
-
-  const stopPaletteOpenWatch = watch(options.isPaletteOpen, (open, wasOpen) => {
-    if (open || !wasOpen) {
-      return;
-    }
-    paletteFocus.restoreOnNextTick({
-      onlyIfUnfocused: true,
-      skipOriginFocus: true,
-      fallback: (origin) => {
-        focusAfterRemovedSidebarControl(origin, doc);
-      },
-    });
-  });
+  const watchStops = [
+    watch(overlaySidebar, (open) => {
+      if (open) {
+        overlaySidebarFocus.capture();
+        closeOutlineForLayout();
+      }
+    }),
+    watch(sidebarShown, () => {
+      const removed = focusedControl(doc);
+      void nextTick().then(() => {
+        if (overlayDismissal !== null || options.isPaletteOpen.value) return;
+        if (focusedControl(doc) !== null) return;
+        focusAfterRemovedSidebarControl(removed, doc);
+      });
+    }),
+    watch(options.outlineWide, closeOutlineForLayout),
+    watch(options.isMarkdownOpen, (enabled) => {
+      if (!enabled) closeOutlineForLayout();
+    }),
+    watch(options.isSlashOpen, (open) => {
+      if (open) closePopovers({ linkImage: true, outline: true });
+    }),
+    watch(options.isPaletteOpen, (open, wasOpen) => {
+      if (open || !wasOpen) return;
+      paletteFocus.restoreOnNextTick({
+        onlyIfUnfocused: true,
+        skipOriginFocus: true,
+        fallback: (origin) => focusAfterRemovedSidebarControl(origin, doc),
+      });
+    }),
+  ];
 
   function mount() {
     if (mounted) return;
@@ -668,12 +615,7 @@ export function usePopoversAndFocus(options: PopoversAndFocusOptions) {
       mounted = false;
       doc.removeEventListener("pointerdown", handleOutlinePointerDown, true);
     }
-    stopOverlayWatch();
-    stopSidebarShownWatch();
-    stopOutlineWideWatch();
-    stopMarkdownOpenWatch();
-    stopSlashOpenWatch();
-    stopPaletteOpenWatch();
+    for (const stop of watchStops) stop();
   }
 
   return {

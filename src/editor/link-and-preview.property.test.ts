@@ -3,8 +3,9 @@ import { markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { describe, expect, it } from "vitest";
 
-import { forAll } from "../test-property";
+import { forAll, forAllAsync } from "../test-property";
 import { readFrontmatter, applyFrontmatter } from "../app/frontmatter";
+import { headingAnchorIds, visibleHeadingText } from "../app/link-navigation";
 import { compileReadingCSS } from "../app/writing-preferences";
 import {
   planLinkReferenceUpdates,
@@ -13,10 +14,12 @@ import {
 import { resolveWorkspaceRelativePath } from "../app/paths";
 import { formatCommands } from "../commands/format";
 import {
+  formatImageDestination,
   formatMarkdownDestination,
   parseMarkdownDestination,
   workspaceImageUrl,
 } from "../image-url";
+import { htmlToMarkdown } from "./paste";
 import { renderMermaid } from "./rendering/engines";
 import { renderMarkdownPreview } from "./rendering/preview";
 import { sanitizePreview, sanitizeSvg } from "./rendering/sanitize";
@@ -294,6 +297,113 @@ describe("links, sanitization, frontmatter, and formatting properties", () => {
       });
       expect(roundTripped.fields[1]?.key).toBe("tags");
       expect(roundTripped.fields[1]?.kind).toBe("yaml");
+    });
+  });
+
+  it("randomized CSS/SVG/unclosed-url/image() sanitizer fuzzing blocks all external resources (C1, #56c, #109-A1/A2)", async () => {
+    const funcs = [
+      `url('https://evil.example/leak'`,
+      `url("https://evil.example/leak"`,
+      `url(https://evil.example/leak`,
+      `url('https://evil.example/leak')`,
+      `image('https://evil.example/leak')`,
+      `image-set('https://evil.example/leak' 1x)`,
+      `-webkit-image-set('https://evil.example/leak' 1x)`,
+      `@import "https://evil.example/x.css"`,
+    ];
+    await forAllAsync(60, 0xc1f1, async (rng) => {
+      let expr = rng.pick(funcs);
+      if (rng.bool(0.4)) expr = expr.toUpperCase();
+      const allowedProp = rng.bool() ? "--bg" : "background-color";
+      const styleDecl = rng.bool(0.4)
+        ? `--a:"/*"; background-image: ${expr}; --b:"*/"`
+        : `background-image: ${expr}`;
+      const readingDecl = rng.bool(0.4)
+        ? `--a:"/*"; ${allowedProp}: ${expr}; --b:"*/"`
+        : `${allowedProp}: ${expr}`;
+
+      const htmlOut = sanitizePreview(`<div style='${styleDecl}'>hi</div>`);
+      expect(htmlOut).not.toMatch(/style=/i);
+
+      const svgOut = sanitizeSvg(
+        `<svg xmlns="http://www.w3.org/2000/svg"><style>rect{${styleDecl}}</style><rect style='${styleDecl}'/></svg>`,
+      );
+      expect(svgOut).not.toMatch(/<style/i);
+      expect(svgOut).not.toMatch(/style=/i);
+
+      expect(compileReadingCSS(`p { ${readingDecl} }`).error).not.toBeNull();
+    });
+
+    const dataSvgCases = [
+      "data:image/svg+xml,<svg/>",
+      "DATA:IMAGE/SVG+XML;base64,PHN2Zz48L3N2Zz4=",
+      "  DaTa:ImAgE/sVg+XmL,%3Csvg%3E",
+    ];
+    for (const uri of dataSvgCases) {
+      expect(await renderMarkdownPreview(`![a](${uri})`)).not.toMatch(/<img\b/i);
+    }
+
+    const mermaidDirectives = [
+      "style A fill:#f00",
+      "classDef bad fill:#f00",
+      "%%{init: {'theme': 'dark'}}%%",
+      "---\ntitle: x\n---",
+    ];
+    const lineBreaks = ["\n", "\r\n", "\r"];
+    await forAllAsync(16, 0xa2f2, async (rng) => {
+      const nl = rng.pick(lineBreaks);
+      const src = `graph TD${nl}A-->B${nl}${rng.pick(mermaidDirectives)}`;
+      const rendered = await renderMermaid(src);
+      expect(rendered).toContain("nicole-render-error");
+    });
+  });
+
+  it("formatImageDestination never decodes %2F or %2e%2e into live path separators or traversals (C4.2)", () => {
+    const trickySegments = ["a%2Fb.png", "a%2fb.png", "%2e%2e", "%2E%2E", "my photo.png", "图片 1.png"];
+    forAll(100, 0xc402, (rng) => {
+      const seg = rng.pick(trickySegments);
+      const input = `assets/${seg}`;
+      const formatted = formatImageDestination(input);
+      const parts = formatted.split("/");
+      expect(parts.length).toBe(2);
+      expect(parts[0]).toBe("assets");
+      expect(parts[1]).not.toBe("..");
+      expect(parts[1]).not.toBe(".");
+    });
+  });
+
+  it("visibleHeadingText and headingAnchorIds preserve leading list/quote/heading prefixes with inline syntax (C8)", () => {
+    const prefixes = ["1. ", "2. ", "- ", "> ", "# "];
+    const words = ["Introduction", "Overview", "概述", "Setup"];
+    const wrappers = [
+      (w: string) => `*${w}*`,
+      (w: string) => `**${w}**`,
+      (w: string) => `\`${w}\``,
+      (w: string) => `[${w}](https://example.com)`,
+    ];
+    forAll(80, 0xc801, (rng) => {
+      const prefix = rng.pick(prefixes);
+      const word = rng.pick(words);
+      const wrap = rng.pick(wrappers);
+      const plain = `${prefix}${word}`;
+      const styled = `${prefix}${wrap(word)}`;
+      expect(visibleHeadingText(styled)).toBe(visibleHeadingText(plain));
+      expect(
+        headingAnchorIds([{ level: 1, text: styled, position: 0, line: 1 }]),
+      ).toEqual(
+        headingAnchorIds([{ level: 1, text: plain, position: 0, line: 1 }]),
+      );
+    });
+  });
+
+  it("htmlToMarkdown rejects protocol-relative hrefs (C13.3)", () => {
+    forAll(40, 0xc133, (rng) => {
+      const host = `${rng.string("abcdef", 3, 8)}.example`;
+      const path = rng.string("abcdef0123", 1, 8);
+      const html = `<p><a href="//${host}/${path}">click</a></p>`;
+      const result = htmlToMarkdown(html);
+      expect(result.markdown).not.toContain(`//${host}`);
+      expect(result.markdown).toBe("click");
     });
   });
 });

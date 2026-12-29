@@ -120,24 +120,8 @@ func isSensitivePreviewFile(lowerBase string) bool {
 	return sensitivePreviewExtensions[strings.ToLower(path.Ext(lowerBase))]
 }
 
-func isVisiblePreviewDirectoryPath(rel string) bool {
-	if validateTreePath(rel) != nil {
-		return false
-	}
-	dir := path.Dir(rel)
-	if dir == "." {
-		return true
-	}
-	for _, part := range strings.Split(dir, "/") {
-		if ignoredFolder(part) {
-			return false
-		}
-	}
-	return true
-}
-
 func classifyWorkspacePreviewKind(rel string) string {
-	if !isVisiblePreviewDirectoryPath(rel) {
+	if validateVisibleAnyPath(rel) != nil {
 		return previewKindNone
 	}
 	base := path.Base(rel)
@@ -319,21 +303,16 @@ func (w *Workspace) ReadPreviewText(rel string, generation int) (PreviewTextResu
 		return PreviewTextResult{}, fmt.Errorf("%w: %q", errNotRegular, rel)
 	}
 
+	previewRes := func(status string, size int64, pol string) (PreviewTextResult, error) {
+		return PreviewTextResult{Status: status, Size: size, OpenPolicy: pol}, nil
+	}
 	policy := openPolicyFor(name, before)
 	kind := classifyWorkspacePreviewKind(rel)
 	if kind != previewKindText && kind != previewKindTable {
-		return PreviewTextResult{
-			Status:     previewTextStatusUnsupported,
-			Size:       before.Size(),
-			OpenPolicy: policy,
-		}, nil
+		return previewRes(previewTextStatusUnsupported, before.Size(), policy)
 	}
 	if before.Size() > maxPreviewTextBytes {
-		return PreviewTextResult{
-			Status:     previewTextStatusTooLarge,
-			Size:       before.Size(),
-			OpenPolicy: policy,
-		}, nil
+		return previewRes(previewTextStatusTooLarge, before.Size(), policy)
 	}
 
 	file, err := openSearchFile(parent, name)
@@ -358,11 +337,7 @@ func (w *Workspace) ReadPreviewText(rel string, generation int) (PreviewTextResu
 
 	policy = openPolicyFor(name, opened)
 	if opened.Size() > maxPreviewTextBytes {
-		return PreviewTextResult{
-			Status:     previewTextStatusTooLarge,
-			Size:       opened.Size(),
-			OpenPolicy: policy,
-		}, nil
+		return previewRes(previewTextStatusTooLarge, opened.Size(), policy)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(file, maxPreviewTextBytes+1))
@@ -375,46 +350,24 @@ func (w *Workspace) ReadPreviewText(rel string, generation int) (PreviewTextResu
 		return PreviewTextResult{}, fmt.Errorf("%w: %q", errVerifiedFileChanged, rel)
 	}
 	if int64(len(data)) > maxPreviewTextBytes {
-		size := opened.Size()
-		if int64(len(data)) > size {
-			size = int64(len(data))
-		}
-		return PreviewTextResult{
-			Status:     previewTextStatusTooLarge,
-			Size:       size,
-			OpenPolicy: policy,
-		}, nil
+		return previewRes(previewTextStatusTooLarge, max(opened.Size(), int64(len(data))), policy)
 	}
-
 	if hasUTF16BOM(data) {
-		return PreviewTextResult{
-			Status:     previewTextStatusInvalidUTF8,
-			Size:       opened.Size(),
-			OpenPolicy: policy,
-		}, nil
+		return previewRes(previewTextStatusInvalidUTF8, opened.Size(), policy)
 	}
 	if bytes.IndexByte(data, 0) != -1 {
-		return PreviewTextResult{
-			Status:     previewTextStatusBinary,
-			Size:       opened.Size(),
-			OpenPolicy: policy,
-		}, nil
+		return previewRes(previewTextStatusBinary, opened.Size(), policy)
 	}
 	if !utf8.Valid(data) {
-		return PreviewTextResult{
-			Status:     previewTextStatusInvalidUTF8,
-			Size:       opened.Size(),
-			OpenPolicy: policy,
-		}, nil
+		return previewRes(previewTextStatusInvalidUTF8, opened.Size(), policy)
 	}
 
 	stripped := bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
-	normalized := strings.ReplaceAll(strings.ReplaceAll(string(stripped), "\r\n", "\n"), "\r", "\n")
 	return PreviewTextResult{
 		Status:     previewTextStatusOK,
 		Size:       opened.Size(),
 		OpenPolicy: policy,
-		Content:    normalized,
+		Content:    normalizeNewlines(string(stripped)),
 	}, nil
 }
 

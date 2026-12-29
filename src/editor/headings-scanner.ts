@@ -1,6 +1,7 @@
 import type { Text } from "@codemirror/state";
 import type { DocumentHeading, HeadingLevel } from "./headings";
 import { cachedFrontmatterLines } from "./markdown-context";
+import { continuationPrefix, continuationStart } from "./rendering/syntax";
 
 const BUDGET_CHAR_INTERVAL = 16_384;
 const BLOCK_MATH_LOOKAHEAD_CHARS = 20_000;
@@ -42,10 +43,11 @@ interface ParagraphState {
 }
 
 interface LinkRefCandidate {
-  stage: "await-label" | "await-url";
+  stage: "await-label" | "await-url" | "await-title-close";
   readonly containerDepth: number;
   labelChars: number;
   hasNonWs: boolean;
+  closer?: number;
 }
 
 interface ScanBudget {
@@ -355,14 +357,15 @@ function openNestedContainers(
   startVirtual: number,
   existingContainers: readonly Container[],
   hasOpenParagraph: boolean,
+  siblingListKind?: "bullet" | "ordered",
 ): { index: number; col: number; virtualSpaces: number; opened: Container[] } {
   let curIdx = startIndex;
   let curCol = startCol;
   let curVirtual = startVirtual;
   const opened: Container[] = [];
   let breaking = hasOpenParagraph;
-  let inBullet = hasListKind(existingContainers, "bullet");
-  let inOrdered = hasListKind(existingContainers, "ordered");
+  let inBullet = hasListKind(existingContainers, "bullet") || siblingListKind === "bullet";
+  let inOrdered = hasListKind(existingContainers, "ordered") || siblingListKind === "ordered";
 
   for (;;) {
     const lead = measureIndentBounded(raw, curIdx, curCol, 4, curVirtual);
@@ -426,6 +429,59 @@ function openNestedContainers(
     break;
   }
   return { index: curIdx, col: curCol, virtualSpaces: curVirtual, opened };
+}
+
+function scanLeadingIndentFast(
+  raw: string,
+  index: number,
+  col: number,
+  virtualSpaces: number,
+): { index: number; indent: number } {
+  let i = index;
+  let c = col + virtualSpaces;
+  const startCol = col;
+  const len = raw.length;
+  while (i < len) {
+    const ch = raw.charCodeAt(i);
+    if (ch === 32) {
+      c += 1;
+      i += 1;
+    } else if (ch === 9) {
+      c += 4 - (c % 4);
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return { index: i, indent: c - startCol };
+}
+
+function scanTrimEndFast(raw: string, floor: number): number {
+  let end = raw.length;
+  while (end > floor && isSpaceOrTab(raw.charCodeAt(end - 1))) {
+    end -= 1;
+  }
+  return end;
+}
+
+function canStartContainer(raw: string, index: number, col: number, virtualSpaces: number): boolean {
+  let i = index;
+  let c = col + virtualSpaces;
+  const limitCol = col + 3;
+  const len = raw.length;
+  while (i < len && c <= limitCol) {
+    const ch = raw.charCodeAt(i);
+    if (ch === 32) {
+      c += 1;
+      i += 1;
+    } else if (ch === 9) {
+      c += 4 - (c % 4);
+      i += 1;
+    } else {
+      return ch === 62 || ch === 45 || ch === 42 || ch === 43 || (ch >= 48 && ch <= 57);
+    }
+  }
+  return false;
 }
 
 function* scanLeadingIndent(
@@ -682,17 +738,31 @@ function* isHtmlType7(
   }
 }
 
-function* isStandaloneLinkTitle(
+function* skipSpacesChunked(
   raw: string,
   start: number,
   end: number,
   budget: ScanBudget,
-): Generator<void, boolean, void> {
-  if (start >= end) return false;
-  const opener = raw.charCodeAt(start);
-  if (opener !== 34 && opener !== 39 && opener !== 40) return false;
-  const closer = opener === 40 ? 41 : opener;
-  let pos = start + 1;
+): Generator<void, number, void> {
+  let pos = start;
+  while (pos < end) {
+    const limit = Math.min(end, pos + BUDGET_CHAR_INTERVAL);
+    const chunkStart = pos;
+    while (pos < limit && isSpaceOrTab(raw.charCodeAt(pos))) pos += 1;
+    if (pos < limit) break;
+    if (pos < end && chargeBudget(budget, pos - chunkStart)) yield;
+  }
+  return pos;
+}
+
+function* scanLinkTitleTail(
+  raw: string,
+  start: number,
+  end: number,
+  closer: number,
+  budget: ScanBudget,
+): Generator<void, "closed" | "open" | null, void> {
+  let pos = start;
   let escaped = false;
   while (pos < end) {
     const limit = Math.min(end, pos + BUDGET_CHAR_INTERVAL);
@@ -702,15 +772,11 @@ function* isStandaloneLinkTitle(
       if (escaped) {
         escaped = false;
       } else if (ch === closer) {
-        pos += 1;
-        while (pos < end) {
-          const wsLimit = Math.min(end, pos + BUDGET_CHAR_INTERVAL);
-          const wsStart = pos;
-          while (pos < wsLimit && isSpaceOrTab(raw.charCodeAt(pos))) pos += 1;
-          if (pos < wsLimit) return false;
-          if (pos < end && chargeBudget(budget, pos - wsStart)) yield;
-        }
-        return true;
+        return (yield* skipSpacesChunked(raw, pos + 1, end, budget)) === end
+          ? "closed"
+          : null;
+      } else if (closer === 41 && ch === 40) {
+        return null;
       } else if (ch === 92) {
         escaped = true;
       }
@@ -718,8 +784,27 @@ function* isStandaloneLinkTitle(
     }
     if (pos < end && chargeBudget(budget, pos - chunkStart)) yield;
   }
-  return false;
+  return "open";
 }
+
+function* isStandaloneLinkTitle(
+  raw: string,
+  start: number,
+  end: number,
+  budget: ScanBudget,
+): Generator<void, { status: "closed" | "open"; closer: number } | null, void> {
+  if (start >= end) return null;
+  const opener = raw.charCodeAt(start);
+  if (opener !== 34 && opener !== 39 && opener !== 40) return null;
+  const closer = opener === 40 ? 41 : opener;
+  const status = yield* scanLinkTitleTail(raw, start + 1, end, closer, budget);
+  return status === null ? null : { status, closer };
+}
+
+type LinkRefDestResult =
+  | { kind: "empty" | "no-title" | "with-title" }
+  | { kind: "open-title"; closer: number }
+  | null;
 
 function* parseLinkRefDestAndTitle(
   raw: string,
@@ -727,16 +812,9 @@ function* parseLinkRefDestAndTitle(
   end: number,
   allowEmpty: boolean,
   budget: ScanBudget,
-): Generator<void, "empty" | "no-title" | "with-title" | null, void> {
-  let pos = start;
-  while (pos < end) {
-    const limit = Math.min(end, pos + BUDGET_CHAR_INTERVAL);
-    const chunkStart = pos;
-    while (pos < limit && isSpaceOrTab(raw.charCodeAt(pos))) pos += 1;
-    if (pos < limit) break;
-    if (pos < end && chargeBudget(budget, pos - chunkStart)) yield;
-  }
-  if (pos >= end) return allowEmpty ? "empty" : null;
+): Generator<void, LinkRefDestResult, void> {
+  let pos = yield* skipSpacesChunked(raw, start, end, budget);
+  if (pos >= end) return allowEmpty ? { kind: "empty" } : null;
 
   if (raw.charCodeAt(pos) === 60) {
     pos += 1;
@@ -793,19 +871,15 @@ function* parseLinkRefDestAndTitle(
   }
 
   const wsStart = pos;
-  while (pos < end) {
-    const limit = Math.min(end, pos + BUDGET_CHAR_INTERVAL);
-    const chunkStart = pos;
-    while (pos < limit && isSpaceOrTab(raw.charCodeAt(pos))) pos += 1;
-    if (pos < limit) break;
-    if (pos < end && chargeBudget(budget, pos - chunkStart)) yield;
-  }
-  if (pos >= end) return "no-title";
+  pos = yield* skipSpacesChunked(raw, pos, end, budget);
+  if (pos >= end) return { kind: "no-title" };
   if (pos === wsStart) return null;
 
-  return (yield* isStandaloneLinkTitle(raw, pos, end, budget))
-    ? "with-title"
-    : null;
+  const title = yield* isStandaloneLinkTitle(raw, pos, end, budget);
+  if (title === null) return null;
+  return title.status === "closed"
+    ? { kind: "with-title" }
+    : { kind: "open-title", closer: title.closer };
 }
 
 function* countTableCells(
@@ -1071,7 +1145,16 @@ function* scanDocumentHeadings(
       }
     }
 
-    const openMatch = matchOpenContainers(raw, containers);
+    const openMatch =
+      containers.length === 0
+        ? {
+            matchedDepth: 0,
+            index: 0,
+            col: 0,
+            virtualSpaces: 0,
+            blankStatus: (raw.length === 0 ? "blank" : "non-blank") as BlankStatus,
+          }
+        : matchOpenContainers(raw, containers);
     let index = openMatch.index;
     let col = openMatch.col;
     let virtualSpaces = openMatch.virtualSpaces;
@@ -1090,33 +1173,48 @@ function* scanDocumentHeadings(
     let openedNewContainer = false;
     let lazyContinueCandidate = false;
     const previousDepth = containers.length;
-    const activeContainers = containers.slice(0, matchedDepth);
+    const activeContainers =
+      matchedDepth === previousDepth ? containers : containers.slice(0, matchedDepth);
+    const siblingContainer =
+      matchedDepth < previousDepth ? containers[matchedDepth] : undefined;
+    const siblingListKind =
+      siblingContainer?.kind === "list" ? siblingContainer.listKind : undefined;
 
-    const probe = openNestedContainers(
-      raw,
-      index,
-      col,
-      virtualSpaces,
-      activeContainers,
-      paragraph !== null,
-    );
-    if (probe.opened.length > 0) {
-      openedNewContainer = true;
-      containers = [...activeContainers, ...probe.opened];
-      index = probe.index;
-      col = probe.col;
-      virtualSpaces = probe.virtualSpaces;
-      paragraph = null;
-      linkRefCandidate = null;
-      linkRefPendingTitle = false;
+    if (canStartContainer(raw, index, col, virtualSpaces)) {
+      const probe = openNestedContainers(
+        raw,
+        index,
+        col,
+        virtualSpaces,
+        activeContainers,
+        paragraph !== null,
+        siblingListKind,
+      );
+      if (probe.opened.length > 0) {
+        openedNewContainer = true;
+        containers = [...activeContainers, ...probe.opened];
+        index = probe.index;
+        col = probe.col;
+        virtualSpaces = probe.virtualSpaces;
+        paragraph = null;
+        linkRefCandidate = null;
+        linkRefPendingTitle = false;
+      } else if (matchedDepth < previousDepth) {
+        lazyContinueCandidate = true;
+      }
     } else if (matchedDepth < previousDepth) {
       lazyContinueCandidate = true;
     }
 
-    const lead = yield* scanLeadingIndent(raw, index, col, virtualSpaces, budget);
+    const shortLine = raw.length < BUDGET_CHAR_INTERVAL;
+    const lead = shortLine
+      ? scanLeadingIndentFast(raw, index, col, virtualSpaces)
+      : yield* scanLeadingIndent(raw, index, col, virtualSpaces, budget);
     const contentStart = lead.index;
     const indent = lead.indent;
-    const trimEnd = yield* scanTrimEnd(raw, contentStart, budget);
+    const trimEnd = shortLine
+      ? scanTrimEndFast(raw, contentStart)
+      : yield* scanTrimEnd(raw, contentStart, budget);
     const isBlankContent = contentStart >= trimEnd;
 
     if (lazyContinueCandidate) {
@@ -1143,7 +1241,7 @@ function* scanDocumentHeadings(
           } else if (first === 42 || first === 45 || first === 95) {
             interrupts = (yield* checkRuleOrSetext(raw, contentStart, trimEnd, budget)).thematic;
           }
-          if (!interrupts && paragraph !== null) {
+          if (!interrupts && paragraph !== null && raw.indexOf("|", contentStart) !== -1) {
             interrupts = yield* isGfmTableStart(doc, number, raw, contentStart, trimEnd, activeContainers, budget);
           }
         }
@@ -1174,7 +1272,8 @@ function* scanDocumentHeadings(
     if (linkRefPendingTitle) {
       linkRefPendingTitle = false;
       if (paragraph === null && !openedNewContainer && indent <= 3) {
-        if (yield* isStandaloneLinkTitle(raw, contentStart, trimEnd, budget)) {
+        const standaloneTitle = yield* isStandaloneLinkTitle(raw, contentStart, trimEnd, budget);
+        if (standaloneTitle?.status === "closed") {
           nextLine = number + 1;
           if (chargeBudget(budget, raw.length + 1)) yield;
           continue;
@@ -1198,48 +1297,38 @@ function* scanDocumentHeadings(
         firstCh === 36 &&
         raw.charCodeAt(contentStart + 1) === 36
       ) {
-        if (
-          trimEnd - contentStart >= 4 &&
-          raw.charCodeAt(trimEnd - 2) === 36 &&
-          raw.charCodeAt(trimEnd - 1) === 36
-        ) {
+        const restAfterOpen = raw.length < BUDGET_CHAR_INTERVAL
+          ? raw.slice(contentStart + 2)
+          : null;
+        const sameLineAt = restAfterOpen !== null ? restAfterOpen.lastIndexOf("$$") : -1;
+        const isSameLineMath =
+          (sameLineAt >= 0 && restAfterOpen!.slice(sameLineAt + 2).trim() === "") ||
+          (restAfterOpen === null &&
+            trimEnd - contentStart >= 4 &&
+            raw.charCodeAt(trimEnd - 2) === 36 &&
+            raw.charCodeAt(trimEnd - 1) === 36);
+        if (isSameLineMath) {
           nextLine = number + 1;
           if (chargeBudget(budget, raw.length + 1)) yield;
           continue;
         }
-        if (trimEnd - contentStart === 2) {
-          const limitOffset = Math.min(doc.length, lineObj.from + BLOCK_MATH_LOOKAHEAD_CHARS);
+        const isOnlyOpenMath =
+          restAfterOpen !== null
+            ? restAfterOpen.trim() === ""
+            : trimEnd - contentStart === 2;
+        if (isOnlyOpenMath) {
+          const mathPrefix = continuationPrefix(raw.slice(0, index));
+          const limitOffset = Math.min(doc.length, lineObj.from + contentStart + BLOCK_MATH_LOOKAHEAD_CHARS);
           let closedAt = 0;
           for (let probeLine = number + 1; probeLine <= doc.lines; probeLine += 1) {
             const pObj = doc.line(probeLine);
             if (pObj.to > limitOffset) break;
-            const pMatched = matchOpenContainers(pObj.text, containers);
-            if (pMatched.matchedDepth < containers.length) break;
-            const pLead = measureIndentBounded(
-              pObj.text,
-              pMatched.index,
-              pMatched.col,
-              4,
-              pMatched.virtualSpaces,
-            );
-            if (
-              pLead.done &&
-              pLead.indent <= 3 &&
-              pObj.text.charCodeAt(pLead.index) === 36 &&
-              pObj.text.charCodeAt(pLead.index + 1) === 36
-            ) {
-              let onlyWs = true;
-              for (let i = pLead.index + 2; i < pObj.text.length; i += 1) {
-                if (!isSpaceOrTab(pObj.text.charCodeAt(i))) {
-                  onlyWs = false;
-                  break;
-                }
-              }
-              if (onlyWs) {
-                closedAt = probeLine;
-                if (chargeBudget(budget, pObj.length + 1)) yield;
-                break;
-              }
+            const pStart = continuationStart(pObj.text, mathPrefix);
+            if (pStart === null) break;
+            if (/^ {0,3}\$\$[ \t]*\r?$/.test(pObj.text.slice(pStart))) {
+              closedAt = probeLine;
+              if (chargeBudget(budget, pObj.length + 1)) yield;
+              break;
             }
             if (chargeBudget(budget, pObj.length + 1)) yield;
           }
@@ -1382,12 +1471,41 @@ function* scanDocumentHeadings(
         containers.length === linkRefCandidate.containerDepth
       ) {
         const cand = linkRefCandidate;
-        if (cand.stage === "await-url") {
+        if (cand.stage === "await-title-close") {
+          const titleStatus = yield* scanLinkTitleTail(raw, contentStart, trimEnd, cand.closer!, budget);
+          if (titleStatus === "closed") {
+            paragraph = null;
+            linkRefCandidate = null;
+            nextLine = number + 1;
+            if (chargeBudget(budget, raw.length + 1)) yield;
+            continue;
+          }
+          if (titleStatus === "open") {
+            const text = yield* copySliceChunked(raw, contentStart, trimEnd, budget);
+            if (paragraph !== null) pushParagraph(number, lineObj.from, text, false);
+            nextLine = number + 1;
+            if (chargeBudget(budget, raw.length + 1)) yield;
+            continue;
+          }
+          linkRefCandidate = null;
+        } else if (cand.stage === "await-url") {
           linkRefCandidate = null;
           const dest = yield* parseLinkRefDestAndTitle(raw, contentStart, trimEnd, false, budget);
           if (dest !== null) {
-            paragraph = null;
-            linkRefPendingTitle = dest === "no-title";
+            if (dest.kind === "open-title") {
+              linkRefCandidate = {
+                stage: "await-title-close",
+                containerDepth: containers.length,
+                labelChars: 0,
+                hasNonWs: true,
+                closer: dest.closer,
+              };
+              const text = yield* copySliceChunked(raw, contentStart, trimEnd, budget);
+              pushParagraph(number, lineObj.from, text, false);
+            } else {
+              paragraph = null;
+              linkRefPendingTitle = dest.kind === "no-title";
+            }
             nextLine = number + 1;
             if (chargeBudget(budget, raw.length + 1)) yield;
             continue;
@@ -1424,9 +1542,23 @@ function* scanDocumentHeadings(
           }
           if (closedAt >= 0 && closedAt + 1 < trimEnd && raw.charCodeAt(closedAt + 1) === 58) {
             const dest = yield* parseLinkRefDestAndTitle(raw, closedAt + 2, trimEnd, true, budget);
-            if (dest === "empty") {
+            if (dest?.kind === "empty") {
               cand.stage = "await-url";
               cand.hasNonWs = hasNonWs;
+              const text = yield* copySliceChunked(raw, contentStart, trimEnd, budget);
+              pushParagraph(number, lineObj.from, text, false);
+              nextLine = number + 1;
+              if (chargeBudget(budget, raw.length + 1)) yield;
+              continue;
+            }
+            if (dest?.kind === "open-title") {
+              linkRefCandidate = {
+                stage: "await-title-close",
+                containerDepth: containers.length,
+                labelChars: 0,
+                hasNonWs: true,
+                closer: dest.closer,
+              };
               const text = yield* copySliceChunked(raw, contentStart, trimEnd, budget);
               pushParagraph(number, lineObj.from, text, false);
               nextLine = number + 1;
@@ -1436,7 +1568,7 @@ function* scanDocumentHeadings(
             linkRefCandidate = null;
             if (dest !== null) {
               paragraph = null;
-              linkRefPendingTitle = dest === "no-title";
+              linkRefPendingTitle = dest.kind === "no-title";
               nextLine = number + 1;
               if (chargeBudget(budget, raw.length + 1)) yield;
               continue;
@@ -1472,7 +1604,7 @@ function* scanDocumentHeadings(
             continue;
           }
           const dest = yield* parseLinkRefDestAndTitle(raw, label.afterColon, trimEnd, true, budget);
-          if (dest === "empty") {
+          if (dest?.kind === "empty") {
             linkRefCandidate = {
               stage: "await-url",
               containerDepth: containers.length,
@@ -1485,8 +1617,22 @@ function* scanDocumentHeadings(
             if (chargeBudget(budget, raw.length + 1)) yield;
             continue;
           }
+          if (dest?.kind === "open-title") {
+            linkRefCandidate = {
+              stage: "await-title-close",
+              containerDepth: containers.length,
+              labelChars: 0,
+              hasNonWs: true,
+              closer: dest.closer,
+            };
+            const text = yield* copySliceChunked(raw, contentStart, trimEnd, budget);
+            pushParagraph(number, lineObj.from, text, openedNewContainer);
+            nextLine = number + 1;
+            if (chargeBudget(budget, raw.length + 1)) yield;
+            continue;
+          }
           if (dest !== null) {
-            linkRefPendingTitle = dest === "no-title";
+            linkRefPendingTitle = dest.kind === "no-title";
             nextLine = number + 1;
             if (chargeBudget(budget, raw.length + 1)) yield;
             continue;
@@ -1496,10 +1642,13 @@ function* scanDocumentHeadings(
 
       if (
         paragraph !== null &&
+        raw.indexOf("|", contentStart) !== -1 &&
         (yield* isGfmTableStart(doc, number, raw, contentStart, trimEnd, containers, budget))
       ) {
         linkRefCandidate = null;
-        const text = yield* copySliceChunked(raw, contentStart, trimEnd, budget);
+        const text = shortLine
+          ? raw.slice(contentStart, trimEnd)
+          : yield* copySliceChunked(raw, contentStart, trimEnd, budget);
         pushParagraph(number, lineObj.from, text, true);
         nextLine = number + 1;
         if (chargeBudget(budget, raw.length + 1)) yield;
@@ -1508,7 +1657,9 @@ function* scanDocumentHeadings(
     }
 
     linkRefCandidate = null;
-    const text = yield* copySliceChunked(raw, contentStart, trimEnd, budget);
+    const text = shortLine
+      ? raw.slice(contentStart, trimEnd)
+      : yield* copySliceChunked(raw, contentStart, trimEnd, budget);
     pushParagraph(number, lineObj.from, text, openedNewContainer);
     nextLine = number + 1;
     if (chargeBudget(budget, raw.length + 1)) yield;

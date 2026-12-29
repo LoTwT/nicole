@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -31,23 +32,78 @@ func boundedWritingNumber(value, fallback, low, high float64) float64 {
 }
 
 var writingCommandID = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,79}$`)
-var unsafeWritingCSS = regexp.MustCompile(`(?i)@|url\s*\(|(?:-webkit-)?image-set\s*\(|expression\s*\(|javascript:|\\|<|>`)
+var unsafeWritingCSS = regexp.MustCompile(`(?i)@|url\s*\(|(?:-webkit-)?image-set\s*\(|\bimage\s*\(|expression\s*\(|javascript:|\\|<|>`)
+
+func stripCSSComments(source string) string {
+	var out strings.Builder
+	out.Grow(len(source))
+	var quote byte
+	for i := 0; i < len(source); i++ {
+		ch := source[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(source) {
+				out.WriteByte(ch)
+				out.WriteByte(source[i+1])
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			if ch == '\r' || ch == '\f' {
+				out.WriteByte('\n')
+			} else {
+				out.WriteByte(ch)
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			out.WriteByte(ch)
+			continue
+		}
+		if ch == '/' && i+1 < len(source) && source[i+1] == '*' {
+			end := strings.Index(source[i+2:], "*/")
+			if end < 0 {
+				break
+			}
+			i += 2 + end + 1
+			continue
+		}
+		if ch == '\r' || ch == '\f' {
+			out.WriteByte('\n')
+		} else {
+			out.WriteByte(ch)
+		}
+	}
+	return out.String()
+}
+
+func isUnsafeWritingCSS(css string) bool {
+	return unsafeWritingCSS.MatchString(css) || unsafeWritingCSS.MatchString(stripCSSComments(css))
+}
 
 func normalizeWritingPreferences(value WritingPreferences) WritingPreferences {
 	value.FontSize = boundedWritingNumber(value.FontSize, 18, 12, 36)
 	value.LineHeight = boundedWritingNumber(value.LineHeight, 1.7, 1.2, 2.4)
 	value.ContentWidth = boundedWritingNumber(value.ContentWidth, 65, 40, 100)
 	clean := map[string]string{}
-	for id, key := range value.Keybindings {
+	keys := make([]string, 0, len(value.Keybindings))
+	for id := range value.Keybindings {
+		keys = append(keys, id)
+	}
+	slices.Sort(keys)
+	for _, id := range keys {
 		if len(clean) >= 200 {
 			break
 		}
+		key := value.Keybindings[id]
 		if writingCommandID.MatchString(id) && len(key) <= 80 {
 			clean[id] = strings.TrimSpace(key)
 		}
 	}
 	value.Keybindings = clean
-	if len(value.CustomCSS) > 20000 || unsafeWritingCSS.MatchString(value.CustomCSS) {
+	if len(value.CustomCSS) > 20000 || isUnsafeWritingCSS(value.CustomCSS) {
 		value.CustomCSS = ""
 	}
 	return value
@@ -85,7 +141,7 @@ func (s *Settings) SetWritingPreferences(value WritingPreferences) error {
 	if len(value.CustomCSS) > 20000 {
 		return errors.New("自定义 CSS 不能超过 20 KB")
 	}
-	if unsafeWritingCSS.MatchString(value.CustomCSS) {
+	if isUnsafeWritingCSS(value.CustomCSS) {
 		return errors.New("自定义 CSS 不支持外部资源、转义或 at-rule")
 	}
 	return s.store.update(func(settings *AppSettings) { settings.WritingPreferences = normalizeWritingPreferences(value) })

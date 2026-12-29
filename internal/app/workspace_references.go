@@ -9,10 +9,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"unicode/utf8"
 )
@@ -79,55 +77,32 @@ func readReferenceSnapshot(root *os.Root) (WorkspaceReferenceSnapshot, error) {
 
 	docs := make([]WorkspaceReferenceDocument, len(files))
 	errs := make([]error, len(files))
-	workers := runtime.GOMAXPROCS(0)
-	if workers > len(files) {
-		workers = len(files)
-	}
-	if workers < 1 {
-		workers = 1
-	}
-
-	var nextIndex atomic.Int64
 	var totalBytes atomic.Int64
 	var stopWorkers atomic.Bool
-	var wg sync.WaitGroup
-	wg.Add(workers)
-	for w := 0; w < workers; w++ {
-		go func() {
-			defer wg.Done()
-			for {
-				if stopWorkers.Load() {
-					return
-				}
-				i := int(nextIndex.Add(1) - 1)
-				if i >= len(files) {
-					return
-				}
-				file := files[i]
-				data, readErr := readRegularFileCached(dirCache, file, maxReferenceFileBytes, stopWorkers.Load, nil)
-				if readErr != nil {
-					if stopWorkers.Load() {
-						return
-					}
-					errs[i] = fmt.Errorf("无法检查引用文件 %s：%w", file, readErr)
-					stopWorkers.Store(true)
-					return
-				}
-				if !utf8.Valid(data) {
-					errs[i] = fmt.Errorf("文件 %s 不是 UTF-8，重命名前请先处理编码", file)
-					stopWorkers.Store(true)
-					return
-				}
-				if totalBytes.Add(int64(len(data))) > maxReferenceTotalBytes {
-					errs[i] = fmt.Errorf("Markdown 内容合计超过 20 MiB，无法安全更新引用")
-					stopWorkers.Store(true)
-					return
-				}
-				docs[i] = WorkspaceReferenceDocument{Path: file, Content: string(data)}
+	runParallel(len(files), stopWorkers.Load, func(i int, _ *[]byte) bool {
+		file := files[i]
+		data, readErr := readRegularFileCached(dirCache, file, maxReferenceFileBytes, stopWorkers.Load, nil)
+		if readErr != nil {
+			if stopWorkers.Load() {
+				return false
 			}
-		}()
-	}
-	wg.Wait()
+			errs[i] = fmt.Errorf("无法检查引用文件 %s：%w", file, readErr)
+			stopWorkers.Store(true)
+			return false
+		}
+		if !utf8.Valid(data) {
+			errs[i] = fmt.Errorf("文件 %s 不是 UTF-8，重命名前请先处理编码", file)
+			stopWorkers.Store(true)
+			return false
+		}
+		if totalBytes.Add(int64(len(data))) > maxReferenceTotalBytes {
+			errs[i] = fmt.Errorf("Markdown 内容合计超过 20 MiB，无法安全更新引用")
+			stopWorkers.Store(true)
+			return false
+		}
+		docs[i] = WorkspaceReferenceDocument{Path: file, Content: string(data)}
+		return true
+	})
 
 	total := 0
 	for i := range files {

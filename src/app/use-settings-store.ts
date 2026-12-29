@@ -192,34 +192,145 @@ export function useSettingsStore(options: SettingsStoreOptions) {
   let settingsWriteQueue: Promise<void> = Promise.resolve();
   let initialSettingsLoadFinished = false;
   let settingsBaselineRetry: Promise<boolean> | null = null;
-
-  const fontChosen: Record<FontField, boolean> = {
-    ui: false,
-    reading: false,
-    code: false,
-  };
-  let fontsBaselineReady = false;
-  let fontWritePending = false;
   let baselineFailureReported = false;
-  let fontWriteTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastSavedFonts = { ui: "", reading: "", code: "" };
-  let fontRevision = 0;
-
   let backgroundImageChosen = false;
-  const backgroundDisplayChosen = {
-    opacity: false,
-    fit: false,
-    position: false,
-  };
-  let backgroundBaselineReady = false;
-  let backgroundWritePending = false;
-  let backgroundWriteTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastSavedBackgroundDisplay = {
-    opacity: defaultBackgroundSettings().opacity,
-    fit: defaultBackgroundSettings().fit,
-    position: defaultBackgroundSettings().position,
-  };
-  let backgroundRevision = 0;
+
+  interface DebouncedGroup<T extends Record<string, unknown>> {
+    readonly chosen: Record<keyof T, boolean>;
+    isReady(): boolean;
+    isPending(): boolean;
+    revision(): number;
+    hydrate(loaded: T): void;
+    markReady(saved?: T): void;
+    update(patch: Partial<T>): void;
+    flush(): Promise<void>;
+    flushScheduled(): Promise<void>;
+  }
+
+  function createDebouncedGroup<T extends Record<string, unknown>>(config: {
+    keys: readonly (keyof T)[];
+    debounceMs: number;
+    read: () => T;
+    write: (next: T) => void;
+    persist: (snapshot: T) => Promise<unknown>;
+    onAfterWrite?: () => void;
+    initialSaved: T;
+  }): DebouncedGroup<T> {
+    const chosen = Object.fromEntries(config.keys.map((k) => [k, false])) as Record<keyof T, boolean>;
+    let ready = false;
+    let pending = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let lastSaved: T = { ...config.initialSaved };
+    let rev = 0;
+
+    function flush(): Promise<void> {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      pending = true;
+      if (!ready) return settingsWriteQueue.catch(() => {});
+      pending = false;
+      const expectedRev = rev;
+      const snapshot = config.read();
+      enqueueSettingsWrite(() => config.persist(snapshot), {
+        onSuccess: () => {
+          lastSaved = snapshot;
+        },
+        onError: (error) => {
+          if (expectedRev !== rev) return;
+          config.write({ ...lastSaved });
+          config.onAfterWrite?.();
+          reportSettingsFailure(error);
+        },
+      });
+      return settingsWriteQueue.catch(() => {});
+    }
+
+    return {
+      chosen,
+      isReady: () => ready,
+      isPending: () => pending,
+      revision: () => rev,
+      hydrate(loaded) {
+        const current = config.read();
+        const merged = { ...current };
+        for (const key of config.keys) {
+          if (!chosen[key]) merged[key] = loaded[key];
+        }
+        config.write(merged);
+        if (!ready) {
+          lastSaved = { ...loaded };
+          ready = true;
+        }
+      },
+      markReady(saved) {
+        if (saved) lastSaved = { ...saved };
+        ready = true;
+        if (pending) void flush();
+      },
+      update(patch) {
+        const next = { ...config.read() };
+        for (const key of config.keys) {
+          if (patch[key] !== undefined) {
+            chosen[key] = true;
+            next[key] = patch[key] as T[keyof T];
+          }
+        }
+        config.write(next);
+        config.onAfterWrite?.();
+        rev += 1;
+        pending = true;
+        void retrySettingsBaseline();
+        if (timer !== null) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = null;
+          void flush();
+        }, config.debounceMs);
+      },
+      flush,
+      flushScheduled: () =>
+        timer !== null ? flush() : settingsWriteQueue.catch(() => {}),
+    };
+  }
+
+  const fontsGroup = createDebouncedGroup<{ ui: string; reading: string; code: string }>({
+    keys: ["ui", "reading", "code"],
+    debounceMs: FONT_WRITE_DEBOUNCE_MS,
+    read: () => ({ ui: uiFont.value, reading: readingFont.value, code: codeFont.value }),
+    write: (next) => {
+      uiFont.value = next.ui;
+      readingFont.value = next.reading;
+      codeFont.value = next.code;
+    },
+    persist: (s) => api.setFonts(s.ui, s.reading, s.code),
+    onAfterWrite: () => applyFontPreferences(),
+    initialSaved: { ui: "", reading: "", code: "" },
+  });
+
+  const bgDefaults = defaultBackgroundSettings();
+  const backgroundGroup = createDebouncedGroup<{
+    opacity: number;
+    fit: BackgroundFit;
+    position: BackgroundPosition;
+  }>({
+    keys: ["opacity", "fit", "position"],
+    debounceMs: BACKGROUND_WRITE_DEBOUNCE_MS,
+    read: () => ({
+      opacity: background.value.opacity,
+      fit: background.value.fit,
+      position: background.value.position,
+    }),
+    write: (next) => {
+      background.value = { ...background.value, ...next };
+    },
+    persist: (s) => api.setBackground(s.opacity, s.fit, s.position),
+    initialSaved: {
+      opacity: bgDefaults.opacity,
+      fit: bgDefaults.fit,
+      position: bgDefaults.position,
+    },
+  });
 
   let readingStyle: HTMLStyleElement | null = null;
   let mounted = false;
@@ -491,7 +602,7 @@ export function useSettingsStore(options: SettingsStoreOptions) {
   });
 
   function reportUnavailableBaseline() {
-    if ((!fontWritePending && !backgroundWritePending) || baselineFailureReported)
+    if ((!fontsGroup.isPending() && !backgroundGroup.isPending()) || baselineFailureReported)
       return;
     baselineFailureReported = true;
     options.onError("保存设置失败", "设置尚未加载");
@@ -505,31 +616,18 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     themeField.hydrate(normalizeTheme(loaded.theme));
     codeThemeField.hydrate(normalizeCodeTheme(loaded.codeTheme));
     const loadedBackground = normalizeBackgroundSettings(loaded.background);
-    background.value = {
-      imageFile: backgroundImageChosen
-        ? background.value.imageFile
-        : loadedBackground.imageFile,
-      detectedTheme: backgroundImageChosen
-        ? background.value.detectedTheme
-        : loadedBackground.detectedTheme,
-      opacity: backgroundDisplayChosen.opacity
-        ? background.value.opacity
-        : loadedBackground.opacity,
-      fit: backgroundDisplayChosen.fit
-        ? background.value.fit
-        : loadedBackground.fit,
-      position: backgroundDisplayChosen.position
-        ? background.value.position
-        : loadedBackground.position,
-    };
-    if (!backgroundBaselineReady) {
-      lastSavedBackgroundDisplay = {
-        opacity: loadedBackground.opacity,
-        fit: loadedBackground.fit,
-        position: loadedBackground.position,
+    if (!backgroundImageChosen) {
+      background.value = {
+        ...background.value,
+        imageFile: loadedBackground.imageFile,
+        detectedTheme: loadedBackground.detectedTheme,
       };
-      backgroundBaselineReady = true;
     }
+    backgroundGroup.hydrate({
+      opacity: loadedBackground.opacity,
+      fit: loadedBackground.fit,
+      position: loadedBackground.position,
+    });
     editorModeField.hydrate(
       isEditorMode(loaded.editorMode) ? loaded.editorMode : "live",
     );
@@ -537,9 +635,11 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     formatToolbarField.hydrate(loaded.formatToolbarVisible === true);
     showAllFilesField.hydrate(loaded.showAllFiles !== false);
     hideMarkdownExtensionField.hydrate(loaded.hideMarkdownExtension === true);
-    if (!fontChosen.ui) uiFont.value = loaded.uiFont ?? "";
-    if (!fontChosen.reading) readingFont.value = loaded.readingFont ?? "";
-    if (!fontChosen.code) codeFont.value = loaded.codeFont ?? "";
+    fontsGroup.hydrate({
+      ui: loaded.uiFont ?? "",
+      reading: loaded.readingFont ?? "",
+      code: loaded.codeFont ?? "",
+    });
     const slash = loaded.slashEnabled;
     slashFields.live.hydrate(slash?.live !== false);
     slashFields.immersive.hydrate(slash?.immersive !== false);
@@ -547,21 +647,13 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     if (!slashEnabled.value[mode.value]) {
       options.onSlashDisabledForActiveMode?.();
     }
-    if (!fontsBaselineReady) {
-      lastSavedFonts = {
-        ui: loaded.uiFont ?? "",
-        reading: loaded.readingFont ?? "",
-        code: loaded.codeFont ?? "",
-      };
-      fontsBaselineReady = true;
-    }
     baselineFailureReported = false;
     if (applyOptions.startup !== false) {
       options.onStartupSettings?.(loaded);
     }
     applyFontPreferences();
-    if (fontWritePending) flushFontPreferences();
-    if (backgroundWritePending) void flushBackgroundPreferences();
+    if (fontsGroup.isPending()) void fontsGroup.flush();
+    if (backgroundGroup.isPending()) void backgroundGroup.flush();
   }
 
   async function loadSettings() {
@@ -589,12 +681,12 @@ export function useSettingsStore(options: SettingsStoreOptions) {
 
   function retrySettingsBaseline(): Promise<boolean> | null {
     if (
-      (fontsBaselineReady && backgroundBaselineReady) ||
+      (fontsGroup.isReady() && backgroundGroup.isReady()) ||
       !initialSettingsLoadFinished
     )
       return null;
     if (settingsBaselineRetry !== null) return settingsBaselineRetry;
-    if (fontWritePending || backgroundWritePending)
+    if (fontsGroup.isPending() || backgroundGroup.isPending())
       baselineFailureReported = false;
     let task: Promise<boolean> | null = null;
     const started = (async () => {
@@ -631,58 +723,12 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     chooseTheme(isDark.value ? "light" : "dark", false);
   }
 
-  function flushBackgroundPreferences(): Promise<void> {
-    if (backgroundWriteTimer !== null) {
-      clearTimeout(backgroundWriteTimer);
-      backgroundWriteTimer = null;
-    }
-    backgroundWritePending = true;
-    if (!backgroundBaselineReady) {
-      return settingsWriteQueue.catch(() => {});
-    }
-    backgroundWritePending = false;
-    const revision = backgroundRevision;
-    const snapshot = {
-      opacity: background.value.opacity,
-      fit: background.value.fit,
-      position: background.value.position,
-    };
-    enqueueSettingsWrite(
-      () => api.setBackground(snapshot.opacity, snapshot.fit, snapshot.position),
-      {
-        onSuccess: () => {
-          lastSavedBackgroundDisplay = snapshot;
-        },
-        onError: (error) => {
-          if (revision !== backgroundRevision) {
-            return;
-          }
-          background.value = {
-            ...background.value,
-            opacity: lastSavedBackgroundDisplay.opacity,
-            fit: lastSavedBackgroundDisplay.fit,
-            position: lastSavedBackgroundDisplay.position,
-          };
-          reportSettingsFailure(error);
-        },
-      },
-    );
-    return settingsWriteQueue.catch(() => {});
-  }
-
-  function flushScheduledBackground(): Promise<void> {
-    if (backgroundWriteTimer !== null) {
-      return flushBackgroundPreferences();
-    }
-    return settingsWriteQueue.catch(() => {});
-  }
+  const flushBackgroundPreferences = () => backgroundGroup.flush();
+  const flushScheduledBackground = () => backgroundGroup.flushScheduled();
 
   function flushPendingWrites(): Promise<void> {
-    flushScheduledFonts();
-    if (backgroundWriteTimer !== null) {
-      return flushBackgroundPreferences();
-    }
-    return settingsWriteQueue.catch(() => {});
+    void fontsGroup.flushScheduled();
+    return backgroundGroup.flushScheduled();
   }
 
   function updateBackgroundDisplay(
@@ -692,73 +738,51 @@ export function useSettingsStore(options: SettingsStoreOptions) {
       position: BackgroundPosition;
     }>,
   ) {
-    if (patch.opacity !== undefined) backgroundDisplayChosen.opacity = true;
-    if (patch.fit !== undefined) backgroundDisplayChosen.fit = true;
-    if (patch.position !== undefined) backgroundDisplayChosen.position = true;
-    const next: NormalizedBackgroundSettings = {
-      ...background.value,
-      opacity:
-        patch.opacity !== undefined
-          ? clampBackgroundOpacity(patch.opacity)
-          : background.value.opacity,
-      fit: patch.fit ?? background.value.fit,
-      position: patch.position ?? background.value.position,
-    };
-    background.value = next;
-    backgroundRevision += 1;
-    backgroundWritePending = true;
-    void retrySettingsBaseline();
-    if (backgroundWriteTimer !== null) {
-      clearTimeout(backgroundWriteTimer);
-    }
-    backgroundWriteTimer = setTimeout(() => {
-      backgroundWriteTimer = null;
-      void flushBackgroundPreferences();
-    }, BACKGROUND_WRITE_DEBOUNCE_MS);
+    backgroundGroup.update({
+      ...(patch.opacity !== undefined
+        ? { opacity: clampBackgroundOpacity(patch.opacity) }
+        : {}),
+      ...(patch.fit !== undefined ? { fit: patch.fit } : {}),
+      ...(patch.position !== undefined ? { position: patch.position } : {}),
+    });
   }
 
   async function pickBackgroundImageAction() {
-    if (backgroundBusy.value) {
-      return;
-    }
+    if (backgroundBusy.value) return;
     backgroundBusy.value = true;
     try {
-      await flushScheduledBackground();
-      const revisionBeforeCall = backgroundRevision;
+      await backgroundGroup.flushScheduled();
+      const revisionBeforeCall = backgroundGroup.revision();
       const result = await api.pickBackgroundImage();
-      if (result.canceled) {
-        return;
-      }
+      if (result.canceled) return;
       backgroundImageChosen = true;
       const normalized = normalizeBackgroundSettings(result.background);
-      const displayChangedDuringPick = backgroundRevision !== revisionBeforeCall;
+      const displayChanged = backgroundGroup.revision() !== revisionBeforeCall;
       background.value = {
         imageFile: normalized.imageFile,
         detectedTheme: normalized.detectedTheme,
         opacity:
-          displayChangedDuringPick || backgroundDisplayChosen.opacity
+          displayChanged || backgroundGroup.chosen.opacity
             ? background.value.opacity
             : normalized.opacity,
         fit:
-          displayChangedDuringPick || backgroundDisplayChosen.fit
+          displayChanged || backgroundGroup.chosen.fit
             ? background.value.fit
             : normalized.fit,
         position:
-          displayChangedDuringPick || backgroundDisplayChosen.position
+          displayChanged || backgroundGroup.chosen.position
             ? background.value.position
             : normalized.position,
       };
-      if (!displayChangedDuringPick && !backgroundWritePending) {
-        lastSavedBackgroundDisplay = {
-          opacity: normalized.opacity,
-          fit: normalized.fit,
-          position: normalized.position,
-        };
-      }
-      backgroundBaselineReady = true;
-      if (backgroundWritePending) {
-        void flushBackgroundPreferences();
-      }
+      backgroundGroup.markReady(
+        !displayChanged && !backgroundGroup.isPending()
+          ? {
+              opacity: normalized.opacity,
+              fit: normalized.fit,
+              position: normalized.position,
+            }
+          : undefined,
+      );
     } catch (error) {
       options.onError("设置背景图片失败", errorText(error));
     } finally {
@@ -767,24 +791,20 @@ export function useSettingsStore(options: SettingsStoreOptions) {
   }
 
   async function clearBackgroundImageAction() {
-    if (backgroundBusy.value) {
-      return;
-    }
+    if (backgroundBusy.value) return;
     backgroundBusy.value = true;
     try {
-      await flushScheduledBackground();
-      const result = await api.clearBackgroundImage();
+      await backgroundGroup.flushScheduled();
+      const normalized = normalizeBackgroundSettings(
+        await api.clearBackgroundImage(),
+      );
       backgroundImageChosen = true;
-      const normalized = normalizeBackgroundSettings(result);
       background.value = {
         ...background.value,
         imageFile: normalized.imageFile,
         detectedTheme: normalized.detectedTheme,
       };
-      backgroundBaselineReady = true;
-      if (backgroundWritePending) {
-        void flushBackgroundPreferences();
-      }
+      backgroundGroup.markReady();
     } catch (error) {
       options.onError("清除背景图片失败", errorText(error));
     } finally {
@@ -792,97 +812,17 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     }
   }
 
-  function setMode(next: EditorMode) {
-    editorModeField.set(next, { forceWrite: true });
-  }
-
-  function setOutlineVisiblePreference(visible: boolean) {
-    outlineField.set(visible, { forceWrite: true });
-  }
-
-  function setFormatToolbarVisible(visible: boolean) {
-    formatToolbarField.set(visible);
-  }
-
-  function setShowAllFilesPreference(value: boolean) {
-    showAllFilesField.set(value);
-  }
-
-  function setHideMarkdownExtensionPreference(value: boolean) {
-    hideMarkdownExtensionField.set(value);
-  }
-
-  function setSlashEnabledPreference(modeToChange: SlashMode, value: boolean) {
-    slashFields[modeToChange].set(value);
-  }
-
-  function setFontPreference(field: FontField, value: string) {
-    fontChosen[field] = true;
-    fontRevision += 1;
-    fontWritePending = true;
-    if (field === "ui") uiFont.value = value;
-    else if (field === "reading") readingFont.value = value;
-    else codeFont.value = value;
-    applyFontPreferences();
-    void retrySettingsBaseline();
-    if (fontWriteTimer !== null) {
-      clearTimeout(fontWriteTimer);
-    }
-    fontWriteTimer = setTimeout(() => {
-      fontWriteTimer = null;
-      flushFontPreferences();
-    }, FONT_WRITE_DEBOUNCE_MS);
-  }
-
-  function flushFontPreferences() {
-    if (fontWriteTimer !== null) {
-      clearTimeout(fontWriteTimer);
-      fontWriteTimer = null;
-    }
-    fontWritePending = true;
-    if (!fontsBaselineReady) {
-      return;
-    }
-    fontWritePending = false;
-    const revision = fontRevision;
-    const snapshot = {
-      ui: uiFont.value,
-      reading: readingFont.value,
-      code: codeFont.value,
-    };
-    enqueueSettingsWrite(
-      () => api.setFonts(snapshot.ui, snapshot.reading, snapshot.code),
-      {
-        onSuccess: () => {
-          lastSavedFonts = snapshot;
-        },
-        onError: (error) => {
-          if (revision !== fontRevision) {
-            return;
-          }
-          uiFont.value = lastSavedFonts.ui;
-          readingFont.value = lastSavedFonts.reading;
-          codeFont.value = lastSavedFonts.code;
-          applyFontPreferences();
-          reportSettingsFailure(error);
-        },
-      },
-    );
-  }
-
-  function flushScheduledFonts() {
-    if (fontWriteTimer !== null) {
-      flushFontPreferences();
-    }
-  }
-
-  function flushWriting(): Promise<void> {
-    return writing.flush();
-  }
-
-  function updateWritingPreference(patch: Partial<WritingPreferences>) {
-    writing.update(patch);
-  }
+  const setMode = (next: EditorMode) => editorModeField.set(next, { forceWrite: true });
+  const setOutlineVisiblePreference = (visible: boolean) => outlineField.set(visible, { forceWrite: true });
+  const setFormatToolbarVisible = (visible: boolean) => formatToolbarField.set(visible);
+  const setShowAllFilesPreference = (value: boolean) => showAllFilesField.set(value);
+  const setHideMarkdownExtensionPreference = (value: boolean) => hideMarkdownExtensionField.set(value);
+  const setSlashEnabledPreference = (modeToChange: SlashMode, value: boolean) => slashFields[modeToChange].set(value);
+  const setFontPreference = (field: FontField, value: string) => fontsGroup.update({ [field]: value });
+  const flushFontPreferences = () => { void fontsGroup.flush(); };
+  const flushScheduledFonts = () => { void fontsGroup.flushScheduled(); };
+  const flushWriting = (): Promise<void> => writing.flush();
+  const updateWritingPreference = (patch: Partial<WritingPreferences>) => writing.update(patch);
 
   function mount() {
     applyReadingStyle();

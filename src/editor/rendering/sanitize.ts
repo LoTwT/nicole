@@ -7,13 +7,14 @@ import {
 
 export { escapeHtml, normalizeCssForInspection, throwIfAborted };
 
-const SUSPECT_CSS_RESOURCE = /[\\/@uUiI]/;
+const SUSPECT_CSS_RESOURCE = /[\\(@]/;
 
 function externalCssResource(source: string): boolean {
   if (!SUSPECT_CSS_RESOURCE.test(source)) return false;
   const normalized = normalizeCssForInspection(source);
-  if (/@import|@font-face|\b(?:-webkit-)?image-set\s*\(/i.test(normalized)) return true;
-  for (const match of normalized.matchAll(/\burl\s*\(([^)]*)\)/gi)) {
+  if (/@import|@font-face|\b(?:-webkit-)?image-set\s*\(|\bimage\s*\(/i.test(normalized)) return true;
+  for (const match of normalized.matchAll(/\burl\s*\(([^)]*)(\)?)/gi)) {
+    if (!match[2]) return true;
     const value = match[1]!.trim().replace(/^(['"])(.*)\1$/, "$2");
     if (!/^#[a-z_][a-z0-9_.:-]*$/i.test(value)) return true;
   }

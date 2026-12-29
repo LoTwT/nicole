@@ -86,7 +86,7 @@ const allowedProperties =
   /^(?:color|background-color|font(?:-family|-size|-weight|-style|-variant)?|line-height|letter-spacing|word-spacing|text-(?:align|decoration|indent|transform|shadow)|border(?:-(?:top|right|bottom|left))?(?:-color|-width|-style|-radius)?|padding(?:-(?:top|right|bottom|left))?|margin(?:-(?:top|right|bottom|left))?|--[a-z][a-z0-9-]*)$/i;
 
 const unsafeReadingCSS =
-  /@|url\s*\(|(?:-webkit-)?image-set\s*\(|expression\s*\(|javascript:|\\|<|>/i;
+  /@|url\s*\(|(?:-webkit-)?image-set\s*\(|\bimage\s*\(|expression\s*\(|javascript:|\\|<|>/i;
 
 export function compileReadingCSS(source: string): {
   css: string;

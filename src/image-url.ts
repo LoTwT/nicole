@@ -210,20 +210,24 @@ export function formatImageDestination(raw: string): string {
   const suffixAt = trimmed.search(/[?#]/);
   const pathPart = suffixAt === -1 ? trimmed : trimmed.slice(0, suffixAt);
   const suffix = suffixAt === -1 ? "" : trimmed.slice(suffixAt);
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(pathPart);
-  } catch {
-    return trimmed;
+  const segments = pathPart.split("/");
+  const encoded: string[] = [];
+  for (const part of segments) {
+    if (part === "" || part === "." || part === "..") {
+      encoded.push(part);
+      continue;
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(part);
+    } catch {
+      return trimmed;
+    }
+    if (decoded === "." || decoded === "..") {
+      encoded.push(part);
+      continue;
+    }
+    encoded.push(encodePathSegment(decoded));
   }
-  return (
-    decoded
-      .split("/")
-      .map((part) =>
-        part === "" || part === "." || part === ".."
-          ? part
-          : encodePathSegment(part),
-      )
-      .join("/") + suffix
-  );
+  return encoded.join("/") + suffix;
 }
