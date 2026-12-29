@@ -1,7 +1,4 @@
-import {
-  scanFrontmatter,
-  type FrontmatterLineDocument,
-} from "../editor/frontmatter";
+import type { FrontmatterLineDocument } from "../editor/frontmatter";
 import type { DocumentHeading } from "../editor/headings";
 import { cachedFrontmatterLines } from "../editor/markdown-context";
 
@@ -16,42 +13,7 @@ export function outlinePlacement(contentWidth: number): OutlinePlacement {
   return contentWidth >= OUTLINE_FIXED_MIN_WIDTH ? "fixed" : "floating";
 }
 
-interface LineBounds {
-  end: number;
-  next: number;
-}
-
-function lineBounds(doc: string, start: number): LineBounds {
-  const end = doc.indexOf("\n", start);
-  return end === -1
-    ? { end: doc.length, next: doc.length }
-    : { end, next: end + 1 };
-}
-
 function firstNonEmptyBodyLine(
-  doc: string,
-  bodyStart: number,
-  bodyStartLine: number,
-  maxLine: number,
-): number | null {
-  let line = bodyStartLine;
-  let position = bodyStart;
-  while (position <= doc.length && line < maxLine) {
-    const bounds = lineBounds(doc, position);
-    const text = doc.slice(position, bounds.end);
-    line += 1;
-    if (text.trim() !== "") {
-      return line;
-    }
-    if (bounds.end >= doc.length) {
-      break;
-    }
-    position = bounds.next;
-  }
-  return null;
-}
-
-function firstNonEmptyBodyLineInDoc(
   doc: FrontmatterLineDocument,
   bodyStartLine: number,
   maxLine: number,
@@ -66,16 +28,13 @@ function firstNonEmptyBodyLineInDoc(
 }
 
 export function outlineHeadings(
-  doc: string | FrontmatterLineDocument,
+  doc: FrontmatterLineDocument,
   headings: readonly DocumentHeading[],
 ): DocumentHeading[] {
   if (headings.length === 0) {
     return [];
   }
-  const frontmatter =
-    typeof doc === "string"
-      ? scanFrontmatter(doc)
-      : cachedFrontmatterLines(doc);
+  const frontmatter = cachedFrontmatterLines(doc);
   const frontmatterEndLine = frontmatter?.closed ? frontmatter.endLine : null;
   const visible = headings.filter(
     (heading) =>
@@ -87,19 +46,11 @@ export function outlineHeadings(
     return visible;
   }
   const soleH1 = levelOne[0]!;
-  const firstBodyLine =
-    typeof doc === "string"
-      ? firstNonEmptyBodyLine(
-          doc,
-          frontmatter?.closed ? frontmatter.to : 0,
-          frontmatter?.closed ? frontmatter.endLine : 0,
-          soleH1.line,
-        )
-      : firstNonEmptyBodyLineInDoc(
-          doc,
-          frontmatter?.closed ? frontmatter.endLine : 0,
-          soleH1.line,
-        );
+  const firstBodyLine = firstNonEmptyBodyLine(
+    doc,
+    frontmatter?.closed ? frontmatter.endLine : 0,
+    soleH1.line,
+  );
   if (firstBodyLine === null || soleH1.line !== firstBodyLine) {
     return visible;
   }

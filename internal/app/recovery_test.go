@@ -514,13 +514,6 @@ func TestRecoveryClearsOldRootHashes(t *testing.T) {
 	}
 }
 
-func TestRecoveryRecordRejectsNonPendingIDs(t *testing.T) {
-	_, _, recovery := newTestRecovery(t, "")
-	if _, err := recovery.RestoreSingleFile("0000000000000000"); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("RestoreSingleFile missing id = %v, want not-exist", err)
-	}
-}
-
 func TestRecoveryRepeatedCopyKeepsDiskHash(t *testing.T) {
 	root := t.TempDir()
 	workspace, _, recovery := newTestRecovery(t, root)

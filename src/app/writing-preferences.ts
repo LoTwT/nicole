@@ -1,4 +1,3 @@
-import { ref } from "vue";
 import { stripCssComments } from "../editor/rendering/text-utils";
 import { countWords, countWordsWithBreakdown } from "./word-count";
 
@@ -191,75 +190,4 @@ export function writingStatistics(text: string, selection = "") {
     writingDocumentStatistics(text),
     selection,
   );
-}
-
-export function useWritingPreferences(options: {
-  load: () => Promise<Partial<WritingPreferences> | undefined>;
-  save: (value: WritingPreferences) => Promise<unknown>;
-  onError: (error: unknown) => void;
-  canRetry?: () => boolean;
-}) {
-  const value = ref(defaultWritingPreferences());
-  let baseline: WritingPreferences | null = null;
-  const chosen = new Set<keyof WritingPreferences>();
-  let revision = 0;
-  let pending = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let reading: Promise<void> | null = null;
-  let queue = Promise.resolve();
-  function hydrate(loaded?: Partial<WritingPreferences>) {
-    const saved = normalizeWritingPreferences(loaded);
-    if (baseline !== null) return;
-    baseline = saved;
-    value.value = {
-      ...saved,
-      ...Object.fromEntries([...chosen].map((key) => [key, value.value[key]])),
-    };
-    if (pending) flush();
-  }
-  function retry() {
-    if (baseline !== null || reading !== null || options.canRetry?.() === false)
-      return reading;
-    reading = options
-      .load()
-      .then(hydrate)
-      .catch(options.onError)
-      .finally(() => {
-        reading = null;
-      });
-    return reading;
-  }
-  function flush() {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
-    if (!pending) return queue;
-    if (baseline === null) {
-      void retry();
-      return queue;
-    }
-    pending = false;
-    const currentRevision = revision;
-    const snapshot = normalizeWritingPreferences(value.value);
-    queue = queue.then(async () => {
-      try {
-        await options.save(snapshot);
-        baseline = snapshot;
-      } catch (error) {
-        if (currentRevision === revision && baseline !== null)
-          value.value = baseline;
-        options.onError(error);
-      }
-    });
-    return queue;
-  }
-  function update(patch: Partial<WritingPreferences>) {
-    for (const key of Object.keys(patch) as (keyof WritingPreferences)[])
-      chosen.add(key);
-    value.value = normalizeWritingPreferences({ ...value.value, ...patch });
-    revision++;
-    pending = true;
-    if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(flush, 350);
-  }
-  return { value, hydrate, update, flush, retry };
 }

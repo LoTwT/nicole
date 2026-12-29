@@ -25,7 +25,7 @@
 
 | 检查项 | 命令 | 红线 | 说明 |
 | --- | --- | --- | --- |
-| 首屏静态 JS 依赖闭包 | `bun run build:web && bun run check:bundle` | 原始十进制字节 **≤ 950,000 B**（已低于原 `1,000,000 B` 目标，当前约 `883 KB`） | 递归统计 `dist/index.html` 的入口模块、`modulepreload` 与全部静态 `import`/`export` 边，防止拆分同步 chunk 绕过；同时双向断言 `yaml`、`markdown-it`、`DOMPurify`、`katex`、`mermaid`、`headings-scanner`、`file-preview`、`code-lines`、`language-data`、`lang-html`、`lezer-javascript` 及按需视图/弹窗（`settings-view`、`comparison-pane`、`format-toolbar`、`unused-images-dialog`、`frontmatter-dialog`、`workspace-search`、`outline`）既不得泄漏进首屏静态闭包，又必须在非首屏懒加载产物中正向命中 |
+| 首屏静态 JS 与入口 CSS 闭包 | `bunx vite build && bun run check:bundle`（本地可用 `bun run build:web && bun run check:bundle`） | 首屏静态 JS 闭包 **≤ 950,000 B**（`--max-bytes 950000`，当前约 `883 KB`）；入口样式表（CSS）**≤ 120,000 B**（`--max-css-bytes 120000`） | 递归统计 `dist/index.html` 的入口模块、`modulepreload` 与全部静态 `import`/`export` 边，防止拆分同步 chunk 绕过，并统计全部 `rel="stylesheet"` 入口样式表字节；同时双向断言 21 项按需签名（`yaml`、`markdown-it`、`DOMPurify`、`katex`、`mermaid`、`headings-scanner`、`file-preview`、`code-lines`、`language-data`、`lang-html`、`lezer-css`、`lezer-javascript` 及按需视图/弹窗 `settings-view`、`comparison-pane`、`format-toolbar`、`unused-images-dialog`、`frontmatter-dialog`、`table-dialog`、`workspace-search`、`outline`）既不得泄漏进首屏静态闭包，又必须在非首屏懒加载 JS 产物中正向命中 |
 | 编辑器热路径回归 | `bun run test`（[performance.test.ts](../../src/editor/performance.test.ts)） | 全部通过 | 锁定 `getLayoutSnapshot()` 不序列化全文与历史、`frontmatterEnd` 按 `Text` 共享缓存、`rendering/index.ts` 选区未跨敏感块时零重建、`tables/index.ts` 与 `rendering/index.ts` 对大文档按视口缓冲窗口裁剪、长引用与全选裁剪视口、文内查找缓存匹配位置 |
 
 ### 2. 发版前 macOS 固定协议门禁
@@ -60,7 +60,7 @@
 - 大文档降级保护：超过 `1 MiB` / 单行 `10,000` 字符时提示切换源码模式，超过 `5 MiB` / 单行 `50,000` 字符时强制源码模式并禁用只读对照预览（见[编辑模式](editor-modes.md#大文档降级)）。
 - Widget 实现 `eq`，避免不必要的重建；富内容与表格 `StateField` 缓存选区敏感区间，普通光标移动跳过全树遍历；`frontmatterEnd` 按不可变 `Text` 在 `WeakMap` 中共享缓存；文内查找缓存文档匹配位置。
 - 布局持久化调用轻量 `getLayoutSnapshot()`（仅选区与滚动锚点），不导出全文和撤销历史；后台标签切换才通过 `getRestoreState()` 序列化撤销历史并销毁 `EditorView`（见[界面与交互](ui.md#后台标签页与恢复)）。
-- 按需懒加载：公式（KaTeX）、图表（Mermaid）、拼音（`pinyin-pro`）、Frontmatter YAML 解析（`yaml`）、大文档标题扫描器（`headings-scanner`）、只读预览与富表格单元渲染（`markdown-it` + `DOMPurify`）、非 Markdown 只读预览壳（`FilePreview`、图片/文本/CSV 预览与解析器）、冷启动非首屏视图与面板（`SettingsView`、`ComparisonPane`、`FormatToolbar`、`WorkspaceSearch`、`Outline`）以及打开前预加载的按需弹窗（`UnusedImagesDialog`、`FrontmatterDialog`）、导出模块、代码语言目录（`@codemirror/language-data`，经 `src/editor/rendering/code-languages.ts` 仅在首次解析带语言围栏代码块、只读预览或文本预览时导入）与各语言解析器均动态导入，不进入首屏静态闭包；`src/editor/index.ts` 直接基于 `markdownLanguage`、`markdownKeymap`、`pasteURLAsLink` 与 `@lezer/markdown` 的 `parseCode` 组装 `LanguageSupport`，并由 `vite.config.ts` 的 `decoupleMarkdownCodeLanguage` 将 `@codemirror/language-data` 的 Markdown 代码块入口指向 `markdownLanguage`，避免首屏闭包卷入 `@codemirror/lang-html` / `@lezer/html` / `@codemirror/lang-css` / `@lezer/css` / `@codemirror/lang-javascript` / `@lezer/javascript`（```` ```html ```` / ```` ```css ```` / ```` ```js ```` / ```` ```ts ```` / ```` ```markdown ```` 围栏仍按需高亮）；高频键盘热路径浮层（`CommandPalette`、`FindReplacePanel`、`LinkImageEditor`）与崩溃恢复弹窗（`RecoveryDialog`）保持同步挂载，避免冷加载期间遮罩/焦点/快捷键竞态；只读文本与 CSV 预览以 `shallowRef` 持有内容并在卸载时清空，不写入 `DocumentTabModel.text`。
+- 按需懒加载：公式（KaTeX）、图表（Mermaid）、拼音（`pinyin-pro`）、Frontmatter YAML 解析（`yaml`）、大文档标题扫描器（`headings-scanner`）、只读预览与富表格单元渲染（`markdown-it` + `DOMPurify`）、非 Markdown 只读预览壳（`FilePreview`、图片/文本/CSV 预览与解析器）、冷启动非首屏视图与面板（`SettingsView`、`ComparisonPane`、`FormatToolbar`、`WorkspaceSearch`、`Outline`）以及打开前预加载的按需弹窗（`UnusedImagesDialog`、`FrontmatterDialog`、`TableDialog`）、导出模块、代码语言目录（`@codemirror/language-data`，经 `src/editor/rendering/code-languages.ts` 仅在首次解析带语言围栏代码块、只读预览或文本预览时导入）与各语言解析器均动态导入，不进入首屏静态闭包；`src/editor/index.ts` 直接基于 `markdownLanguage`、`markdownKeymap`、`pasteURLAsLink` 与 `@lezer/markdown` 的 `parseCode` 组装 `LanguageSupport`，并由 `vite.config.ts` 的 `decoupleMarkdownCodeLanguage` 将 `@codemirror/language-data` 的 Markdown 代码块入口指向 `markdownLanguage`，避免首屏闭包卷入 `@codemirror/lang-html` / `@lezer/html` / `@codemirror/lang-css` / `@lezer/css` / `@codemirror/lang-javascript` / `@lezer/javascript`（```` ```html ```` / ```` ```css ```` / ```` ```js ```` / ```` ```ts ```` / ```` ```markdown ```` 围栏仍按需高亮）；高频键盘热路径浮层（`CommandPalette`、`FindReplacePanel`、`LinkImageEditor`）与崩溃恢复弹窗（`RecoveryDialog`）保持同步挂载，避免冷加载期间遮罩/焦点/快捷键竞态；只读文本与 CSV 预览以 `shallowRef` 持有内容并在卸载时清空，不写入 `DocumentTabModel.text`。
 - 清理已关闭标签的前端序号/写入/恢复表，以及 Go 端释放单文件授权时的磁盘哈希记录；未引用图片清理弹窗使用 `IntersectionObserver` 懒挂载缩略图。
 - 单窗口加标签页，避免多余的 WebKit 页面进程（见[工作区模式](workspace.md#工作区模式)）。
 - Go 端不缓存文件内容；崩溃恢复只按绝对路径记录 SHA-256，扫描与恢复均设明确文件数/字节上限。
@@ -83,11 +83,17 @@ scripts/measure-memory.py --budget 120
 
 ### 发版前完整协议
 
-[`scripts/measure-memory-protocol.py`](../../scripts/measure-memory-protocol.py) 自动生成固定样本并在隔离的临时目录中依次运行空载（3 次）、典型写作、30 图长文、富媒体与 10×100 KB 压力加 60 秒静置/关闭全部标签回落（10×100 KB 压力段完成 20 次切标签与三模式轮换后，显式切回 `live` 模式并轮询 `settings.json` 确认生效再进入 60 秒静置以保证同口径可比；随后用 `Cmd+W` 关闭全部 10 个标签并校验 `tabs.json` 剩余 0 个标签后再做 60 秒回落采样）：
+[`scripts/measure-memory-protocol.py`](../../scripts/measure-memory-protocol.py) 自动生成固定样本并在隔离的临时目录中依次运行空载（3 次）、典型写作、30 图长文、富媒体与 10×100 KB 压力加 60 秒静置/关闭全部标签回落：
 
 ```sh
 NICOLE_DISABLE_UPDATES=1 GOTOOLCHAIN=auto bun run build -- -skip-dmg
 python3 scripts/measure-memory-protocol.py --settle-seconds 60
 ```
+
+脚本内置以下采样有效性校验与 7 项自动红线门禁（任一校验失败返回退出码 `1`，任一红线超限返回退出码 `2`）：
+
+- **参数与归属强校验**：要求 `--settle-seconds > 0`；每个采样点均强制要求 `attribution == "coalition"`、零失败 helper coalition 查询且至少归属到 1 个 `WebContent` 进程（`web_count >= 1`），拒绝不完整或回退归属样本。
+- **场景推进与状态核验**：30 图长文发送 `Cmd+Down` 后轮询 `tabs.json` 校验光标与滚动行号（`selection > 0` 且 `scrollTopLine > 1`）确实推进至文末；10×100 KB 压力段在 20 次切标签与三模式轮换中轮询 `tabs.json`（至少激活过 4 个不同标签）与 `settings.json` 的 `editorMode`，结束后显式切回 `live` 模式并确认落盘再进入 60 秒静置采样，随后用 `Cmd+W` 关闭全部 10 个标签并校验 `tabs.json` 剩余 `0` 个标签后再做 60 秒回落采样。
+- **7 项红线自动判据**：`idle_median_mb <= 120`、`typical_15kb_mb <= 180`、`multi_image_eof_delta_mb <= 30`、`rich_katex_mermaid_mb <= 240`、`stress_peak_mb <= 320`、`stress_settle_mb <= 240`、`close_all_settle_mb <= 230`。
 
 记录基线前退出其他 Nicole 实例；两份脚本均通过 `NICOLE_USER_DATA_DIR` 指向临时目录，不会读写 `~/Library/Application Support/Nicole/`，仅在 macOS 上可用，**不接入 CI**。

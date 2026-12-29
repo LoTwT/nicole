@@ -1,4 +1,4 @@
-import type { WorkspaceSnippets } from "./services/mygo";
+import type { WorkspaceSnippets } from "./services/backend";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const slashMocks = vi.hoisted(() => ({ destroy: vi.fn() }));
@@ -51,7 +51,6 @@ vi.mock("./editor/headings", async (importOriginal) => {
 import {
   appSetupState,
   appState,
-  button,
   closePalette,
   deferred,
   dialog,

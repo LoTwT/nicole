@@ -184,7 +184,6 @@ import type {
   CreateEditorOptions,
   EditorHandle,
   EditorMode,
-  EditorRestoreState,
   ImageResolver,
   InsertionTicket,
   PasteImageHandler,

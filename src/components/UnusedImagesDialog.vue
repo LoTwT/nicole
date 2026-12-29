@@ -15,7 +15,6 @@ function supportsIntersectionObserver(): boolean {
 }
 
 const props = defineProps<{
-  open: boolean;
   loading: boolean;
   trashing: boolean;
   error: string | null;
@@ -95,9 +94,9 @@ onBeforeUnmount(() => {
 });
 
 watch(
-  () => [props.open, props.report, props.generation ?? 0] as const,
-  ([open, report, generation]) => {
-    if (!open || !report) {
+  () => [props.report, props.generation ?? 0] as const,
+  ([report, generation]) => {
+    if (!report) {
       selected.value = new Set();
       failedPaths.value = new Set();
       dimensions.value = {};
@@ -220,7 +219,7 @@ function submit() {
 
 <template>
   <AppDialog
-    :open="open"
+    :open="true"
     title="清理未引用图片"
     :width="520"
     @cancel="emit('cancel')"

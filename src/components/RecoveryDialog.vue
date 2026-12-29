@@ -3,7 +3,6 @@ import type { RecoveryDialogItem } from "../app/recovery";
 import AppDialog from "./AppDialog.vue";
 
 defineProps<{
-  open: boolean;
   items: readonly RecoveryDialogItem[];
   otherFolders: number;
 }>();
@@ -20,7 +19,7 @@ const actionClass =
 
 <template>
   <AppDialog
-    :open="open"
+    :open="true"
     title="发现未保存的内容"
     @cancel="emit('review')"
   >

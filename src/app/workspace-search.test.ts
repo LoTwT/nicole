@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { SearchMatch, SearchPart } from "../services/mygo";
+import type { SearchMatch, SearchPart } from "../services/search";
 import {
-  addSearchLine,
   formatSearchSummary,
   locateSearchMatch,
   searchErrorText,
   searchFingerprint,
   searchLineFromPart,
-  searchLineSegments,
   splitSearchPath,
 } from "./workspace-search";
 
@@ -63,28 +61,22 @@ describe("workspace search results", () => {
     );
   });
 
-  it("groups streamed lines by file and counts matches", () => {
-    let groups = addSearchLine(
-      [],
+  it("parses streamed line parts and splits workspace relative paths", () => {
+    const first = searchLineFromPart(
       linePart("notes/daily.md", 2, "needle one", [match(0, "needle")]),
     );
-    groups = addSearchLine(
-      groups,
-      linePart("notes/daily.md", 4, "needle two", [match(0, "needle")]),
-    );
-    groups = addSearchLine(
-      groups,
+    const second = searchLineFromPart(
       linePart("README.md", 1, "needle", [match(0, "needle")]),
     );
 
-    expect(groups.map((group) => group.path)).toEqual([
-      "notes/daily.md",
-      "README.md",
-    ]);
-    expect(groups[0]!.name).toBe("daily.md");
-    expect(groups[0]!.folder).toBe("notes");
-    expect(groups[0]!.matchCount).toBe(2);
-    expect(groups[0]!.lines.map((line) => line.line)).toEqual([2, 4]);
+    expect(first?.path).toBe("notes/daily.md");
+    expect(first?.line).toBe(2);
+    expect(first?.matches).toHaveLength(1);
+    expect(splitSearchPath(first!.path)).toEqual({
+      name: "daily.md",
+      folder: "notes",
+    });
+    expect(second?.path).toBe("README.md");
     expect(splitSearchPath("README.md")).toEqual({
       name: "README.md",
       folder: "",

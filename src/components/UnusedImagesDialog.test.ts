@@ -25,7 +25,6 @@ describe("UnusedImagesDialog", () => {
   it("lists unreferenced images, allows toggling, and submits selected paths", async () => {
     const confirmed: string[][] = [];
     const props = reactive({
-      open: true,
       loading: false,
       trashing: false,
       error: null as string | null,
@@ -85,7 +84,6 @@ describe("UnusedImagesDialog", () => {
       setup() {
         return () =>
           h(UnusedImagesDialog, {
-            open: true,
             loading: false,
             trashing: false,
             error: null,
@@ -116,7 +114,6 @@ describe("UnusedImagesDialog", () => {
       setup() {
         return () =>
           h(UnusedImagesDialog, {
-            open: true,
             loading: false,
             trashing: false,
             error: "以下图片未能移到废纸篓：assets/locked.png",
@@ -156,7 +153,6 @@ describe("UnusedImagesDialog", () => {
       setup() {
         return () =>
           h(UnusedImagesDialog, {
-            open: true,
             loading: false,
             trashing: false,
             error: null,
@@ -247,7 +243,6 @@ describe("UnusedImagesDialog", () => {
   it("preserves user exclusions and loaded thumbnail dimensions across partial-failure report refreshes", async () => {
     const confirmed: string[][] = [];
     const props = reactive({
-      open: true,
       loading: false,
       trashing: false,
       error: null as string | null,
@@ -389,7 +384,6 @@ describe("UnusedImagesDialog", () => {
         setup() {
           return () =>
             h(UnusedImagesDialog, {
-              open: true,
               loading: false,
               trashing: false,
               error: null,
@@ -474,7 +468,6 @@ describe("UnusedImagesDialog", () => {
       setup() {
         return () =>
           h(UnusedImagesDialog, {
-            open: true,
             loading: false,
             trashing: true,
             error: null,

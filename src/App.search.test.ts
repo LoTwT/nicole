@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   appSetupState,
   appState,
-  button,
   deferred,
   EditorView,
   editorView,

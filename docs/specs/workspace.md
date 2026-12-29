@@ -244,7 +244,7 @@ Go 的 `Workspace` 服务通过 `mygo.Bind` 暴露，前端经 `src/services/bac
 
 只用一个窗口，用标签页切换文档。
 
-**不用** MyGo 的 Documents API（见 [MyGo 参考](../references/mygo.md#documents-api)）：每多一个窗口就多一个 WebKit 页面进程，约多 40–50MB。内存预算见[性能](performance.md#预算)。
+**不用** MyGo 的 Documents API（见 [MyGo 参考](../references/mygo.md#documents-api)）：每多一个窗口就多一个 WebKit 页面进程，约多 40–50MB。内存预算见[性能](performance.md#预算与门禁)。
 
 使用 MyGo 的文件关联接收系统打开的 `.md` 文件；最近文件夹由 Go 在 `Workspace.open` 成功后写入[设置存储](#设置存储)，页面只维护当前会话的本地显示。打开一个 `.md` 文件时，按它是否位于已打开或最近用过的文件夹中分别处理，规则见[界面与交互](ui.md#打开工作区之外的文件)。
 

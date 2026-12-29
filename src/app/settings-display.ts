@@ -1,4 +1,4 @@
-import type { FileEntry } from "../services/mygo";
+import type { FileEntry } from "../services/backend";
 
 export type FontField = "ui" | "reading" | "code";
 export type SlashMode = "live" | "immersive" | "source";

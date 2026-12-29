@@ -13,7 +13,6 @@ import {
   mountApp,
   mountAppWithApi,
   openFile,
-  openFolder,
   pendingOpenDrainCalls,
   pressPaletteShortcut,
   pressWindowKey,
@@ -29,8 +28,8 @@ setupAppTestHarness();
 
 describe("crash recovery", () => {
   function recoveryItem(
-    overrides: Partial<import("./services/mygo").RecoveryItem> = {},
-  ): import("./services/mygo").RecoveryItem {
+    overrides: Partial<import("./services/backend").RecoveryItem> = {},
+  ): import("./services/backend").RecoveryItem {
     return {
       id: "0123456789abcdef",
       kind: "workspace",
@@ -48,7 +47,7 @@ describe("crash recovery", () => {
   }
 
   async function mountWithRecovery(
-    items: import("./services/mygo").RecoveryItem[],
+    items: import("./services/backend").RecoveryItem[],
     otherFolders = 0,
   ) {
     mocks.getSettings.mockResolvedValue(
@@ -195,7 +194,7 @@ describe("crash recovery", () => {
     mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
     mocks.openFolder.mockResolvedValue(folder("/notes"));
     const pending = deferred<{
-      items: import("./services/mygo").RecoveryItem[];
+      items: import("./services/backend").RecoveryItem[];
       otherFolders: number;
     }>();
     mocks.listRecovery.mockReturnValue(pending.promise);
@@ -640,7 +639,7 @@ describe("crash recovery", () => {
     await settle();
 
     const pending = deferred<{
-      items: import("./services/mygo").RecoveryItem[];
+      items: import("./services/backend").RecoveryItem[];
       otherFolders: number;
     }>();
     mocks.listRecovery.mockReturnValueOnce(pending.promise);

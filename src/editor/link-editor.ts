@@ -3,7 +3,6 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import {
   EditorSelection,
   StateEffect,
-  type ChangeSet,
   type EditorState,
   type SelectionRange,
 } from "@codemirror/state";

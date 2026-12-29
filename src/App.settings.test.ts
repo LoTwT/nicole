@@ -12,7 +12,6 @@ import {
   dialog,
   dialogButton,
   editorView,
-  entry,
   folder,
   lastSearch,
   mocks,

@@ -1,15 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   compileReadingCSS,
   defaultWritingPreferences,
   normalizeWritingPreferences,
-  useWritingPreferences,
   writingDocumentStatistics,
   writingStatistics,
   writingStatisticsForSelection,
 } from "./writing-preferences";
 
-afterEach(() => vi.useRealTimers());
 describe("writing preferences", () => {
   it("uses theme defaults and bounds numeric settings independently", () => {
     expect(defaultWritingPreferences()).toMatchObject({
@@ -89,80 +87,5 @@ describe("writing preferences", () => {
       hasSelection: false,
       minutes: 0,
     });
-  });
-  it("merges early field intents with loaded untouched fields before saving", async () => {
-    vi.useFakeTimers();
-    const save = vi.fn().mockResolvedValue(undefined);
-    const control = useWritingPreferences({
-      save,
-      load: vi.fn(),
-      onError: vi.fn(),
-    });
-    control.update({ focusMode: true });
-    expect(save).not.toHaveBeenCalled();
-    control.hydrate({
-      ...defaultWritingPreferences(),
-      fontSize: 24,
-      customCss: "p { color:red; }",
-    });
-    await control.flush();
-    expect(save).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        focusMode: true,
-        fontSize: 24,
-        customCss: "p { color:red; }",
-      }),
-    );
-  });
-  it("does not roll a newer choice back when an earlier queued write fails", async () => {
-    vi.useFakeTimers();
-    let reject!: (error: Error) => void;
-    const save = vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise((_, fail) => {
-            reject = fail;
-          }),
-      )
-      .mockResolvedValueOnce(undefined);
-    const onError = vi.fn();
-    const control = useWritingPreferences({ save, load: vi.fn(), onError });
-    control.hydrate(defaultWritingPreferences());
-    control.update({ fontSize: 22 });
-    const first = control.flush();
-    await Promise.resolve();
-    control.update({ fontSize: 26 });
-    const second = control.flush();
-    reject(new Error("disk full"));
-    await first;
-    await second;
-    expect(control.value.value.fontSize).toBe(26);
-    expect(save).toHaveBeenLastCalledWith(
-      expect.objectContaining({ fontSize: 26 }),
-    );
-    expect(onError).toHaveBeenCalledOnce();
-  });
-  it("retries a missing baseline on explicit change without writing unknown fields", async () => {
-    vi.useFakeTimers();
-    let resolve!: (value: ReturnType<typeof defaultWritingPreferences>) => void;
-    const load = vi.fn(
-      () =>
-        new Promise<ReturnType<typeof defaultWritingPreferences>>((done) => {
-          resolve = done;
-        }),
-    );
-    const save = vi.fn().mockResolvedValue(undefined);
-    const control = useWritingPreferences({ load, save, onError: vi.fn() });
-    control.update({ typewriterMode: true });
-    control.flush();
-    expect(load).toHaveBeenCalledOnce();
-    expect(save).not.toHaveBeenCalled();
-    resolve({ ...defaultWritingPreferences(), fontSize: 25 });
-    await control.retry();
-    await control.flush();
-    expect(save).toHaveBeenCalledWith(
-      expect.objectContaining({ typewriterMode: true, fontSize: 25 }),
-    );
   });
 });

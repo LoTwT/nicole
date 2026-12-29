@@ -1,4 +1,4 @@
-import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
+import { computed, ref, watch, type Ref } from "vue";
 
 import darkIcon from "../assets/icon-dark.png";
 import lightIcon from "../assets/icon-light.png";
@@ -47,12 +47,24 @@ import {
 } from "./settings-display";
 import {
   compileReadingCSS,
-  useWritingPreferences,
+  defaultWritingPreferences,
+  normalizeWritingPreferences,
   type WritingPreferences,
 } from "./writing-preferences";
 
 const FONT_WRITE_DEBOUNCE_MS = 350;
+const WRITING_WRITE_DEBOUNCE_MS = 350;
 const BACKGROUND_WRITE_DEBOUNCE_MS = 180;
+const WRITING_KEYS: readonly (keyof WritingPreferences)[] = [
+  "focusMode",
+  "typewriterMode",
+  "cjkTypography",
+  "fontSize",
+  "lineHeight",
+  "contentWidth",
+  "keybindings",
+  "customCss",
+];
 const LEGACY_THEME_STORAGE_KEY = "nicole-theme";
 const READING_STYLE_VARIABLES = [
   "--reading-font-size",
@@ -188,6 +200,9 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     immersive: true,
     source: true,
   });
+  const writingPreference = ref<WritingPreferences>(
+    defaultWritingPreferences(),
+  );
 
   let settingsWriteQueue: Promise<void> = Promise.resolve();
   let initialSettingsLoadFinished = false;
@@ -195,7 +210,7 @@ export function useSettingsStore(options: SettingsStoreOptions) {
   let baselineFailureReported = false;
   let backgroundImageChosen = false;
 
-  interface DebouncedGroup<T extends Record<string, unknown>> {
+  interface DebouncedGroup<T extends object> {
     readonly chosen: Record<keyof T, boolean>;
     isReady(): boolean;
     isPending(): boolean;
@@ -204,16 +219,16 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     markReady(saved?: T): void;
     update(patch: Partial<T>): void;
     flush(): Promise<void>;
-    flushScheduled(): Promise<void>;
   }
 
-  function createDebouncedGroup<T extends Record<string, unknown>>(config: {
+  function createDebouncedGroup<T extends object>(config: {
     keys: readonly (keyof T)[];
     debounceMs: number;
     read: () => T;
     write: (next: T) => void;
     persist: (snapshot: T) => Promise<unknown>;
     onAfterWrite?: () => void;
+    errorTitle?: string;
     initialSaved: T;
   }): DebouncedGroup<T> {
     const chosen = Object.fromEntries(config.keys.map((k) => [k, false])) as Record<keyof T, boolean>;
@@ -228,8 +243,11 @@ export function useSettingsStore(options: SettingsStoreOptions) {
         clearTimeout(timer);
         timer = null;
       }
-      pending = true;
-      if (!ready) return settingsWriteQueue.catch(() => {});
+      if (!pending) return settingsWriteQueue;
+      if (!ready) {
+        void retrySettingsBaseline();
+        return settingsWriteQueue;
+      }
       pending = false;
       const expectedRev = rev;
       const snapshot = config.read();
@@ -241,10 +259,10 @@ export function useSettingsStore(options: SettingsStoreOptions) {
           if (expectedRev !== rev) return;
           config.write({ ...lastSaved });
           config.onAfterWrite?.();
-          reportSettingsFailure(error);
+          reportSettingsFailure(error, config.errorTitle);
         },
       });
-      return settingsWriteQueue.catch(() => {});
+      return settingsWriteQueue;
     }
 
     return {
@@ -289,10 +307,20 @@ export function useSettingsStore(options: SettingsStoreOptions) {
         }, config.debounceMs);
       },
       flush,
-      flushScheduled: () =>
-        timer !== null ? flush() : settingsWriteQueue.catch(() => {}),
     };
   }
+
+  const writingGroup = createDebouncedGroup<WritingPreferences>({
+    keys: WRITING_KEYS,
+    debounceMs: WRITING_WRITE_DEBOUNCE_MS,
+    read: () => normalizeWritingPreferences(writingPreference.value),
+    write: (next) => {
+      writingPreference.value = normalizeWritingPreferences(next);
+    },
+    persist: (snapshot) => api.setWritingPreferences(snapshot),
+    errorTitle: "保存写作偏好失败",
+    initialSaved: defaultWritingPreferences(),
+  });
 
   const fontsGroup = createDebouncedGroup<{ ui: string; reading: string; code: string }>({
     keys: ["ui", "reading", "code"],
@@ -339,20 +367,18 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     persist: () => Promise<unknown>,
     handlers: { onSuccess?: () => void; onError: (error: unknown) => void },
   ) {
-    settingsWriteQueue = settingsWriteQueue
-      .catch(() => {})
-      .then(async () => {
-        try {
-          await persist();
-          handlers.onSuccess?.();
-        } catch (error) {
-          handlers.onError(error);
-        }
-      });
+    settingsWriteQueue = settingsWriteQueue.then(async () => {
+      try {
+        await persist();
+        handlers.onSuccess?.();
+      } catch (error) {
+        handlers.onError(error);
+      }
+    });
   }
 
-  function reportSettingsFailure(error: unknown) {
-    options.onError("保存设置失败", errorText(error));
+  function reportSettingsFailure(error: unknown, title = "保存设置失败") {
+    options.onError(title, errorText(error));
   }
 
   function createPreferenceField<T>(config: {
@@ -399,12 +425,16 @@ export function useSettingsStore(options: SettingsStoreOptions) {
         config.set(next);
         config.onApplied?.(next, "user");
 
+        const reportFailure = setOptions.reportFailure ?? true;
         if (!config.rollbackOnError) {
-          void config.persist(next).catch(() => {});
+          enqueueSettingsWrite(() => config.persist(next), {
+            onError: (error) => {
+              if (reportFailure) reportSettingsFailure(error);
+            },
+          });
           return;
         }
 
-        const reportFailure = setOptions.reportFailure ?? true;
         pendingRestore = null;
         const currentRevision = ++revision;
         enqueueSettingsWrite(() => config.persist(next), {
@@ -565,23 +595,6 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     }
   }
 
-  const writing = useWritingPreferences({
-    load: async () => {
-      const retry = retrySettingsBaseline();
-      if (retry !== null) {
-        if (!(await retry)) throw new Error("设置尚未加载");
-        return writingPreference.value;
-      }
-      const loaded = await api.getSettings();
-      applySettings(loaded, { startup: false });
-      return loaded.writingPreferences;
-    },
-    save: (value) => api.setWritingPreferences(value),
-    canRetry: () => initialSettingsLoadFinished,
-    onError: (error) => options.onError("保存写作偏好失败", String(error)),
-  });
-  const writingPreference = writing.value;
-
   function applyReadingStyle() {
     const value = writingPreference.value;
     const rootStyle = document.documentElement.style;
@@ -601,9 +614,17 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     deep: true,
   });
 
+  const hasPendingDebouncedGroup = () =>
+    writingGroup.isPending() ||
+    fontsGroup.isPending() ||
+    backgroundGroup.isPending();
+  const allDebouncedGroupsReady = () =>
+    writingGroup.isReady() &&
+    fontsGroup.isReady() &&
+    backgroundGroup.isReady();
+
   function reportUnavailableBaseline() {
-    if ((!fontsGroup.isPending() && !backgroundGroup.isPending()) || baselineFailureReported)
-      return;
+    if (!hasPendingDebouncedGroup() || baselineFailureReported) return;
     baselineFailureReported = true;
     options.onError("保存设置失败", "设置尚未加载");
   }
@@ -612,7 +633,9 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     loaded: AppSettings,
     applyOptions: { startup?: boolean } = {},
   ) {
-    writing.hydrate(loaded.writingPreferences);
+    writingGroup.hydrate(
+      normalizeWritingPreferences(loaded.writingPreferences),
+    );
     themeField.hydrate(normalizeTheme(loaded.theme));
     codeThemeField.hydrate(normalizeCodeTheme(loaded.codeTheme));
     const loadedBackground = normalizeBackgroundSettings(loaded.background);
@@ -652,6 +675,7 @@ export function useSettingsStore(options: SettingsStoreOptions) {
       options.onStartupSettings?.(loaded);
     }
     applyFontPreferences();
+    if (writingGroup.isPending()) void writingGroup.flush();
     if (fontsGroup.isPending()) void fontsGroup.flush();
     if (backgroundGroup.isPending()) void backgroundGroup.flush();
   }
@@ -680,14 +704,9 @@ export function useSettingsStore(options: SettingsStoreOptions) {
   }
 
   function retrySettingsBaseline(): Promise<boolean> | null {
-    if (
-      (fontsGroup.isReady() && backgroundGroup.isReady()) ||
-      !initialSettingsLoadFinished
-    )
-      return null;
+    if (allDebouncedGroupsReady() || !initialSettingsLoadFinished) return null;
     if (settingsBaselineRetry !== null) return settingsBaselineRetry;
-    if (fontsGroup.isPending() || backgroundGroup.isPending())
-      baselineFailureReported = false;
+    if (hasPendingDebouncedGroup()) baselineFailureReported = false;
     let task: Promise<boolean> | null = null;
     const started = (async () => {
       try {
@@ -723,12 +742,11 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     chooseTheme(isDark.value ? "light" : "dark", false);
   }
 
-  const flushBackgroundPreferences = () => backgroundGroup.flush();
-  const flushScheduledBackground = () => backgroundGroup.flushScheduled();
-
   function flushPendingWrites(): Promise<void> {
-    void fontsGroup.flushScheduled();
-    return backgroundGroup.flushScheduled();
+    void writingGroup.flush();
+    void fontsGroup.flush();
+    void backgroundGroup.flush();
+    return settingsWriteQueue;
   }
 
   function updateBackgroundDisplay(
@@ -751,7 +769,7 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     if (backgroundBusy.value) return;
     backgroundBusy.value = true;
     try {
-      await backgroundGroup.flushScheduled();
+      await backgroundGroup.flush();
       const revisionBeforeCall = backgroundGroup.revision();
       const result = await api.pickBackgroundImage();
       if (result.canceled) return;
@@ -794,7 +812,7 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     if (backgroundBusy.value) return;
     backgroundBusy.value = true;
     try {
-      await backgroundGroup.flushScheduled();
+      await backgroundGroup.flush();
       const normalized = normalizeBackgroundSettings(
         await api.clearBackgroundImage(),
       );
@@ -819,10 +837,7 @@ export function useSettingsStore(options: SettingsStoreOptions) {
   const setHideMarkdownExtensionPreference = (value: boolean) => hideMarkdownExtensionField.set(value);
   const setSlashEnabledPreference = (modeToChange: SlashMode, value: boolean) => slashFields[modeToChange].set(value);
   const setFontPreference = (field: FontField, value: string) => fontsGroup.update({ [field]: value });
-  const flushFontPreferences = () => { void fontsGroup.flush(); };
-  const flushScheduledFonts = () => { void fontsGroup.flushScheduled(); };
-  const flushWriting = (): Promise<void> => writing.flush();
-  const updateWritingPreference = (patch: Partial<WritingPreferences>) => writing.update(patch);
+  const updateWritingPreference = (patch: Partial<WritingPreferences>) => writingGroup.update(patch);
 
   function mount() {
     applyReadingStyle();
@@ -833,9 +848,7 @@ export function useSettingsStore(options: SettingsStoreOptions) {
   }
 
   function dispose() {
-    void writing.flush();
-    flushScheduledFonts();
-    void flushScheduledBackground();
+    void flushPendingWrites();
     stopThemeWatch();
     stopCodeThemeWatch();
     stopReadingWatch();
@@ -863,7 +876,6 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     backgroundImageUrl,
     backgroundStyle,
     backgroundBusy,
-    systemPrefersDark,
     isDark,
     mode,
     outlineVisible,
@@ -876,11 +888,6 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     codeFont,
     slashEnabled,
     writingPreference,
-    applyTheme,
-    applyCodeTheme,
-    applyFontPreferences,
-    applyReadingStyle,
-    applySettings,
     loadSettings,
     retrySettingsBaseline,
     chooseTheme,
@@ -889,8 +896,6 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     pickBackgroundImage: pickBackgroundImageAction,
     clearBackgroundImage: clearBackgroundImageAction,
     updateBackgroundDisplay,
-    flushBackgroundPreferences,
-    flushScheduledBackground,
     flushPendingWrites,
     setMode,
     setOutlineVisiblePreference,
@@ -899,9 +904,6 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     setHideMarkdownExtensionPreference,
     setSlashEnabledPreference,
     setFontPreference,
-    flushFontPreferences,
-    flushScheduledFonts,
-    flushWriting,
     updateWritingPreference,
     mount,
     dispose,

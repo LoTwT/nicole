@@ -7,7 +7,6 @@ import {
   activeOutlineHeadingIndex,
   outlineHeadings,
   OUTLINE_JUMP_MARGIN,
-  OUTLINE_PANEL_WIDTH,
   OUTLINE_UPDATE_DELAY_MS,
 } from "../app/outline";
 import {
@@ -28,8 +27,6 @@ const COMPOSITION_END_CHECK_MS = 150;
 const props = defineProps<{
   view: EditorView;
   text: string;
-  fixed: boolean;
-  embedded?: boolean;
 }>();
 
 const emit = defineEmits<{ navigate: [] }>();
@@ -378,31 +375,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <component
-    :is="embedded ? 'div' : 'aside'"
-    :id="embedded ? undefined : 'outline-panel'"
+  <div
     ref="panel"
-    :data-outline-panel="embedded ? undefined : ''"
-    :data-placement="embedded ? undefined : fixed ? 'fixed' : 'floating'"
-    :style="embedded ? undefined : { width: `${OUTLINE_PANEL_WIDTH}px` }"
     tabindex="-1"
-    :role="embedded ? undefined : 'navigation'"
-    :aria-label="embedded ? undefined : '大纲'"
     class="focus-ring flex min-h-0 flex-1 flex-col overflow-hidden"
-    :class="
-      embedded
-        ? ''
-        : fixed
-          ? 'h-full shrink-0 border-l border-[var(--border-subtle)] bg-[var(--nicole-editor-bg)]'
-          : 'surface-popover motion-enter-popover absolute right-2 top-2 z-[var(--z-popover)] max-h-[calc(100%-1rem)]'
-    "
   >
-    <h2
-      v-if="!embedded"
-      class="m-0 shrink-0 px-4 pb-2 pt-3 text-[12px] font-semibold text-[var(--text-primary)]"
-    >
-      大纲
-    </h2>
     <div
       ref="scrollContainer"
       :data-scrolled="panelScrolled ? 'true' : undefined"
@@ -457,5 +434,5 @@ onBeforeUnmount(() => {
         文档较大，部分标题尚未解析
       </p>
     </div>
-  </component>
+  </div>
 </template>

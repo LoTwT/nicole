@@ -41,28 +41,12 @@ func stripCSSComments(source string) string {
 	for i := 0; i < len(source); i++ {
 		ch := source[i]
 		if quote != 0 {
-			if ch == '\\' && i+1 < len(source) {
-				out.WriteByte(ch)
-				out.WriteByte(source[i+1])
-				i++
-				continue
-			}
 			if ch == quote {
 				quote = 0
 			}
-			if ch == '\r' || ch == '\f' {
-				out.WriteByte('\n')
-			} else {
-				out.WriteByte(ch)
-			}
-			continue
-		}
-		if ch == '"' || ch == '\'' {
+		} else if ch == '"' || ch == '\'' {
 			quote = ch
-			out.WriteByte(ch)
-			continue
-		}
-		if ch == '/' && i+1 < len(source) && source[i+1] == '*' {
+		} else if ch == '/' && i+1 < len(source) && source[i+1] == '*' {
 			end := strings.Index(source[i+2:], "*/")
 			if end < 0 {
 				break

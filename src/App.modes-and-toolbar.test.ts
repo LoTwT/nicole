@@ -2,13 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   appState,
-  button,
   buttons,
   closePalette,
   defaultSettings,
   deferred,
   editorView,
-  entry,
   mocks,
   mountApp,
   mountAppWithApi,

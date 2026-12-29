@@ -56,7 +56,7 @@ const props = withDefaults(
     hideMarkdownExtension: boolean;
     formatToolbarVisible: boolean;
     slashEnabled: Readonly<Record<SlashMode, boolean>>;
-    activeCategory?: SettingsCategoryId;
+    activeCategory: SettingsCategoryId;
   }>(),
   { autoFocus: true },
 );
@@ -135,21 +135,6 @@ const slashModes: readonly { id: SlashMode; label: string }[] = [
   { id: "immersive", label: "沉浸" },
   { id: "source", label: "源码" },
 ];
-
-const internalCategory = ref<SettingsCategoryId>(
-  props.activeCategory ?? "appearance",
-);
-watch(
-  () => props.activeCategory,
-  (next) => {
-    if (next !== undefined) {
-      internalCategory.value = next;
-    }
-  },
-);
-const currentCategory = computed<SettingsCategoryId>(
-  () => props.activeCategory ?? internalCategory.value,
-);
 
 const rootEl = ref<HTMLElement | null>(null);
 const paneScroller = ref<HTMLElement | null>(null);
@@ -262,7 +247,6 @@ function setTabButtonRef(
 }
 
 function selectCategory(id: SettingsCategoryId, options: { focus?: boolean } = {}) {
-  internalCategory.value = id;
   emit("update:active-category", id);
   if (paneScroller.value !== null) {
     paneScroller.value.scrollTop = 0;
@@ -279,7 +263,7 @@ function selectCategory(id: SettingsCategoryId, options: { focus?: boolean } = {
 function handleTablistKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return;
   const currentIndex = categories.findIndex(
-    (item) => item.id === currentCategory.value,
+    (item) => item.id === props.activeCategory,
   );
   if (currentIndex < 0) return;
 
@@ -302,7 +286,7 @@ function handleTablistKeydown(event: KeyboardEvent) {
 }
 
 function focusEntry() {
-  tabButtons.value[currentCategory.value]?.focus();
+  tabButtons.value[props.activeCategory]?.focus();
 }
 
 function updateNavLayout(width: number) {
@@ -323,8 +307,8 @@ function updateTheme(value: ThemeSetting): void {
   emit("update:theme", value);
 }
 
-const activeCategory = computed(
-  () => categories.find((item) => item.id === currentCategory.value) ?? categories[0]!,
+const activeCategoryMeta = computed(
+  () => categories.find((item) => item.id === props.activeCategory) ?? categories[0]!,
 );
 
 function updateCodeTheme(event: Event): void {
@@ -453,15 +437,15 @@ defineExpose({ focusEntry });
           type="button"
           role="tab"
           :data-settings-tab="cat.id"
-          :aria-selected="currentCategory === cat.id"
+          :aria-selected="activeCategory === cat.id"
           :aria-controls="`settings-panel-${cat.id}`"
-          :tabindex="currentCategory === cat.id ? 0 : -1"
+          :tabindex="activeCategory === cat.id ? 0 : -1"
           class="focus-ring flex shrink-0 items-center whitespace-nowrap rounded-[var(--radius-control)] transition-colors"
           :class="[
             isCompactNav
               ? 'h-[30px] gap-1.5 px-2.5 text-[12px]'
               : 'h-8 w-full gap-2 px-2.5 text-left text-[13px]',
-            currentCategory === cat.id
+            activeCategory === cat.id
               ? 'bg-[var(--nicole-selected-row)] font-medium text-[var(--text-primary)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]',
           ]"
@@ -481,18 +465,18 @@ defineExpose({ focusEntry });
       <div class="mx-auto w-full max-w-[660px]">
         <header :class="isCompactNav ? 'mb-4' : 'mb-6'">
           <h1 class="m-0 text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
-            {{ activeCategory.label }}
+            {{ activeCategoryMeta.label }}
           </h1>
           <p
             class="mb-0 mt-1 text-[12px] text-[var(--text-muted)]"
-            :class="activeCategory.id === 'shortcuts' ? 'leading-relaxed' : ''"
+            :class="activeCategoryMeta.id === 'shortcuts' ? 'leading-relaxed' : ''"
           >
-            {{ activeCategory.description }}
+            {{ activeCategoryMeta.description }}
           </p>
         </header>
 
         <section
-          v-show="currentCategory === 'appearance'"
+          v-show="activeCategory === 'appearance'"
           id="settings-panel-appearance"
           role="tabpanel"
           aria-labelledby="settings-tab-appearance"
@@ -769,7 +753,7 @@ defineExpose({ focusEntry });
         </section>
 
         <section
-          v-show="currentCategory === 'file-tree'"
+          v-show="activeCategory === 'file-tree'"
           id="settings-panel-file-tree"
           role="tabpanel"
           aria-labelledby="settings-tab-file-tree"
@@ -827,7 +811,7 @@ defineExpose({ focusEntry });
         </section>
 
         <section
-          v-show="currentCategory === 'editing'"
+          v-show="activeCategory === 'editing'"
           id="settings-panel-editing"
           role="tabpanel"
           aria-labelledby="settings-tab-editing"
@@ -890,7 +874,7 @@ defineExpose({ focusEntry });
         </section>
 
         <section
-          v-show="currentCategory === 'shortcuts'"
+          v-show="activeCategory === 'shortcuts'"
           id="settings-panel-shortcuts"
           role="tabpanel"
           aria-labelledby="settings-tab-shortcuts"
@@ -900,14 +884,14 @@ defineExpose({ focusEntry });
           <ShortcutSettings
             :keybindings="resolvedWritingPreferences.keybindings"
             :platform="platform"
-            :active="currentCategory === 'shortcuts'"
+            :active="activeCategory === 'shortcuts'"
             @update="emit('update:writing-preferences', $event)"
             @recording-change="emit('shortcut-recording-change', $event)"
           />
         </section>
 
         <section
-          v-show="currentCategory === 'about'"
+          v-show="activeCategory === 'about'"
           id="settings-panel-about"
           role="tabpanel"
           aria-labelledby="settings-tab-about"

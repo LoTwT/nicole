@@ -1,4 +1,4 @@
-import type { SearchMatch, SearchPart } from "../services/mygo";
+import type { SearchMatch, SearchPart } from "../services/search";
 
 export interface SearchSegment {
   text: string;
@@ -49,33 +49,6 @@ export function searchLineFromPart(part: SearchPart): SearchResultLine | null {
     matches,
     segments: searchLineSegments(text, matches),
   };
-}
-
-export function addSearchLine(
-  groups: readonly SearchFileGroup[],
-  part: SearchPart,
-): SearchFileGroup[] {
-  const line = searchLineFromPart(part);
-  if (line === null) return [...groups];
-  const index = groups.findIndex((group) => group.path === line.path);
-  if (index === -1) {
-    return [
-      ...groups,
-      {
-        path: line.path,
-        ...splitSearchPath(line.path),
-        matchCount: line.matches.length,
-        lines: [line],
-      },
-    ];
-  }
-  const existing = groups[index]!;
-  const updated: SearchFileGroup = {
-    ...existing,
-    matchCount: existing.matchCount + line.matches.length,
-    lines: [...existing.lines, line],
-  };
-  return groups.map((group, current) => (current === index ? updated : group));
 }
 
 export function splitSearchPath(path: string): {

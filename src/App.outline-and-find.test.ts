@@ -2,8 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   appState,
-  button,
-  buttons,
   closePalette,
   deferred,
   dialog,

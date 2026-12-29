@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -212,14 +210,6 @@ type settingsStore struct {
 	filePath string
 }
 
-func newSettingsStore() (*settingsStore, error) {
-	dir, err := userDataDir()
-	if err != nil {
-		return nil, err
-	}
-	return newSettingsStoreIn(filepath.Join(dir, settingsFileName)), nil
-}
-
 func startupSettingsStore() (*settingsStore, error) {
 	filePath, err := startupUserDataPath(settingsFileName)
 	if err != nil {
@@ -367,19 +357,9 @@ func (s *settingsStore) update(change func(*AppSettings)) error {
 }
 
 func (s *settingsStore) readLocked() (AppSettings, bool, error) {
-	data, err := os.ReadFile(s.filePath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return defaultSettings(), false, nil
-	}
-	if err != nil {
+	file, ok, err := readJSONFileWithBackup[settingsFile]("settings", s.filePath)
+	if err != nil || !ok {
 		return defaultSettings(), false, err
-	}
-	var file settingsFile
-	if err := json.Unmarshal(data, &file); err != nil {
-		if backupErr := backupCorruptFile(s.filePath); backupErr != nil {
-			return defaultSettings(), false, fmt.Errorf("settings: cannot read %s: %w (backup failed: %v)", s.filePath, err, backupErr)
-		}
-		return defaultSettings(), false, nil
 	}
 	themePresent := file.Theme != nil
 	settings := AppSettings{

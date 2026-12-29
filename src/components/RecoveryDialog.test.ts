@@ -27,7 +27,6 @@ describe("RecoveryDialog", () => {
       setup() {
         return () =>
           h(RecoveryDialog, {
-            open: true,
             otherFolders: 0,
             items: [
               {

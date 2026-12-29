@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref } from "vue";
 import AppDialog from "./AppDialog.vue";
-import type { FrontmatterDraft, FrontmatterField } from "../app/frontmatter";
-
-type ApplyFrontmatterFn = (
-  draft: FrontmatterDraft,
-  fields: readonly FrontmatterField[],
-) => { from: number; to: number; insert: string } | null;
+import { errorText } from "../app/format";
+import {
+  applyFrontmatter,
+  type FrontmatterDraft,
+  type FrontmatterField,
+} from "../app/frontmatter";
 
 const props = defineProps<{
   draft: FrontmatterDraft;
-  applyFrontmatter?: ApplyFrontmatterFn;
 }>();
 const emit = defineEmits<{ cancel: []; apply: [change: { from: number; to: number; insert: string } | null] }>();
 const root = ref<HTMLElement | null>(null);
@@ -64,15 +63,12 @@ function cancel() {
   emit("cancel");
 }
 
-async function apply() {
+function apply() {
   if (syncComposing()) return;
   try {
-    const fn =
-      props.applyFrontmatter ??
-      (await import("../app/frontmatter")).applyFrontmatter;
-    emit("apply", fn(props.draft, fields.value));
+    emit("apply", applyFrontmatter(props.draft, fields.value));
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause);
+    error.value = errorText(cause);
   }
 }
 

@@ -2,13 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   appState,
-  button,
   buttons,
   dialog,
   dialogButton,
   editorView,
   entry,
-  folder,
   mocks,
   mountApp,
   mountAppWithApi,

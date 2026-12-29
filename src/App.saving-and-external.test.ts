@@ -14,7 +14,6 @@ import {
   mocks,
   mountApp,
   openFile,
-  openFolder,
   openPath,
   pressMod,
   replaceEditorText,

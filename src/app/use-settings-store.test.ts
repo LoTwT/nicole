@@ -763,4 +763,134 @@ describe("useSettingsStore", () => {
       "设置尚未加载",
     );
   });
+
+  it("serializes mode, outline, writing, font, and background writes on a single queue and formats non-Error failures", async () => {
+    vi.useFakeTimers();
+    const order: string[] = [];
+    const modeGate = deferred<void>();
+    const writingGate = deferred<void>();
+    const { store, onError } = createStore({
+      backend: {
+        setEditorMode: vi.fn(async (nextMode) => {
+          order.push(`mode:start:${nextMode}`);
+          await modeGate.promise;
+          order.push(`mode:end:${nextMode}`);
+        }),
+        setOutlineVisible: vi.fn(async (visible) => {
+          order.push(`outline:${visible}`);
+          throw { message: "outline permission denied" };
+        }),
+        setWritingPreferences: vi.fn(async (prefs) => {
+          order.push(`writing:start:${prefs.fontSize}`);
+          if (prefs.fontSize === 24) {
+            await writingGate.promise;
+          }
+          order.push(`writing:end:${prefs.fontSize}`);
+        }),
+        setFonts: vi.fn(async (ui) => {
+          order.push(`fonts:${ui}`);
+          throw { code: "EROFS" };
+        }),
+      },
+    });
+    await store.loadSettings();
+
+    store.setMode("source");
+    store.setOutlineVisiblePreference(true);
+    store.updateWritingPreference({ fontSize: 24 });
+    store.setFontPreference("ui", "Inter");
+    const flushing = store.flushPendingWrites();
+    await flushMicrotasks();
+
+    expect(order).toEqual(["mode:start:source"]);
+
+    modeGate.reject({ message: "mode write blocked" });
+    await flushMicrotasks();
+
+    expect(store.mode.value).toBe("source");
+    expect(store.outlineVisible.value).toBe(true);
+    expect(order).toEqual([
+      "mode:start:source",
+      "outline:true",
+      "writing:start:24",
+    ]);
+
+    store.updateWritingPreference({ fontSize: 28 });
+    const flushingSecond = store.flushPendingWrites();
+    writingGate.reject({ reason: "disk offline" });
+    await Promise.all([flushing, flushingSecond]);
+
+    expect(store.writingPreference.value.fontSize).toBe(28);
+    expect(order).toEqual([
+      "mode:start:source",
+      "outline:true",
+      "writing:start:24",
+      "fonts:Inter",
+      "writing:start:28",
+      "writing:end:28",
+    ]);
+    expect(onError).toHaveBeenNthCalledWith(
+      1,
+      "保存设置失败",
+      "mode write blocked",
+    );
+    expect(onError).toHaveBeenNthCalledWith(
+      2,
+      "保存设置失败",
+      "outline permission denied",
+    );
+    expect(onError).toHaveBeenNthCalledWith(
+      3,
+      "保存设置失败",
+      '{"code":"EROFS"}',
+    );
+    expect(
+      onError.mock.calls.some(([, detail]) =>
+        String(detail).includes("[object Object]"),
+      ),
+    ).toBe(false);
+  });
+
+  it("retries a failed initial baseline when writing preferences change and flushes merged values", async () => {
+    vi.useFakeTimers();
+    const retryGate = deferred<AppSettings>();
+    const getSettings = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockReturnValueOnce(retryGate.promise);
+    const setWritingPreferences = vi.fn().mockResolvedValue(undefined);
+    const { store, onError } = createStore({
+      backend: { getSettings, setWritingPreferences },
+    });
+
+    await store.loadSettings();
+    store.updateWritingPreference({ typewriterMode: true });
+    expect(getSettings).toHaveBeenCalledTimes(2);
+    expect(setWritingPreferences).not.toHaveBeenCalled();
+
+    retryGate.resolve(
+      makeSettings({
+        writingPreferences: {
+          focusMode: false,
+          typewriterMode: false,
+          cjkTypography: true,
+          fontSize: 25,
+          lineHeight: 1.7,
+          contentWidth: 65,
+          keybindings: {},
+          customCss: "p { color: red; }",
+        },
+      }),
+    );
+    await flushMicrotasks();
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(setWritingPreferences).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        typewriterMode: true,
+        fontSize: 25,
+        customCss: "p { color: red; }",
+      }),
+    );
+  });
 });

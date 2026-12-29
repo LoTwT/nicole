@@ -10,7 +10,6 @@ import {
 
 import { formatByteSize } from "./format";
 import type { AppPlatform } from "./platform";
-export { formatByteSize };
 import type { OpenPolicy } from "./tabs";
 import { readPreviewText } from "../services/backend";
 import { copyText } from "../services/clipboard";

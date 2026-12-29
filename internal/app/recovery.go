@@ -24,7 +24,6 @@ const (
 
 	maxRecoveryFileBytes  = 8 << 20
 	maxRecoveryTotalBytes = 64 << 20
-	maxCorruptBackups     = 20
 
 	recoveryKindWorkspace = "workspace"
 	recoveryKindSingle    = "single"
@@ -780,59 +779,11 @@ func (s *recoveryStore) list() ([]storedRecovery, error) {
 }
 
 func (s *recoveryStore) backupCorruptLocked(filePath string) error {
-	if err := backupCorruptFile(filePath); err != nil {
-		return err
-	}
-	s.pruneCorruptLocked()
-	return nil
-}
-
-type corruptBackup struct {
-	name string
-	at   time.Time
-}
-
-func corruptBackupTime(entry fs.DirEntry) time.Time {
-	name := entry.Name()
-	if index := strings.LastIndex(name, corruptBackupMarker); index >= 0 {
-		stamp := name[index+len(corruptBackupMarker):]
-		if at, err := time.Parse(corruptBackupTimeLayout, stamp); err == nil {
-			return at
-		}
-	}
-	info, err := entry.Info()
-	if err != nil {
-		return time.Time{}
-	}
-	return info.ModTime()
+	return backupAndPruneCorruptFile(filePath, "")
 }
 
 func (s *recoveryStore) pruneCorruptLocked() {
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		return
-	}
-	backups := make([]corruptBackup, 0)
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.Contains(entry.Name(), corruptBackupMarker) {
-			backups = append(backups, corruptBackup{
-				name: entry.Name(),
-				at:   corruptBackupTime(entry),
-			})
-		}
-	}
-	if len(backups) <= maxCorruptBackups {
-		return
-	}
-	sort.Slice(backups, func(i, j int) bool {
-		if backups[i].at.Equal(backups[j].at) {
-			return backups[i].name < backups[j].name
-		}
-		return backups[i].at.Before(backups[j].at)
-	})
-	for _, backup := range backups[:len(backups)-maxCorruptBackups] {
-		_ = os.Remove(filepath.Join(s.dir, backup.name))
-	}
+	pruneCorruptBackups(s.dir, "")
 }
 
 func validateRecoveryEntry(entry storedRecovery) error {

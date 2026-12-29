@@ -1,4 +1,4 @@
-import type { FileEntry } from "../services/mygo";
+import type { FileEntry } from "../services/backend";
 import { relativeParent } from "./paths";
 
 export { relativeParent as parentPath };
