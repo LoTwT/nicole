@@ -94,7 +94,7 @@ describe("check-entry-bundle", () => {
     ).toEqual(["./real-control.js"]);
   });
 
-  it("treats arrow function bodies, function declarations, and class bodies as regex-allowing", () => {
+  it("treats arrow concise block bodies and function/class declarations (including export/default/async/generator) as regex-allowing", () => {
     expect(
       stripLiteralsAndExtractStaticSpecifiers(
         [
@@ -104,12 +104,88 @@ describe("check-entry-bundle", () => {
           String.raw`/"/.test(s)`,
           `function run() { foo() }`,
           String.raw`/"x";import".\/fake-fn.js"/.test(s)`,
-          `class Box { value = { a: 1 }; static { init() } open() { return 1 } }`,
+          `function* genDecl() { yield 1 }`,
+          String.raw`/"/.test(s)`,
+          `async function asyncDecl() { await foo() }`,
+          String.raw`/"x";import".\/fake-async-fn.js"/.test(s)`,
+          `async function* asyncGenDecl() { yield await foo() }`,
+          String.raw`/"/.test(s)`,
+          `function withExprDefaults(cb = function() {} / 2, Cls = class {} / 2) { return [cb, Cls] }`,
+          String.raw`/"x";import".\/fake-defaults-decl.js"/.test(s)`,
+          `export function exportedFn() { foo() }`,
+          String.raw`/"/.test(s)`,
+          `export default function() { foo() }`,
+          String.raw`/"x";import".\/fake-export-default-fn.js"/.test(s)`,
+          `export default async function*() { yield 1 }`,
+          String.raw`/"/.test(s)`,
+          `class Box { value = { a: 1 }; class = { b: 2 }; static { init() } function() { return 1 } open() { return 2 } }`,
           String.raw`/"x";import".\/fake-class.js"/.test(s)`,
+          `class SubBox extends makeBase({ a: 1 }) { open() { return 3 } }`,
+          String.raw`/"/.test(s)`,
+          `export class ExportedBox {}`,
+          String.raw`/"x";import".\/fake-export-class.js"/.test(s)`,
+          `export default class {}`,
+          String.raw`/"/.test(s)`,
           `import "./real-callable.js"`,
         ].join("\n"),
       ),
     ).toEqual(["./real-callable.js"]);
+  });
+
+  it("treats function expressions and class expressions across all expression contexts as non-regex-allowing before division", () => {
+    expect(
+      stripLiteralsAndExtractStaticSpecifiers(
+        `const f = function() {} / 2; /"/.test(s); import "./real-fn-expr-odd.js"`,
+      ),
+    ).toEqual(["./real-fn-expr-odd.js"]);
+
+    expect(
+      stripLiteralsAndExtractStaticSpecifiers(
+        String.raw`const f = function named() {} / a / /"x";import".\/fake.js"/.source; import "./real-fn-expr-fake.js"`,
+      ),
+    ).toEqual(["./real-fn-expr-fake.js"]);
+
+    expect(
+      stripLiteralsAndExtractStaticSpecifiers(
+        `const C = class {} / 2; /"/.test(s); import "./real-class-expr-odd.js"`,
+      ),
+    ).toEqual(["./real-class-expr-odd.js"]);
+
+    expect(
+      stripLiteralsAndExtractStaticSpecifiers(
+        `const f = () => function() {} / 2; /"/.test(s); import "./real-arrow-fn-expr.js"`,
+      ),
+    ).toEqual(["./real-arrow-fn-expr.js"]);
+
+    expect(
+      stripLiteralsAndExtractStaticSpecifiers(
+        `const make = () => class {} / 2; /"/.test(s); import "./real-arrow-class-expr.js"`,
+      ),
+    ).toEqual(["./real-arrow-class-expr.js"]);
+
+    expect(
+      stripLiteralsAndExtractStaticSpecifiers(
+        [
+          String.raw`const e1 = async function() {} / a / /"x";import".\/fake-async-expr.js"/.source`,
+          `const e2 = function*() {} / 2; /"/.test(s)`,
+          String.raw`const e3 = async function* namedGen() {} / a / /"x";import".\/fake-async-gen-expr.js"/.source`,
+          `const e4 = () => async function*() {} / 2; /"/.test(s)`,
+          String.raw`const c1 = class Named {} / a / /"x";import".\/fake-named-class-expr.js"/.source`,
+          `const c2 = class extends Base {} / 2; /"/.test(s)`,
+          String.raw`const c3 = class Named extends makeBase({ a: 1 }) {} / a / /"x";import".\/fake-extends-call.js"/.source`,
+          `const c4 = class extends class {} {} / 2; /"/.test(s)`,
+          String.raw`const pair = [function() {} / a / /"x";import".\/fake-arr-fn.js"/.source, class {} / b / /"/.source]`,
+          String.raw`const picked = cond ? function() {} / a / /"/.source : class extends Base {} / b / /"x";import".\/fake-ternary-cls.js"/.source`,
+          `function retFn() { return function() {} / 2 } /"/.test(s)`,
+          `function retCls() { return class extends makeBase({ a: 1 }) {} / 2 } /"/.test(s)`,
+          `function* yieldFn() { yield function*() {} / 2 } /"/.test(s)`,
+          `async function awaitCls() { return await class {} / 2 } /"/.test(s)`,
+          `function throwFn() { throw function() {} / 2 } /"/.test(s)`,
+          `const objWithMethods = { m() { return 1 }, function() { return 2 }, class() { return 3 }, function: { a: 1 }, class: { b: 2 }, fn: function() {} / 2, cls: class {} / 2 } / 2; /"/.test(s)`,
+          `import "./real-all-callable-exprs.js"`,
+        ].join("\n"),
+      ),
+    ).toEqual(["./real-all-callable-exprs.js"]);
   });
 
   it("keeps object literals in expression positions as non-regex-allowing before division followed by regex", () => {
@@ -152,6 +228,7 @@ describe("check-entry-bundle", () => {
           `/* import "./commented-block.js" */`,
           `const f = () => /* body */ { foo() } // trailing`,
           String.raw`/* lead */ /"x";import".\/fake-after-comment.js"/.test(s)`,
+          `const fe = () => /* expr */ function() {} /* div */ / 2; /"/.test(s)`,
           String.raw`const n = /* expr */ { a: 1 } /* div */ / b / /"/.source`,
           `import "./real-uncommented.js"`,
         ].join("\n"),

@@ -33,6 +33,7 @@ const REGEX_KEYWORDS = new Set([
   "case",
   "default",
   "delete",
+  "extends",
   "in",
   "instanceof",
   "new",
@@ -79,9 +80,14 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
   const strings = [];
   const out = [];
   const delimStack = [];
+  const pendingBodies = [];
   let topTernaryDepth = 0;
   let regexAllowed = true;
   let stmtStart = true;
+  let afterArrow = false;
+  let declPrefix = "";
+  let exprAsync = false;
+  let exprAsyncSawNewline = false;
   let lastWord = "";
   let afterDot = false;
   let afterFor = false;
@@ -92,6 +98,39 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
       delimStack.length === 0 ||
       delimStack[delimStack.length - 1].kind === "block"
     );
+  }
+
+  function topPending() {
+    const top = pendingBodies[pendingBodies.length - 1];
+    return top !== undefined && top.depth === delimStack.length
+      ? top
+      : undefined;
+  }
+
+  function prunePendingBodies() {
+    while (
+      pendingBodies.length > 0 &&
+      pendingBodies[pendingBodies.length - 1].depth > delimStack.length
+    ) {
+      pendingBodies.pop();
+    }
+  }
+
+  function discardPendingUnlessClassHeritage() {
+    const pending = topPending();
+    if (
+      pending !== undefined &&
+      !(pending.kind === "class" && pending.stage === "in-heritage")
+    ) {
+      pendingBodies.pop();
+    }
+  }
+
+  function clearPrefixState() {
+    afterArrow = false;
+    declPrefix = "";
+    exprAsync = false;
+    exprAsyncSawNewline = false;
   }
 
   function getTernaryDepth() {
@@ -136,6 +175,7 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
         out.push("``");
         regexAllowed = false;
         stmtStart = false;
+        clearPrefixState();
         lastWord = "";
         afterDot = false;
         afterFor = false;
@@ -144,9 +184,14 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
       if (ch === "$" && source[i + 1] === "{") {
         i += 2;
         out.push(" ");
-        delimStack.push({ kind: "template", ternaryDepth: 0 });
+        delimStack.push({
+          kind: "template",
+          closesAsExpr: false,
+          ternaryDepth: 0,
+        });
         regexAllowed = true;
         stmtStart = false;
+        clearPrefixState();
         lastWord = "";
         afterDot = false;
         afterFor = false;
@@ -157,6 +202,7 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     out.push("``");
     regexAllowed = false;
     stmtStart = false;
+    clearPrefixState();
     lastWord = "";
     afterDot = false;
     afterFor = false;
@@ -181,6 +227,9 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
         i < source.length &&
         !(source[i] === "*" && source[i + 1] === "/")
       ) {
+        if ((source[i] === "\n" || source[i] === "\r") && exprAsync) {
+          exprAsyncSawNewline = true;
+        }
         i++;
       }
       i += 2;
@@ -189,6 +238,7 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if (ch === '"' || ch === "'") {
+      discardPendingUnlessClassHeritage();
       const quote = ch;
       i++;
       let raw = "";
@@ -206,6 +256,7 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
       out.push(`"__NICOLE_STR_${idx}__"`);
       regexAllowed = false;
       stmtStart = false;
+      clearPrefixState();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -213,12 +264,14 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if (ch === "`") {
+      discardPendingUnlessClassHeritage();
       i++;
       consumeTemplateText();
       continue;
     }
 
     if (ch === "/" && regexAllowed) {
+      discardPendingUnlessClassHeritage();
       i++;
       let inCharClass = false;
       while (i < source.length) {
@@ -252,6 +305,7 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
       out.push("/r/");
       regexAllowed = false;
       stmtStart = false;
+      clearPrefixState();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -259,6 +313,9 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if (/\s/.test(ch)) {
+      if ((ch === "\n" || ch === "\r") && exprAsync) {
+        exprAsyncSawNewline = true;
+      }
       out.push(ch);
       i++;
       continue;
@@ -272,27 +329,99 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
       }
       const word = source.slice(start, i);
       out.push(word);
-      if (afterDot) {
+
+      const prevRegexAllowed = regexAllowed;
+      const prevStmtStart = stmtStart;
+      const prevDeclPrefix = declPrefix;
+      const prevExprAsync = exprAsync;
+      const prevExprAsyncSawNewline = exprAsyncSawNewline;
+      const prevAfterDot = afterDot;
+      clearPrefixState();
+
+      const pending = topPending();
+      if (pending !== undefined) {
+        if (pending.kind === "function") {
+          if (
+            (pending.stage === "after-keyword" ||
+              pending.stage === "after-star") &&
+            word !== "function" &&
+            word !== "class"
+          ) {
+            pending.stage = "after-name";
+          } else {
+            pendingBodies.pop();
+          }
+        } else if (
+          (pending.stage === "after-keyword" ||
+            pending.stage === "after-name") &&
+          word === "extends"
+        ) {
+          pending.stage = "in-heritage";
+        } else if (
+          pending.stage === "after-keyword" &&
+          word !== "class" &&
+          word !== "function"
+        ) {
+          pending.stage = "after-name";
+        } else if (pending.stage !== "in-heritage") {
+          pendingBodies.pop();
+        }
+      }
+
+      if (prevAfterDot) {
         lastWord = "";
         regexAllowed = false;
         stmtStart = false;
         afterFor = false;
-      } else if (STATEMENT_KEYWORDS.has(word)) {
-        lastWord = word;
-        regexAllowed = true;
-        stmtStart = true;
-        afterFor = false;
       } else {
-        afterFor = lastWord === "for" && word === "await";
-        lastWord = word;
-        regexAllowed = REGEX_KEYWORDS.has(word);
-        stmtStart = false;
+        const atDeclPosition =
+          prevStmtStart ||
+          prevDeclPrefix !== "" ||
+          (prevExprAsync ? prevExprAsyncSawNewline : !prevRegexAllowed);
+        if (word === "export" && atDeclPosition) {
+          declPrefix = "export";
+        } else if (word === "default" && prevDeclPrefix === "export") {
+          declPrefix = "export-default";
+        } else if (word === "async") {
+          if (atDeclPosition) {
+            declPrefix = "decl-async";
+          } else {
+            exprAsync = true;
+          }
+        } else if (word === "function") {
+          pendingBodies.push({
+            kind: "function",
+            isDecl: atDeclPosition,
+            depth: delimStack.length,
+            stage: "after-keyword",
+          });
+        } else if (word === "class") {
+          pendingBodies.push({
+            kind: "class",
+            isDecl: atDeclPosition,
+            depth: delimStack.length,
+            stage: "after-keyword",
+          });
+        }
+
+        if (STATEMENT_KEYWORDS.has(word)) {
+          lastWord = word;
+          regexAllowed = true;
+          stmtStart = true;
+          afterFor = false;
+        } else {
+          afterFor = lastWord === "for" && word === "await";
+          lastWord = word;
+          regexAllowed = REGEX_KEYWORDS.has(word);
+          stmtStart = false;
+        }
       }
       afterDot = false;
       continue;
     }
 
     if (/[0-9]/.test(ch)) {
+      discardPendingUnlessClassHeritage();
       const start = i;
       i++;
       while (i < source.length && /[0-9A-Za-z_]/.test(source[i])) {
@@ -301,6 +430,7 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
       out.push(source.slice(start, i));
       regexAllowed = false;
       stmtStart = false;
+      clearPrefixState();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -308,12 +438,33 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if (ch === "(") {
+      const pending = topPending();
+      if (pending !== undefined) {
+        if (
+          pending.kind === "function" &&
+          (pending.stage === "after-keyword" ||
+            pending.stage === "after-star" ||
+            pending.stage === "after-name")
+        ) {
+          pending.stage = "in-params";
+        } else if (
+          !(pending.kind === "class" && pending.stage === "in-heritage")
+        ) {
+          pendingBodies.pop();
+        }
+      }
       const wasCond = CONDITION_KEYWORDS.has(lastWord) || afterFor;
-      delimStack.push({ kind: "paren", wasCond, ternaryDepth: 0 });
+      delimStack.push({
+        kind: "paren",
+        closesAsExpr: true,
+        wasCond,
+        ternaryDepth: 0,
+      });
       out.push("(");
       i++;
       regexAllowed = true;
       stmtStart = false;
+      clearPrefixState();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -328,10 +479,16 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
       ) {
         wasCond = delimStack.pop().wasCond;
       }
+      prunePendingBodies();
+      const pending = topPending();
+      if (pending?.kind === "function" && pending.stage === "in-params") {
+        pending.stage = "after-params";
+      }
       out.push(")");
       i++;
       regexAllowed = wasCond;
       stmtStart = wasCond;
+      clearPrefixState();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -339,15 +496,39 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if (ch === "{") {
-      const isObjectExpr = regexAllowed && !stmtStart;
-      delimStack.push({
-        kind: isObjectExpr ? "object" : "block",
-        ternaryDepth: 0,
-      });
-      out.push("{");
-      i++;
-      regexAllowed = true;
-      stmtStart = !isObjectExpr;
+      const wasAfterArrow = afterArrow;
+      clearPrefixState();
+      const pending = topPending();
+      if (
+        pending !== undefined &&
+        ((pending.kind === "function" && pending.stage === "after-params") ||
+          pending.kind === "class")
+      ) {
+        pendingBodies.pop();
+        delimStack.push({
+          kind: "block",
+          closesAsExpr: !pending.isDecl,
+          ternaryDepth: 0,
+        });
+        out.push("{");
+        i++;
+        regexAllowed = true;
+        stmtStart = true;
+      } else {
+        if (pending !== undefined) {
+          pendingBodies.pop();
+        }
+        const isObjectExpr = regexAllowed && !stmtStart && !wasAfterArrow;
+        delimStack.push({
+          kind: isObjectExpr ? "object" : "block",
+          closesAsExpr: isObjectExpr,
+          ternaryDepth: 0,
+        });
+        out.push("{");
+        i++;
+        regexAllowed = true;
+        stmtStart = !isObjectExpr;
+      }
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -355,21 +536,25 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if (ch === "}") {
+      clearPrefixState();
       const top = delimStack[delimStack.length - 1];
       if (top?.kind === "template") {
         delimStack.pop();
+        prunePendingBodies();
         i++;
         consumeTemplateText();
         continue;
       }
-      const wasBlock =
+      const popped =
         top?.kind === "block" || top?.kind === "object"
-          ? delimStack.pop().kind === "block"
-          : true;
+          ? delimStack.pop()
+          : undefined;
+      prunePendingBodies();
+      const closesAsExpr = popped ? popped.closesAsExpr : false;
       out.push("}");
       i++;
-      regexAllowed = wasBlock;
-      stmtStart = wasBlock && isBlockContext();
+      regexAllowed = !closesAsExpr;
+      stmtStart = !closesAsExpr && isBlockContext();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -377,11 +562,17 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if (ch === "[") {
-      delimStack.push({ kind: "bracket", ternaryDepth: 0 });
+      discardPendingUnlessClassHeritage();
+      delimStack.push({
+        kind: "bracket",
+        closesAsExpr: true,
+        ternaryDepth: 0,
+      });
       out.push("[");
       i++;
       regexAllowed = true;
       stmtStart = false;
+      clearPrefixState();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -395,10 +586,12 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
       ) {
         delimStack.pop();
       }
+      prunePendingBodies();
       out.push("]");
       i++;
       regexAllowed = false;
       stmtStart = false;
+      clearPrefixState();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -406,6 +599,9 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if (ch === ";") {
+      if (topPending() !== undefined) {
+        pendingBodies.pop();
+      }
       out.push(";");
       i++;
       regexAllowed = true;
@@ -415,6 +611,7 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
       } else {
         stmtStart = false;
       }
+      clearPrefixState();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -422,10 +619,15 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if (ch === "=" && next === ">") {
+      if (topPending() !== undefined) {
+        pendingBodies.pop();
+      }
       out.push("=>");
       i += 2;
       regexAllowed = true;
-      stmtStart = true;
+      stmtStart = false;
+      clearPrefixState();
+      afterArrow = true;
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -434,27 +636,36 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
 
     if (ch === "?") {
       if (next === "?") {
+        if (topPending() !== undefined) {
+          pendingBodies.pop();
+        }
         const len = source[i + 2] === "=" ? 3 : 2;
         out.push(source.slice(i, i + len));
         i += len;
         regexAllowed = true;
         stmtStart = false;
       } else if (next === "." && !/[0-9]/.test(source[i + 2] ?? "")) {
+        discardPendingUnlessClassHeritage();
         out.push("?.");
         i += 2;
         regexAllowed = false;
         stmtStart = false;
+        clearPrefixState();
         afterDot = true;
         lastWord = "";
         afterFor = false;
         continue;
       } else {
+        if (topPending() !== undefined) {
+          pendingBodies.pop();
+        }
         incTernaryDepth();
         out.push("?");
         i++;
         regexAllowed = true;
         stmtStart = false;
       }
+      clearPrefixState();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -462,6 +673,9 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if (ch === ":") {
+      if (topPending() !== undefined) {
+        pendingBodies.pop();
+      }
       out.push(":");
       i++;
       if (getTernaryDepth() > 0) {
@@ -471,6 +685,7 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
         stmtStart = isBlockContext();
       }
       regexAllowed = true;
+      clearPrefixState();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -478,9 +693,13 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if ((ch === "+" || ch === "-") && next === ch) {
+      if (topPending() !== undefined) {
+        pendingBodies.pop();
+      }
       out.push(ch + ch);
       i += 2;
       stmtStart = false;
+      clearPrefixState();
       lastWord = "";
       afterDot = false;
       afterFor = false;
@@ -489,17 +708,23 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
 
     if (ch === ".") {
       if (next === "." && source[i + 2] === ".") {
+        if (topPending() !== undefined) {
+          pendingBodies.pop();
+        }
         out.push("...");
         i += 3;
         regexAllowed = true;
         stmtStart = false;
+        clearPrefixState();
         lastWord = "";
         afterDot = false;
       } else {
+        discardPendingUnlessClassHeritage();
         out.push(".");
         i++;
         regexAllowed = false;
         stmtStart = false;
+        clearPrefixState();
         lastWord = "";
         afterDot = true;
       }
@@ -508,20 +733,44 @@ export function stripLiteralsAndExtractStaticSpecifiers(source) {
     }
 
     if (ch === "#") {
+      discardPendingUnlessClassHeritage();
       out.push("#");
       i++;
       regexAllowed = false;
       stmtStart = false;
+      clearPrefixState();
       lastWord = "";
       afterDot = true;
       afterFor = false;
       continue;
     }
 
+    if (ch === "*" && next !== "=" && next !== "*") {
+      const pending = topPending();
+      if (pending?.kind === "function" && pending.stage === "after-keyword") {
+        pending.stage = "after-star";
+      } else if (pending !== undefined) {
+        pendingBodies.pop();
+      }
+      out.push("*");
+      i++;
+      regexAllowed = true;
+      stmtStart = false;
+      clearPrefixState();
+      lastWord = "";
+      afterDot = false;
+      afterFor = false;
+      continue;
+    }
+
+    if (topPending() !== undefined) {
+      pendingBodies.pop();
+    }
     out.push(ch);
     i++;
     regexAllowed = true;
     stmtStart = false;
+    clearPrefixState();
     lastWord = "";
     afterDot = false;
     afterFor = false;
