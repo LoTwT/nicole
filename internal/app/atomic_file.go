@@ -19,10 +19,16 @@ const (
 	tempFileSuffix = ".tmp"
 )
 
-func writeAndSyncFile(f *os.File, data []byte) error {
+func writeChmodAndSyncFile(f *os.File, data []byte, mode fs.FileMode, preserveMode bool) error {
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		return err
+	}
+	if preserveMode {
+		if err := f.Chmod(mode); err != nil {
+			_ = f.Close()
+			return err
+		}
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
@@ -31,7 +37,15 @@ func writeAndSyncFile(f *os.File, data []byte) error {
 	return f.Close()
 }
 
+func writeAndSyncFile(f *os.File, data []byte) error {
+	return writeChmodAndSyncFile(f, data, 0, false)
+}
+
 func createRootTempFile(root *os.Root, dir string, data []byte, remove func(*os.Root, string) error) (string, error) {
+	return createRootTempFileWithMode(root, dir, data, 0, remove)
+}
+
+func createRootTempFileWithMode(root *os.Root, dir string, data []byte, mode fs.FileMode, remove func(*os.Root, string) error) (string, error) {
 	tempName, err := newTempFileName()
 	if err != nil {
 		return "", err
@@ -41,7 +55,7 @@ func createRootTempFile(root *os.Root, dir string, data []byte, remove func(*os.
 	if err != nil {
 		return "", err
 	}
-	if err := writeAndSyncFile(tmp, data); err != nil {
+	if err := writeChmodAndSyncFile(tmp, data, mode.Perm(), mode != 0); err != nil {
 		if remove != nil {
 			_ = remove(root, tempPath)
 		} else {
@@ -61,7 +75,7 @@ func writeWorkspaceFile(root *os.Root, target string, data []byte, mode fs.FileM
 func writeWorkspaceFileWith(root *os.Root, target string, data []byte, mode fs.FileMode, rename func(*os.Root, string, string) error) (err error) {
 	dir := path.Dir(target)
 	targetPath := filepath.FromSlash(target)
-	tempPath, err := createRootTempFile(root, dir, data, nil)
+	tempPath, err := createRootTempFileWithMode(root, dir, data, mode, nil)
 	if err != nil {
 		return err
 	}
@@ -70,11 +84,6 @@ func writeWorkspaceFileWith(root *os.Root, target string, data []byte, mode fs.F
 			_ = root.Remove(tempPath)
 		}
 	}()
-	if mode != 0 {
-		if err = root.Chmod(tempPath, mode.Perm()); err != nil {
-			return err
-		}
-	}
 	if err = rename(root, tempPath, targetPath); err != nil {
 		return err
 	}
@@ -84,7 +93,7 @@ func writeWorkspaceFileWith(root *os.Root, target string, data []byte, mode fs.F
 func writeFileAtomicAbs(target string, data []byte) (err error) {
 	mode := fs.FileMode(0o644)
 	preserveMode := false
-	if info, statErr := os.Stat(target); statErr == nil {
+	if info, statErr := os.Lstat(target); statErr == nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("not a file: %q", target)
 		}
@@ -109,13 +118,8 @@ func writeFileAtomicAbs(target string, data []byte) (err error) {
 			_ = os.Remove(tempPath)
 		}
 	}()
-	if err = writeAndSyncFile(tmp, data); err != nil {
+	if err = writeChmodAndSyncFile(tmp, data, mode, preserveMode); err != nil {
 		return err
-	}
-	if preserveMode {
-		if err = os.Chmod(tempPath, mode); err != nil {
-			return err
-		}
 	}
 	if err = retryRename(func() error { return os.Rename(tempPath, target) }); err != nil {
 		return err

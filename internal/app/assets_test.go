@@ -589,11 +589,11 @@ func TestDropTokensAreOneTimeAndExpire(t *testing.T) {
 func TestConcurrentPastesDoNotOverwrite(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "chapter.md"), []byte("# Chapter"))
-	workspace := openTestWorkspace(t, root)
-	generation := workspace.openGeneration()
+	firstWorkspace := openTestWorkspace(t, root)
+	secondWorkspace := openTestWorkspace(t, root)
 
-	first := testAssets(workspace, fakeClipboard{image: append(testPNG(), []byte("one")...)})
-	second := testAssets(workspace, fakeClipboard{image: append(testPNG(), []byte("two")...)})
+	first := testAssets(firstWorkspace, fakeClipboard{image: append(testPNG(), []byte("one")...)})
+	second := testAssets(secondWorkspace, fakeClipboard{image: append(testPNG(), []byte("two")...)})
 	baseWrite := first.write
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
@@ -610,12 +610,12 @@ func TestConcurrentPastesDoNotOverwrite(t *testing.T) {
 	errorsSeen := make(chan error, 2)
 	go func() {
 		defer wait.Done()
-		_, err := first.PasteImage("chapter.md", generation)
+		_, err := first.PasteImage("chapter.md", firstWorkspace.openGeneration())
 		errorsSeen <- err
 	}()
 	go func() {
 		defer wait.Done()
-		_, err := second.PasteImage("chapter.md", generation)
+		_, err := second.PasteImage("chapter.md", secondWorkspace.openGeneration())
 		errorsSeen <- err
 	}()
 	<-entered
@@ -733,4 +733,70 @@ func TestAssetDropHandlerEmitsTokenAndImports(t *testing.T) {
 	if len(images) != 1 || images[0].Path != "assets/photo.png" {
 		t.Errorf("ImportImages() = %+v, want assets/photo.png", images)
 	}
+}
+
+func TestSaveImagesSerializesOnWorkspaceReferenceLock(t *testing.T) {
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "chapter.md"), []byte("# Chapter"))
+	workspace := openTestWorkspace(t, root)
+	generation := workspace.openGeneration()
+
+	clipboardRead := make(chan struct{})
+	assets := NewAssets(workspace)
+	assets.now = func() time.Time {
+		return time.Date(2026, time.November, 1, 12, 0, 0, 0, time.Local)
+	}
+	assets.clipboard = signalingClipboard{
+		image: testPNG(),
+		onRead: func() {
+			close(clipboardRead)
+		},
+	}
+
+	workspace.referenceMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := assets.PasteImage("chapter.md", generation)
+		done <- err
+	}()
+
+	<-clipboardRead
+	select {
+	case err := <-done:
+		workspace.referenceMu.Unlock()
+		t.Fatalf("PasteImage finished while referenceMu was held: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if _, err := os.Stat(filepath.Join(root, "assets")); !errors.Is(err, os.ErrNotExist) {
+		workspace.referenceMu.Unlock()
+		t.Fatalf("assets folder was created while referenceMu was held: %v", err)
+	}
+
+	workspace.referenceMu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatalf("PasteImage after referenceMu release = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "assets", "image-20261101-120000.png")); err != nil {
+		t.Fatalf("expected saved asset after referenceMu release: %v", err)
+	}
+}
+
+type signalingClipboard struct {
+	image  []byte
+	onRead func()
+}
+
+func (c signalingClipboard) Image() ([]byte, error) {
+	if c.onRead != nil {
+		c.onRead()
+	}
+	return c.image, nil
+}
+
+func (signalingClipboard) Files() ([]string, error) {
+	return nil, nil
+}
+
+func (signalingClipboard) Text() string {
+	return ""
 }

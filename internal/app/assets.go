@@ -187,8 +187,7 @@ func (a *Assets) ReadClipboardText() string {
 }
 
 func (a *Assets) PasteImage(docPath string, generation int) ([]SavedImage, error) {
-	root, err := a.workspace.currentRoot(generation)
-	if err != nil {
+	if _, err := a.workspace.currentRoot(generation); err != nil {
 		return nil, err
 	}
 	if files, err := a.clipboard.Files(); err == nil && len(files) > 0 {
@@ -198,7 +197,7 @@ func (a *Assets) PasteImage(docPath string, generation int) ([]SavedImage, error
 		} else if len(pending) == 0 {
 			return nil, errNoClipboardImage
 		} else {
-			return a.saveImages(root, docPath, pending)
+			return a.saveImages(generation, docPath, pending)
 		}
 	}
 
@@ -215,12 +214,11 @@ func (a *Assets) PasteImage(docPath string, generation int) ([]SavedImage, error
 	if !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
 		return nil, fmt.Errorf("%w: clipboard data is not PNG", errUnsupportedImage)
 	}
-	return a.saveImages(root, docPath, []pendingImage{{base: "", ext: ".png", data: data}})
+	return a.saveImages(generation, docPath, []pendingImage{{base: "", ext: ".png", data: data}})
 }
 
 func (a *Assets) ImportImages(docPath string, generation int, dropToken string) ([]SavedImage, error) {
-	root, err := a.workspace.currentRoot(generation)
-	if err != nil {
+	if _, err := a.workspace.currentRoot(generation); err != nil {
 		return nil, err
 	}
 	paths, err := a.takeDrop(dropToken)
@@ -234,11 +232,17 @@ func (a *Assets) ImportImages(docPath string, generation int, dropToken string) 
 	if len(pending) == 0 {
 		return []SavedImage{}, nil
 	}
-	return a.saveImages(root, docPath, pending)
+	return a.saveImages(generation, docPath, pending)
 }
 
-func (a *Assets) saveImages(root, docPath string, pending []pendingImage) ([]SavedImage, error) {
+func (a *Assets) saveImages(generation int, docPath string, pending []pendingImage) ([]SavedImage, error) {
+	a.workspace.referenceMu.Lock()
+	defer a.workspace.referenceMu.Unlock()
 
+	root, err := a.workspace.currentRoot(generation)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := resolveExistingFile(root, docPath); err != nil {
 		return nil, err
 	}
@@ -348,7 +352,7 @@ func readVerifiedLocalFile(source string, maxBytes int64, allowEmpty bool, errWr
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%w: %q is not a regular file", errWrap, source)
 	}
-	if (!allowEmpty && info.Size() == 0) || info.Size() > maxBytes {
+	if (!allowEmpty && info.Size() == 0) || (maxBytes > 0 && info.Size() > maxBytes) {
 		return nil, fmt.Errorf("%w: %q size out of range", errWrap, source)
 	}
 	file, err := os.OpenFile(source, os.O_RDONLY|searchOpenNonblock, 0)
@@ -363,11 +367,15 @@ func readVerifiedLocalFile(source string, maxBytes int64, allowEmpty bool, errWr
 	if !os.SameFile(info, statInfo) || !statInfo.Mode().IsRegular() {
 		return nil, fmt.Errorf("%w: %q changed during read", errWrap, source)
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	var reader io.Reader = file
+	if maxBytes > 0 {
+		reader = io.LimitReader(file, maxBytes+1)
+	}
+	data, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, err
 	}
-	if (!allowEmpty && len(data) == 0) || int64(len(data)) > maxBytes {
+	if (!allowEmpty && len(data) == 0) || (maxBytes > 0 && int64(len(data)) > maxBytes) {
 		return nil, fmt.Errorf("%w: %q size out of range", errWrap, source)
 	}
 	postInfo, err := os.Lstat(source)

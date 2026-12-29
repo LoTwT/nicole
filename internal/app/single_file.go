@@ -23,7 +23,8 @@ type SingleFile struct {
 
 type SingleFileService struct {
 	mu        sync.Mutex
-	grants    map[string]struct{}
+	grants    map[string]uint64
+	nextGrant uint64
 	offered   map[string]string
 	nextOffer uint64
 	hashes    *diskHashes
@@ -31,7 +32,7 @@ type SingleFileService struct {
 
 func NewSingleFileService() *SingleFileService {
 	return &SingleFileService{
-		grants:  map[string]struct{}{},
+		grants:  map[string]uint64{},
 		offered: map[string]string{},
 	}
 }
@@ -61,33 +62,27 @@ func (s *SingleFileService) AcceptSingleFile(path, offerID string) (SingleFile, 
 	if err != nil {
 		return SingleFile{}, err
 	}
-	s.grants[file.Path] = struct{}{}
+	s.nextGrant++
+	s.grants[file.Path] = s.nextGrant
 	s.deleteOfferID(offerID)
 	return file, nil
 }
 
 func (s *SingleFileService) ReadSingleFile(path string) (string, error) {
-	granted, err := s.grantedPath(path)
+	granted, epoch, err := s.grantedPathWithEpoch(path)
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Lstat(granted)
+	data, err := readVerifiedLocalFile(granted, 0, true, errNotRegular)
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%w: %q", errNotRegular, granted)
-	}
-	data, err := os.ReadFile(granted)
-	if err != nil {
-		return "", err
-	}
-	s.hashes.record(granted, data)
+	s.recordGrantedHash(granted, epoch, data)
 	return string(data), nil
 }
 
 func (s *SingleFileService) WriteSingleFile(path, content string) error {
-	granted, err := s.grantedPath(path)
+	granted, epoch, err := s.grantedPathWithEpoch(path)
 	if err != nil {
 		return err
 	}
@@ -104,11 +99,25 @@ func (s *SingleFileService) WriteSingleFile(path, content string) error {
 		}
 	}
 
-	if err := writeFileAtomicAbs(granted, []byte(content)); err != nil {
+	data := []byte(content)
+	if err := writeFileAtomicAbs(granted, data); err != nil {
 		return err
 	}
-	s.hashes.record(granted, []byte(content))
+	s.recordGrantedHash(granted, epoch, data)
 	return nil
+}
+
+func (s *SingleFileService) recordGrantedHash(granted string, epoch uint64, data []byte) {
+	if s.hashes == nil {
+		return
+	}
+	sum := hashBytesHex(data)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current, ok := s.grants[granted]; !ok || current != epoch {
+		return
+	}
+	s.hashes.recordHex(granted, sum)
 }
 
 func (s *SingleFileService) RevealSingleFile(path string) error {
@@ -121,14 +130,14 @@ func (s *SingleFileService) RevealSingleFile(path string) error {
 }
 
 func (s *SingleFileService) ReleaseSingleFile(path string) {
-	s.mu.Lock()
 	clean := filepath.Clean(path)
-	delete(s.grants, clean)
 	resolved, err := filepath.EvalSymlinks(clean)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.grants, clean)
 	if err == nil {
 		delete(s.grants, resolved)
 	}
-	s.mu.Unlock()
 	s.hashes.forget(clean)
 	if err == nil && resolved != clean {
 		s.hashes.forget(resolved)
@@ -136,6 +145,12 @@ func (s *SingleFileService) ReleaseSingleFile(path string) {
 }
 
 func (s *SingleFileService) offer(path string) string {
+	if path == "" {
+		return ""
+	}
+	if absolute, err := filepath.Abs(path); err == nil {
+		path = absolute
+	}
 	clean := filepath.Clean(path)
 	if !filepath.IsAbs(clean) {
 		return ""
@@ -198,15 +213,27 @@ func (s *SingleFileService) takeOfferedFolder(folder string) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	matched := false
-	for path := range s.offered {
-		parent := filepath.Dir(path)
-		if parent == clean || parent == resolvedFolder {
-			delete(s.offered, path)
-			matched = true
+	var offerIDs []string
+	for path, offerID := range s.offered {
+		parent := filepath.Clean(filepath.Dir(path))
+		matched := parent == clean || parent == resolvedFolder
+		if !matched {
+			if resolvedParent, err := filepath.EvalSymlinks(parent); err == nil {
+				resolvedParent = filepath.Clean(resolvedParent)
+				matched = resolvedParent == clean || resolvedParent == resolvedFolder
+			}
+		}
+		if matched {
+			offerIDs = append(offerIDs, offerID)
 		}
 	}
-	return matched
+	if len(offerIDs) == 0 {
+		return false
+	}
+	for _, offerID := range offerIDs {
+		s.deleteOfferID(offerID)
+	}
+	return true
 }
 
 func (s *SingleFileService) offeredPaths() []string {
@@ -234,25 +261,35 @@ func (s *SingleFileService) grantedPaths() []string {
 func (s *SingleFileService) grantRecovered(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.grants[path] = struct{}{}
+	s.nextGrant++
+	s.grants[path] = s.nextGrant
 }
 
 func (s *SingleFileService) grantedPath(path string) (string, error) {
+	granted, _, err := s.grantedPathWithEpoch(path)
+	return granted, err
+}
+
+func (s *SingleFileService) grantedPathWithEpoch(path string) (string, uint64, error) {
 	clean := filepath.Clean(path)
 	if !filepath.IsAbs(clean) {
-		return "", fmt.Errorf("%w: %q", errSingleFileNotGranted, path)
+		return "", 0, fmt.Errorf("%w: %q", errSingleFileNotGranted, path)
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.grants[clean]; ok {
-		return clean, nil
+	if epoch, ok := s.grants[clean]; ok {
+		s.mu.Unlock()
+		return clean, epoch, nil
 	}
+	s.mu.Unlock()
 	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-		if _, ok := s.grants[resolved]; ok {
-			return resolved, nil
+		s.mu.Lock()
+		if epoch, ok := s.grants[resolved]; ok {
+			s.mu.Unlock()
+			return resolved, epoch, nil
 		}
+		s.mu.Unlock()
 	}
-	return "", fmt.Errorf("%w: %q", errSingleFileNotGranted, path)
+	return "", 0, fmt.Errorf("%w: %q", errSingleFileNotGranted, path)
 }
 
 func resolveSingleFile(path string) (SingleFile, error) {
