@@ -548,6 +548,33 @@ function closeUnusedImagesDialog() {
   unusedImagesDialog.value = null;
 }
 
+function workspaceRelativeOverridePath(
+  root: string,
+  filePath: string,
+): string | null {
+  if (root === "" || filePath === "") return null;
+  const normalizeDrive = (value: string) =>
+    /^[a-z]:(?=\/|$)/.test(value)
+      ? `${value[0]!.toUpperCase()}${value.slice(1)}`
+      : value;
+  const cleanRoot = normalizeDrive(root.replace(/\\/g, "/")).replace(/\/+$/, "");
+  const cleanPath = normalizeDrive(filePath.replace(/\\/g, "/"));
+  const prefix = cleanRoot === "" ? "/" : `${cleanRoot}/`;
+  if (!cleanPath.startsWith(prefix)) return null;
+  const rawRel = cleanPath.slice(prefix.length);
+  const parts: string[] = [];
+  for (const segment of rawRel.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+      continue;
+    }
+    parts.push(segment);
+  }
+  return parts.length > 0 ? parts.join("/") : null;
+}
+
 async function cleanupUnusedImages() {
   const current = workspace.value;
   if (current === null || isAnyModalBlocking({ includeDocumentDialog: true })) {
@@ -589,13 +616,33 @@ async function cleanupUnusedImages() {
     report: null,
   };
   const overrides: Record<string, string> = {};
+  let collisionIndex = 0;
+  const recordOverride = (relPath: string, text: string) => {
+    if (!Object.prototype.hasOwnProperty.call(overrides, relPath)) {
+      overrides[relPath] = text;
+      return;
+    }
+    collisionIndex += 1;
+    overrides[`single:${collisionIndex}:${relPath}`] = text;
+  };
   for (const tab of tabs.value) {
     if (
       tab.kind === "workspace" &&
       tab.generation === generation &&
-      isDirty(tab)
+      (isDirty(tab) || tab.externalState !== "none")
     ) {
-      overrides[tab.path] = tab.text;
+      recordOverride(tab.path.replace(/\\/g, "/").replace(/^\/+/, ""), tab.text);
+    }
+  }
+  for (const tab of tabs.value) {
+    if (
+      tab.kind === "single" &&
+      (isDirty(tab) || tab.externalState !== "none")
+    ) {
+      const relPath = workspaceRelativeOverridePath(current.root, tab.path);
+      if (relPath !== null) {
+        recordOverride(relPath, tab.text);
+      }
     }
   }
   try {
@@ -832,7 +879,12 @@ const imageInsertion = createImageInsertion({
   getEditor: () => editor,
   getFile: () => {
     const tab = currentMarkdown.value;
-    return tab?.kind === "workspace" ? tab.path : null;
+    const current = workspace.value;
+    return tab?.kind === "workspace" &&
+      current !== null &&
+      tab.generation === current.generation
+      ? tab.path
+      : null;
   },
   getGeneration: () => workspace.value?.generation ?? 0,
   onError: () => showNotice("图片插入失败", "danger"),

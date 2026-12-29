@@ -1699,3 +1699,73 @@ describe("scroll restore correction", () => {
     }
   });
 });
+
+describe("async image insertion lifecycle guards", () => {
+  it("refuses new tickets and cleans up existing tickets when readOnly or destroyed", () => {
+    const instance = mount("live");
+    vi.spyOn(instance.view, "posAtCoords").mockReturnValue(0);
+
+    const earlyTicket = instance.createInsertionTicket(0, 0);
+    expect(earlyTicket).not.toBeNull();
+
+    instance.setReadOnly(true);
+    expect(instance.createInsertionTicket(0, 0)).toBeNull();
+
+    instance.insertImages(earlyTicket!, ["![](assets/blocked.png)"]);
+    expect(instance.view.state.doc.toString()).toBe(doc);
+
+    instance.setReadOnly(false);
+    instance.insertImages(earlyTicket!, ["![](assets/blocked.png)"]);
+    expect(instance.view.state.doc.toString()).toBe(doc);
+
+    const destroyTicket = instance.createInsertionTicket(0, 0);
+    expect(destroyTicket).not.toBeNull();
+    instance.destroy();
+    expect(instance.createInsertionTicket(0, 0)).toBeNull();
+    expect(() =>
+      instance.insertImages(destroyTicket!, ["![](assets/after-destroy.png)"]),
+    ).not.toThrow();
+  });
+
+  it("discards IME-queued insertions without throwing or writing if destroyed or set readOnly before microtask flush", async () => {
+    const first = mount("live");
+    vi.spyOn(first.view, "posAtCoords").mockReturnValue(0);
+    composition(first.view, "compositionstart");
+    const firstTicket = first.createInsertionTicket(0, 0)!;
+    first.insertImages(firstTicket, ["![](assets/tab-switch.png)"]);
+    composition(first.view, "compositionend");
+    first.destroy();
+    await Promise.resolve();
+    await settle();
+
+    const second = mount("live");
+    vi.spyOn(second.view, "posAtCoords").mockReturnValue(0);
+    composition(second.view, "compositionstart");
+    const microtaskReadOnlyTicket = second.createInsertionTicket(0, 0)!;
+    second.insertImages(microtaskReadOnlyTicket, ["![](assets/frozen.png)"]);
+    composition(second.view, "compositionend");
+    second.setReadOnly(true);
+    await Promise.resolve();
+    await settle();
+    expect(second.view.state.doc.toString()).toBe(doc);
+
+    second.setReadOnly(false);
+    await Promise.resolve();
+    await settle();
+    second.insertImages(microtaskReadOnlyTicket, ["![](assets/frozen.png)"]);
+    expect(second.view.state.doc.toString()).toBe(doc);
+
+    composition(second.view, "compositionstart");
+    const midComposeReadOnlyTicket = second.createInsertionTicket(0, 0)!;
+    second.insertImages(midComposeReadOnlyTicket, ["![](assets/mid.png)"]);
+    second.setReadOnly(true);
+    composition(second.view, "compositionend");
+    await Promise.resolve();
+    await settle();
+    second.setReadOnly(false);
+    await Promise.resolve();
+    await settle();
+    second.insertImages(midComposeReadOnlyTicket, ["![](assets/mid.png)"]);
+    expect(second.view.state.doc.toString()).toBe(doc);
+  });
+});

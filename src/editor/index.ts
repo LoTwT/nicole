@@ -835,10 +835,18 @@ function transferHasFiles(data: DataTransfer | null): boolean {
 function imageHandlers(
   onPasteImage: PasteImageHandler | undefined,
   createTicketAt: (at: number) => InsertionTicket,
+  isDestroyed: () => boolean,
 ): Extension {
   return EditorView.domEventHandlers({
     paste(event, view) {
-      if (view.state.readOnly || view.compositionStarted) return false;
+      if (
+        isDestroyed() ||
+        view.state.readOnly ||
+        view.compositionStarted ||
+        view.composing
+      ) {
+        return false;
+      }
       const resolved = resolveSmartPaste(view.state, event.clipboardData);
       if (resolved.kind === "image") {
         if (!onPasteImage) return false;
@@ -1071,20 +1079,35 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     });
   };
 
+  const discardPendingInsertions = () => {
+    while (pendingInsertions.length > 0) {
+      const pending = pendingInsertions.shift()!;
+      tickets.delete(pending.ticketId);
+    }
+  };
+
   const flushPendingInsertions = () => {
     insertionScheduled = false;
+    if (destroyed || view.state.readOnly) {
+      discardPendingInsertions();
+      return;
+    }
     if (view.compositionStarted || view.composing) return;
     while (pendingInsertions.length > 0) {
+      if (destroyed || view.state.readOnly) {
+        discardPendingInsertions();
+        return;
+      }
       const pending = pendingInsertions.shift()!;
       const ticket = tickets.get(pending.ticketId);
       if (!ticket) continue;
-      insertTextAt(ticket.at, pending.text);
       tickets.delete(ticket.id);
+      insertTextAt(ticket.at, pending.text);
     }
   };
 
   const scheduleInsertion = () => {
-    if (insertionScheduled) return;
+    if (insertionScheduled || destroyed) return;
     insertionScheduled = true;
     queueMicrotask(flushPendingInsertions);
   };
@@ -1092,6 +1115,10 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
   const insertImages = (ticket: InsertionTicket, markdown: readonly string[]) => {
     const current = tickets.get(ticket.id);
     if (!current) return;
+    if (destroyed || view.state.readOnly) {
+      tickets.delete(ticket.id);
+      return;
+    }
     const text = markdown.filter((item) => item !== "").join("\n");
     if (text === "") {
       tickets.delete(ticket.id);
@@ -1101,8 +1128,8 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       pendingInsertions.push({ ticketId: ticket.id, text });
       return;
     }
-    insertTextAt(current.at, text);
     tickets.delete(ticket.id);
+    insertTextAt(current.at, text);
   };
 
   const applyNonDirectInput = (
@@ -1127,13 +1154,14 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
   };
 
   const handleCompositionEnd = (event: Event) => {
+    if (destroyed) return;
     noteCompositionEnd(
       directInput,
       event instanceof CompositionEvent ? event.data : "",
       view.state,
     );
     onCompositionEnd?.();
-    if (pendingInsertions.length > 0) scheduleInsertion();
+    if (!destroyed && pendingInsertions.length > 0) scheduleInsertion();
   };
 
   const replaceDocument = (text: string) => {
@@ -1346,7 +1374,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     jumpHighlightExtension(),
     keymapCompartment.of(createCommandKeymap(enabledCommands, platform)),
     writingCompartment.of(writingExtensions(options.writingPreferences)),
-    imageHandlers(onPasteImage, createTicketAt),
+    imageHandlers(onPasteImage, createTicketAt, () => destroyed),
     EditorView.updateListener.of((update) => {
       if (directInput.composition !== null && update.docChanged) {
         const mapped = EditorSelection.single(
@@ -1411,6 +1439,8 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
         onChange?.(update.state.doc.toString());
       }
       if (
+        !destroyed &&
+        !update.state.readOnly &&
         pendingInsertions.length > 0 &&
         !update.view.compositionStarted &&
         !update.view.composing
@@ -1478,7 +1508,18 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       return mode;
     },
     search: find,
-    setReadOnly(value) { view.dispatch({ effects: readOnlyCompartment.reconfigure([EditorState.readOnly.of(value), EditorView.editable.of(!value)]) }); },
+    setReadOnly(value) {
+      if (destroyed) return;
+      if (value) {
+        discardPendingInsertions();
+      }
+      view.dispatch({
+        effects: readOnlyCompartment.reconfigure([
+          EditorState.readOnly.of(value),
+          EditorView.editable.of(!value),
+        ]),
+      });
+    },
     setWritingPreferences(value) { view.dispatch({effects:writingCompartment.reconfigure(writingExtensions(value))}); },
     refreshKeybindings() { view.dispatch({effects:keymapCompartment.reconfigure(createCommandKeymap(enabledCommands,platform))}); },
     setMode(next) {
@@ -1520,10 +1561,12 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       return true;
     },
     containsPoint(x, y) {
+      if (destroyed) return false;
       const element = document.elementFromPoint(x, y);
       return element !== null && view.dom.contains(element);
     },
     createInsertionTicket(x, y) {
+      if (destroyed || view.state.readOnly) return null;
       const at = view.posAtCoords({ x, y });
       if (at === null) return null;
       return createTicketAt(at);

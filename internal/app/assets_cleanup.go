@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -46,6 +49,92 @@ type TrashUnusedFailure struct {
 type TrashUnusedResult struct {
 	Trashed []string             `json:"trashed"`
 	Failed  []TrashUnusedFailure `json:"failed"`
+}
+
+func canonicalOverrideDocPath(key string) string {
+	const prefix = "single:"
+	if !strings.HasPrefix(key, prefix) {
+		return key
+	}
+	rest := key[len(prefix):]
+	colon := strings.IndexByte(rest, ':')
+	if colon <= 0 || colon+1 >= len(rest) {
+		return key
+	}
+	for i := 0; i < colon; i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return key
+		}
+	}
+	return rest[colon+1:]
+}
+
+func openSnippetMarkdownScan(rootFS *os.Root, maxAllowed int) (*os.Root, func(), []string, string) {
+	nicoleDir, err := openVerifiedDir(rootFS, snippetsParentDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, nil, ""
+		}
+		if errors.Is(err, errVerifiedNotDir) {
+			return nil, nil, nil, ".nicole 不是普通文件夹，为避免误删已取消扫描"
+		}
+		return nil, nil, nil, "无法安全读取 .nicole，为避免误删已取消扫描"
+	}
+
+	snippetsRoot, err := openVerifiedDir(nicoleDir, snippetsDir)
+	if err != nil {
+		_ = nicoleDir.Close()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, nil, ""
+		}
+		if errors.Is(err, errVerifiedNotDir) {
+			return nil, nil, nil, ".nicole/snippets 不是普通文件夹，为避免误删已取消扫描"
+		}
+		return nil, nil, nil, "无法安全读取 .nicole/snippets，为避免误删已取消扫描"
+	}
+
+	closeAll := func() {
+		_ = snippetsRoot.Close()
+		_ = nicoleDir.Close()
+	}
+
+	dirFile, err := snippetsRoot.Open(".")
+	if err != nil {
+		closeAll()
+		return nil, nil, nil, "无法安全读取 .nicole/snippets，为避免误删已取消扫描"
+	}
+
+	names := make([]string, 0, 16)
+	for {
+		entries, readErr := dirFile.ReadDir(64)
+		for _, entry := range entries {
+			if !isMarkdownName(entry.Name()) {
+				continue
+			}
+			names = append(names, entry.Name())
+			if len(names) > maxAllowed {
+				_ = dirFile.Close()
+				closeAll()
+				return nil, nil, nil, fmt.Sprintf("工作区 Markdown 文件超过 %d 个，为避免误删已取消扫描", maxUnusedScanFiles)
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			_ = dirFile.Close()
+			closeAll()
+			return nil, nil, nil, "无法安全读取 .nicole/snippets，为避免误删已取消扫描"
+		}
+	}
+	_ = dirFile.Close()
+
+	if len(names) == 0 {
+		closeAll()
+		return nil, nil, nil, ""
+	}
+	sort.Strings(names)
+	return snippetsRoot, closeAll, names, ""
 }
 
 func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]string) (UnusedImagesReport, error) {
@@ -130,12 +219,44 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 		return report, nil
 	}
 
+	snippetsRoot, closeSnippets, snippetNames, snippetBlocked := openSnippetMarkdownScan(rootFS, maxUnusedScanFiles-len(mdFiles))
+	if closeSnippets != nil {
+		defer closeSnippets()
+	}
+	if snippetBlocked != "" {
+		report.BlockedReason = snippetBlocked
+		return report, nil
+	}
+
+	knownDocs := make(map[string]struct{}, len(mdFiles)+len(snippetNames)+len(unsavedOverrides))
+	for _, file := range mdFiles {
+		knownDocs[file] = struct{}{}
+	}
+	for _, name := range snippetNames {
+		knownDocs[path.Join(snippetsParentDir, snippetsDir, name)] = struct{}{}
+	}
+
+	overrideKeys := make([]string, 0, len(unsavedOverrides))
+	for key := range unsavedOverrides {
+		overrideKeys = append(overrideKeys, key)
+	}
+	sort.Strings(overrideKeys)
+	for _, key := range overrideKeys {
+		docPath := canonicalOverrideDocPath(key)
+		if _, exists := knownDocs[docPath]; !exists {
+			knownDocs[docPath] = struct{}{}
+			if len(knownDocs) > maxUnusedScanFiles {
+				report.BlockedReason = fmt.Sprintf("工作区 Markdown 文件超过 %d 个，为避免误删已取消扫描", maxUnusedScanFiles)
+				return report, nil
+			}
+		}
+	}
+
 	matcher := newAssetReferenceMatcher(candidates)
 	used := make([]atomic.Bool, len(candidates))
 	var remaining atomic.Int32
 	remaining.Store(int32(len(candidates)))
-	totalBytes := 0
-	seenOverride := make(map[string]bool, len(unsavedOverrides))
+	var totalBytes int64
 
 	markUsed := func(indices []int) {
 		for _, idx := range indices {
@@ -145,72 +266,79 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 		}
 	}
 
-	type diskFileTask struct {
-		file string
-		pos  int
-	}
-	type diskFileResult struct {
-		size          int
-		blockedReason string
-	}
-
-	scanOverride := func(file, override string) bool {
+	for _, key := range overrideKeys {
+		override := unsavedOverrides[key]
+		docPath := canonicalOverrideDocPath(key)
 		if len(override) > maxUnusedScanFileBytes {
-			report.BlockedReason = fmt.Sprintf("%s 的未保存内容超过扫描上限，为避免误删已取消扫描", file)
-			return false
+			report.BlockedReason = fmt.Sprintf("%s 的未保存内容超过扫描上限，为避免误删已取消扫描", docPath)
+			return report, nil
 		}
-		totalBytes += len(override)
+		if !utf8.ValidString(override) {
+			report.BlockedReason = fmt.Sprintf("%s 不是有效的 UTF-8 文本，为避免误删已取消扫描", docPath)
+			return report, nil
+		}
+		totalBytes += int64(len(override))
 		if totalBytes > maxUnusedScanTotalBytes {
 			report.BlockedReason = "工作区 Markdown 总大小超过扫描上限，为避免误删已取消扫描"
-			return false
+			return report, nil
 		}
-		report.ScannedMarkdown++
 		if remaining.Load() > 0 && override != "" {
 			markUsed(matcher.findReferenced(override))
 		}
-		return true
 	}
 
-	diskTasks := make([]diskFileTask, 0, len(mdFiles))
-	diskResults := make([]diskFileResult, len(mdFiles))
-	for pos, file := range mdFiles {
-		if override, ok := unsavedOverrides[file]; ok {
-			seenOverride[file] = true
-			if !scanOverride(file, override) {
-				return report, nil
+	for _, name := range snippetNames {
+		relPath := path.Join(snippetsParentDir, snippetsDir, name)
+		data, _, err := readVerifiedRegularLeaf(snippetsRoot, name, maxUnusedScanFileBytes, nil, nil)
+		if err != nil {
+			switch {
+			case errors.Is(err, errFileReadLimit):
+				report.BlockedReason = fmt.Sprintf("%s 超过扫描上限，为避免误删已取消扫描", relPath)
+			case errors.Is(err, errVerifiedNotRegular):
+				report.BlockedReason = fmt.Sprintf("%s 不是普通文件，为避免误删已取消扫描", relPath)
+			default:
+				report.BlockedReason = fmt.Sprintf("无法完整读取 %s，为避免误删已取消扫描", relPath)
 			}
-			continue
-		}
-		diskTasks = append(diskTasks, diskFileTask{file: file, pos: pos})
-	}
-
-	extraOverrideKeys := make([]string, 0, len(unsavedOverrides))
-	for key := range unsavedOverrides {
-		if !seenOverride[key] {
-			extraOverrideKeys = append(extraOverrideKeys, key)
-		}
-	}
-	sort.Strings(extraOverrideKeys)
-	for _, key := range extraOverrideKeys {
-		if !scanOverride(key, unsavedOverrides[key]) {
 			return report, nil
 		}
+		if !utf8.Valid(data) {
+			report.BlockedReason = fmt.Sprintf("%s 不是有效的 UTF-8 文本，为避免误删已取消扫描", relPath)
+			return report, nil
+		}
+		totalBytes += int64(len(data))
+		if totalBytes > maxUnusedScanTotalBytes {
+			report.BlockedReason = "工作区 Markdown 总大小超过扫描上限，为避免误删已取消扫描"
+			return report, nil
+		}
+		if remaining.Load() > 0 && len(data) > 0 {
+			markUsed(matcher.findReferenced(string(data)))
+		}
 	}
 
-	if len(diskTasks) > 0 {
+	type diskFileResult struct {
+		size          int64
+		blockedReason string
+	}
+	diskResults := make([]diskFileResult, len(mdFiles))
+
+	if len(mdFiles) > 0 {
 		dirCache := newVerifiedDirCache(rootFS)
 		defer dirCache.close()
 		var scannedBytes atomic.Int64
-		scannedBytes.Store(int64(totalBytes))
+		scannedBytes.Store(totalBytes)
 		var stopWorkers atomic.Bool
-		runParallel(len(diskTasks), stopWorkers.Load, func(idx int, scratch *[]byte) bool {
-			task := diskTasks[idx]
-			data, err := readRegularFileCached(dirCache, task.file, maxUnusedScanFileBytes, stopWorkers.Load, (*scratch)[:0])
+		runParallel(len(mdFiles), stopWorkers.Load, func(idx int, scratch *[]byte) bool {
+			file := mdFiles[idx]
+			data, err := readRegularFileCached(dirCache, file, maxUnusedScanFileBytes, stopWorkers.Load, (*scratch)[:0])
 			if err != nil {
-				if stopWorkers.Load() {
+				if errors.Is(err, errSearchStopped) && stopWorkers.Load() {
 					return false
 				}
-				diskResults[task.pos].blockedReason = fmt.Sprintf("无法完整读取 %s，为避免误删已取消扫描", task.file)
+				if errors.Is(err, errFileReadLimit) {
+					diskResults[idx].blockedReason = fmt.Sprintf("%s 超过扫描上限，为避免误删已取消扫描", file)
+				} else {
+					diskResults[idx].blockedReason = fmt.Sprintf("无法完整读取 %s，为避免误删已取消扫描", file)
+				}
 				stopWorkers.Store(true)
 				return false
 			}
@@ -218,11 +346,11 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 				*scratch = data
 			}
 			if !utf8.Valid(data) {
-				diskResults[task.pos].blockedReason = fmt.Sprintf("%s 不是有效的 UTF-8 文本，为避免误删已取消扫描", task.file)
+				diskResults[idx].blockedReason = fmt.Sprintf("%s 不是有效的 UTF-8 文本，为避免误删已取消扫描", file)
 				stopWorkers.Store(true)
 				return false
 			}
-			diskResults[task.pos].size = len(data)
+			diskResults[idx].size = int64(len(data))
 			if scannedBytes.Add(int64(len(data))) > maxUnusedScanTotalBytes {
 				stopWorkers.Store(true)
 				return false
@@ -234,8 +362,8 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 		})
 	}
 
-	for _, task := range diskTasks {
-		res := diskResults[task.pos]
+	for idx := range mdFiles {
+		res := diskResults[idx]
 		if res.blockedReason != "" {
 			report.BlockedReason = res.blockedReason
 			return report, nil
@@ -245,9 +373,9 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 			report.BlockedReason = "工作区 Markdown 总大小超过扫描上限，为避免误删已取消扫描"
 			return report, nil
 		}
-		report.ScannedMarkdown++
 	}
 
+	report.ScannedMarkdown = len(knownDocs)
 	for i, candidate := range candidates {
 		if !used[i].Load() {
 			report.Unused = append(report.Unused, candidate)
@@ -270,6 +398,28 @@ type assetReferenceMatcher struct {
 	maxDecodedLen int
 }
 
+func normalizeAssetKey(s string) string {
+	if isASCII(s) {
+		for i := 0; i < len(s); i++ {
+			if s[i] >= 'A' && s[i] <= 'Z' {
+				return strings.ToLower(s)
+			}
+		}
+		return s
+	}
+	if !utf8.ValidString(s) {
+		return strings.ToLower(s)
+	}
+	if !norm.NFC.IsNormalString(s) {
+		s = norm.NFC.String(s)
+	}
+	lower := strings.ToLower(s)
+	if !norm.NFC.IsNormalString(lower) {
+		return norm.NFC.String(lower)
+	}
+	return lower
+}
+
 func newAssetReferenceMatcher(candidates []UnusedImageEntry) *assetReferenceMatcher {
 	rawMap := make(map[string]map[string][]int)
 	decodedMap := make(map[string]map[string][]int)
@@ -289,17 +439,32 @@ func newAssetReferenceMatcher(candidates []UnusedImageEntry) *assetReferenceMatc
 	}
 
 	for i, candidate := range candidates {
-		lowerName := strings.ToLower(candidate.Name)
-		ext := strings.ToLower(path.Ext(lowerName))
-		add(rawMap, ext, lowerName, i)
-		add(decodedMap, ext, lowerName, i)
-		nicoleEncoded := strings.ToLower(encodePathSegmentLikeJS(candidate.Name))
-		if nicoleEncoded != lowerName {
-			add(rawMap, ext, nicoleEncoded, i)
+		canonical := normalizeAssetKey(candidate.Name)
+		ext := strings.ToLower(path.Ext(canonical))
+		add(rawMap, ext, canonical, i)
+		add(decodedMap, ext, canonical, i)
+
+		variants := []string{candidate.Name}
+		if utf8.ValidString(candidate.Name) && !isASCII(candidate.Name) {
+			if nfc := norm.NFC.String(candidate.Name); nfc != candidate.Name {
+				variants = append(variants, nfc)
+			}
+			if nfd := norm.NFD.String(candidate.Name); nfd != candidate.Name && (len(variants) < 2 || nfd != variants[1]) {
+				variants = append(variants, nfd)
+			}
 		}
-		goEncoded := strings.ToLower(url.PathEscape(candidate.Name))
-		if goEncoded != lowerName && goEncoded != nicoleEncoded {
-			add(rawMap, ext, goEncoded, i)
+		seenEncoded := map[string]bool{canonical: true}
+		for _, variant := range variants {
+			nicoleEncoded := strings.ToLower(encodePathSegmentLikeJS(variant))
+			if !seenEncoded[nicoleEncoded] {
+				seenEncoded[nicoleEncoded] = true
+				add(rawMap, ext, nicoleEncoded, i)
+			}
+			goEncoded := strings.ToLower(url.PathEscape(variant))
+			if !seenEncoded[goEncoded] {
+				seenEncoded[goEncoded] = true
+				add(rawMap, ext, goEncoded, i)
+			}
 		}
 	}
 
@@ -368,7 +533,7 @@ func lowerWindow(text string, start, end int, scratch []byte) string {
 		}
 	}
 	if hasNonASCII {
-		return strings.ToLower(text[start:end])
+		return normalizeAssetKey(text[start:end])
 	}
 	if !hasUpper {
 		return text[start:end]
@@ -387,6 +552,10 @@ func lowerWindow(text string, start, end int, scratch []byte) string {
 
 func isASCIIAlpha(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isASCIIAlphaNum(b byte) bool {
+	return isASCIIAlpha(b) || (b >= '0' && b <= '9')
 }
 
 func matchExtensionAtDot(text string, dot int, extLengths []int, byExt map[string]*assetExtensionBucket) (*assetExtensionBucket, int) {
@@ -441,17 +610,20 @@ func scanAssetAnchor(text string, extLengths []int, byExt map[string]*assetExten
 		}
 		dot := offset + rel
 		offset = dot + 1
+		if dot == 0 {
+			continue
+		}
 		bucket, end := matchExtensionAtDot(text, dot, extLengths, byExt)
 		if bucket == nil {
 			continue
 		}
-		wideStart := max(0, end-bucket.maxLen*3)
+		wideStart := max(0, end-bucket.maxLen*4)
 		hasNonASCII := !isASCII(text[wideStart:end])
 		minStart := max(0, end-bucket.maxLen)
-		maxStart := end - bucket.minLen
+		maxStart := min(dot-1, end-bucket.minLen)
 		if hasNonASCII {
 			minStart = wideStart
-			maxStart = end - max(1, bucket.minLen/3)
+			maxStart = min(dot-1, end-max(1, bucket.minLen/4))
 		}
 		if maxStart < minStart {
 			continue
@@ -488,13 +660,82 @@ func hasEncodedDotMarker(text string) bool {
 	}
 }
 
-func decodeAssetView(text string) string {
+func unescapeAssetMarkup(text string) string {
 	unescaped := text
 	if strings.ContainsRune(unescaped, '&') {
 		unescaped = html.UnescapeString(unescaped)
 	}
-	unescaped = unescapeCommonMarkPunctuation(unescaped)
-	return decodePercentTolerant(unescaped)
+	return unescapeCommonMarkPunctuation(unescaped)
+}
+
+func decodeAssetViewSinglePass(s string) string {
+	if !strings.ContainsAny(s, "&\\%") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		switch s[i] {
+		case '\\':
+			if i+1 < len(s) && isASCIIPunctuation(s[i+1]) {
+				b.WriteByte(s[i+1])
+				i += 2
+				continue
+			}
+			b.WriteByte(s[i])
+			i++
+		case '%':
+			if i+2 < len(s) {
+				if hi, ok1 := hexNibble(s[i+1]); ok1 {
+					if lo, ok2 := hexNibble(s[i+2]); ok2 {
+						b.WriteByte((hi << 4) | lo)
+						i += 3
+						continue
+					}
+				}
+			}
+			b.WriteByte(s[i])
+			i++
+		case '&':
+			end := i + 1
+			if end < len(s) && s[end] == '#' {
+				end++
+			}
+			for end < len(s) && isASCIIAlphaNum(s[end]) {
+				end++
+			}
+			if end < len(s) && s[end] == ';' {
+				end++
+			}
+			if end > i+1 {
+				b.WriteString(html.UnescapeString(s[i:end]))
+				i = end
+				continue
+			}
+			b.WriteByte(s[i])
+			i++
+		default:
+			b.WriteByte(s[i])
+			i++
+		}
+	}
+	return b.String()
+}
+
+func (m *assetReferenceMatcher) scanDecodedViews(seg string, matched []int) []int {
+	unescaped := unescapeAssetMarkup(seg)
+	if unescaped != seg {
+		matched = scanAssetAnchor(unescaped, m.extLengths, m.decodedByExt, matched)
+	}
+	singlePass := decodeAssetViewSinglePass(seg)
+	if singlePass != seg && singlePass != unescaped {
+		matched = scanAssetAnchor(singlePass, m.extLengths, m.decodedByExt, matched)
+	}
+	chained := decodePercentTolerant(unescaped)
+	if chained != seg && chained != unescaped && chained != singlePass {
+		matched = scanAssetAnchor(chained, m.extLengths, m.decodedByExt, matched)
+	}
+	return matched
 }
 
 func (m *assetReferenceMatcher) findReferenced(text string) []int {
@@ -503,13 +744,9 @@ func (m *assetReferenceMatcher) findReferenced(text string) []int {
 		return matched
 	}
 	if hasEncodedDotMarker(text) {
-		decoded := decodeAssetView(text)
-		if decoded != text {
-			matched = scanAssetAnchor(decoded, m.extLengths, m.decodedByExt, matched)
-		}
-		return matched
+		return m.scanDecodedViews(text, matched)
 	}
-	maxWindow := m.maxDecodedLen*9 + 64
+	maxWindow := m.maxDecodedLen*16 + 128
 	offset := 0
 	for {
 		rel := strings.IndexByte(text[offset:], '.')
@@ -544,11 +781,7 @@ func (m *assetReferenceMatcher) findReferenced(text string) []int {
 		if !strings.ContainsAny(text[winStart:tailEnd], "&\\%") {
 			continue
 		}
-		seg := text[winStart:tailEnd]
-		decoded := decodeAssetView(seg)
-		if decoded != seg {
-			matched = scanAssetAnchor(decoded, m.extLengths, m.decodedByExt, matched)
-		}
+		matched = m.scanDecodedViews(text[winStart:tailEnd], matched)
 	}
 	return matched
 }

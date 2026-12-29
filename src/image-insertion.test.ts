@@ -180,4 +180,65 @@ describe("createImageInsertion", () => {
     expect(editor.insertImages).toHaveBeenCalledWith(ticket, []);
     expect(onError).toHaveBeenCalledTimes(1);
   });
+
+  it("releases the ticket when the active editor changes before the request resolves", async () => {
+    const firstEditor = fakeEditor();
+    const secondEditor = fakeEditor();
+    let currentEditor: EditorHandle | null = firstEditor;
+    let resolvePaste!: (value: { path: string; markdown: string }[]) => void;
+    vi.mocked(pasteImage).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePaste = resolve;
+        }),
+    );
+    const insertion = createImageInsertion({
+      getEditor: () => currentEditor,
+      getFile: () => "note.md",
+      getGeneration: () => 3,
+    });
+
+    insertion.handlePaste(ticket);
+    currentEditor = secondEditor;
+    resolvePaste([{ path: "assets/a.png", markdown: "![](assets/a.png)" }]);
+    await settle();
+
+    expect(firstEditor.insertImages).toHaveBeenCalledWith(ticket, []);
+    expect(secondEditor.insertImages).not.toHaveBeenCalled();
+  });
+
+  it("unconditionally releases the ticket on failure and suppresses stale onError after rename, generation change, or editor switch", async () => {
+    for (const mutation of ["rename", "generation", "editor"] as const) {
+      const firstEditor = fakeEditor();
+      const secondEditor = fakeEditor();
+      let currentEditor: EditorHandle | null = firstEditor;
+      let currentFile = "one.md";
+      let currentGeneration = 3;
+      const onError = vi.fn();
+      let rejectRequest!: (reason?: unknown) => void;
+      vi.mocked(pasteImage).mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectRequest = reject;
+          }),
+      );
+      const insertion = createImageInsertion({
+        getEditor: () => currentEditor,
+        getFile: () => currentFile,
+        getGeneration: () => currentGeneration,
+        onError,
+      });
+
+      insertion.handlePaste(ticket);
+      if (mutation === "rename") currentFile = "renamed.md";
+      if (mutation === "generation") currentGeneration = 4;
+      if (mutation === "editor") currentEditor = secondEditor;
+      rejectRequest(new Error("failed"));
+      await settle();
+
+      expect(firstEditor.insertImages).toHaveBeenCalledWith(ticket, []);
+      expect(secondEditor.insertImages).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+    }
+  });
 });
