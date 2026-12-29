@@ -3,6 +3,7 @@ import {
   type CompletionResult,
 } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
+import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
@@ -17,6 +18,7 @@ function fixture(text: string, source: string | null = "notes/source.md") {
     selection: { anchor: position },
     extensions: [markdown()],
   });
+  ensureSyntaxTree(state, state.doc.length, 1000);
   const files = [
     "notes/target.md",
     "other name.md",

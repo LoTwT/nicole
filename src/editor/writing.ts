@@ -34,10 +34,21 @@ function activeParagraph(view: EditorView) {
   return { from: line.from, to: line.to };
 }
 
-function focusDecorations(view: EditorView): DecorationSet {
+const UNFOCUSED_LINE_DECO = Decoration.line({ class: "cm-nicole-unfocused" });
+
+function hasNonEmptySelection(view: EditorView): boolean {
+  for (const range of view.state.selection.ranges) {
+    if (!range.empty) return true;
+  }
+  return false;
+}
+
+function focusDecorations(
+  view: EditorView,
+  active: { from: number; to: number },
+): DecorationSet {
   if (!view.state.facet(modes).focusMode) return Decoration.none;
-  const active = activeParagraph(view),
-    ranges = [];
+  const ranges = [];
   for (const visible of view.visibleRanges) {
     let line = view.state.doc.lineAt(visible.from);
     for (;;) {
@@ -46,9 +57,7 @@ function focusDecorations(view: EditorView): DecorationSet {
           !range.empty && range.from <= line.to && range.to >= line.from,
       );
       if (!selected && (line.to < active.from || line.from > active.to))
-        ranges.push(
-          Decoration.line({ class: "cm-nicole-unfocused" }).range(line.from),
-        );
+        ranges.push(UNFOCUSED_LINE_DECO.range(line.from));
       if (line.to >= visible.to || line.number === view.state.doc.lines) break;
       line = view.state.doc.line(line.number + 1);
     }
@@ -59,25 +68,57 @@ function focusDecorations(view: EditorView): DecorationSet {
 const plugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    activeRange: { from: number; to: number } | null = null;
+    hadNonEmptySelection = false;
     timer: ReturnType<typeof setTimeout> | null = null;
     userScrollUntil = 0;
     pointerGlance = false;
     constructor(readonly view: EditorView) {
-      this.decorations = focusDecorations(view);
+      if (view.state.facet(modes).focusMode) {
+        this.activeRange = activeParagraph(view);
+        this.hadNonEmptySelection = hasNonEmptySelection(view);
+        this.decorations = focusDecorations(view, this.activeRange);
+      } else {
+        this.decorations = Decoration.none;
+      }
     }
     update(update: ViewUpdate) {
       const changed =
         update.startState.facet(modes) !== update.state.facet(modes);
+      const focusOn = update.state.facet(modes).focusMode;
       const typewriterOn = update.state.facet(modes).typewriterMode;
       const turnedTypewriterOn =
         changed && typewriterOn && !update.startState.facet(modes).typewriterMode;
-      if (
+      if (!focusOn) {
+        if (changed) {
+          this.decorations = Decoration.none;
+          this.activeRange = null;
+          this.hadNonEmptySelection = false;
+        }
+      } else if (
         update.docChanged ||
-        update.selectionSet ||
         update.viewportChanged ||
-        changed
-      )
-        this.decorations = focusDecorations(this.view);
+        changed ||
+        syntaxTree(update.startState) !== syntaxTree(update.state)
+      ) {
+        this.activeRange = activeParagraph(this.view);
+        this.hadNonEmptySelection = hasNonEmptySelection(this.view);
+        this.decorations = focusDecorations(this.view, this.activeRange);
+      } else if (update.selectionSet) {
+        const nextActive = activeParagraph(this.view);
+        const nextNonEmpty = hasNonEmptySelection(this.view);
+        if (
+          nextNonEmpty ||
+          this.hadNonEmptySelection ||
+          !this.activeRange ||
+          this.activeRange.from !== nextActive.from ||
+          this.activeRange.to !== nextActive.to
+        ) {
+          this.activeRange = nextActive;
+          this.hadNonEmptySelection = nextNonEmpty;
+          this.decorations = focusDecorations(this.view, nextActive);
+        }
+      }
       if (!typewriterOn) {
         this.pointerGlance = false;
         this.clearTimer();

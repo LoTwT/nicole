@@ -6,6 +6,7 @@ node_modules/
 /build/
 /.mygo/
 /coverage/
+/.vitest/
 *.dmg
 mygo_windows_*.syso
 

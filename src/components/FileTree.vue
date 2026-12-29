@@ -12,6 +12,7 @@ import {
   type TreeNode,
 } from "../app/file-tree";
 import { buildContextMenu } from "../app/context-menu";
+import { errorText } from "../app/format";
 import type { AppPlatform } from "../app/platform";
 import { visibleTreeEntry } from "../app/settings-display";
 import { matchCommand } from "../commands/keybinding";
@@ -153,10 +154,6 @@ async function fetchChildren(node: TreeNode): Promise<TreeNode[] | null> {
   } finally {
     node.loading = false;
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function isTextEntryTarget(target: EventTarget | null): boolean {
@@ -530,9 +527,7 @@ async function refreshFromEvents(events: readonly WorkspaceFileEvent[]) {
       changed.add(parentPath(event.oldPath));
     }
   }
-  for (const path of changed) {
-    await refreshFolder(path);
-  }
+  await Promise.all([...changed].map((path) => refreshFolder(path)));
   persistExpanded();
   if (focusedPath.value === "" && nodes.value[0]) {
     focusedPath.value = nodes.value[0].path;

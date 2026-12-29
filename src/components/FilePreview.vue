@@ -63,22 +63,8 @@ onErrorCaptured(() => {
 
 <template>
   <div class="h-full min-h-0" data-file-preview>
-    <NonMarkdownPlaceholder
-      v-if="renderFailed"
-      ref="innerRef"
-      :name="name"
-      :size="size"
-      :folder="folder"
-      :platform="platform"
-      :missing="missing"
-      :open-policy="openPolicy"
-      reason="无法预览此文件"
-      @open-default="emit('open-default')"
-      @reveal="emit('reveal')"
-      @settled="emit('settled', props.tabId)"
-    />
     <ImagePreview
-      v-else-if="previewKind === 'image' && imageSrc !== null"
+      v-if="!renderFailed && previewKind === 'image' && imageSrc !== null"
       ref="innerRef"
       :src="imageSrc"
       :name="name"
@@ -94,7 +80,7 @@ onErrorCaptured(() => {
       @settled="emit('settled', props.tabId)"
     />
     <TablePreview
-      v-else-if="previewKind === 'table'"
+      v-else-if="!renderFailed && previewKind === 'table'"
       ref="innerRef"
       :path="path"
       :name="name"
@@ -112,7 +98,7 @@ onErrorCaptured(() => {
       @meta-update="emit('meta-update', props.tabId, $event)"
     />
     <TextPreview
-      v-else-if="previewKind === 'text'"
+      v-else-if="!renderFailed && previewKind === 'text'"
       ref="innerRef"
       :path="path"
       :name="name"
@@ -140,6 +126,7 @@ onErrorCaptured(() => {
       :platform="platform"
       :missing="missing"
       :open-policy="openPolicy"
+      :reason="renderFailed ? '无法预览此文件' : undefined"
       @open-default="emit('open-default')"
       @reveal="emit('reveal')"
       @settled="emit('settled', props.tabId)"

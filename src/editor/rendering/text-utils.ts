@@ -24,15 +24,63 @@ export function escapeHtml(text: string): string {
   })[ch]!);
 }
 
-export function normalizeCssForInspection(source: string): string {
+export function stripCssComments(source: string): string {
+  const input = /[\r\f]/.test(source)
+    ? source.replace(/\r\n|[\r\f]/g, "\n")
+    : source;
+  if (!input.includes("/*")) return input;
+  let result = "";
+  let quote = 0;
+  let i = 0;
+  while (i < input.length) {
+    const ch = input.charCodeAt(i);
+    if (quote !== 0) {
+      if (ch === 92 && i + 1 < input.length) {
+        result += input.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (ch === quote || ch === 10) quote = 0;
+      result += input[i]!;
+      i += 1;
+      continue;
+    }
+    if (ch === 92 && i + 1 < input.length) {
+      result += input.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === 34 || ch === 39) {
+      quote = ch;
+      result += input[i]!;
+      i += 1;
+      continue;
+    }
+    if (ch === 47 && input.charCodeAt(i + 1) === 42) {
+      const end = input.indexOf("*/", i + 2);
+      if (end < 0) break;
+      i = end + 2;
+      continue;
+    }
+    result += input[i]!;
+    i += 1;
+  }
+  return result;
+}
+
+export function decodeCssEscapes(source: string): string {
+  if (!source.includes("\\")) return source;
   return source
     .replace(/\\(?:\r\n|[\n\r\f])/g, "")
     .replace(/\\([0-9a-f]{1,6})(?:\r\n|[ \t\n\r\f])?/gi, (_match, hex: string) => {
       const code = Number.parseInt(hex, 16);
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd";
     })
-    .replace(/\\([^\n\r\f])/g, "$1")
-    .replace(/\/\*[\s\S]*?\*\//g, "");
+    .replace(/\\([^\n\r\f])/g, "$1");
+}
+
+export function normalizeCssForInspection(source: string): string {
+  return decodeCssEscapes(stripCssComments(source));
 }
 
 export function throwIfAborted(signal?: AbortSignal): void {

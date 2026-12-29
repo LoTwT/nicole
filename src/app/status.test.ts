@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  folderOpenFailureMessage,
   saveFailureMessage,
   saveStatusPresentation,
   selectBanner,
@@ -63,6 +64,31 @@ describe("banner priority", () => {
     );
     expect(saveFailureMessage("something unexpected")).toBe(
       "保存失败，请稍后重试",
+    );
+  });
+
+  it("maps folder-open failures to short Chinese messages", () => {
+    expect(folderOpenFailureMessage("open /blocked: permission denied")).toBe(
+      "没有权限打开这个文件夹",
+    );
+    expect(folderOpenFailureMessage('workspace: not a folder: "/blocked"')).toBe(
+      "所选项目不是文件夹",
+    );
+    expect(
+      folderOpenFailureMessage(
+        'workspace: folder cannot be opened as a workspace: "/blocked"',
+      ),
+    ).toBe("不能把这个文件夹作为工作区");
+    expect(
+      folderOpenFailureMessage(
+        'workspace: folder was not chosen by the user: "/blocked"',
+      ),
+    ).toBe("无法打开这个文件夹");
+    expect(
+      folderOpenFailureMessage('workspace: folder is not absolute: "blocked"'),
+    ).toBe("无法打开这个文件夹");
+    expect(folderOpenFailureMessage("boom: unexpected failure")).toBe(
+      "打开文件夹失败，请稍后重试",
     );
   });
 

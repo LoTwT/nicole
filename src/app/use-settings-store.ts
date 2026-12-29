@@ -2,6 +2,7 @@ import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
 
 import darkIcon from "../assets/icon-dark.png";
 import lightIcon from "../assets/icon-light.png";
+import { errorText } from "./format";
 import type { EditorMode } from "../editor";
 import {
   clearBackgroundImage,
@@ -106,10 +107,6 @@ interface PreferenceField<T> {
     next: T,
     options?: { reportFailure?: boolean; forceWrite?: boolean },
   ) => void;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function isEditorMode(value: unknown): value is EditorMode {
@@ -323,86 +320,58 @@ export function useSettingsStore(options: SettingsStoreOptions) {
     };
   }
 
-  const themeField = createPreferenceField<ThemeSetting>({
-    initialBaseline: "system",
-    get: () => theme.value,
-    set: (value) => {
-      theme.value = value;
-    },
-    persist: (value) => api.setTheme(value),
-    rollbackOnError: true,
-  });
+  function createRefPreferenceField<T>(
+    target: Ref<T>,
+    initialBaseline: T,
+    persist: (value: T) => Promise<unknown>,
+    rollbackOnError: boolean,
+    onApplied?: (value: T, source: "hydrate" | "user") => void,
+  ): PreferenceField<T> {
+    return createPreferenceField<T>({
+      initialBaseline,
+      get: () => target.value,
+      set: (value) => {
+        target.value = value;
+      },
+      persist,
+      rollbackOnError,
+      onApplied,
+    });
+  }
 
-  const codeThemeField = createPreferenceField<CodeThemeSetting>({
-    initialBaseline: "default",
-    get: () => codeTheme.value,
-    set: (value) => {
-      codeTheme.value = value;
-    },
-    persist: (value) => api.setCodeTheme(value),
-    rollbackOnError: true,
-  });
-
-  const editorModeField = createPreferenceField<EditorMode>({
-    initialBaseline: "live",
-    get: () => mode.value,
-    set: (value) => {
-      mode.value = value;
-    },
-    persist: (value) => api.setEditorMode(value),
-    rollbackOnError: false,
-    onApplied: (value, source) => {
+  const themeField = createRefPreferenceField(theme, "system", (v) => api.setTheme(v), true);
+  const codeThemeField = createRefPreferenceField(codeTheme, "default", (v) => api.setCodeTheme(v), true);
+  const editorModeField = createRefPreferenceField(
+    mode,
+    "live",
+    (v) => api.setEditorMode(v),
+    false,
+    (value, source) => {
       options.onModeApplied?.(value, source);
       if (source === "user" && !slashEnabled.value[value]) {
         options.onSlashDisabledForActiveMode?.();
       }
     },
-  });
-
-  const outlineField = createPreferenceField<boolean>({
-    initialBaseline: false,
-    get: () => outlineVisible.value,
-    set: (value) => {
-      outlineVisible.value = value;
-    },
-    persist: (value) => api.setOutlineVisible(value),
-    rollbackOnError: false,
-  });
-
-  const formatToolbarField = createPreferenceField<boolean>({
-    initialBaseline: false,
-    get: () => formatToolbarVisible.value,
-    set: (value) => {
-      formatToolbarVisible.value = value;
-    },
-    persist: (value) => api.setFormatToolbarVisible(value),
-    rollbackOnError: true,
-    onApplied: (value, source) => {
+  );
+  const outlineField = createRefPreferenceField(outlineVisible, false, (v) => api.setOutlineVisible(v), false);
+  const formatToolbarField = createRefPreferenceField(
+    formatToolbarVisible,
+    false,
+    (v) => api.setFormatToolbarVisible(v),
+    true,
+    (value, source) => {
       if (source === "user" && value) {
         options.onFormatToolbarShown?.();
       }
     },
-  });
-
-  const showAllFilesField = createPreferenceField<boolean>({
-    initialBaseline: true,
-    get: () => showAllFiles.value,
-    set: (value) => {
-      showAllFiles.value = value;
-    },
-    persist: (value) => api.setShowAllFiles(value),
-    rollbackOnError: true,
-  });
-
-  const hideMarkdownExtensionField = createPreferenceField<boolean>({
-    initialBaseline: false,
-    get: () => hideMarkdownExtension.value,
-    set: (value) => {
-      hideMarkdownExtension.value = value;
-    },
-    persist: (value) => api.setHideMarkdownExtension(value),
-    rollbackOnError: true,
-  });
+  );
+  const showAllFilesField = createRefPreferenceField(showAllFiles, true, (v) => api.setShowAllFiles(v), true);
+  const hideMarkdownExtensionField = createRefPreferenceField(
+    hideMarkdownExtension,
+    false,
+    (v) => api.setHideMarkdownExtension(v),
+    true,
+  );
 
   function createSlashModeField(slashMode: SlashMode): PreferenceField<boolean> {
     return createPreferenceField<boolean>({

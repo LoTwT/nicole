@@ -80,19 +80,26 @@ function findAncestorIn(tree: SyntaxTree, pos: number, name: string) {
   return node.name === name ? node : null;
 }
 
+const INLINE_NODE_TO_COMMAND = new Map<string, string>(
+  INLINE_STATE_NODES.map(([command, node]) => [node, command]),
+);
+
 export function formatToolbarStateFor(state: EditorState): FormatToolbarState {
   const range = state.selection.main;
   const probe = range.empty ? range.head : range.from;
   const tree = ensureSyntaxTree(state, probe, 20) ?? syntaxTree(state);
   const active = new Set<string>();
+  let inCodeBlock = false;
 
-  for (const [command, node] of INLINE_STATE_NODES) {
-    if (findAncestorIn(tree, probe, node)) active.add(command);
+  for (
+    let node: ReturnType<SyntaxTree["resolveInner"]> | null = tree.resolveInner(probe, 1);
+    node;
+    node = node.parent
+  ) {
+    const command = INLINE_NODE_TO_COMMAND.get(node.name);
+    if (command) active.add(command);
+    if (CODE_BLOCK_NODES.has(node.name)) inCodeBlock = true;
   }
-
-  const inCodeBlock = [...CODE_BLOCK_NODES].some((node) =>
-    findAncestorIn(tree, probe, node),
-  );
   if (inCodeBlock) active.add("format.code-block");
 
   let paragraph = "format.paragraph";

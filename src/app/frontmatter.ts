@@ -44,8 +44,12 @@ function fieldValue(value: unknown): Pick<FrontmatterField, "kind" | "value"> {
   };
 }
 
+function normalizeYamlLineBreaks(source: string): string {
+  return source.includes("\r") ? source.replace(/\r(?!\n)/g, "\n") : source;
+}
+
 function parseMapping(source: string): Document {
-  const doc: Document = parseDocument(source, {
+  const doc: Document = parseDocument(normalizeYamlLineBreaks(source), {
     keepSourceTokens: true,
     uniqueKeys: true,
   });
@@ -98,7 +102,9 @@ function valueNode(doc: Document, field: FrontmatterField) {
       throw new Error(`“${field.key}”应为有限数字。`);
     return doc.createNode(Number(field.value));
   }
-  const parsed = parseDocument(field.value, { uniqueKeys: true });
+  const parsed = parseDocument(normalizeYamlLineBreaks(field.value), {
+    uniqueKeys: true,
+  });
   if (parsed.errors.length || parsed.warnings.length)
     throw new Error(
       `“${field.key}”的 YAML 无效：${parsed.errors[0]?.message ?? parsed.warnings[0]!.message}`,

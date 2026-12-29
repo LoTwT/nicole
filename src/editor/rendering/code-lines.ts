@@ -29,6 +29,22 @@ const FILENAME_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
   vagrantfile: "ruby",
 };
 
+const EXTENSION_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
+  jsonc: "json",
+  json5: "json",
+  mts: "typescript",
+  cts: "typescript",
+  mjs: "javascript",
+  cjs: "javascript",
+  zsh: "shell",
+  bash: "shell",
+  sh: "shell",
+  svelte: "html",
+  astro: "html",
+  tf: "hcl",
+  hcl: "hcl",
+};
+
 function resolveLanguageForFilename(
   filename: string,
 ): LanguageDescription | null {
@@ -43,33 +59,11 @@ function resolveLanguageForFilename(
   const dot = lower.lastIndexOf(".");
   if (dot > 0) {
     const ext = lower.slice(dot + 1);
-    if (ext === "jsonc" || ext === "json5") {
-      return LanguageDescription.matchLanguageName(languages, "json", true);
-    }
-    if (ext === "mts" || ext === "cts") {
-      return LanguageDescription.matchLanguageName(
-        languages,
-        "typescript",
-        true,
-      );
-    }
-    if (ext === "mjs" || ext === "cjs") {
-      return LanguageDescription.matchLanguageName(
-        languages,
-        "javascript",
-        true,
-      );
-    }
-    if (ext === "zsh" || ext === "bash" || ext === "sh") {
-      return LanguageDescription.matchLanguageName(languages, "shell", true);
-    }
-    if (ext === "svelte" || ext === "astro") {
-      return LanguageDescription.matchLanguageName(languages, "html", true);
-    }
-    if (ext === "tf" || ext === "hcl") {
-      return LanguageDescription.matchLanguageName(languages, "hcl", true);
-    }
-    return LanguageDescription.matchLanguageName(languages, ext, true);
+    return LanguageDescription.matchLanguageName(
+      languages,
+      EXTENSION_LANGUAGE_ALIASES[ext] ?? ext,
+      true,
+    );
   }
   return null;
 }
@@ -104,19 +98,35 @@ export async function highlightCodeLines(
   try {
     const support = await description.load();
     throwIfAborted(signal);
-    const out: string[] = [""];
+    const out: string[][] = [[]];
+    const openTagCache = new Map<string, string>();
+    const openTagFor = (classes: string) => {
+      let tag = openTagCache.get(classes);
+      if (tag === undefined) {
+        tag = `<span class="${escapeHtml(classes)}">`;
+        openTagCache.set(classes, tag);
+      }
+      return tag;
+    };
     const appendText = (text: string, classes?: string) => {
-      const parts = text.split("\n");
-      for (let index = 0; index < parts.length; index++) {
-        const segment = parts[index]!;
-        if (segment.length > 0) {
-          out[out.length - 1] += classes
-            ? `<span class="${escapeHtml(classes)}">${escapeHtml(segment)}</span>`
-            : escapeHtml(segment);
+      const open = classes ? openTagFor(classes) : "";
+      const close = classes ? "</span>" : "";
+      let start = 0;
+      for (;;) {
+        const nl = text.indexOf("\n", start);
+        if (nl === -1) {
+          if (start < text.length) {
+            const segment = escapeHtml(start === 0 ? text : text.slice(start));
+            out[out.length - 1]!.push(classes ? open + segment + close : segment);
+          }
+          return;
         }
-        if (index < parts.length - 1) {
-          out.push("");
+        if (nl > start) {
+          const segment = escapeHtml(text.slice(start, nl));
+          out[out.length - 1]!.push(classes ? open + segment + close : segment);
         }
+        out.push([]);
+        start = nl + 1;
       }
     };
 
@@ -148,7 +158,7 @@ export async function highlightCodeLines(
     }
     return {
       language: description.name,
-      lines: out,
+      lines: out.map((parts) => parts.join("")),
       highlighted: true,
     };
   } catch {

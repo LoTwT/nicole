@@ -8,7 +8,9 @@ import {
   type Ref,
 } from "vue";
 
+import { formatByteSize } from "./format";
 import type { AppPlatform } from "./platform";
+export { formatByteSize };
 import type { OpenPolicy } from "./tabs";
 import { readPreviewText } from "../services/backend";
 import { copyText } from "../services/clipboard";
@@ -21,12 +23,6 @@ export type TextPreviewState =
   | "invalidUtf8"
   | "unsupported"
   | "error";
-
-export function formatByteSize(size: number): string {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 export function normalizeOpenPolicy(
   value: string | undefined,
@@ -49,9 +45,9 @@ export interface TextPreviewLoaderOptions {
   };
   defaultPolicy: OpenPolicy;
   binaryReason: string;
-  scrollerEl: Ref<HTMLDivElement | null>;
-  contentEl: Ref<HTMLElement | null>;
-  placeholderRef: Ref<{ focusCanvas: () => void } | null>;
+  scrollerEl: Readonly<Ref<HTMLDivElement | null>>;
+  contentEl: Readonly<Ref<HTMLElement | null>>;
+  placeholderRef: Readonly<Ref<{ focusCanvas: () => void } | null>>;
   onReset: () => void;
   onContent: (
     content: string,

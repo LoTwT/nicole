@@ -1,6 +1,7 @@
 import type { Ref } from "vue";
 
 import { writeFile, writeSingleFile } from "../services/backend";
+import { errorText } from "./format";
 import { withLineEnding } from "./line-endings";
 import { saveFailureMessage } from "./status";
 import {
@@ -61,12 +62,6 @@ export interface TabSavingOptions {
     Document,
     "addEventListener" | "removeEventListener" | "visibilityState"
   >;
-}
-
-export type TabSavingController = ReturnType<typeof useTabSaving>;
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function useTabSaving(options: TabSavingOptions) {

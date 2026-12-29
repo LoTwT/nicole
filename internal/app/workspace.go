@@ -350,11 +350,10 @@ func (w *Workspace) open(root string) (WorkspaceFolder, error) {
 	}
 	defer rootFS.Close()
 
-	files, err := listMarkdownFiles(rootFS)
+	files, err := listMarkdownFilesWithCleanup(rootFS, true)
 	if err != nil {
 		return WorkspaceFolder{}, err
 	}
-	removeTempFiles(rootFS)
 	previousRoot, _ := w.state.snapshot()
 	generation := w.state.replace(resolved)
 	if previousRoot != "" && previousRoot != resolved {
@@ -414,7 +413,15 @@ func (w *Workspace) ListFiles() ([]string, error) {
 }
 
 func listMarkdownFiles(root *os.Root) ([]string, error) {
+	return listMarkdownFilesWithCleanup(root, false)
+}
+
+func listMarkdownFilesWithCleanup(root *os.Root, cleanTemps bool) ([]string, error) {
 	files := make([]string, 0)
+	var cutoff time.Time
+	if cleanTemps {
+		cutoff = time.Now().Add(-tempFileCleanupAge)
+	}
 	err := fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -432,10 +439,16 @@ func listMarkdownFiles(root *os.Root) ([]string, error) {
 		if !entry.Type().IsRegular() {
 			return nil
 		}
-		if !isMarkdownName(entry.Name()) {
+		entryName := entry.Name()
+		if isMarkdownName(entryName) {
+			files = append(files, name)
 			return nil
 		}
-		files = append(files, name)
+		if cleanTemps && isWorkspaceTempName(entryName) {
+			if info, infoErr := entry.Info(); infoErr == nil && info.ModTime().Before(cutoff) {
+				_ = root.Remove(filepath.FromSlash(name))
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -464,30 +477,6 @@ func isWorkspaceTempName(name string) bool {
 	}
 	_, err := hex.DecodeString(id)
 	return err == nil
-}
-
-func removeTempFiles(root *os.Root) {
-	cutoff := time.Now().Add(-tempFileCleanupAge)
-	_ = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || name == "." {
-			return nil
-		}
-		if entry.IsDir() {
-			if ignoredFolder(entry.Name()) {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !entry.Type().IsRegular() || !isWorkspaceTempName(entry.Name()) {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil || !info.ModTime().Before(cutoff) {
-			return nil
-		}
-		_ = root.Remove(filepath.FromSlash(name))
-		return nil
-	})
 }
 
 func (w *Workspace) ReadFile(rel string) (string, error) {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -208,6 +209,9 @@ func (a *Assets) PasteImage(docPath string, generation int) ([]SavedImage, error
 	if len(data) == 0 {
 		return nil, errNoClipboardImage
 	}
+	if len(data) > maxImageBytes {
+		return nil, fmt.Errorf("%w: clipboard image is too large", errUnsupportedImage)
+	}
 	if !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
 		return nil, fmt.Errorf("%w: clipboard data is not PNG", errUnsupportedImage)
 	}
@@ -347,9 +351,28 @@ func readImageFile(source, ext string) ([]byte, error) {
 	if info.Size() > maxImageBytes {
 		return nil, fmt.Errorf("%w: %q is too large", errUnsupportedImage, source)
 	}
-	data, err := os.ReadFile(source)
+	file, err := os.OpenFile(source, os.O_RDONLY|searchOpenNonblock, 0)
 	if err != nil {
 		return nil, err
+	}
+	defer file.Close()
+	statInfo, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, statInfo) || !statInfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %q changed during read", errUnsupportedImage, source)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxImageBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxImageBytes {
+		return nil, fmt.Errorf("%w: %q is too large", errUnsupportedImage, source)
+	}
+	postInfo, err := os.Lstat(source)
+	if err != nil || !os.SameFile(info, postInfo) {
+		return nil, fmt.Errorf("%w: %q changed during read", errUnsupportedImage, source)
 	}
 	if !looksLikeImage(data, ext) {
 		return nil, fmt.Errorf("%w: %q", errUnsupportedImage, source)
@@ -368,29 +391,86 @@ func hasFoldPrefix(data, prefix []byte) bool {
 	return len(data) >= len(prefix) && bytes.EqualFold(data[:len(prefix)], prefix)
 }
 
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+func skipSVGDoctype(data []byte) ([]byte, bool) {
+	if len(data) <= len("<!doctype") || !isASCIIWhitespace(data[len("<!doctype")]) {
+		return nil, false
+	}
+	inBracket := false
+	seenBracket := false
+	var quote byte
+	for i := len("<!doctype") + 1; i < len(data); i++ {
+		b := data[i]
+		if quote != 0 {
+			if b == quote {
+				quote = 0
+			}
+			continue
+		}
+		if b == '<' && bytes.HasPrefix(data[i:], []byte("<!--")) {
+			end := bytes.Index(data[i+4:], []byte("-->"))
+			if end < 0 {
+				return nil, false
+			}
+			i += 4 + end + 2
+			continue
+		}
+		switch b {
+		case '"', '\'':
+			quote = b
+		case '[':
+			if inBracket || seenBracket {
+				return nil, false
+			}
+			inBracket = true
+			seenBracket = true
+		case ']':
+			if !inBracket {
+				return nil, false
+			}
+			inBracket = false
+		case '<':
+			if !inBracket {
+				return nil, false
+			}
+		case '>':
+			if !inBracket {
+				return bytes.TrimSpace(data[i+1:]), true
+			}
+		}
+	}
+	return nil, false
+}
+
 func isSVG(data []byte) bool {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	data = bytes.TrimSpace(data)
 	for {
 		switch {
 		case hasFoldPrefix(data, []byte("<?xml")):
-			end := bytes.Index(data, []byte("?>"))
+			if len(data) <= 5 || (!isASCIIWhitespace(data[5]) && !(data[5] == '?' && len(data) > 6 && data[6] == '>')) {
+				return false
+			}
+			end := bytes.Index(data[5:], []byte("?>"))
 			if end < 0 {
 				return false
 			}
-			data = bytes.TrimSpace(data[end+2:])
+			data = bytes.TrimSpace(data[5+end+2:])
 		case bytes.HasPrefix(data, []byte("<!--")):
-			end := bytes.Index(data, []byte("-->"))
+			end := bytes.Index(data[4:], []byte("-->"))
 			if end < 0 {
 				return false
 			}
-			data = bytes.TrimSpace(data[end+3:])
+			data = bytes.TrimSpace(data[4+end+3:])
 		case hasFoldPrefix(data, []byte("<!doctype")):
-			end := bytes.IndexByte(data, '>')
-			if end < 0 {
+			rest, ok := skipSVGDoctype(data)
+			if !ok {
 				return false
 			}
-			data = bytes.TrimSpace(data[end+1:])
+			data = rest
 		default:
 			if !hasFoldPrefix(data, []byte("<svg")) || len(data) == 4 {
 				return false

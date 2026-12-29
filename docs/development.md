@@ -26,9 +26,9 @@ bun install
 
 TypeScript 使用 6.0.x（当前 `^6.0.3`）。MyGo 模板默认安装 TypeScript 7，但 `vue-tsc` 3.3.14 通过 `require.resolve('typescript/lib/tsc')` 启动 `tsc`；TypeScript 7 的 `package.json` `exports` 不再导出该子路径，`bun run typecheck` 会以 `ERR_PACKAGE_PATH_NOT_EXPORTED` 失败（2026-11-14 实测）。在 `vue-tsc` 支持 TypeScript 7 前保留 6.0.x，不要为追版本移除 `vue-tsc`。
 
-jsdom 固定在 30.1.x（当前 `^30.1.3`）。31.0.1 的 `requestAnimationFrame` 与现有 fake timers 测试交互时，`App.test.ts` 的“restores the scroll position of a background tab”在整文件运行时会一直等待动画帧并超时；单独运行该用例仍通过。升级 jsdom 大版本前先运行完整 Vitest。
+jsdom 固定在 30.1.x（当前 `^30.1.3`）。31.0.1 的 `requestAnimationFrame` 与现有 fake timers 测试交互时，`App.tabs.test.ts` 的“restores the scroll position of a background tab”在整文件运行时会一直等待动画帧并超时；单独运行该用例仍通过。升级 jsdom 大版本前先运行完整 Vitest。
 
-`@codemirror/view` 精确锁定在 `6.43.15`。`6.44.0` 起，CodeMirror 在 `keydown` 和 `beforeinput` 收到 `event.isComposing === false` 时会立即结束组合状态，不再排除单独修饰键（`Shift`、`Meta` 等）和 `keyCode === 229`，且早于 Safari dead-key 的 20ms 收尾逻辑执行；这会导致 `App.test.ts`、`Outline.test.ts`、`format.test.ts` 和 `immersive.test.ts` 中的 7 个 IME 组合测试失败，并可能影响真实 WKWebView 下组合期间按修饰键时的自动保存与快捷键保护（2026-11-30 实测）。升级到 `6.44.x` 前需结合真实 WKWebView + 中文输入法实测并核对相关 IME 处理与测试。
+`@codemirror/view` 精确锁定在 `6.43.15`。`6.44.0` 起，CodeMirror 在 `keydown` 和 `beforeinput` 收到 `event.isComposing === false` 时会立即结束组合状态，不再排除单独修饰键（`Shift`、`Meta` 等）和 `keyCode === 229`，且早于 Safari dead-key 的 20ms 收尾逻辑执行；这会导致 `src/App.*.test.ts`、`Outline.test.ts`、`format.test.ts` 和 `immersive.test.ts` 中的 7 个 IME 组合测试失败，并可能影响真实 WKWebView 下组合期间按修饰键时的自动保存与快捷键保护（2026-11-30 实测）。升级到 `6.44.x` 前需结合真实 WKWebView + 中文输入法实测并核对相关 IME 处理与测试。
 
 根目录 `main.go` 只调用后端的 `app.Run()`；Go 后端及其测试放在 `internal/app/`，前端放在 `src/`，目录职责见[架构](architecture.md#进程和模块结构)。MyGo 仍以根目录的主包构建入口，并自动跟踪它导入的本地 Go 包；在项目根目录运行原有开发、构建与检查命令即可。
 
@@ -211,11 +211,17 @@ favicon 使用已解析的亮暗主题，跟随系统或手动选择均会同步
 bun run typecheck     # vue-tsc --noEmit
 bun run build:web     # vue-tsc --noEmit && vite build
 bun run check:bundle  # 首屏静态 JS 闭包字节上限与按需引擎零泄漏校验
-bun run test          # Vitest（jsdom）
+bun run test          # Vitest（unit: node + dom: jsdom）
 gofmt -l .            # 应无输出
 GOTOOLCHAIN=auto go vet ./...
-GOTOOLCHAIN=auto go test ./...
+GOTOOLCHAIN=auto go test -race ./...
 ```
+
+前端测试按环境与层次划分：
+
+- `vitest.config.ts` 拆分为 `unit`（`node`，不启动 `jsdom`）和 `dom`（`jsdom` + `src/test-setup.ts`）两个 project；零 DOM 依赖的纯逻辑、解析器与静态契约单测归入 `unit`，以减少环境启动开销并防止纯模块意外引入浏览器全局耦合。
+- Composable 状态机单测放在 `src/app/use-*.test.ts`；应用外壳集成测试按域拆分为 `src/App.*.test.ts`（12 个文件），统一复用 `src/test-app-harness.ts`（固定 `navigator.platform = "MacIntel"`、在加载 `@codemirror/view` 前完成平台设置并导出 `EditorView`、预加载异步组件，以及向 `src/app/lazy-views-cold.test.ts` 提供 `preloadLazy: false` 冷加载模式）。`src/App.*.test.ts` 只验证跨组件接线、焦点/Esc 仲裁、单 `EditorView` 生命周期与 IPC 代际隔离，单文件建议保持在 `1,800` 行以内。
+- 涉及 Lezer 语法树的解析器单测在断言同步装饰或补全前应调用 `ensureSyntaxTree` 预热，避免并发冷启动 JIT 时间片导致的解析截断抖动。
 
 快捷键测试按测试声明的应用平台发送修饰键：macOS 只按 ⌘，Windows/Linux 只按 Ctrl，不读取运行测试的宿主平台；涉及 CodeMirror `Mod` 的测试在模块加载前固定 `navigator.platform`。Vitest 默认关闭 CSS 转换（含 `?raw` 导入），样式测试通过 `node:fs` 读取样式并在浏览器 TS 配置下以 `@ts-expect-error` 声明；`vi.waitFor` 每次轮询会推进 fake timers（可能顺带触发编辑器队列计时器）；jsdom 不执行浏览器默认的 `mousedown` 聚焦/失焦和布局计算，涉及焦点时序与滚动锚点的用例需显式模拟。
 

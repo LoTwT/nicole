@@ -10,6 +10,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 
+import { frontmatterEnd } from "./markdown-context";
 import { richContentReplaces } from "./rendering";
 
 interface CodeBlockChunk {
@@ -29,6 +30,7 @@ export function collectCodeBlocks(
   chunks: readonly CodeBlockChunk[];
 } {
   const { state } = view;
+  const metadataEnd = frontmatterEnd(state) ?? 0;
   const treeComplete = tree.length >= state.doc.length;
   const lines: { from: number; decoration: Decoration }[] = [];
   const chunks: CodeBlockChunk[] = [];
@@ -43,6 +45,7 @@ export function collectCodeBlocks(
       from: visible.from,
       to: visible.to,
       enter: (node) => {
+        if (node.name !== "Document" && node.from < metadataEnd) return false;
         if (node.name !== "FencedCode" && node.name !== "CodeBlock") return;
         const info = node.node.getChild("CodeInfo");
         if (

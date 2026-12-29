@@ -50,6 +50,11 @@ describe("command search", () => {
     );
     expect(chinese).toContain("insert.table");
 
+    const comparison = filterCommands(commandRegistry, "只读对照", {
+      matcher,
+    }).map((command) => command.id);
+    expect(comparison).toContain("nav.toggle-comparison");
+
     const withoutAliases = {
       id: "test.heading",
       label: "标题",

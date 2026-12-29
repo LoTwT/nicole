@@ -38,6 +38,7 @@ import {
   rememberRecentFilePath,
   type CommandPaletteMode,
 } from "./app/command-palette";
+import { errorText } from "./app/format";
 import { buildContextMenu } from "./app/context-menu";
 import { classifyLinkDestination, findHeadingByFragment } from "./app/link-navigation";
 import { OUTLINE_PANEL_WIDTH, outlinePlacement } from "./app/outline";
@@ -100,6 +101,7 @@ import {
   normalizeLineEndings,
 } from "./app/line-endings";
 import {
+  folderOpenFailureMessage,
   saveStatusPresentation,
   selectBanner,
   type Banner,
@@ -1738,36 +1740,8 @@ const noFileState = computed(
   () => workspace.value !== null && tabs.value.length === 0,
 );
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function isMissingFolderError(error: unknown): boolean {
   return errorText(error) === MISSING_FOLDER_ERROR;
-}
-
-function folderOpenFailureMessage(error: unknown): string {
-  const text = errorText(error).toLowerCase();
-  if (
-    text.includes("permission denied") ||
-    text.includes("operation not permitted") ||
-    text.includes("access denied")
-  ) {
-    return "没有权限打开这个文件夹";
-  }
-  if (text.includes("not a folder") || text.includes("not a directory")) {
-    return "所选项目不是文件夹";
-  }
-  if (text.includes("folder cannot be opened")) {
-    return "不能把这个文件夹作为工作区";
-  }
-  if (
-    text.includes("folder was not chosen") ||
-    text.includes("folder is not absolute")
-  ) {
-    return "无法打开这个文件夹";
-  }
-  return "打开文件夹失败，请稍后重试";
 }
 
 function showFolderOpenFailure(error: unknown) {

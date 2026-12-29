@@ -80,14 +80,9 @@ export interface GlobalShortcutsOptions {
   documentTarget?: Document;
 }
 
-export interface GlobalShortcutsController {
-  mount: () => void;
-  dispose: () => void;
-}
+export type GlobalShortcutsController = ReturnType<typeof useGlobalShortcuts>;
 
-export function useGlobalShortcuts(
-  options: GlobalShortcutsOptions,
-): GlobalShortcutsController {
+export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
   const win = options.windowTarget ?? window;
   const doc = options.documentTarget ?? document;
   const registry = options.commands ?? commandRegistry;

@@ -63,6 +63,7 @@ src/
     command-palette.ts    命令面板模式、文件/标题筛选与最近文件列表
     context-menu.ts       文件树、根目录和标签页右键菜单，快捷键取自注册表
     file-tree.ts          文件树节点、排序、展开与增量合并
+    format.ts             共享错误文案提取与字节体积格式化
     line-endings.ts       换行风格检测与写回
     link-navigation.ts    链接地址语义、工作区路径分类与标题锚点
     outline.ts            大纲标题过滤、活动章节与布局阈值
@@ -76,6 +77,7 @@ src/
     word-count.ts         字数口径、CJK 统计与恢复副本的字数差
     writing-preferences.ts  写作偏好持久化、阅读排版边界、阅读统计与 CSS 作用域编译
     frontmatter.ts        YAML 表单草稿与 CST 局部修改
+    format.ts             通用错误文案提取与字节大小格式化
     document-export.ts    安全 HTML、资源内嵌与导出样式快照
     link-references.ts    标准 Markdown 链接路径与重命名引用规划
     scroll-synchronization.ts  源行/比例双向同步与监听生命周期
@@ -112,6 +114,7 @@ src/
     UnusedImagesDialog.vue  未引用 assets 图片扫描清单与显式移入废纸篓对话框
     EmptyState.vue        开始写作页与最近文件夹
     FilePreview.vue       非 Markdown 只读预览异步分发壳（按类型路由至图片/文本/表格/占位页）
+    PreviewShell.vue      文本与表格只读预览共用的工具栏、元信息、操作按钮与滚动宿主壳层
     ImagePreview.vue      工作区可见图片的只读预览（缩放、平移、底色切换与外部刷新）
     TextPreview.vue       工作区可见文本与代码文件的只读语法高亮预览
     TablePreview.vue      工作区可见 CSV/TSV 文件的只读表格与原文预览
@@ -145,7 +148,7 @@ src/
     theme.ts              编辑器语法高亮与 CSS 变量主题
     whitespace.ts         标记外首尾 Unicode 空白的统一切分
     wrap.ts               直接键入标记字符时的选区包裹规则
-    rendering/            公式/图表/Callout、语言高亮、安全的只读 Markdown 预览
+    rendering/            Frontmatter/公式/图表/Callout 语法扩展、语言高亮与安全的只读 Markdown 预览
     tables/               GFM 表格网格、源码模型与有界草稿编辑
     writing.ts            专注与打字机模式，不改写文档
     types.ts              对外类型

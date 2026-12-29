@@ -96,11 +96,13 @@ export function findNode(
     if (node.path === path) {
       return node;
     }
-    if (node.children) {
-      const found = findNode(node.children, path);
-      if (found) {
-        return found;
-      }
+    if (
+      node.children &&
+      path.length > node.path.length &&
+      path.charCodeAt(node.path.length) === 47 &&
+      path.startsWith(node.path)
+    ) {
+      return findNode(node.children, path);
     }
   }
   return null;

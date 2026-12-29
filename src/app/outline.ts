@@ -110,12 +110,12 @@ export function activeOutlineHeadingIndex(
   headings: readonly DocumentHeading[],
   topLine: number,
 ): number | null {
-  let active: number | null = null;
-  for (let index = 0; index < headings.length; index += 1) {
-    if (headings[index]!.line > topLine) {
-      break;
-    }
-    active = index;
+  let low = 0;
+  let high = headings.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (headings[mid]!.line <= topLine) low = mid + 1;
+    else high = mid;
   }
-  return active;
+  return low > 0 ? low - 1 : null;
 }

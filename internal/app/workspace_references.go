@@ -9,8 +9,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -67,23 +70,76 @@ func readReferenceSnapshot(root *os.Root) (WorkspaceReferenceSnapshot, error) {
 	if len(files) > maxReferenceFiles {
 		return WorkspaceReferenceSnapshot{}, fmt.Errorf("工作区超过 %d 个 Markdown 文件，无法安全更新引用", maxReferenceFiles)
 	}
-	result := WorkspaceReferenceSnapshot{Files: make([]WorkspaceReferenceDocument, 0, len(files))}
+	if len(files) == 0 {
+		return WorkspaceReferenceSnapshot{Files: []WorkspaceReferenceDocument{}}, nil
+	}
+
+	dirCache := newVerifiedDirCache(root)
+	defer dirCache.close()
+
+	docs := make([]WorkspaceReferenceDocument, len(files))
+	errs := make([]error, len(files))
+	workers := runtime.GOMAXPROCS(0)
+	if workers > len(files) {
+		workers = len(files)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+
+	var nextIndex atomic.Int64
+	var totalBytes atomic.Int64
+	var stopWorkers atomic.Bool
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for {
+				if stopWorkers.Load() {
+					return
+				}
+				i := int(nextIndex.Add(1) - 1)
+				if i >= len(files) {
+					return
+				}
+				file := files[i]
+				data, readErr := readRegularFileCached(dirCache, file, maxReferenceFileBytes, stopWorkers.Load, nil)
+				if readErr != nil {
+					if stopWorkers.Load() {
+						return
+					}
+					errs[i] = fmt.Errorf("无法检查引用文件 %s：%w", file, readErr)
+					stopWorkers.Store(true)
+					return
+				}
+				if !utf8.Valid(data) {
+					errs[i] = fmt.Errorf("文件 %s 不是 UTF-8，重命名前请先处理编码", file)
+					stopWorkers.Store(true)
+					return
+				}
+				if totalBytes.Add(int64(len(data))) > maxReferenceTotalBytes {
+					errs[i] = fmt.Errorf("Markdown 内容合计超过 20 MiB，无法安全更新引用")
+					stopWorkers.Store(true)
+					return
+				}
+				docs[i] = WorkspaceReferenceDocument{Path: file, Content: string(data)}
+			}
+		}()
+	}
+	wg.Wait()
+
 	total := 0
-	for _, file := range files {
-		data, err := readRegularFile(root, file, maxReferenceFileBytes, func() bool { return false })
-		if err != nil {
-			return WorkspaceReferenceSnapshot{}, fmt.Errorf("无法检查引用文件 %s：%w", file, err)
+	for i := range files {
+		if errs[i] != nil {
+			return WorkspaceReferenceSnapshot{}, errs[i]
 		}
-		if !utf8.Valid(data) {
-			return WorkspaceReferenceSnapshot{}, fmt.Errorf("文件 %s 不是 UTF-8，重命名前请先处理编码", file)
-		}
-		total += len(data)
+		total += len(docs[i].Content)
 		if total > maxReferenceTotalBytes {
 			return WorkspaceReferenceSnapshot{}, fmt.Errorf("Markdown 内容合计超过 20 MiB，无法安全更新引用")
 		}
-		result.Files = append(result.Files, WorkspaceReferenceDocument{Path: file, Content: string(data)})
 	}
-	return result, nil
+	return WorkspaceReferenceSnapshot{Files: docs}, nil
 }
 
 type referenceBackupEntry struct {
@@ -202,7 +258,7 @@ func (w *Workspace) renameEntryWithReferences(request WorkspaceReferenceRenameRe
 		return WorkspaceReferenceRenameResult{}, err
 	}
 	defer root.Close()
-	if err := referenceTargetAbsent(root, target); err != nil {
+	if err := referenceTargetAbsent(root, source, sourceInfo, target); err != nil {
 		return WorkspaceReferenceRenameResult{}, err
 	}
 	if err := verifyReferenceSnapshot(root, expected); err != nil {
@@ -282,7 +338,7 @@ func (w *Workspace) renameEntryWithReferences(request WorkspaceReferenceRenameRe
 		cleanStage()
 		return WorkspaceReferenceRenameResult{}, fmt.Errorf("重命名来源已变化，操作已取消")
 	}
-	if err := referenceTargetAbsent(root, target); err != nil {
+	if err := referenceTargetAbsent(root, source, currentSource, target); err != nil {
 		cleanStage()
 		return WorkspaceReferenceRenameResult{}, err
 	}
@@ -347,10 +403,15 @@ func referenceUpdatedPaths(manifest referenceBackupManifest) []string {
 	return result
 }
 
-func referenceTargetAbsent(root *os.Root, target string) error {
-	if _, err := root.Lstat(filepath.FromSlash(target)); err == nil {
+func referenceTargetAbsent(root *os.Root, source string, sourceInfo fs.FileInfo, target string) error {
+	targetInfo, err := root.Lstat(filepath.FromSlash(target))
+	if err == nil {
+		if sourceInfo != nil && strings.EqualFold(source, target) && os.SameFile(sourceInfo, targetInfo) {
+			return nil
+		}
 		return fmt.Errorf("%w: %s", errTargetExists, target)
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -408,12 +469,11 @@ func (w *Workspace) rollbackReferenceRename(root *os.Root, rootPath, source, tar
 			w.recordDiskHash(rootPath, entry.NewPath, entry.NewPath, original)
 		}
 	}
-	if err := referenceTargetAbsent(root, source); err != nil {
+	current, statErr := root.Lstat(filepath.FromSlash(target))
+	if err := referenceTargetAbsent(root, target, current, source); err != nil {
 		failures = append(failures, err)
 	} else {
-		current, err := root.Lstat(filepath.FromSlash(target))
-
-		safe := err == nil && os.SameFile(sourceInfo, current)
+		safe := statErr == nil && os.SameFile(sourceInfo, current)
 		if !safe && !sourceInfo.IsDir() {
 			data, _, readErr := readReferenceBytes(root, target)
 			original, tracked := expected[source]

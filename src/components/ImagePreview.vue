@@ -8,6 +8,7 @@ import {
   watch,
 } from "vue";
 
+import { formatByteSize } from "../app/format";
 import { revealLabel, type AppPlatform } from "../app/platform";
 import AppIcon from "./AppIcon.vue";
 
@@ -83,15 +84,7 @@ let panState: {
   scrollTop: number;
 } | null = null;
 
-const sizeLabel = computed(() => {
-  if (props.size < 1024) {
-    return `${props.size} B`;
-  }
-  if (props.size < 1024 * 1024) {
-    return `${(props.size / 1024).toFixed(1)} KB`;
-  }
-  return `${(props.size / (1024 * 1024)).toFixed(1)} MB`;
-});
+const sizeLabel = computed(() => formatByteSize(props.size));
 
 const resolutionLabel = computed(() => {
   const size = naturalSize.value;
@@ -300,18 +293,21 @@ async function applyZoomWithAnchor(
   scroller.scrollTop = Math.max(0, contentY - anchorY);
 }
 
-function zoomIn(clientX?: number, clientY?: number) {
-  if (!canZoomControls.value) return;
-  const next = ZOOM_STEPS.find((step) => step > effectiveScale.value + 0.01);
-  if (next === undefined) return;
+function setManualScale(scale: number, clientX?: number, clientY?: number) {
   void applyZoomWithAnchor(
     () => {
       zoomMode.value = "manual";
-      manualScale.value = next;
+      manualScale.value = scale;
     },
     clientX,
     clientY,
   );
+}
+
+function zoomIn(clientX?: number, clientY?: number) {
+  if (!canZoomControls.value) return;
+  const next = ZOOM_STEPS.find((step) => step > effectiveScale.value + 0.01);
+  if (next !== undefined) setManualScale(next, clientX, clientY);
 }
 
 function zoomOut(clientX?: number, clientY?: number) {
@@ -324,15 +320,7 @@ function zoomOut(clientX?: number, clientY?: number) {
       break;
     }
   }
-  if (next === undefined) return;
-  void applyZoomWithAnchor(
-    () => {
-      zoomMode.value = "manual";
-      manualScale.value = next;
-    },
-    clientX,
-    clientY,
-  );
+  if (next !== undefined) setManualScale(next, clientX, clientY);
 }
 
 function setFit() {
@@ -344,28 +332,13 @@ function setFit() {
 
 function setActualSize(clientX?: number, clientY?: number) {
   if (!canZoomControls.value) return;
-  void applyZoomWithAnchor(
-    () => {
-      zoomMode.value = "manual";
-      manualScale.value = 1;
-    },
-    clientX,
-    clientY,
-  );
+  setManualScale(1, clientX, clientY);
 }
 
 function toggleScalePreset(clientX?: number, clientY?: number) {
   if (!canZoomControls.value) return;
   if (zoomMode.value === "fit") {
-    const target = fitScale.value < 0.999 ? 1 : 2;
-    void applyZoomWithAnchor(
-      () => {
-        zoomMode.value = "manual";
-        manualScale.value = target;
-      },
-      clientX,
-      clientY,
-    );
+    setManualScale(fitScale.value < 0.999 ? 1 : 2, clientX, clientY);
     return;
   }
   setFit();
@@ -627,25 +600,24 @@ watch(
 
 watch(
   scrollerEl,
-  (el, previous) => {
-    if (previous) {
-      resizeObserver?.unobserve(previous);
-      previous.removeEventListener("wheel", handleWheel);
-      previous.removeEventListener("gesturestart", handleGestureStart);
-      previous.removeEventListener("gesturechange", handleGestureChange);
-      previous.removeEventListener("gestureend", handleGestureEnd);
+  (el, _previous, onCleanup) => {
+    if (!el) return;
+    el.addEventListener("wheel", handleWheel, { passive: false });
+    el.addEventListener("gesturestart", handleGestureStart, { passive: false });
+    el.addEventListener("gesturechange", handleGestureChange, { passive: false });
+    el.addEventListener("gestureend", handleGestureEnd, { passive: false });
+    if (typeof ResizeObserver === "function") {
+      resizeObserver ??= new ResizeObserver(measureCanvas);
+      resizeObserver.observe(el);
     }
-    if (el) {
-      el.addEventListener("wheel", handleWheel, { passive: false });
-      el.addEventListener("gesturestart", handleGestureStart, { passive: false });
-      el.addEventListener("gesturechange", handleGestureChange, { passive: false });
-      el.addEventListener("gestureend", handleGestureEnd, { passive: false });
-      if (typeof ResizeObserver === "function") {
-        resizeObserver ??= new ResizeObserver(measureCanvas);
-        resizeObserver.observe(el);
-      }
-      measureCanvas();
-    }
+    measureCanvas();
+    onCleanup(() => {
+      resizeObserver?.unobserve(el);
+      el.removeEventListener("wheel", handleWheel);
+      el.removeEventListener("gesturestart", handleGestureStart);
+      el.removeEventListener("gesturechange", handleGestureChange);
+      el.removeEventListener("gestureend", handleGestureEnd);
+    });
   },
   { flush: "post" },
 );
@@ -664,13 +636,6 @@ onBeforeUnmount(() => {
   endPan();
   resizeObserver?.disconnect();
   resizeObserver = null;
-  const scroller = scrollerEl.value;
-  if (scroller) {
-    scroller.removeEventListener("wheel", handleWheel);
-    scroller.removeEventListener("gesturestart", handleGestureStart);
-    scroller.removeEventListener("gesturechange", handleGestureChange);
-    scroller.removeEventListener("gestureend", handleGestureEnd);
-  }
   imgEl.value?.removeAttribute("src");
 });
 </script>

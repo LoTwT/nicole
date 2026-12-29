@@ -45,6 +45,7 @@ interface LinkRefCandidate {
   stage: "await-label" | "await-url";
   readonly containerDepth: number;
   labelChars: number;
+  hasNonWs: boolean;
 }
 
 interface ScanBudget {
@@ -115,7 +116,7 @@ function parseLinkRefLabelPrefix(
   end: number,
 ):
   | { readonly kind: "closed"; readonly afterColon: number }
-  | { readonly kind: "open"; readonly labelChars: number }
+  | { readonly kind: "open"; readonly labelChars: number; readonly hasNonWs: boolean }
   | null {
   if (start >= end || raw.charCodeAt(start) !== 91) return null;
   let pos = start + 1;
@@ -139,7 +140,7 @@ function parseLinkRefLabelPrefix(
     pos += 1;
   }
   if (pos === end && end - (start + 1) <= 1000) {
-    return { kind: "open", labelChars: end - (start + 1) };
+    return { kind: "open", labelChars: end - (start + 1), hasNonWs };
   }
   return null;
 }
@@ -1146,8 +1147,6 @@ function* scanDocumentHeadings(
             interrupts = yield* isGfmTableStart(doc, number, raw, contentStart, trimEnd, activeContainers, budget);
           }
         }
-      } else {
-        interrupts = true;
       }
       if (!interrupts && paragraph !== null) {
         linkRefCandidate = null;
@@ -1400,17 +1399,26 @@ function* scanDocumentHeadings(
           let escaped = false;
           let closedAt = -1;
           let failed = false;
+          let hasNonWs = cand.hasNonWs;
           while (pos < searchLimit) {
             const ch = raw.charCodeAt(pos);
             if (escaped) escaped = false;
             else if (ch === 93) {
+              if (!hasNonWs) {
+                failed = true;
+                break;
+              }
               closedAt = pos;
               break;
-            } else if (ch === 91) {
-              failed = true;
-              break;
-            } else if (ch === 92) {
-              escaped = true;
+            } else {
+              if (!isSpaceOrTab(ch)) hasNonWs = true;
+              if (ch === 91) {
+                failed = true;
+                break;
+              }
+              if (ch === 92) {
+                escaped = true;
+              }
             }
             pos += 1;
           }
@@ -1418,6 +1426,7 @@ function* scanDocumentHeadings(
             const dest = yield* parseLinkRefDestAndTitle(raw, closedAt + 2, trimEnd, true, budget);
             if (dest === "empty") {
               cand.stage = "await-url";
+              cand.hasNonWs = hasNonWs;
               const text = yield* copySliceChunked(raw, contentStart, trimEnd, budget);
               pushParagraph(number, lineObj.from, text, false);
               nextLine = number + 1;
@@ -1434,6 +1443,7 @@ function* scanDocumentHeadings(
             }
           } else if (!failed && pos === trimEnd && cand.labelChars + (trimEnd - contentStart) + 1 <= 1000) {
             cand.labelChars += trimEnd - contentStart + 1;
+            cand.hasNonWs = hasNonWs;
             const text = yield* copySliceChunked(raw, contentStart, trimEnd, budget);
             pushParagraph(number, lineObj.from, text, false);
             nextLine = number + 1;
@@ -1453,6 +1463,7 @@ function* scanDocumentHeadings(
               stage: "await-label",
               containerDepth: containers.length,
               labelChars: label.labelChars + 1,
+              hasNonWs: label.hasNonWs,
             };
             const text = yield* copySliceChunked(raw, contentStart, trimEnd, budget);
             pushParagraph(number, lineObj.from, text, openedNewContainer);
@@ -1466,6 +1477,7 @@ function* scanDocumentHeadings(
               stage: "await-url",
               containerDepth: containers.length,
               labelChars: 0,
+              hasNonWs: true,
             };
             const text = yield* copySliceChunked(raw, contentStart, trimEnd, budget);
             pushParagraph(number, lineObj.from, text, openedNewContainer);

@@ -30,7 +30,7 @@ import { calloutHeading } from "./syntax";
 import { extraCodeHighlighter } from "./text-utils";
 import "./rendering.css";
 
-export { mathMarkdown } from "./syntax";
+export { frontmatterMarkdown, mathMarkdown } from "./syntax";
 
 export const codeLanguageHighlighting = [
   syntaxHighlighting(extraCodeHighlighter),

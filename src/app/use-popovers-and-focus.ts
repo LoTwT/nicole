@@ -94,25 +94,29 @@ export function focusedControl(doc: Document = document): HTMLElement | null {
     : null;
 }
 
+const SIDEBAR_FOCUS_PAIRS: readonly (readonly [string, string])[] = [
+  ['[data-theme-toggle="status"]', '[data-theme-toggle="sidebar"]'],
+  ['[data-theme-toggle="sidebar"]', '[data-theme-toggle="status"]'],
+  ['[data-settings-button="status"]', '[data-settings-button="sidebar"]'],
+  ['[data-settings-button="sidebar"]', '[data-settings-button="status"]'],
+];
+
 export function focusAfterRemovedSidebarControl(
   removed: HTMLElement | null,
   doc: Document = document,
 ): boolean {
-  if (removed === null) {
-    return false;
-  }
+  if (removed === null) return false;
   let target: HTMLElement | null = null;
-  if (removed.matches('[data-theme-toggle="status"]')) {
-    target = doc.querySelector<HTMLElement>('[data-theme-toggle="sidebar"]');
-  } else if (removed.matches('[data-theme-toggle="sidebar"]')) {
-    target = doc.querySelector<HTMLElement>('[data-theme-toggle="status"]');
-  } else if (removed.matches('[data-settings-button="status"]')) {
-    target = doc.querySelector<HTMLElement>('[data-settings-button="sidebar"]');
-  } else if (removed.matches('[data-settings-button="sidebar"]')) {
-    target = doc.querySelector<HTMLElement>('[data-settings-button="status"]');
-  } else if (
-    removed.matches("[data-sidebar-toggle], [data-sidebar-hide]") ||
-    removed.closest("aside") !== null
+  for (const [from, to] of SIDEBAR_FOCUS_PAIRS) {
+    if (removed.matches(from)) {
+      target = doc.querySelector<HTMLElement>(to);
+      break;
+    }
+  }
+  if (
+    target === null &&
+    (removed.matches("[data-sidebar-toggle], [data-sidebar-hide]") ||
+      removed.closest("aside") !== null)
   ) {
     target =
       doc.querySelector<HTMLElement>("[data-sidebar-hide]") ??
@@ -129,16 +133,10 @@ export function restoreElementOnNextTick(
 ): void {
   const onlyIfUnfocused = options.onlyIfUnfocused ?? true;
   void nextTick().then(() => {
-    if (onlyIfUnfocused && focusedControl(doc) !== null) {
-      return;
-    }
-    if (options.beforeOrigin?.()) {
-      return;
-    }
+    if (onlyIfUnfocused && focusedControl(doc) !== null) return;
+    if (options.beforeOrigin?.()) return;
     if (!options.skipOriginFocus && origin?.isConnected) {
-      if (doc.activeElement !== origin) {
-        origin.focus();
-      }
+      if (doc.activeElement !== origin) origin.focus();
       return;
     }
     options.fallback?.(origin);
@@ -149,47 +147,30 @@ export function createFocusReturnTracker(
   doc: Document = document,
 ): FocusReturnTracker {
   let origin: HTMLElement | null = null;
-
-  function capture(fallbackElement: HTMLElement | null = null) {
-    origin = focusedControl(doc) ?? fallbackElement;
-    return origin;
-  }
-
-  function peek() {
-    return origin;
-  }
-
-  function set(element: HTMLElement | null) {
-    origin = element;
-  }
-
-  function take() {
+  const take = () => {
     const captured = origin;
     origin = null;
     return captured;
-  }
-
-  function clear() {
-    origin = null;
-  }
-
-  function restoreOnNextTick(
-    options: FocusReturnRestoreOptions & { restoreFocus?: boolean } = {},
-  ) {
-    const captured = take();
-    if (options.restoreFocus === false) {
-      return;
-    }
-    restoreElementOnNextTick(captured, options, doc);
-  }
-
+  };
   return {
-    capture,
-    peek,
-    set,
+    capture: (fallbackElement: HTMLElement | null = null) =>
+      (origin = focusedControl(doc) ?? fallbackElement),
+    peek: () => origin,
+    set: (element: HTMLElement | null) => {
+      origin = element;
+    },
     take,
-    clear,
-    restoreOnNextTick,
+    clear: () => {
+      origin = null;
+    },
+    restoreOnNextTick: (
+      options: FocusReturnRestoreOptions & { restoreFocus?: boolean } = {},
+    ) => {
+      const captured = take();
+      if (options.restoreFocus !== false) {
+        restoreElementOnNextTick(captured, options, doc);
+      }
+    },
   };
 }
 

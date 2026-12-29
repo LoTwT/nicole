@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { formatByteSize as formatSize } from "../app/format";
 import { workspaceImageUrl } from "../image-url";
 import type { UnusedImagesReport } from "../services/backend";
 import AppDialog from "./AppDialog.vue";
@@ -209,12 +210,6 @@ function toggleAll() {
   } else {
     selected.value = new Set(items.value.map((item) => item.path));
   }
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function submit() {

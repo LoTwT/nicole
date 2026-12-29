@@ -1,4 +1,5 @@
 import type { LargeDocumentReason } from "../editor/large-document";
+import { errorText } from "./format";
 
 export type SavePhase = "idle" | "editing" | "saving" | "saved" | "failed" | "mixed" | "paused";
 
@@ -92,6 +93,30 @@ export function saveFailureMessage(error: string): string {
     return "文件类型发生变化，无法保存";
   }
   return "保存失败，请稍后重试";
+}
+
+export function folderOpenFailureMessage(error: unknown): string {
+  const text = errorText(error).toLowerCase();
+  if (
+    text.includes("permission denied") ||
+    text.includes("operation not permitted") ||
+    text.includes("access denied")
+  ) {
+    return "没有权限打开这个文件夹";
+  }
+  if (text.includes("not a folder") || text.includes("not a directory")) {
+    return "所选项目不是文件夹";
+  }
+  if (text.includes("folder cannot be opened")) {
+    return "不能把这个文件夹作为工作区";
+  }
+  if (
+    text.includes("folder was not chosen") ||
+    text.includes("folder is not absolute")
+  ) {
+    return "无法打开这个文件夹";
+  }
+  return "打开文件夹失败，请稍后重试";
 }
 
 function formatMegabytes(bytes: number): string {

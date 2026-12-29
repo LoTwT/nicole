@@ -102,46 +102,11 @@ export interface WorkspaceNavigationOptions {
   onActiveTabChanged?: (id: number | null, previous: number | null) => void;
 }
 
-export interface WorkspaceNavigationController {
-  currentWorkspaceContext: () => WorkspaceState | null;
-  isCurrentWorkspace: (root: string, generation: number) => boolean;
-  getTabNavigationRevision: () => number;
-  getSettingsEntryRevision: () => number;
-  noteExplicitSettingsEntry: () => void;
-  getOrdinaryOpenActivationRevision: () => number;
-  invalidateOlderOrdinaryOpens: () => void;
-  latestCurrentSingleOpenRequest: (
-    requests: readonly number[],
-  ) => number | undefined;
-  beginWorkspaceNavigationIntent: () => number;
-  nextSearchNavigationSequence: () => number;
-  isSearchNavigationSequenceCurrent: (sequence: number) => boolean;
-  nextLinkNavigationSequence: () => number;
-  isLinkNavigationSequenceCurrent: (sequence: number) => boolean;
-  captureWorkspaceActivation: (
-    tab: DocumentTabModel,
-    navigationIntent: number,
-  ) => WorkspaceActivation | null;
-  workspaceActivationCurrent: (activation: WorkspaceActivation) => boolean;
-  captureNavigationSource: (
-    navigationIntent: number,
-  ) => NavigationSourceSnapshot;
-  sourceDialogCurrent: (source: NavigationSourceSnapshot) => boolean;
-  navigationSourceCurrent: (source: NavigationSourceSnapshot) => boolean;
-  workspaceOpenRequestCurrent: (request: WorkspaceOpenRequest) => boolean;
-  latestCurrentWorkspaceOpenRequest: (
-    requests: readonly WorkspaceOpenRequest[],
-  ) => WorkspaceOpenRequest | undefined;
-  grantWorkspaceOpenHandoff: (
-    request: WorkspaceOpenRequest,
-    activation: WorkspaceActivation,
-  ) => void;
-  dispose: () => void;
-}
+export type WorkspaceNavigationController = ReturnType<
+  typeof useWorkspaceNavigation
+>;
 
-export function useWorkspaceNavigation(
-  options: WorkspaceNavigationOptions,
-): WorkspaceNavigationController {
+export function useWorkspaceNavigation(options: WorkspaceNavigationOptions) {
   let tabNavigationRevision = 0;
   let settingsEntryRevision = 0;
   let searchNavigationSequence = 0;
@@ -160,40 +125,27 @@ export function useWorkspaceNavigation(
     { flush: "sync" },
   );
 
-  function currentWorkspaceContext(): WorkspaceState | null {
+  const currentWorkspaceContext = (): WorkspaceState | null => {
     const current = options.workspace.value;
     return current === null
       ? null
       : { root: current.root, generation: current.generation };
-  }
+  };
 
-  function isCurrentWorkspace(root: string, generation: number): boolean {
-    return (
-      options.workspace.value !== null &&
-      options.workspace.value.root === root &&
-      options.workspace.value.generation === generation
-    );
-  }
+  const isCurrentWorkspace = (root: string, generation: number): boolean =>
+    options.workspace.value !== null &&
+    options.workspace.value.root === root &&
+    options.workspace.value.generation === generation;
 
-  function getTabNavigationRevision(): number {
-    return tabNavigationRevision;
-  }
-
-  function getSettingsEntryRevision(): number {
-    return settingsEntryRevision;
-  }
-
-  function noteExplicitSettingsEntry() {
+  const getTabNavigationRevision = () => tabNavigationRevision;
+  const getSettingsEntryRevision = () => settingsEntryRevision;
+  const noteExplicitSettingsEntry = () => {
     settingsEntryRevision += 1;
-  }
-
-  function getOrdinaryOpenActivationRevision(): number {
-    return ordinaryOpenActivationRevision;
-  }
-
-  function invalidateOlderOrdinaryOpens() {
+  };
+  const getOrdinaryOpenActivationRevision = () => ordinaryOpenActivationRevision;
+  const invalidateOlderOrdinaryOpens = () => {
     ordinaryOpenActivationRevision += 1;
-  }
+  };
 
   function latestCurrentSingleOpenRequest(
     requests: readonly number[],
@@ -205,28 +157,13 @@ export function useWorkspaceNavigation(
     return undefined;
   }
 
-  function beginWorkspaceNavigationIntent(): number {
-    workspaceNavigationIntentRevision += 1;
-    return workspaceNavigationIntentRevision;
-  }
-
-  function nextSearchNavigationSequence(): number {
-    searchNavigationSequence += 1;
-    return searchNavigationSequence;
-  }
-
-  function isSearchNavigationSequenceCurrent(sequence: number): boolean {
-    return searchNavigationSequence === sequence;
-  }
-
-  function nextLinkNavigationSequence(): number {
-    linkNavigationSequence += 1;
-    return linkNavigationSequence;
-  }
-
-  function isLinkNavigationSequenceCurrent(sequence: number): boolean {
-    return linkNavigationSequence === sequence;
-  }
+  const beginWorkspaceNavigationIntent = () => ++workspaceNavigationIntentRevision;
+  const nextSearchNavigationSequence = () => ++searchNavigationSequence;
+  const isSearchNavigationSequenceCurrent = (sequence: number) =>
+    searchNavigationSequence === sequence;
+  const nextLinkNavigationSequence = () => ++linkNavigationSequence;
+  const isLinkNavigationSequenceCurrent = (sequence: number) =>
+    linkNavigationSequence === sequence;
 
   function captureDialog(): LinkImageDialogSnapshot {
     return captureLinkImageDialogSnapshot(

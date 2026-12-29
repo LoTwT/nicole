@@ -258,4 +258,11 @@ describe("UI spec static contracts (docs/specs/ui.md)", () => {
     }
     expect(violations).toEqual([]);
   });
+
+  it("isolates CodeMirror layers inside the App editor host", () => {
+    const appTemplate = extractRootTemplate(vueSources["./App.vue"] ?? "");
+    const hostTag = appTemplate.match(/<[^>]*\bdata-editor-host\b[^>]*>/);
+    expect(hostTag).not.toBeNull();
+    expect(hostTag![0]).toMatch(/\bisolate\b/);
+  });
 });

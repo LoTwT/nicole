@@ -100,14 +100,14 @@ const sections = computed(() => {
 
 function attachRecordingListeners() {
   window.addEventListener("keydown", handleWindowKeydown, true);
-  window.addEventListener("pointerdown", handleWindowPointerDown, true);
-  window.addEventListener("focusin", handleWindowFocusIn, true);
+  window.addEventListener("pointerdown", handleWindowOutsideInteraction, true);
+  window.addEventListener("focusin", handleWindowOutsideInteraction, true);
 }
 
 function detachRecordingListeners() {
   window.removeEventListener("keydown", handleWindowKeydown, true);
-  window.removeEventListener("pointerdown", handleWindowPointerDown, true);
-  window.removeEventListener("focusin", handleWindowFocusIn, true);
+  window.removeEventListener("pointerdown", handleWindowOutsideInteraction, true);
+  window.removeEventListener("focusin", handleWindowOutsideInteraction, true);
 }
 
 watch(recordingId, (next, prev) => {
@@ -193,20 +193,7 @@ function confirmReplaceConflict() {
   );
 }
 
-function handleWindowPointerDown(event: PointerEvent) {
-  const activeId = recordingId.value;
-  if (activeId === null) return;
-  const target = event.target;
-  if (
-    target instanceof HTMLElement &&
-    target.closest(`[data-shortcut-row="${activeId}"]`) !== null
-  ) {
-    return;
-  }
-  stopRecording();
-}
-
-function handleWindowFocusIn(event: FocusEvent) {
+function handleWindowOutsideInteraction(event: Event) {
   const activeId = recordingId.value;
   if (activeId === null) return;
   const target = event.target;
