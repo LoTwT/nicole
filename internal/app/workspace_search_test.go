@@ -580,3 +580,51 @@ func TestSearchRecordsAnchorBoundaries(t *testing.T) {
 		t.Fatalf("document-end match end line = %#v", match)
 	}
 }
+
+func TestSearchEnforcesPerFileByteLimit(t *testing.T) {
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "small.md"), []byte("needle\n"))
+	oversized := filepath.Join(root, "oversized.md")
+	f, err := os.Create(oversized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(searchMaxFileBytes + 1); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	workspace := openTestWorkspace(t, root)
+	_, err = collectSearch(t, workspace, SearchRequest{Query: "needle"})
+	if !errors.Is(err, errFileReadLimit) {
+		t.Fatalf("search with file > searchMaxFileBytes = %v, want %v", err, errFileReadLimit)
+	}
+}
+
+func TestSearchBatchLimitTrimsAcrossMultipleFiles(t *testing.T) {
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "a.md"), []byte(strings.Repeat("x ", 997)+"\n"))
+	bLine1 := "x x x x x"
+	mustWriteFile(t, filepath.Join(root, "b.md"), []byte(bLine1+"\nx x\n"))
+	mustWriteFile(t, filepath.Join(root, "c.md"), []byte("x x x\n"))
+
+	workspace := openTestWorkspace(t, root)
+	parts := runSearch(t, workspace, SearchRequest{Query: "x"})
+	done := searchDone(t, parts)
+	if done.FileCount != 2 || done.MatchCount != 1000 || !done.Truncated {
+		t.Fatalf("done = %#v, want FileCount=2 MatchCount=1000 Truncated=true", done)
+	}
+	lines := searchLineParts(parts)
+	if len(lines) != 2 {
+		t.Fatalf("lines = %#v, want 2 lines (one from a.md, one from b.md)", lines)
+	}
+	if lines[1].Path != "b.md" || lines[1].Line != 1 || len(lines[1].Matches) != 3 {
+		t.Fatalf("trimmed b.md line = %#v, want 3 matches on line 1", lines[1])
+	}
+	if lines[1].LineFingerprint != mustFingerprint(t, bLine1) {
+		t.Fatalf("trimmed b.md LineFingerprint = %q, want %q", lines[1].LineFingerprint, mustFingerprint(t, bLine1))
+	}
+}

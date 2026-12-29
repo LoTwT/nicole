@@ -224,16 +224,20 @@ func (w *Workspace) takeFolderDrop(token string) (string, error) {
 }
 
 func (w *Workspace) CloseWorkspace() error {
-	root, _ := w.state.snapshot()
+	w.state.mu.Lock()
+	root := w.state.root
 	if root == "" {
+		w.state.mu.Unlock()
 		return errNoWorkspace
 	}
+	w.state.root = ""
+	w.state.generation++
 	var keep []string
 	if w.openSingleFiles != nil {
 		keep = w.openSingleFiles()
 	}
 	w.hashes.clearUnder(root, keep)
-	w.state.replace("")
+	w.state.mu.Unlock()
 	if w.settings != nil {
 
 		_ = w.settings.recordRecentFolder(root)
@@ -354,15 +358,19 @@ func (w *Workspace) open(root string) (WorkspaceFolder, error) {
 	if err != nil {
 		return WorkspaceFolder{}, err
 	}
-	previousRoot, _ := w.state.snapshot()
-	generation := w.state.replace(resolved)
-	if previousRoot != "" && previousRoot != resolved {
+	w.state.mu.Lock()
+	previousRoot := w.state.root
+	w.state.root = resolved
+	w.state.generation++
+	generation := w.state.generation
+	if previousRoot != "" {
 		var keep []string
 		if w.openSingleFiles != nil {
 			keep = w.openSingleFiles()
 		}
 		w.hashes.clearUnder(previousRoot, keep)
 	}
+	w.state.mu.Unlock()
 	if w.settings != nil {
 
 		_ = w.settings.recordRecentFolder(resolved)
@@ -480,7 +488,7 @@ func isWorkspaceTempName(name string) bool {
 }
 
 func (w *Workspace) ReadFile(rel string) (string, error) {
-	root, _ := w.state.snapshot()
+	root, generation := w.state.snapshot()
 	if root == "" {
 		return "", errNoWorkspace
 	}
@@ -504,7 +512,7 @@ func (w *Workspace) ReadFile(rel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	w.recordDiskHash(root, rel, target, data)
+	w.recordDiskHashForGeneration(root, generation, rel, target, data)
 	return string(data), nil
 }
 
@@ -512,11 +520,30 @@ func (w *Workspace) recordDiskHash(root, requested, target string, data []byte) 
 	if w.hashes == nil {
 		return
 	}
+	sum := hashBytesHex(data)
 	targetPath := filepath.Join(root, filepath.FromSlash(target))
-	w.hashes.record(targetPath, data)
+	w.hashes.recordHex(targetPath, sum)
 	requestedPath := filepath.Join(root, filepath.FromSlash(requested))
 	if requestedPath != targetPath {
-		w.hashes.record(requestedPath, data)
+		w.hashes.recordHex(requestedPath, sum)
+	}
+}
+
+func (w *Workspace) recordDiskHashForGeneration(root string, generation int, requested, target string, data []byte) {
+	if w.hashes == nil {
+		return
+	}
+	sum := hashBytesHex(data)
+	targetPath := filepath.Join(root, filepath.FromSlash(target))
+	requestedPath := filepath.Join(root, filepath.FromSlash(requested))
+	w.state.mu.RLock()
+	defer w.state.mu.RUnlock()
+	if w.state.root != root || w.state.generation != generation {
+		return
+	}
+	w.hashes.recordHex(targetPath, sum)
+	if requestedPath != targetPath {
+		w.hashes.recordHex(requestedPath, sum)
 	}
 }
 
@@ -552,7 +579,7 @@ func (w *Workspace) WriteFile(rel, content string, generation int) error {
 			w.writes.forget(target)
 			return err
 		}
-		w.recordDiskHash(root, rel, target, []byte(content))
+		w.recordDiskHashForGeneration(root, generation, rel, target, []byte(content))
 		return nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
@@ -568,7 +595,7 @@ func (w *Workspace) WriteFile(rel, content string, generation int) error {
 		w.writes.forget(target)
 		return err
 	}
-	w.recordDiskHash(root, rel, target, []byte(content))
+	w.recordDiskHashForGeneration(root, generation, rel, target, []byte(content))
 	return nil
 }
 
