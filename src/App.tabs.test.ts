@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  appSetupState,
   appState,
   button,
   closeTabNamed,
@@ -1106,5 +1107,135 @@ describe("tab persistence on close", () => {
       "# Single edited\n",
     );
     expect(mocks.finishClose).toHaveBeenCalledWith(55, true);
+  });
+
+  it("downgrades clean workspace tabs renamed to visible non-markdown into preview tabs and deduplicates existing preview targets", async () => {
+    await mountApp();
+    await setupWorkspace({
+      "a.md": "# A\n",
+      "b.md": "# B\n",
+    });
+    mocks.inspectTreeFile.mockResolvedValue({
+      name: "a.txt",
+      path: "a.txt",
+      isDir: false,
+      isMarkdown: false,
+      size: 64,
+      previewKind: "text",
+      openPolicy: "direct",
+    });
+    mocks.readPreviewText.mockResolvedValue({
+      content: "# A\n",
+      size: 64,
+      openPolicy: "direct",
+    });
+
+    await openPath("/notes/a.md");
+    expect(appState.host.querySelector(".cm-editor")).not.toBeNull();
+
+    appState.watchEvents?.([
+      { op: "rename", oldPath: "a.md", path: "a.txt", isDir: false },
+    ]);
+    await settle();
+
+    expect(appState.host.querySelector(".cm-editor")).toBeNull();
+    expect(appState.host.querySelector("[data-file-preview]")).not.toBeNull();
+    expect(mocks.inspectTreeFile).toHaveBeenCalledWith("a.txt", 1);
+    const downgraded = appSetupState().tabs.find(
+      (tab: { path: string }) => tab.path === "a.txt",
+    );
+    expect(downgraded?.kind).toBe("preview");
+
+    await openPath("/notes/b.md");
+    expect(tabElements()).toHaveLength(2);
+    appState.watchEvents?.([
+      { op: "rename", oldPath: "b.md", path: "a.txt", isDir: false },
+    ]);
+    await settle();
+
+    expect(tabElements()).toHaveLength(1);
+    expect(appState.host.querySelector(".cm-editor")).toBeNull();
+    expect(appSetupState().tabs).toHaveLength(1);
+    expect(appSetupState().tabs[0].kind).toBe("preview");
+    expect(appSetupState().tabs[0].path).toBe("a.txt");
+  });
+
+  it("closes clean workspace and excluded preview tabs moved into hidden paths or node_modules without recording closed history", async () => {
+    vi.useFakeTimers();
+    await mountApp();
+    await setupWorkspace({
+      "notes/a.md": "# A\n",
+      "keep.md": "# Keep\n",
+    });
+    await openPath("/notes/notes/a.md");
+    await openPath("/notes/keep.md");
+    await appSetupState().openPreviewEntry({
+      path: "assets/diagram.png",
+      name: "diagram.png",
+      size: 128,
+      previewKind: "image",
+      openPolicy: "direct",
+    });
+    await appSetupState().openPreviewEntry({
+      path: "docs/spec.pdf",
+      name: "spec.pdf",
+      size: 256,
+      previewKind: "none",
+      openPolicy: "direct",
+    });
+    appSetupState().showAllFiles = false;
+    await settle();
+
+    appState.watchEvents?.([
+      { op: "rename", oldPath: "notes", path: ".notes", isDir: true },
+      { op: "rename", oldPath: "assets", path: "node_modules", isDir: true },
+      { op: "rename", oldPath: "docs", path: ".docs", isDir: true },
+    ]);
+    await settle();
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+
+    expect(
+      appSetupState().tabs.map((tab: { path: string }) => tab.path),
+    ).toEqual(["keep.md"]);
+    expect(appSetupState().closedTabs).toEqual([]);
+    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual(["keep.md"]);
+  });
+
+  it("protects dirty workspace tabs on external rename to non-markdown or hidden/node_modules by keeping path and marking deleted", async () => {
+    vi.useFakeTimers();
+    await mountApp();
+    await setupWorkspace({
+      "a.md": "# A\n",
+      "notes/b.md": "# B\n",
+    });
+    await openPath("/notes/a.md");
+    replaceEditorText("# A unsaved\n");
+    await openPath("/notes/notes/b.md");
+    replaceEditorText("# B unsaved\n");
+
+    appState.watchEvents?.([
+      { op: "rename", oldPath: "a.md", path: "a.txt", isDir: false },
+      { op: "rename", oldPath: "notes", path: "node_modules", isDir: true },
+    ]);
+    await settle();
+
+    const tabA = appSetupState().tabs.find(
+      (tab: { path: string }) => tab.path === "a.md",
+    );
+    const tabB = appSetupState().tabs.find(
+      (tab: { path: string }) => tab.path === "notes/b.md",
+    );
+    expect(tabA?.kind).toBe("workspace");
+    expect(tabA?.text).toBe("# A unsaved\n");
+    expect(tabA?.externalState).toBe("deleted");
+    expect(tabB?.kind).toBe("workspace");
+    expect(tabB?.text).toBe("# B unsaved\n");
+    expect(tabB?.externalState).toBe("deleted");
+    expect(editorView().state.doc.toString()).toBe("# B unsaved\n");
+
+    mocks.writeFile.mockClear();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(mocks.writeFile).not.toHaveBeenCalled();
   });
 });

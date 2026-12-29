@@ -1768,4 +1768,93 @@ describe("async image insertion lifecycle guards", () => {
     second.insertImages(midComposeReadOnlyTicket, ["![](assets/mid.png)"]);
     expect(second.view.state.doc.toString()).toBe(doc);
   });
+
+  it("blocks task checkbox toggling while readOnly or composing and keeps DOM checked state synchronized", async () => {
+    const instance = await mountWithTask("live");
+    const view = instance.view;
+    const box = checkboxes(view)[0]!;
+    const input = box.querySelector<HTMLInputElement>("input")!;
+    expect(input.checked).toBe(false);
+
+    instance.setReadOnly(true);
+    const readOnlyClick = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+    });
+    input.click();
+    box.dispatchEvent(readOnlyClick);
+    expect(readOnlyClick.defaultPrevented).toBe(true);
+    expect(input.checked).toBe(false);
+    expect(box.classList.contains("cm-nicole-checkbox-checked")).toBe(false);
+    expect(view.state.doc.toString()).toContain("- [ ] 待办");
+
+    input.checked = true;
+    input.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
+    expect(input.checked).toBe(false);
+    expect(box.classList.contains("cm-nicole-checkbox-checked")).toBe(false);
+    expect(view.state.doc.toString()).toContain("- [ ] 待办");
+
+    instance.setReadOnly(false);
+    composition(view, "compositionstart");
+    input.click();
+    expect(input.checked).toBe(false);
+    expect(view.state.doc.toString()).toContain("- [ ] 待办");
+
+    composition(view, "compositionend");
+    await Promise.resolve();
+    await settle();
+    box.click();
+    expect(view.state.doc.toString()).toContain("- [x] 待办");
+  });
+
+  it("blocks immersive link/image edit popovers while readOnly but preserves modifier-click link opening", () => {
+    const onEditLinkImage = vi.fn();
+    const onOpenLink = vi.fn();
+    const text = "[外链](https://example.com) ![图](assets/a.png)\n";
+    const instance = createEditor({
+      parent,
+      doc: text,
+      mode: "immersive",
+      onEditLinkImage,
+      onOpenLink,
+    });
+    editor = instance;
+    instance.setReadOnly(true);
+
+    vi.spyOn(instance.view, "posAtCoords").mockReturnValue(2);
+    instance.view.contentDOM.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY: 10,
+      }),
+    );
+    expect(onEditLinkImage).not.toHaveBeenCalled();
+
+    instance.view.contentDOM.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY: 10,
+        metaKey: true,
+      }),
+    );
+    expect(onOpenLink).toHaveBeenCalledWith("https://example.com");
+    expect(onEditLinkImage).not.toHaveBeenCalled();
+
+    vi.spyOn(instance.view, "posAtCoords").mockReturnValue(
+      text.indexOf("![图]") + 2,
+    );
+    instance.view.contentDOM.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 20,
+        clientY: 10,
+      }),
+    );
+    expect(onEditLinkImage).not.toHaveBeenCalled();
+  });
 });

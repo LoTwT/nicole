@@ -1022,4 +1022,23 @@ describe("immersive mode second-round regressions", () => {
     expect(performance.now() - started).toBeLessThan(400);
   }, 15000);
 
+  it("does not dispatch boundary insertions or deletions when view.state.readOnly is true", () => {
+    const initial = "上一段\n\n- 文本\n";
+    mount("immersive", initial, { platform: "macos" });
+    const target = editor.view.state.doc.line(3);
+    editor.view.dispatch({ selection: { anchor: target.from + 2 } });
+    editor.setReadOnly(true);
+
+    const shiftEnter = key(editor.view, "Enter", { shiftKey: true });
+    expect(shiftEnter.defaultPrevented).toBe(false);
+    const ctrlO = key(editor.view, "o", { ctrlKey: true });
+    expect(ctrlO.defaultPrevented).toBe(false);
+    key(editor.view, "Enter");
+    key(editor.view, "Backspace");
+    key(editor.view, "h", { ctrlKey: true });
+    key(editor.view, "Backspace", { altKey: true });
+
+    expect(editor.view.state.doc.toString()).toBe(initial);
+  });
+
 });

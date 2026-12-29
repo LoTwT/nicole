@@ -514,7 +514,13 @@ class EditorLinkImageSession implements LinkImageEditorSession {
   }
 
   complete(values: readonly LinkImageFieldValues[]): boolean {
-    if (!this.valid || values.length !== this.targets.length) return false;
+    if (
+      !this.valid ||
+      this.view.state.readOnly ||
+      values.length !== this.targets.length
+    ) {
+      return false;
+    }
     const state = this.view.state;
     const changes: { from: number; to: number; insert: string }[] = [];
     this.targets.forEach((target, index) => {
@@ -567,7 +573,9 @@ class EditorLinkImageSession implements LinkImageEditorSession {
   }
 
   remove(): boolean {
-    if (!this.valid || !this.canRemove) return false;
+    if (!this.valid || !this.canRemove || this.view.state.readOnly) {
+      return false;
+    }
     const target = this.targets[0]!;
     const state = this.view.state;
     const text = state.sliceDoc(target.textFrom, target.textTo);

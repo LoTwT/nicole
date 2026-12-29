@@ -2,6 +2,8 @@ package app
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -157,4 +159,253 @@ func TestReferenceSnapshotRejectsInvalidUTF8AndOversizeWithoutPartialResults(t *
 			t.Fatalf("snapshot = %#v, %v", result, err)
 		}
 	}
+}
+
+func TestReferenceSnapshotAndDocumentValidationEnforceBoundsAndPaths(t *testing.T) {
+	t.Run("snapshot 2000-file and 20-MiB bounds", func(t *testing.T) {
+		tooManyRoot := t.TempDir()
+		for i := 0; i <= maxReferenceFiles; i++ {
+			mustWriteFile(t, filepath.Join(tooManyRoot, fmt.Sprintf("f%04d.md", i)), nil)
+		}
+		tooManyWorkspace := openTestWorkspace(t, tooManyRoot)
+		if result, err := tooManyWorkspace.ReadReferenceSnapshot(tooManyWorkspace.openGeneration()); err == nil || len(result.Files) != 0 {
+			t.Fatalf("2001-file snapshot = %#v, %v, want rejection", result, err)
+		}
+
+		exactFileCapRoot := t.TempDir()
+		chunk := []byte(strings.Repeat("a", maxReferenceFileBytes))
+		for i := 0; i < 10; i++ {
+			mustWriteFile(t, filepath.Join(exactFileCapRoot, fmt.Sprintf("part%02d.md", i)), chunk)
+		}
+		exactWorkspace := openTestWorkspace(t, exactFileCapRoot)
+		exactSnap, err := exactWorkspace.ReadReferenceSnapshot(exactWorkspace.openGeneration())
+		if err != nil || len(exactSnap.Files) != 10 {
+			t.Fatalf("exact 20 MiB snapshot = len %d, err %v", len(exactSnap.Files), err)
+		}
+
+		mustWriteFile(t, filepath.Join(exactFileCapRoot, "overflow.md"), []byte("x"))
+		if result, err := exactWorkspace.ReadReferenceSnapshot(exactWorkspace.openGeneration()); err == nil || len(result.Files) != 0 {
+			t.Fatalf("20 MiB + 1 snapshot = %#v, %v, want rejection", result, err)
+		}
+	})
+
+	t.Run("validateReferenceDocuments bounds paths duplicates and UTF-8", func(t *testing.T) {
+		maxDocs := make([]WorkspaceReferenceDocument, maxReferenceFiles+1)
+		for i := range maxDocs {
+			maxDocs[i] = WorkspaceReferenceDocument{Path: fmt.Sprintf("d%04d.md", i), Content: ""}
+		}
+		if _, err := validateReferenceDocuments(maxDocs[:maxReferenceFiles]); err != nil {
+			t.Fatalf("validateReferenceDocuments(2000) = %v, want nil", err)
+		}
+		if _, err := validateReferenceDocuments(maxDocs); err == nil {
+			t.Fatal("validateReferenceDocuments(2001) succeeded")
+		}
+
+		twoMiB := strings.Repeat("b", maxReferenceFileBytes)
+		if _, err := validateReferenceDocuments([]WorkspaceReferenceDocument{{Path: "ok.md", Content: twoMiB}}); err != nil {
+			t.Fatalf("validateReferenceDocuments(2 MiB) = %v, want nil", err)
+		}
+		if _, err := validateReferenceDocuments([]WorkspaceReferenceDocument{{Path: "big.md", Content: twoMiB + "x"}}); err == nil {
+			t.Fatal("validateReferenceDocuments(2 MiB + 1) succeeded")
+		}
+
+		totalDocs := make([]WorkspaceReferenceDocument, 10)
+		for i := range totalDocs {
+			totalDocs[i] = WorkspaceReferenceDocument{Path: fmt.Sprintf("p%d.md", i), Content: twoMiB}
+		}
+		if _, err := validateReferenceDocuments(totalDocs); err != nil {
+			t.Fatalf("validateReferenceDocuments(exact 20 MiB) = %v, want nil", err)
+		}
+		if _, err := validateReferenceDocuments(append(totalDocs, WorkspaceReferenceDocument{Path: "extra.md", Content: "x"})); err == nil {
+			t.Fatal("validateReferenceDocuments(20 MiB + 1) succeeded")
+		}
+
+		for _, bad := range [][]WorkspaceReferenceDocument{
+			{{Path: "../escape.md", Content: "ok"}},
+			{{Path: ".hidden/note.md", Content: "ok"}},
+			{{Path: "node_modules/pkg/readme.md", Content: "ok"}},
+			{{Path: "plain.txt", Content: "ok"}},
+			{{Path: "dup.md", Content: "1"}, {Path: "dup.md", Content: "2"}},
+			{{Path: "badutf8.md", Content: "hello\xff"}},
+		} {
+			if _, err := validateReferenceDocuments(bad); err == nil {
+				t.Fatalf("validateReferenceDocuments(%#v) succeeded", bad)
+			}
+		}
+	})
+}
+
+func assertNoWorkspaceTempFiles(t *testing.T, root string) {
+	t.Helper()
+	var leftover []string
+	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() && isWorkspaceTempName(entry.Name()) {
+			rel, _ := filepath.Rel(root, current)
+			leftover = append(leftover, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leftover) != 0 {
+		t.Fatalf("uncleaned temp files: %v", leftover)
+	}
+}
+
+func TestReferenceRenameStagesSameDirTempsRetainsFullBackupAndRestoresDiskHashesOnRollback(t *testing.T) {
+	t.Run("directory rename mid-batch failure restores files diskHashes and cleans temps", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "a.md"), []byte("[x](notes/sub/x.md)\n"))
+		mustWriteFile(t, filepath.Join(root, "notes", "sub", "x.md"), []byte("[self](x.md) [z](../../z.md)\n"))
+		mustWriteFile(t, filepath.Join(root, "z.md"), []byte("[x](notes/sub/x.md)\n"))
+
+		workspace := openTestWorkspace(t, root)
+		hashes := newDiskHashes()
+		workspace.useDiskHashes(hashes)
+		resolvedRoot := workspace.openRoot()
+
+		for _, rel := range []string{"a.md", "notes/sub/x.md", "z.md"} {
+			if _, err := workspace.ReadFile(rel); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		var observedTemps []string
+		request := referenceRequest(t, workspace, "notes", "archive", []WorkspaceReferenceDocument{
+			{Path: "a.md", Content: "[x](archive/sub/x.md)\n"},
+			{Path: "notes/sub/x.md", Content: "[self](x.md) [z](../../z.md) updated\n"},
+			{Path: "z.md", Content: "[x](archive/sub/x.md)\n"},
+		})
+		_, err := workspace.renameEntryWithReferences(request, func(index int, _ string) error {
+			if index == 2 {
+				_ = filepath.WalkDir(resolvedRoot, func(current string, entry fs.DirEntry, walkErr error) error {
+					if walkErr == nil && !entry.IsDir() && isWorkspaceTempName(entry.Name()) {
+						rel, _ := filepath.Rel(resolvedRoot, current)
+						observedTemps = append(observedTemps, filepath.ToSlash(rel))
+					}
+					return nil
+				})
+				return errors.New("stop before third file")
+			}
+			return nil
+		})
+		if err == nil {
+			t.Fatal("expected injected error")
+		}
+		if len(observedTemps) != 1 || filepath.Dir(observedTemps[0]) != "." {
+			t.Fatalf("expected one unconsumed same-dir temp for z.md before failure, got %v", observedTemps)
+		}
+		assertNoWorkspaceTempFiles(t, resolvedRoot)
+
+		if _, statErr := os.Stat(filepath.Join(resolvedRoot, "archive")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("target folder still exists after rollback: %v", statErr)
+		}
+		for rel, want := range map[string]string{
+			"a.md":           "[x](notes/sub/x.md)\n",
+			"notes/sub/x.md": "[self](x.md) [z](../../z.md)\n",
+			"z.md":           "[x](notes/sub/x.md)\n",
+		} {
+			got, readErr := os.ReadFile(filepath.Join(resolvedRoot, filepath.FromSlash(rel)))
+			if readErr != nil || string(got) != want {
+				t.Fatalf("%s after rollback = %q, %v; want %q", rel, got, readErr, want)
+			}
+			sum, ok := hashes.lookup(filepath.Join(resolvedRoot, filepath.FromSlash(rel)))
+			if !ok || sum != hashBytesHex([]byte(want)) {
+				t.Fatalf("diskHash for %s = (%q, %v), want %q", rel, sum, ok, hashBytesHex([]byte(want)))
+			}
+		}
+		if _, ok := hashes.lookup(filepath.Join(resolvedRoot, "archive", "sub", "x.md")); ok {
+			t.Fatal("stale moved diskHash entry archive/sub/x.md was not cleaned")
+		}
+
+		backups, _ := filepath.Glob(filepath.Join(resolvedRoot, ".nicole-reference-backup-*"))
+		if len(backups) != 1 {
+			t.Fatalf("backups = %v, want 1 backup directory", backups)
+		}
+		for _, artifact := range []string{"0.before", "0.after", "1.before", "1.after", "2.before", "2.after", "manifest.json", "README.txt"} {
+			if _, statErr := os.Stat(filepath.Join(backups[0], artifact)); statErr != nil {
+				t.Errorf("missing recovery artifact %s: %v", artifact, statErr)
+			}
+		}
+	})
+
+	t.Run("single-file rename rollback restores source diskHash and forgets target", func(t *testing.T) {
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "a.md"), []byte("[self](a.md)\n"))
+		mustWriteFile(t, filepath.Join(root, "z.md"), []byte("[a](a.md)\n"))
+
+		workspace := openTestWorkspace(t, root)
+		hashes := newDiskHashes()
+		workspace.useDiskHashes(hashes)
+		resolvedRoot := workspace.openRoot()
+
+		if _, err := workspace.ReadFile("a.md"); err != nil {
+			t.Fatal(err)
+		}
+
+		request := referenceRequest(t, workspace, "a.md", "b.md", []WorkspaceReferenceDocument{
+			{Path: "a.md", Content: "[self](b.md)\n"},
+			{Path: "z.md", Content: "[a](b.md)\n"},
+		})
+		_, err := workspace.renameEntryWithReferences(request, func(index int, _ string) error {
+			if index == 1 {
+				return errors.New("fail on z.md")
+			}
+			return nil
+		})
+		if err == nil {
+			t.Fatal("expected failure")
+		}
+		assertNoWorkspaceTempFiles(t, resolvedRoot)
+		if _, ok := hashes.lookup(filepath.Join(resolvedRoot, "b.md")); ok {
+			t.Fatal("stale diskHash for b.md remained after rollback")
+		}
+		sum, ok := hashes.lookup(filepath.Join(resolvedRoot, "a.md"))
+		if !ok || sum != hashBytesHex([]byte("[self](a.md)\n")) {
+			t.Fatalf("restored diskHash for a.md = (%q, %v)", sum, ok)
+		}
+	})
+
+	t.Run("target subtree temp creation failure triggers rollback and cleans pre-staged temps", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX directory write permission test")
+		}
+		root := t.TempDir()
+		mustWriteFile(t, filepath.Join(root, "a.md"), []byte("[x](notes/locked/x.md)\n"))
+		mustWriteFile(t, filepath.Join(root, "notes", "locked", "x.md"), []byte("[a](../../a.md)\n"))
+		lockedDir := filepath.Join(root, "notes", "locked")
+		if err := os.Chmod(lockedDir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o755) })
+
+		workspace := openTestWorkspace(t, root)
+		resolvedRoot := workspace.openRoot()
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(resolvedRoot, "notes", "locked"), 0o755) })
+
+		request := referenceRequest(t, workspace, "notes", "renamed", []WorkspaceReferenceDocument{
+			{Path: "a.md", Content: "[x](renamed/locked/x.md)\n"},
+			{Path: "notes/locked/x.md", Content: "[a](../../a.md) updated\n"},
+		})
+		if _, err := workspace.RenameEntryWithReferences(request); err == nil {
+			t.Fatal("expected failure creating temp file in read-only target subdirectory")
+		}
+		_ = os.Chmod(filepath.Join(resolvedRoot, "notes", "locked"), 0o755)
+		assertNoWorkspaceTempFiles(t, resolvedRoot)
+		if _, statErr := os.Stat(filepath.Join(resolvedRoot, "renamed")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("renamed directory still exists: %v", statErr)
+		}
+		gotA, err := os.ReadFile(filepath.Join(resolvedRoot, "a.md"))
+		if err != nil || string(gotA) != "[x](notes/locked/x.md)\n" {
+			t.Fatalf("a.md = %q, %v", gotA, err)
+		}
+		gotX, err := os.ReadFile(filepath.Join(resolvedRoot, "notes", "locked", "x.md"))
+		if err != nil || string(gotX) != "[a](../../a.md)\n" {
+			t.Fatalf("notes/locked/x.md = %q, %v", gotX, err)
+		}
+	})
 }

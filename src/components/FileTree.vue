@@ -13,6 +13,7 @@ import {
 } from "../app/file-tree";
 import { buildContextMenu } from "../app/context-menu";
 import { errorText } from "../app/format";
+import { isRenameCanceledError } from "../app/link-references";
 import type { AppPlatform } from "../app/platform";
 import { visibleTreeEntry } from "../app/settings-display";
 import { matchCommand } from "../commands/keybinding";
@@ -94,25 +95,31 @@ function visibleEntries(entries: readonly FileEntry[]): FileEntry[] {
 
 async function loadRoot() {
   const sequence = ++loadSequence;
+  const generation = props.generation;
+  const rootPath = props.rootPath;
+  const isCurrent = () =>
+    sequence === loadSequence &&
+    props.generation === generation &&
+    props.rootPath === rootPath;
   rootLoading.value = true;
   rootError.value = false;
   nodes.value = [];
   try {
     const listing = await listDirectory(".");
-    if (sequence !== loadSequence) {
+    if (!isCurrent()) {
       return;
     }
     nodes.value = toTreeNodes(visibleEntries(listing.entries), expandedSet.value);
     focusedPath.value =
       props.selectedPath ?? nodes.value[0]?.path ?? "";
-    await loadStoredFolders(nodes.value, sequence);
+    await loadStoredFolders(nodes.value, sequence, generation, rootPath);
   } catch (error) {
-    if (sequence === loadSequence) {
+    if (isCurrent()) {
       rootError.value = true;
       emit("status", `读取文件夹失败：${errorText(error)}`);
     }
   } finally {
-    if (sequence === loadSequence) {
+    if (isCurrent()) {
       rootLoading.value = false;
     }
   }
@@ -121,12 +128,20 @@ async function loadRoot() {
 async function loadStoredFolders(
   list: TreeNode[],
   sequence: number,
+  generation: number,
+  rootPath: string,
 ): Promise<void> {
   const expanded = list.filter((node) => node.isDir && node.expanded);
   if (expanded.length === 0) return;
   const loadOne = async (node: TreeNode) => {
-    const children = await fetchChildren(node);
-    if (sequence !== loadSequence) return;
+    const children = await fetchChildren(node, generation, rootPath);
+    if (
+      sequence !== loadSequence ||
+      props.generation !== generation ||
+      props.rootPath !== rootPath
+    ) {
+      return;
+    }
     if (!children) {
       node.expanded = false;
       expandedSet.value.delete(node.path);
@@ -134,7 +149,7 @@ async function loadStoredFolders(
     }
     node.children = children;
     node.loading = false;
-    await loadStoredFolders(children, sequence);
+    await loadStoredFolders(children, sequence, generation, rootPath);
   };
   if (expanded.length === 1) {
     await loadOne(expanded[0]!);
@@ -143,13 +158,28 @@ async function loadStoredFolders(
   await Promise.all(expanded.map(loadOne));
 }
 
-async function fetchChildren(node: TreeNode): Promise<TreeNode[] | null> {
+async function fetchChildren(
+  node: TreeNode,
+  expectedGeneration = props.generation,
+  expectedRoot = props.rootPath,
+): Promise<TreeNode[] | null> {
   node.loading = true;
   try {
     const listing = await listDirectory(node.path);
+    if (
+      props.generation !== expectedGeneration ||
+      props.rootPath !== expectedRoot
+    ) {
+      return null;
+    }
     return toTreeNodes(visibleEntries(listing.entries), expandedSet.value);
   } catch (error) {
-    emit("status", `读取“${node.name}”失败：${errorText(error)}`);
+    if (
+      props.generation === expectedGeneration &&
+      props.rootPath === expectedRoot
+    ) {
+      emit("status", `读取“${node.name}”失败：${errorText(error)}`);
+    }
     return null;
   } finally {
     node.loading = false;
@@ -173,6 +203,13 @@ async function expandNode(node: TreeNode): Promise<boolean> {
   if (!node.isDir) {
     return false;
   }
+  const generation = props.generation;
+  const rootPath = props.rootPath;
+  const sequence = loadSequence;
+  const isCurrent = () =>
+    props.generation === generation &&
+    props.rootPath === rootPath &&
+    loadSequence === sequence;
   if (!node.expanded) {
     node.expanded = true;
     node.children = null;
@@ -180,7 +217,10 @@ async function expandNode(node: TreeNode): Promise<boolean> {
     persistExpanded();
   }
   if (node.children === null) {
-    const children = await fetchChildren(node);
+    const children = await fetchChildren(node, generation, rootPath);
+    if (!isCurrent()) {
+      return false;
+    }
     if (children === null) {
       node.expanded = false;
       node.children = null;
@@ -191,7 +231,7 @@ async function expandNode(node: TreeNode): Promise<boolean> {
     node.children = children;
   }
   await nextTick();
-  return true;
+  return isCurrent();
 }
 
 async function collapseNode(node: TreeNode) {
@@ -218,7 +258,14 @@ async function toggleNode(node: TreeNode) {
   if (node.expanded) {
     await collapseNode(node);
   } else {
-    await expandNode(node);
+    const generation = props.generation;
+    const rootPath = props.rootPath;
+    if (!(await expandNode(node))) {
+      return;
+    }
+    if (props.generation !== generation || props.rootPath !== rootPath) {
+      return;
+    }
     focusedPath.value = node.path;
     await focusPath(node.path);
   }
@@ -296,6 +343,9 @@ async function startCreate(
   dir: string,
   returnFocus: HTMLElement | null = null,
 ) {
+  const generation = props.generation;
+  const rootPath = props.rootPath;
+  const sequence = loadSequence;
   let target = dir === "" ? "." : dir;
   if (target !== ".") {
     const node = findNode(nodes.value, target);
@@ -304,6 +354,13 @@ async function startCreate(
     } else if (!(await expandNode(node))) {
       return;
     }
+  }
+  if (
+    props.generation !== generation ||
+    props.rootPath !== rootPath ||
+    loadSequence !== sequence
+  ) {
+    return;
   }
   editReturnFocus = returnFocus;
   editing.value = {
@@ -357,6 +414,13 @@ async function commitEdit(source: "enter" | "blur" = "enter") {
     }
     return;
   }
+  const generation = props.generation;
+  const rootPath = props.rootPath;
+  const sequence = loadSequence;
+  const isCurrent = () =>
+    props.generation === generation &&
+    props.rootPath === rootPath &&
+    loadSequence === sequence;
   editing.value = null;
   editReturnFocus = null;
 
@@ -375,10 +439,15 @@ async function commitEdit(source: "enter" | "blur" = "enter") {
       try {
         newPath = props.renameWithReferences
           ? await props.renameWithReferences(oldPath, value, oldDir)
-          : await renameEntry(oldPath, value, props.generation);
+          : await renameEntry(oldPath, value, generation);
       } catch (error) {
-        emit("entry-rename-failed", oldPath);
+        if (props.generation === generation && props.rootPath === rootPath) {
+          emit("entry-rename-failed", oldPath);
+        }
         throw error;
+      }
+      if (!isCurrent()) {
+        return;
       }
       if (oldDir) {
         for (const item of [...expandedSet.value]) {
@@ -391,7 +460,10 @@ async function commitEdit(source: "enter" | "blur" = "enter") {
           }
         }
       }
-      await reloadFolder(parentPath(oldPath));
+      await reloadFolder(parentPath(oldPath), generation, rootPath, sequence);
+      if (!isCurrent()) {
+        return;
+      }
       focusedPath.value = newPath;
       emit("entry-renamed", oldPath, newPath, oldDir);
       await focusPath(newPath);
@@ -402,9 +474,15 @@ async function commitEdit(source: "enter" | "blur" = "enter") {
       const created = await createFile(
         current.target,
         value,
-        props.generation,
+        generation,
       );
-      await reloadFolder(current.target);
+      if (!isCurrent()) {
+        return;
+      }
+      await reloadFolder(current.target, generation, rootPath, sequence);
+      if (!isCurrent()) {
+        return;
+      }
       emit("entry-created", created, false);
       focusedPath.value = created;
       await focusPath(created);
@@ -414,26 +492,64 @@ async function commitEdit(source: "enter" | "blur" = "enter") {
     const created = await createFolder(
       current.target,
       value,
-      props.generation,
+      generation,
     );
+    if (!isCurrent()) {
+      return;
+    }
     const targetNode = findNode(nodes.value, current.target);
     if (targetNode) {
       targetNode.children = null;
       await expandNode(targetNode);
+      if (!isCurrent()) {
+        return;
+      }
     }
-    await reloadFolder(current.target);
+    await reloadFolder(current.target, generation, rootPath, sequence);
+    if (!isCurrent()) {
+      return;
+    }
     emit("entry-created", created, true);
     focusedPath.value = created;
     await focusPath(created);
   } catch (error) {
+    if (!isCurrent()) {
+      return;
+    }
+    if (isRenameCanceledError(error)) {
+      await nextTick();
+      if (!isCurrent()) {
+        return;
+      }
+      const path = tabStopPath.value;
+      if (path !== "") {
+        await focusPath(path);
+      }
+      return;
+    }
     emit("status", `操作失败：${errorText(error)}`);
     editing.value = current;
   }
 }
 
-async function reloadFolder(path: string): Promise<void> {
+async function reloadFolder(
+  path: string,
+  expectedGeneration = props.generation,
+  expectedRoot = props.rootPath,
+  expectedSequence = loadSequence,
+): Promise<void> {
+  const isCurrent = () =>
+    props.generation === expectedGeneration &&
+    props.rootPath === expectedRoot &&
+    loadSequence === expectedSequence;
+  if (!isCurrent()) {
+    return;
+  }
   if (path === ".") {
     const listing = await listDirectory(".");
+    if (!isCurrent()) {
+      return;
+    }
     nodes.value = mergeChildren(
       nodes.value,
       visibleEntries(listing.entries),
@@ -446,14 +562,28 @@ async function reloadFolder(path: string): Promise<void> {
     return;
   }
   const listing = await listDirectory(path);
-  node.children = mergeChildren(
-    node.children,
+  if (!isCurrent()) {
+    return;
+  }
+  const current = findNode(nodes.value, path);
+  if (!current?.isDir || current.children === null) {
+    return;
+  }
+  current.children = mergeChildren(
+    current.children,
     visibleEntries(listing.entries),
     expandedSet.value,
   );
 }
 
 async function reveal(path: string): Promise<void> {
+  const generation = props.generation;
+  const rootPath = props.rootPath;
+  const sequence = loadSequence;
+  const isCurrent = () =>
+    props.generation === generation &&
+    props.rootPath === rootPath &&
+    loadSequence === sequence;
   const parts = path.split("/");
   let prefix = "";
   for (let index = 0; index < parts.length - 1; index++) {
@@ -462,12 +592,18 @@ async function reveal(path: string): Promise<void> {
     if (!node?.isDir) {
       return;
     }
-    if (!(await expandNode(node))) {
+    if (!(await expandNode(node)) || !isCurrent()) {
       return;
     }
   }
+  if (!isCurrent()) {
+    return;
+  }
   focusedPath.value = path;
   await nextTick();
+  if (!isCurrent()) {
+    return;
+  }
   const element = tree.value?.querySelector<HTMLElement>(
     `[data-tree-path="${cssEscape(path)}"]`,
   );
@@ -506,15 +642,29 @@ function remapTreePath(oldPath: string, newPath: string) {
   }
 }
 
-async function refreshFolder(path: string) {
+async function refreshFolder(
+  path: string,
+  expectedGeneration = props.generation,
+  expectedRoot = props.rootPath,
+  expectedSequence = loadSequence,
+) {
   try {
-    await reloadFolder(path);
+    await reloadFolder(path, expectedGeneration, expectedRoot, expectedSequence);
   } catch (error) {
-    emit("status", `刷新文件夹失败：${errorText(error)}`);
+    if (
+      props.generation === expectedGeneration &&
+      props.rootPath === expectedRoot &&
+      loadSequence === expectedSequence
+    ) {
+      emit("status", `刷新文件夹失败：${errorText(error)}`);
+    }
   }
 }
 
 async function refreshFromEvents(events: readonly WorkspaceFileEvent[]) {
+  const generation = props.generation;
+  const rootPath = props.rootPath;
+  const sequence = loadSequence;
   const changed = new Set<string>();
   for (const event of events) {
     if (event.op === "rename" && event.oldPath && event.oldPath !== event.path) {
@@ -527,7 +677,18 @@ async function refreshFromEvents(events: readonly WorkspaceFileEvent[]) {
       changed.add(parentPath(event.oldPath));
     }
   }
-  await Promise.all([...changed].map((path) => refreshFolder(path)));
+  await Promise.all(
+    [...changed].map((path) =>
+      refreshFolder(path, generation, rootPath, sequence),
+    ),
+  );
+  if (
+    props.generation !== generation ||
+    props.rootPath !== rootPath ||
+    loadSequence !== sequence
+  ) {
+    return;
+  }
   persistExpanded();
   if (focusedPath.value === "" && nodes.value[0]) {
     focusedPath.value = nodes.value[0].path;
@@ -557,8 +718,15 @@ async function handleTreeKeydown(event: KeyboardEvent) {
   if (event.key === "ArrowRight" && node) {
     event.preventDefault();
     if (node.isDir && !node.expanded) {
-      await expandNode(node);
-      await focusPath(node.path);
+      const generation = props.generation;
+      const rootPath = props.rootPath;
+      if (
+        (await expandNode(node)) &&
+        props.generation === generation &&
+        props.rootPath === rootPath
+      ) {
+        await focusPath(node.path);
+      }
     } else if (node.isDir && node.children?.[0]) {
       focusedPath.value = node.children[0].path;
       await focusPath(focusedPath.value);
@@ -612,6 +780,10 @@ async function showMenu(
   node: TreeNode | null,
   event: MouseEvent,
 ) {
+  const generation = props.generation;
+  const rootPath = props.rootPath;
+  const isCurrent = () =>
+    props.generation === generation && props.rootPath === rootPath;
   const items = buildContextMenu({
     target,
     platform: props.platform,
@@ -626,10 +798,12 @@ async function showMenu(
       items,
     });
   } catch (error) {
-    emit("status", `菜单打开失败：${errorText(error)}`);
+    if (isCurrent()) {
+      emit("status", `菜单打开失败：${errorText(error)}`);
+    }
     return;
   }
-  if (choice === "") {
+  if (choice === "" || !isCurrent()) {
     return;
   }
   const entryPath = node?.path ?? ".";
@@ -654,29 +828,33 @@ async function showMenu(
     case "open-default-app":
       if (node && !node.isDir) {
         try {
-          await openWithDefaultApp(node.path, props.generation);
+          await openWithDefaultApp(node.path, generation);
         } catch (error) {
-          emit("status", `打开失败：${errorText(error)}`);
+          if (isCurrent()) {
+            emit("status", `打开失败：${errorText(error)}`);
+          }
         }
       }
       break;
     case "reveal":
       try {
-        await revealEntry(entryPath, props.generation);
+        await revealEntry(entryPath, generation);
       } catch (error) {
-        emit("status", `无法显示：${errorText(error)}`);
+        if (isCurrent()) {
+          emit("status", `无法显示：${errorText(error)}`);
+        }
       }
       break;
     case "copy-path": {
       const absolute =
-        entryPath === "." ? props.rootPath : `${props.rootPath}/${entryPath}`;
-      if (!(await copyText(absolute))) {
+        entryPath === "." ? rootPath : `${rootPath}/${entryPath}`;
+      if (!(await copyText(absolute)) && isCurrent()) {
         emit("status", "复制失败");
       }
       break;
     }
     case "copy-relative-path":
-      if (!(await copyText(entryPath))) {
+      if (!(await copyText(entryPath)) && isCurrent()) {
         emit("status", "复制失败");
       }
       break;
@@ -767,6 +945,9 @@ applyExpanded();
 watch(
   () => [props.rootPath, props.generation] as const,
   () => {
+    editing.value = null;
+    editReturnFocus = null;
+    focusedPath.value = "";
     applyExpanded();
     void loadRoot();
   },

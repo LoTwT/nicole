@@ -122,6 +122,7 @@ import {
   isTaskCheckboxFocused,
   type CheckboxFocusGuard,
 } from "./checkbox-focus";
+import { isEditorComposing } from "./composition-state";
 import {
   codeBlockBackground,
   codeBlockPlugin,
@@ -299,8 +300,36 @@ class CheckboxWidget extends WidgetType {
     mark.setAttribute("aria-hidden", "true");
     box.append(input, mark);
 
+    const syncCheckedFromDoc = () => {
+      const pos = view.posAtDOM(box);
+      const checked = /x/i.test(view.state.sliceDoc(pos + 1, pos + 2));
+      input.checked = checked;
+      box.classList.toggle("cm-nicole-checkbox-checked", checked);
+      return checked;
+    };
+
+    const isCheckboxBlocked = () =>
+      view.state.readOnly ||
+      view.compositionStarted ||
+      view.composing ||
+      isEditorComposing(view.state);
+
     box.addEventListener("mousedown", (event) => event.preventDefault());
-    box.addEventListener("click", () => {
+    input.addEventListener("change", (event) => {
+      if (isCheckboxBlocked()) {
+        event.preventDefault();
+        syncCheckedFromDoc();
+      }
+    });
+    box.addEventListener("click", (event) => {
+      if (isCheckboxBlocked()) {
+        event.preventDefault();
+        if (event.target !== input) {
+          syncCheckedFromDoc();
+        }
+        queueMicrotask(syncCheckedFromDoc);
+        return;
+      }
       const pos = view.posAtDOM(box);
       const checked = /x/i.test(view.state.sliceDoc(pos + 1, pos + 2));
       view.dispatch({
@@ -453,13 +482,30 @@ const frontmatterLinePlugin = ViewPlugin.fromClass(
     decorations: DecorationSet;
     private cachedDoc: EditorState["doc"];
     private cachedEnd: number | null;
+    private stale = false;
     constructor(view: EditorView) {
       this.cachedDoc = view.state.doc;
       this.cachedEnd = frontmatterEnd(view.state);
       this.decorations = buildFrontmatterDecorations(view, this.cachedEnd);
     }
     update(update: ViewUpdate) {
-      if (update.state.doc !== this.cachedDoc) {
+      const docChanged =
+        update.docChanged || update.state.doc !== this.cachedDoc;
+      if (update.view.compositionStarted || update.view.composing) {
+        if (update.docChanged) {
+          this.decorations = this.decorations.map(update.changes);
+        }
+        if (
+          docChanged ||
+          update.viewportChanged ||
+          syntaxTree(update.startState) !== syntaxTree(update.state)
+        ) {
+          this.stale = true;
+        }
+        return;
+      }
+      if (this.stale || docChanged) {
+        this.stale = false;
         this.cachedDoc = update.state.doc;
         this.cachedEnd = frontmatterEnd(update.state);
         this.decorations = buildFrontmatterDecorations(
@@ -768,6 +814,16 @@ const markdownParser = markdownLanguage.parser;
 if (!(markdownParser instanceof MarkdownParser)) {
   throw new RangeError("Expected markdownLanguage.parser to be a MarkdownParser");
 }
+const guardedMarkdownKeymap = markdownKeymap.map((binding) => ({
+  ...binding,
+  run: binding.run
+    ? (view: EditorView) => !view.state.readOnly && binding.run!(view)
+    : undefined,
+  shift: binding.shift
+    ? (view: EditorView) => !view.state.readOnly && binding.shift!(view)
+    : undefined,
+}));
+
 const markdownExtension = new LanguageSupport(
   new Language(
     markdownLanguage.data,
@@ -779,7 +835,7 @@ const markdownExtension = new LanguageSupport(
     [],
     "markdown",
   ),
-  [pasteURLAsLink, Prec.high(keymap.of(markdownKeymap))],
+  [pasteURLAsLink, Prec.high(keymap.of(guardedMarkdownKeymap))],
 );
 
 function modeExtension(
@@ -1018,6 +1074,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     target: Parameters<typeof createLinkImageEditorSession>[1],
     preserveEditorFocus: boolean,
   ) => {
+    if (destroyed || view.state.readOnly) return;
     linkSession?.dispose();
     const session = createLinkImageEditorSession(
       view,
@@ -1278,6 +1335,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
             return true;
           }
           if (
+            editorView.state.readOnly ||
             mode !== "immersive" ||
             event.metaKey ||
             event.ctrlKey ||
@@ -1295,6 +1353,9 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     ),
     Prec.highest(
       EditorView.inputHandler.of((editorView, _from, _to, text, insert) => {
+        if (editorView.state.readOnly) {
+          return false;
+        }
         if (editorView.compositionStarted || editorView.composing) {
           noteCompositionInput(directInput, text);
           clearDirectInput(directInput);
@@ -1427,7 +1488,9 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
         if (!transaction.effects.some((effect) => effect.is(openLinkEditorEffect))) {
           continue;
         }
-        presentLinkImage(linkEditorTarget(update.state), false);
+        if (!update.state.readOnly) {
+          presentLinkImage(linkEditorTarget(update.state), false);
+        }
         break;
       }
       checkboxFocus?.onViewUpdate();
@@ -1538,10 +1601,10 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     },
     replaceDocument,
     undo() {
-      return !view.compositionStarted && historyUndo(view);
+      return !view.state.readOnly && !view.compositionStarted && historyUndo(view);
     },
     redo() {
-      return !view.compositionStarted && historyRedo(view);
+      return !view.state.readOnly && !view.compositionStarted && historyRedo(view);
     },
     insertPlainText(text) {
       if (

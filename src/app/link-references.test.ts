@@ -121,4 +121,54 @@ describe("workspace link reference plans", () => {
     );
     expect(update.updatedContent).toBe("😀 unsaved [x](new.md)");
   });
+
+  it("refuses to rewrite links toward hidden path segments or node_modules", () => {
+    expect(
+      planLinkReferenceUpdates(
+        [
+          {
+            path: "outside.md",
+            content: "[file](notes/target.md) ![img](notes/target.md)\n[ref]: notes/target.md\n",
+          },
+        ],
+        "notes/target.md",
+        "notes/.target.md",
+        false,
+      ),
+    ).toEqual([]);
+
+    expect(
+      planLinkReferenceUpdates(
+        [
+          { path: "outside.md", content: "[in](notes/sub/a.md#frag) [root](/notes/sub/a.md)" },
+          { path: "notes/sub/a.md", content: "[self](a.md) [root](/notes/sub/a.md)" },
+        ],
+        "notes",
+        ".notes",
+        true,
+      ),
+    ).toEqual([
+      {
+        path: "notes/sub/a.md",
+        content: "[self](a.md) [root](/notes/sub/a.md)",
+        newPath: ".notes/sub/a.md",
+        edits: [],
+        updatedContent: "[self](a.md) [root](/notes/sub/a.md)",
+      },
+    ]);
+
+    for (const hiddenOrExcluded of ["node_modules", "sub/node_modules", "NODE_MODULES", "sub/.archive"]) {
+      const updates = planLinkReferenceUpdates(
+        [{ path: "outside.md", content: "[in](notes/a.md)" }],
+        "notes",
+        hiddenOrExcluded,
+        true,
+      );
+      expect(updates).toEqual([]);
+    }
+
+    expect(
+      rewrite("[txt](target.md)", "notes/source.md", "notes/target.md", "notes/target.txt"),
+    ).toBe("[txt](target.txt)");
+  });
 });

@@ -28,6 +28,39 @@ export interface ReferenceDocumentUpdate extends ReferenceDocument {
   updatedContent: string;
 }
 
+export class RenameCanceledError extends Error {
+  readonly renameCanceled = true;
+
+  constructor(message = "已取消重命名。") {
+    super(message);
+    this.name = "RenameCanceledError";
+  }
+}
+
+export function isRenameCanceledError(error: unknown): boolean {
+  return (
+    (typeof error === "object" &&
+      error !== null &&
+      "renameCanceled" in error &&
+      (error as { renameCanceled?: unknown }).renameCanceled === true) ||
+    (error instanceof Error && error.message === "已取消重命名。")
+  );
+}
+
+export function hasHiddenSegment(path: string): boolean {
+  return path.split("/").some((segment) => segment.startsWith("."));
+}
+
+export function hasNodeModulesSegment(path: string): boolean {
+  return path
+    .split("/")
+    .some((segment) => segment.toLowerCase() === "node_modules");
+}
+
+export function hasHiddenOrNodeModulesSegment(path: string): boolean {
+  return hasHiddenSegment(path) || hasNodeModulesSegment(path);
+}
+
 export function renamedReferencePath(
   source: string,
   oldPath: string,
@@ -72,6 +105,7 @@ function rewriteDestination(
   const target = resolveWorkspaceRelativePath(destination, source);
   if (!target) return null;
   const movedTarget = renamedReferencePath(target, oldPath, newPath, isDir);
+  if (hasHiddenOrNodeModulesSegment(movedTarget)) return null;
   if (
     destination.startsWith("/")
       ? movedTarget === target

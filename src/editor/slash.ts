@@ -235,7 +235,7 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
   }
 
   function openAt(position: number, character: SlashTrigger) {
-    if (destroyed) return;
+    if (destroyed || view.state.readOnly) return;
     open = true;
     triggerPosition = position;
     queryEnd = position + 1;
@@ -262,7 +262,11 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
   }
 
   function maybeOpen(update: ViewUpdate) {
-    if (options.enabled !== undefined && !options.enabled()) {
+    if (
+      update.state.readOnly ||
+      view.state.readOnly ||
+      (options.enabled !== undefined && !options.enabled())
+    ) {
       return;
     }
     if (!update.transactions.some((tr) => tr.isUserEvent("input.type"))) {
@@ -294,6 +298,10 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
 
   function syncFromView(update?: ViewUpdate) {
     if (!open) return;
+    if (view.state.readOnly) {
+      close();
+      return;
+    }
     const state = view.state;
     const range = state.selection.main;
     if (!range.empty) {
@@ -334,7 +342,11 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
   }
 
   function execute(index = selectedIndex) {
-    if (!open || composing()) return;
+    if (!open || destroyed || composing()) return;
+    if (view.state.readOnly) {
+      close();
+      return;
+    }
     const command = matches[index];
     if (!command) return;
     const state = view.state;
@@ -436,6 +448,10 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
   }
 
   const updateListener = EditorView.updateListener.of((update) => {
+    if (update.state.readOnly) {
+      if (open) close();
+      return;
+    }
     if (update.docChanged) {
       if (open) {
         triggerPosition = update.changes.mapPos(triggerPosition, -1);
@@ -475,6 +491,10 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
     EditorView.domEventHandlers({
       keydown(event) {
         if (!open) return false;
+        if (view.state.readOnly) {
+          close();
+          return false;
+        }
         if (event.keyCode === 229) {
           markImeKey();
           return false;
