@@ -13,15 +13,21 @@ import {
   redo as historyRedo,
   undo as historyUndo,
 } from "@codemirror/commands";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import {
+  markdownKeymap,
+  markdownLanguage,
+  pasteURLAsLink,
+} from "@codemirror/lang-markdown";
+import {
+  Language,
+  LanguageSupport,
   bracketMatching,
   defaultHighlightStyle,
   indentOnInput,
   syntaxHighlighting,
   syntaxTree,
 } from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
+import { MarkdownParser, parseCode } from "@lezer/markdown";
 import {
   highlightSelectionMatches,
   selectNextOccurrence,
@@ -105,6 +111,7 @@ function createTableInlineRenderer(cache: Map<string, string>) {
   };
 }
 import { calloutHeading } from "./rendering/syntax";
+import { resolveFencedCodeParser } from "./rendering/code-languages";
 import type { SyntaxNode } from "@lezer/common";
 import { tableEditing } from "./tables";
 
@@ -761,11 +768,23 @@ function preview(reveal: boolean, resolveImage: ImageResolver): Extension {
   ];
 }
 
-const markdownExtension = markdown({
-  base: markdownLanguage,
-  codeLanguages: languages,
-  extensions: [frontmatterMarkdown, mathMarkdown],
-});
+const markdownParser = markdownLanguage.parser;
+if (!(markdownParser instanceof MarkdownParser)) {
+  throw new RangeError("Expected markdownLanguage.parser to be a MarkdownParser");
+}
+const markdownExtension = new LanguageSupport(
+  new Language(
+    markdownLanguage.data,
+    markdownParser.configure([
+      frontmatterMarkdown,
+      mathMarkdown,
+      parseCode({ codeParser: resolveFencedCodeParser }),
+    ]),
+    [],
+    "markdown",
+  ),
+  [pasteURLAsLink, Prec.high(keymap.of(markdownKeymap))],
+);
 
 function modeExtension(
   mode: EditorMode,

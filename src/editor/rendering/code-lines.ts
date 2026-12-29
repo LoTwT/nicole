@@ -1,6 +1,6 @@
 import { highlightTree } from "@lezer/highlight";
 import { LanguageDescription } from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
+import { getCachedCodeLanguages, loadCodeLanguages } from "./code-languages";
 import {
   MAX_HIGHLIGHT_CHARS,
   MAX_HIGHLIGHT_SPANS,
@@ -46,6 +46,7 @@ const EXTENSION_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
 };
 
 function resolveLanguageForFilename(
+  languages: readonly LanguageDescription[],
   filename: string,
 ): LanguageDescription | null {
   const base = filename.split("/").pop() ?? filename;
@@ -79,23 +80,25 @@ export async function highlightCodeLines(
 }> {
   throwIfAborted(signal);
   const rawLines = source.split("\n");
-  const description = resolveLanguageForFilename(filename);
+  let description: LanguageDescription | null = null;
   const plain = () => ({
     language: description?.name ?? null,
     lines: rawLines.map((line) => escapeHtml(line)),
     highlighted: false,
   });
 
-  if (
-    !description ||
-    source.length > MAX_HIGHLIGHT_CHARS ||
-    rawLines.length > MAX_HIGHLIGHT_LINES ||
-    rawLines.some((line) => line.length > MAX_HIGHLIGHT_LINE_LENGTH)
-  ) {
-    return plain();
-  }
-
   try {
+    const languages = getCachedCodeLanguages() ?? (await loadCodeLanguages());
+    throwIfAborted(signal);
+    description = resolveLanguageForFilename(languages, filename);
+    if (
+      !description ||
+      source.length > MAX_HIGHLIGHT_CHARS ||
+      rawLines.length > MAX_HIGHLIGHT_LINES ||
+      rawLines.some((line) => line.length > MAX_HIGHLIGHT_LINE_LENGTH)
+    ) {
+      return plain();
+    }
     const support = await description.load();
     throwIfAborted(signal);
     const out: string[][] = [[]];
