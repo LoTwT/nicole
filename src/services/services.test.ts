@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => ({
   }[],
 }));
 
-vi.mock("mygo-runtime", () => ({
+vi.mock("mygo-runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("mygo-runtime")>()),
   Channel: class MockChannel {
     onmessage: ((part: unknown) => void) | null = null;
     close = vi.fn();
@@ -21,18 +22,37 @@ vi.mock("mygo-runtime", () => ({
   },
 }));
 
-vi.mock("./mygo", () => ({
-  Workspace: {
-    watch: mocks.watch,
-  },
-  events: {
-    appOpenFile: { on: mocks.appOpenFileOn },
-    assetsFileDrop: { on: mocks.assetsFileDropOn },
-    workspaceSaveBeforeClose: { on: mocks.saveBeforeCloseOn },
-  },
-}));
+vi.mock("./mygo", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./mygo")>();
+  return {
+    ...actual,
+    Workspace: {
+      ...actual.Workspace,
+      watch: mocks.watch,
+    },
+    events: {
+      ...actual.events,
+      appOpenFile: { ...actual.events.appOpenFile, on: mocks.appOpenFileOn },
+      assetsFileDrop: {
+        ...actual.events.assetsFileDrop,
+        on: mocks.assetsFileDropOn,
+      },
+      workspaceSaveBeforeClose: {
+        ...actual.events.workspaceSaveBeforeClose,
+        on: mocks.saveBeforeCloseOn,
+      },
+    },
+  };
+});
 
-import { onOpenFile, onSaveBeforeClose, onWindowFileDrop } from "./backend";
+import type { Runtime } from "mygo-runtime";
+import {
+  onOpenFile,
+  onSaveBeforeClose,
+  onWindowFileDrop,
+  readFile,
+  setTheme,
+} from "./backend";
 import { copyText } from "./clipboard";
 import { watchWorkspace } from "./watch";
 
@@ -91,6 +111,33 @@ describe("backend event adapters", () => {
     expect(handler).toHaveBeenCalledWith(42);
     unsubscribe();
     expect(off).toHaveBeenCalledOnce();
+  });
+
+  it("preserves .with call options on bound method re-exports", async () => {
+    const previous = window.mygo;
+    const callWith = vi.fn().mockResolvedValue("content");
+    window.mygo = { callWith } as unknown as Runtime;
+    try {
+      const controller = new AbortController();
+      await expect(
+        readFile.with({ signal: controller.signal })("notes/a.md"),
+      ).resolves.toBe("content");
+      expect(callWith).toHaveBeenCalledWith(
+        "Workspace.ReadFile",
+        ["notes/a.md"],
+        { signal: controller.signal },
+      );
+
+      callWith.mockResolvedValueOnce(undefined);
+      await setTheme.with({ signal: controller.signal })("dark");
+      expect(callWith).toHaveBeenLastCalledWith(
+        "Settings.SetTheme",
+        ["dark"],
+        { signal: controller.signal },
+      );
+    } finally {
+      window.mygo = previous;
+    }
   });
 });
 

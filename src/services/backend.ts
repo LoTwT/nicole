@@ -1,5 +1,6 @@
+import type { Cancellable } from "mygo-runtime";
+
 import type { CodeThemeSetting } from "../app/code-themes";
-import type { ReferenceDocument } from "../app/link-references";
 import type { WritingPreferences } from "../app/writing-preferences";
 import {
   Application,
@@ -15,10 +16,7 @@ import {
   WorkspaceTabs,
   events,
   type AssetDrop,
-  type BackgroundSettings,
-  type NativeMenuRequest,
-  type RecoveryCopy,
-  type StoredTab,
+  type ExportDestination,
 } from "./mygo";
 
 export type { CodeThemeSetting };
@@ -49,6 +47,7 @@ export type {
   UnusedImageEntry,
   UnusedImagesReport,
   WorkspaceFolder,
+  WorkspaceReferenceRenameRequest,
   WorkspaceSnippet,
   WorkspaceSnippets,
 } from "./mygo";
@@ -56,29 +55,14 @@ export type {
 export type ThemeSetting = "system" | "light" | "dark" | "background";
 export type EditorModeSetting = "live" | "immersive" | "source";
 
-export interface ReferenceRenameRequest {
-  source: string;
-  name: string;
-  generation: number;
-  documents: ReferenceDocument[];
-  updates: ReferenceDocument[];
-}
+export const getAppInfo = Application.info;
+export const openExternalURL = Application.openExternalURL;
+export const checkForUpdates = Application.checkForUpdates;
 
-function forward<
-  S extends Record<string, (...args: never[]) => unknown>,
-  K extends keyof S,
->(get: () => S, key: K): S[K] {
-  return ((...args: Parameters<S[K]>) => get()[key]!(...args)) as S[K];
-}
-
-export const getAppInfo = forward(() => Application, "info");
-export const openExternalURL = forward(() => Application, "openExternalURL");
-export const checkForUpdates = forward(() => Application, "checkForUpdates");
-
-export const pasteImage = forward(() => Assets, "pasteImage");
-export const importImages = forward(() => Assets, "importImages");
-export const scanUnusedImages = forward(() => Assets, "scanUnusedImages");
-export const trashUnusedImages = forward(() => Assets, "trashUnusedImages");
+export const pasteImage = Assets.pasteImage;
+export const importImages = Assets.importImages;
+export const scanUnusedImages = Assets.scanUnusedImages;
+export const trashUnusedImages = Assets.trashUnusedImages;
 
 export async function readClipboardText(): Promise<string> {
   try {
@@ -91,16 +75,12 @@ export async function readClipboardText(): Promise<string> {
   }
 }
 
-export const beginOpeningGuard: (
-  kind: "workspace",
-  root: string,
-  docPath: string,
-) => Promise<number> = forward(() => OpeningGuard, "begin");
-export const completeOpeningGuard = forward(() => OpeningGuard, "complete");
-export const takeInterruptedOpening = forward(
-  () => OpeningGuard,
-  "takeInterrupted",
-);
+export const beginOpeningGuard: Cancellable<
+  [kind: "workspace", root: string, docPath: string],
+  number
+> = OpeningGuard.begin;
+export const completeOpeningGuard = OpeningGuard.complete;
+export const takeInterruptedOpening = OpeningGuard.takeInterrupted;
 
 export function onWindowFileDrop(
   handler: (drop: AssetDrop) => void,
@@ -112,48 +92,37 @@ export function onWindowFileDrop(
   }
 }
 
-export const chooseDocumentExport: (
-  format: "html" | "pdf",
-  title: string,
-) => ReturnType<typeof DocumentExports.pick> = forward(
-  () => DocumentExports,
-  "pick",
-);
-export const saveHTMLExport = forward(() => DocumentExports, "saveHTML");
-export const savePDFExport = forward(() => DocumentExports, "savePDF");
-export const cancelDocumentExport = forward(() => DocumentExports, "cancel");
-export const copyRichDocument = forward(() => DocumentExports, "copyRichText");
+export const chooseDocumentExport: Cancellable<
+  [format: "html" | "pdf", title: string],
+  ExportDestination
+> = DocumentExports.pick;
+export const saveHTMLExport = DocumentExports.saveHTML;
+export const savePDFExport = DocumentExports.savePDF;
+export const cancelDocumentExport = DocumentExports.cancel;
+export const copyRichDocument = DocumentExports.copyRichText;
 
-export const pickFolder = forward(() => Workspace, "pickFolder");
-export const openDroppedFolder = forward(() => Workspace, "openDroppedFolder");
-export const closeWorkspace = forward(() => Workspace, "closeWorkspace");
-export const openFolder = forward(() => Workspace, "openFolder");
-export const listFiles = forward(() => Workspace, "listFiles");
-export const listSnippets = forward(() => Workspace, "listSnippets");
-export const readFile = forward(() => Workspace, "readFile");
-export const writeFile = forward(() => Workspace, "writeFile");
-export const finishClose = forward(() => Workspace, "finishClose");
-export const listDirectory = forward(() => Workspace, "listDirectory");
-export const inspectVisibleFile = forward(() => Workspace, "inspectVisibleFile");
-export const inspectTreeFile = forward(() => Workspace, "inspectTreeFile");
-export const readPreviewText = forward(() => Workspace, "readPreviewText");
-export const createFile = forward(() => Workspace, "createFile");
-export const createFolder = forward(() => Workspace, "createFolder");
-export const renameEntry = forward(() => Workspace, "renameEntry");
-export const trashEntry = forward(() => Workspace, "trashEntry");
-export const openWithDefaultApp = forward(() => Workspace, "openWithDefaultApp");
-export const revealEntry = forward(() => Workspace, "revealEntry");
-export const revealImage = forward(() => Workspace, "revealImage");
-export const readReferenceSnapshot = forward(
-  () => Workspace,
-  "readReferenceSnapshot",
-);
-export const renameEntryWithReferences: (
-  request: ReferenceRenameRequest,
-) => Promise<{ path: string; updatedFiles: string[] }> = forward(
-  () => Workspace,
-  "renameEntryWithReferences",
-);
+export const pickFolder = Workspace.pickFolder;
+export const openDroppedFolder = Workspace.openDroppedFolder;
+export const closeWorkspace = Workspace.closeWorkspace;
+export const openFolder = Workspace.openFolder;
+export const listFiles = Workspace.listFiles;
+export const listSnippets = Workspace.listSnippets;
+export const readFile = Workspace.readFile;
+export const writeFile = Workspace.writeFile;
+export const finishClose = Workspace.finishClose;
+export const listDirectory = Workspace.listDirectory;
+export const inspectVisibleFile = Workspace.inspectVisibleFile;
+export const inspectTreeFile = Workspace.inspectTreeFile;
+export const readPreviewText = Workspace.readPreviewText;
+export const createFile = Workspace.createFile;
+export const createFolder = Workspace.createFolder;
+export const renameEntry = Workspace.renameEntry;
+export const trashEntry = Workspace.trashEntry;
+export const openWithDefaultApp = Workspace.openWithDefaultApp;
+export const revealEntry = Workspace.revealEntry;
+export const revealImage = Workspace.revealImage;
+export const readReferenceSnapshot = Workspace.readReferenceSnapshot;
+export const renameEntryWithReferences = Workspace.renameEntryWithReferences;
 
 export function onSaveBeforeClose(
   handler: (token: number) => Promise<void>,
@@ -163,105 +132,58 @@ export function onSaveBeforeClose(
   });
 }
 
-export const setEditAccelerators = forward(
-  () => NativeMenu,
-  "setEditAccelerators",
-);
-export const setPastePlainAccelerator = forward(
-  () => NativeMenu,
-  "setPastePlainAccelerator",
-);
-export const popupNativeMenu = forward(() => NativeMenu, "popupNativeMenu");
-export const setSettingsAccelerator = forward(
-  () => NativeMenu,
-  "setSettingsAccelerator",
-);
+export const setEditAccelerators = NativeMenu.setEditAccelerators;
+export const setPastePlainAccelerator = NativeMenu.setPastePlainAccelerator;
+export const popupNativeMenu = NativeMenu.popupNativeMenu;
+export const setSettingsAccelerator = NativeMenu.setSettingsAccelerator;
 
 export function onOpenFile(handler: () => void): () => void {
   return events.appOpenFile.on(() => handler());
 }
 
-export const takePendingOpenedEntries = forward(
-  () => OpenedFiles,
-  "takePendingOpenedFilesWithOffers",
-);
+export const takePendingOpenedEntries =
+  OpenedFiles.takePendingOpenedFilesWithOffers;
 
-export const saveRecovery = forward(() => Recovery, "save");
-export const deleteRecovery = forward(() => Recovery, "delete");
-export const discardRecovery = forward(() => Recovery, "discard");
-export const listRecovery = forward(() => Recovery, "list");
-export const restoreRecoverySingleFile = forward(
-  () => Recovery,
-  "restoreSingleFile",
-);
+export const saveRecovery = Recovery.save;
+export const deleteRecovery = Recovery.delete;
+export const discardRecovery = Recovery.discard;
+export const listRecovery = Recovery.list;
+export const restoreRecoverySingleFile = Recovery.restoreSingleFile;
 
-export const setWritingPreferences: (
-  value: WritingPreferences,
-) => Promise<void> = forward(() => Settings, "setWritingPreferences");
-export const getSettings = forward(() => Settings, "get");
-export const migrateLegacyTheme = forward(() => Settings, "migrateLegacyTheme");
-export const setTheme: (theme: ThemeSetting) => Promise<void> = forward(
-  () => Settings,
-  "setTheme",
-);
-export const setCodeTheme: (theme: CodeThemeSetting) => Promise<void> = forward(
-  () => Settings,
-  "setCodeTheme",
-);
-export const pickBackgroundImage = forward(
-  () => Settings,
-  "pickBackgroundImage",
-);
-export const clearBackgroundImage = forward(
-  () => Settings,
-  "clearBackgroundImage",
-);
-export const setBackground = forward(() => Settings, "setBackground");
-export const setEditorMode: (mode: EditorModeSetting) => Promise<void> =
-  forward(() => Settings, "setEditorMode");
-export const setOutlineVisible = forward(() => Settings, "setOutlineVisible");
-export const setFormatToolbarVisible = forward(
-  () => Settings,
-  "setFormatToolbarVisible",
-);
-export const setFonts = forward(() => Settings, "setFonts");
-export const setShowAllFiles = forward(() => Settings, "setShowAllFiles");
-export const setHideMarkdownExtension = forward(
-  () => Settings,
-  "setHideMarkdownExtension",
-);
-export const setSlashEnabled: (
-  mode: EditorModeSetting,
-  enabled: boolean,
-) => Promise<void> = forward(() => Settings, "setSlashEnabled");
-export const setSidebarWidth = forward(() => Settings, "setSidebarWidth");
-export const setExpandedFolders = forward(() => Settings, "setExpandedFolders");
-export const removeRecentFolder = forward(() => Settings, "removeRecentFolder");
+export const setWritingPreferences: Cancellable<
+  [value: WritingPreferences],
+  void
+> = Settings.setWritingPreferences;
+export const getSettings = Settings.get;
+export const migrateLegacyTheme = Settings.migrateLegacyTheme;
+export const setTheme: Cancellable<[theme: ThemeSetting], void> =
+  Settings.setTheme;
+export const setCodeTheme: Cancellable<[theme: CodeThemeSetting], void> =
+  Settings.setCodeTheme;
+export const pickBackgroundImage = Settings.pickBackgroundImage;
+export const clearBackgroundImage = Settings.clearBackgroundImage;
+export const setBackground = Settings.setBackground;
+export const setEditorMode: Cancellable<[mode: EditorModeSetting], void> =
+  Settings.setEditorMode;
+export const setOutlineVisible = Settings.setOutlineVisible;
+export const setFormatToolbarVisible = Settings.setFormatToolbarVisible;
+export const setFonts = Settings.setFonts;
+export const setShowAllFiles = Settings.setShowAllFiles;
+export const setHideMarkdownExtension = Settings.setHideMarkdownExtension;
+export const setSlashEnabled: Cancellable<
+  [mode: EditorModeSetting, enabled: boolean],
+  void
+> = Settings.setSlashEnabled;
+export const setSidebarWidth = Settings.setSidebarWidth;
+export const setExpandedFolders = Settings.setExpandedFolders;
+export const removeRecentFolder = Settings.removeRecentFolder;
 
-export const acceptSingleFile = forward(
-  () => SingleFileService,
-  "acceptSingleFile",
-);
-export const dismissOfferedFile = forward(
-  () => SingleFileService,
-  "dismissOfferedFile",
-);
-export const readSingleFile = forward(
-  () => SingleFileService,
-  "readSingleFile",
-);
-export const writeSingleFile = forward(
-  () => SingleFileService,
-  "writeSingleFile",
-);
-export const revealSingleFile = forward(
-  () => SingleFileService,
-  "revealSingleFile",
-);
-export const releaseSingleFile = forward(
-  () => SingleFileService,
-  "releaseSingleFile",
-);
+export const acceptSingleFile = SingleFileService.acceptSingleFile;
+export const dismissOfferedFile = SingleFileService.dismissOfferedFile;
+export const readSingleFile = SingleFileService.readSingleFile;
+export const writeSingleFile = SingleFileService.writeSingleFile;
+export const revealSingleFile = SingleFileService.revealSingleFile;
+export const releaseSingleFile = SingleFileService.releaseSingleFile;
 
-export const getWorkspaceTabs = forward(() => WorkspaceTabs, "get");
-export const saveWorkspaceTabs = forward(() => WorkspaceTabs, "save");
+export const getWorkspaceTabs = WorkspaceTabs.get;
+export const saveWorkspaceTabs = WorkspaceTabs.save;
