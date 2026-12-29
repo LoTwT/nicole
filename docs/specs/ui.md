@@ -639,6 +639,7 @@ A 红绿灯（macOS）　B 隐藏侧栏　C 标签页　D 模式切换与大纲�
 | 格式 | 删除线 | ⇧⌘X | Ctrl+Shift+X |
 | 格式 | 行内代码 | ⌘E | Ctrl+E |
 | 格式 | 链接 | ⌘K | Ctrl+K |
+| 格式 | 编辑表格 | ⌥Enter | Alt+Enter |
 | 段落 | 标题 1–3（再按一次同级恢复为正文） | ⌘1–⌘3 | Ctrl+1–Ctrl+3 |
 | 段落 | 无序列表 | ⇧⌘8 | Ctrl+Shift+8 |
 | 段落 | 有序列表 | ⇧⌘7 | Ctrl+Shift+7 |

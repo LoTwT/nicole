@@ -13,7 +13,6 @@
 :root {
   --motion-duration-feedback: var(--duration-fast);
   --motion-duration-exit: var(--duration-fast);
-  --motion-duration-surface: var(--duration-fast);
   --motion-duration-enter: var(--duration-normal);
   --motion-duration-layout: var(--duration-slow);
   --reading-scale-h1: 1.667em;
@@ -478,16 +477,21 @@ main:has([data-nicole-table-dialog]),
 }
 
 @media (prefers-contrast: more) {
+  .sidebar-resizer:focus-visible,
   .segmented-option:has(input:focus-visible),
   .field-group:has(input:focus-visible) {
     outline-width: 3px;
+    outline-style: solid;
+    outline-color: var(--focus-ring-color);
     box-shadow: none;
   }
 }
 
 @media (forced-colors: active) {
+  .sidebar-resizer:focus-visible,
   .segmented-option:has(input:focus-visible),
   .field-group:has(input:focus-visible) {
+    outline-style: solid;
     outline-color: Highlight;
     box-shadow: none;
   }
@@ -495,7 +499,6 @@ main:has([data-nicole-table-dialog]),
 
 :root[data-theme-switching] {
   --motion-duration-feedback: var(--duration-instant);
-  --motion-duration-surface: var(--duration-instant);
   --default-transition-duration: var(--duration-instant);
 }
 
@@ -503,7 +506,6 @@ main:has([data-nicole-table-dialog]),
   :root {
     --motion-duration-feedback: var(--duration-instant);
     --motion-duration-exit: var(--duration-instant);
-    --motion-duration-surface: var(--duration-instant);
     --motion-duration-enter: var(--duration-instant);
     --motion-duration-layout: var(--duration-instant);
     --default-transition-duration: var(--duration-instant);
@@ -534,11 +536,8 @@ main:has([data-nicole-table-dialog]),
     transition: none;
   }
 
-  .button-primary:active,
   .button-primary:active:not(:disabled),
-  .button-secondary:active,
   .button-secondary:active:not(:disabled),
-  .icon-button:active,
   .icon-button:active:not(:disabled) {
     transform: none;
   }
