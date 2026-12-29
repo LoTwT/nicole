@@ -194,6 +194,9 @@ describe("read-only document comparison", () => {
     await nextTick();
     const select = host.querySelector<HTMLSelectElement>("#comparison-document")!;
     expect(select.className).toContain("field-control");
+    const readingHost = host.querySelector<HTMLElement>("[data-nicole-reading]")!;
+    expect(readingHost.getAttribute("tabindex")).toBe("0");
+    expect(readingHost.classList.contains("focus-ring-inset")).toBe(true);
     expect(host.querySelector('[role="status"]')?.textContent?.trim()).toBe(
       "正在生成预览",
     );

@@ -826,6 +826,101 @@ describe("FileTree", () => {
     expect(document.activeElement?.textContent).toContain("notes");
     expect(event.defaultPrevented).toBe(false);
   });
+
+  it("ignores Enter and Escape during IME composition in inline file and folder naming and resets composition on blur", async () => {
+    mountTree();
+    await settle();
+
+    await treeApi!.startCreate("create-file", ".");
+    await settle();
+    const createInput = host.querySelector<HTMLInputElement>(
+      'input[aria-label="新建文件"]',
+    )!;
+    expect(createInput).not.toBeNull();
+
+    createInput.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+    createInput.value = "biji";
+    createInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const composingEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+      isComposing: false,
+      bubbles: true,
+      cancelable: true,
+    });
+    createInput.dispatchEvent(composingEnter);
+    expect(composingEnter.defaultPrevented).toBe(false);
+
+    const composingEsc = new KeyboardEvent("keydown", {
+      key: "Escape",
+      code: "Escape",
+      keyCode: 27,
+      isComposing: false,
+      bubbles: true,
+      cancelable: true,
+    });
+    createInput.dispatchEvent(composingEsc);
+    expect(composingEsc.defaultPrevented).toBe(false);
+    await settle();
+    expect(mocks.createFile).not.toHaveBeenCalled();
+    expect(createInput.isConnected).toBe(true);
+
+    createInput.dispatchEvent(
+      new CompositionEvent("compositionend", { bubbles: true }),
+    );
+
+    for (const init of [
+      { key: "Enter", isComposing: true },
+      { key: "Escape", isComposing: true },
+      { key: "Enter", keyCode: 229 },
+      { key: "Escape", keyCode: 229 },
+    ] as const) {
+      const imeKey = new KeyboardEvent("keydown", {
+        ...init,
+        bubbles: true,
+        cancelable: true,
+      });
+      createInput.dispatchEvent(imeKey);
+      expect(imeKey.defaultPrevented).toBe(false);
+    }
+    await settle();
+    expect(mocks.createFile).not.toHaveBeenCalled();
+    expect(createInput.isConnected).toBe(true);
+
+    createInput.value = "笔记";
+    createInput.dispatchEvent(new Event("input", { bubbles: true }));
+    const confirmEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      code: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    createInput.dispatchEvent(confirmEnter);
+    expect(confirmEnter.defaultPrevented).toBe(true);
+    await settle();
+    expect(mocks.createFile).toHaveBeenCalledWith(".", "笔记", 3);
+
+    mocks.popupNativeMenu.mockResolvedValue("rename");
+    row("a.md").dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+    await settle();
+    const renameInput = host.querySelector<HTMLInputElement>(
+      'input[aria-label="重命名"]',
+    )!;
+    renameInput.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+    renameInput.value = "草稿.md";
+    renameInput.dispatchEvent(new Event("input", { bubbles: true }));
+    renameInput.dispatchEvent(new FocusEvent("blur"));
+    await settle();
+    expect(mocks.renameEntry).toHaveBeenCalledWith("a.md", "草稿.md", 3);
+  });
 });
 
 describe("file display preferences", () => {

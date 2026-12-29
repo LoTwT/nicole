@@ -72,6 +72,58 @@ it("rejects collisions and system text operations while allowing scoped defaults
   expect(commandBindings(command)).toEqual([]);
 });
 
+it("reserves q, h, and m only on macOS while keeping universal reserved chords on Windows and Linux", () => {
+  for (const key of ["q", "h", "m"] as const) {
+    expect(
+      validateKeybinding(
+        "format.bold",
+        `Mod-${key}`,
+        {},
+        commandRegistry,
+        "macos",
+      ),
+    ).toContain("保留");
+  }
+
+  for (const platform of ["windows", "linux"] as const) {
+    for (const key of ["c", "x", "v", "a", ","] as const) {
+      expect(
+        validateKeybinding(
+          "format.bold",
+          `Ctrl-${key}`,
+          {},
+          commandRegistry,
+          platform,
+        ),
+      ).toContain("保留");
+    }
+    expect(
+      inspectKeybinding(
+        "edit.find-replace",
+        "Ctrl-h",
+        {},
+        commandRegistry,
+        platform,
+      ),
+    ).toEqual({ kind: "ok" });
+    expect(
+      inspectKeybinding(
+        "format.bold",
+        "Ctrl-h",
+        { "edit.find-replace": "" },
+        commandRegistry,
+        platform,
+      ),
+    ).toEqual({ kind: "ok" });
+    expect(
+      inspectKeybinding("format.bold", "Ctrl-m", {}, commandRegistry, platform),
+    ).toEqual({ kind: "ok" });
+    expect(
+      inspectKeybinding("format.bold", "Ctrl-q", {}, commandRegistry, platform),
+    ).toEqual({ kind: "ok" });
+  }
+});
+
 it("records live keyboard chords respecting layouts and rejecting dead Option/AltGr bindings", () => {
   expect(
     keyboardEventToKeybinding(

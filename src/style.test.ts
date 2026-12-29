@@ -362,15 +362,13 @@ describe("primary button contract", () => {
     expect(declaration(root, "--motion-duration-exit")).toBe(
       "var(--duration-fast)",
     );
-    expect(declaration(root, "--motion-duration-surface")).toBe(
-      "var(--duration-fast)",
-    );
     expect(declaration(root, "--motion-duration-enter")).toBe(
       "var(--duration-normal)",
     );
     expect(declaration(root, "--motion-duration-layout")).toBe(
       "var(--duration-slow)",
     );
+    expect(css).not.toContain("--motion-duration-surface");
     expect(css).toMatch(
       /--default-transition-duration:\s*var\(--motion-duration-feedback\);/,
     );
@@ -441,9 +439,19 @@ describe("primary button contract", () => {
     expect(rule(".icon-button")).toMatch(
       /color:\s*var\(--icon-button-fg,\s*var\(--text-muted\)\);/,
     );
+    expect(css).toMatch(
+      /@media\s*\(prefers-contrast:\s*more\)\s*\{[^}]*\.sidebar-resizer:focus-visible[^{]*\{[^}]*outline-width:\s*3px;[^}]*outline-style:\s*solid;/s,
+    );
+    expect(css).toMatch(
+      /@media\s*\(forced-colors:\s*active\)\s*\{[^}]*\.sidebar-resizer:focus-visible[^{]*\{[^}]*outline-style:\s*solid;[^}]*outline-color:\s*Highlight;/s,
+    );
     expect(reducedBlock).toContain(".sidebar-resizer::after");
     expect(reducedBlock).toMatch(/\.button-primary:active:not\(:disabled\)/);
     expect(reducedBlock).toMatch(/\.button-secondary:active:not\(:disabled\)/);
+    expect(reducedBlock).toMatch(/\.icon-button:active:not\(:disabled\)/);
+    expect(reducedBlock).not.toMatch(
+      /\.(?:button-primary|button-secondary|icon-button):active\s*,/,
+    );
     expect(reducedBlock).toMatch(/animation:\s*none;/);
     expect(reducedBlock).toMatch(/transition:\s*none;/);
     expect(reducedBlock).toMatch(/transform:\s*none;/);

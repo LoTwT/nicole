@@ -119,21 +119,25 @@ export function attachCheckboxFocusGuard(
     );
     if (findCommand !== null && forwardableFindCommands.has(findCommand.id)) {
       event.preventDefault();
-      runScopeHandlers(view, event, "editor");
-      focusEditor();
+      if (runScopeHandlers(view, event, "editor")) {
+        focusEditor();
+      }
       return;
     }
     const primaryModifier = isMac(platform) ? event.metaKey : event.ctrlKey;
     if (primaryModifier) {
-      const key = event.key.toLowerCase();
+      const secondaryModifier = isMac(platform) ? event.ctrlKey : event.metaKey;
       if (
+        !secondaryModifier &&
         !event.altKey &&
-        (key === "f" || key === "a" || key === "g") &&
-        (key === "g" || !event.shiftKey)
+        !event.shiftKey &&
+        event.key.toLowerCase() === "a"
       ) {
         event.preventDefault();
         focusEditor();
-        runScopeHandlers(view, event, "editor");
+        if (!runScopeHandlers(view, event, "editor")) {
+          selectAll(view);
+        }
       }
       return;
     }

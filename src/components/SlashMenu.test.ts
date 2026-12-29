@@ -106,4 +106,56 @@ describe("SlashMenu", () => {
       "正在读取用户模板",
     );
   });
+
+  it("repositions from live anchor coordinates on capture-phase scroll, window resize, and geometry updates", async () => {
+    let liveAnchor = { left: 140, top: 200, bottom: 220 };
+    const listeners = new Set<() => void>();
+    document.body.innerHTML =
+      '<div id="app"></div><div class="cm-scroller"></div>';
+    const scroller = document.querySelector<HTMLElement>(".cm-scroller")!;
+
+    app = createApp(
+      defineComponent({
+        render: () =>
+          h(SlashMenu, {
+            state: {
+              ...state,
+              anchor: { ...liveAnchor },
+              readAnchor: () => liveAnchor,
+              subscribe: (listener) => {
+                listeners.add(listener);
+                return () => listeners.delete(listener);
+              },
+            },
+          }),
+      }),
+    );
+    app.mount("#app");
+
+    const menuEl = () =>
+      document.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(menuEl().style.left).toBe("140px");
+    expect(menuEl().style.top).toBe("224px");
+
+    liveAnchor = { left: 140, top: 120, bottom: 140 };
+    scroller.dispatchEvent(new Event("scroll", { bubbles: false }));
+    await Promise.resolve();
+    expect(menuEl().style.top).toBe("144px");
+
+    liveAnchor = { left: 260, top: 150, bottom: 170 };
+    window.dispatchEvent(new Event("resize"));
+    await Promise.resolve();
+    expect(menuEl().style.left).toBe("260px");
+    expect(menuEl().style.top).toBe("174px");
+
+    liveAnchor = { left: 310, top: 180, bottom: 200 };
+    for (const listener of listeners) listener();
+    await Promise.resolve();
+    expect(menuEl().style.left).toBe("310px");
+    expect(menuEl().style.top).toBe("204px");
+
+    app.unmount();
+    app = null;
+    expect(listeners.size).toBe(0);
+  });
 });

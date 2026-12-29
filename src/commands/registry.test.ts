@@ -87,6 +87,8 @@ const COMMAND_BY_ROW: Readonly<Record<string, string | readonly string[]>> = {
   "斜体": "format.italic",
   "删除线": "format.strikethrough",
   "行内代码": "format.inline-code",
+  "链接": "format.link",
+  "编辑表格": "format.edit-table",
   "无序列表": "format.bullet-list",
   "有序列表": "format.ordered-list",
   "任务项": "format.task-list",
@@ -96,7 +98,6 @@ const COMMAND_BY_ROW: Readonly<Record<string, string | readonly string[]>> = {
 };
 
 const EXCLUDED_ROWS: Readonly<Record<string, string>> = {
-  "链接": "PR12 登记链接命令",
   "撤销、重做": "CodeMirror 历史命令，不注册为应用命令",
   "打开 slash 菜单": "编辑器输入触发，不是注册表命令",
   "关闭最上层浮层": "Esc 由各浮层自行处理",
@@ -165,6 +166,7 @@ describe("command registry", () => {
     const rows = shortcutRows(uiMarkdown);
     expect(rows.length).toBeGreaterThan(30);
     const tableRows = new Set(rows.map((row) => row.command));
+    const documentedWithKeys = new Set<string>();
 
     for (const key of Object.keys(COMMAND_BY_ROW)) {
       expect(tableRows.has(key), `mapped row missing from ui.md: ${key}`).toBe(
@@ -184,6 +186,23 @@ describe("command registry", () => {
           EXCLUDED_ROWS[row.command],
           `unmapped shortcut row: ${row.command}`,
         ).toBeDefined();
+        if (row.command === "撤销、重做") {
+          const history = [getCommand("edit.undo")!, getCommand("edit.redo")!];
+          expectSameShortcuts(
+            history.flatMap((command) => bindingTexts(command, "macos")),
+            row.macos,
+            `${row.command} macOS`,
+          );
+          expectSameShortcuts(
+            history.flatMap((command) => [
+              ...bindingTexts(command, "windows"),
+              ...bindingTexts(command, "linux"),
+            ]),
+            row.windows,
+            `${row.command} Windows / Linux`,
+          );
+          for (const command of history) documentedWithKeys.add(command.id);
+        }
         continue;
       }
 
@@ -198,6 +217,10 @@ describe("command registry", () => {
         expect(commands.flatMap((command) => command.keys ?? [])).toEqual([]);
         expect(commands.every((command) => command.requiresWorkspace)).toBe(true);
         continue;
+      }
+
+      for (const command of commands) {
+        documentedWithKeys.add(command.id);
       }
 
       expectSameShortcuts(
@@ -215,6 +238,14 @@ describe("command registry", () => {
         row.windows,
         `${row.command} Linux`,
       );
+    }
+
+    for (const command of commandRegistry) {
+      if ((command.keys?.length ?? 0) === 0) continue;
+      expect(
+        documentedWithKeys.has(command.id),
+        `command with default keys missing from ui.md: ${command.id}`,
+      ).toBe(true);
     }
   });
 
