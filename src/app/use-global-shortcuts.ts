@@ -268,11 +268,6 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
       if (handledBySlash) {
         return;
       }
-      if (options.hasActiveExport()) {
-        options.abortDocumentExport();
-        event.preventDefault();
-        return;
-      }
       if (options.isFindOpen()) {
         if (
           isTextInput(event.target) &&
@@ -282,6 +277,11 @@ export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
         }
         event.preventDefault();
         options.closeFind();
+        return;
+      }
+      if (options.hasActiveExport()) {
+        options.abortDocumentExport();
+        event.preventDefault();
         return;
       }
       if (options.isOutlineOverlayOpen()) {

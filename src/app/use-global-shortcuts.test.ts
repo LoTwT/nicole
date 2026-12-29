@@ -354,7 +354,7 @@ describe("useGlobalShortcuts", () => {
     expect(h.runSpy).not.toHaveBeenCalled();
   });
 
-  it("follows exact Escape overlay priority: export > find > outline > overlay sidebar > workspace search", () => {
+  it("follows exact Escape overlay priority: find > export > outline > overlay sidebar > workspace search", () => {
     const h = createHarness();
     controllers.push(h.controller);
     h.controller.mount();
@@ -366,11 +366,11 @@ describe("useGlobalShortcuts", () => {
     h.state.searchOpen = true;
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-    expect(h.abortDocumentExport).toHaveBeenCalledTimes(1);
-    expect(h.closeFind).not.toHaveBeenCalled();
+    expect(h.closeFind).toHaveBeenCalledTimes(1);
+    expect(h.abortDocumentExport).not.toHaveBeenCalled();
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-    expect(h.closeFind).toHaveBeenCalledTimes(1);
+    expect(h.abortDocumentExport).toHaveBeenCalledTimes(1);
     expect(h.closeOutlineOverlay).not.toHaveBeenCalled();
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
@@ -382,6 +382,82 @@ describe("useGlobalShortcuts", () => {
     expect(h.closeWorkspaceSearch).not.toHaveBeenCalled();
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(h.closeWorkspaceSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes FindReplacePanel before canceling active export when focus is in editor body or workspace search input", () => {
+    const h = createHarness();
+    controllers.push(h.controller);
+    h.controller.mount();
+
+    const editorContent = document.createElement("div");
+    editorContent.tabIndex = 0;
+    const searchPanel = document.createElement("div");
+    searchPanel.setAttribute("data-search-panel", "");
+    const searchInput = document.createElement("input");
+    searchInput.setAttribute("data-search-input", "");
+    searchPanel.append(searchInput);
+    document.body.append(editorContent, searchPanel);
+    h.state.editorContentDom = editorContent;
+
+    h.state.activeExport = true;
+    h.state.findOpen = true;
+    editorContent.focus();
+
+    const escFromEditor1 = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    editorContent.dispatchEvent(escFromEditor1);
+    expect(escFromEditor1.defaultPrevented).toBe(true);
+    expect(h.closeFind).toHaveBeenCalledTimes(1);
+    expect(h.abortDocumentExport).not.toHaveBeenCalled();
+
+    const escFromEditor2 = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    editorContent.dispatchEvent(escFromEditor2);
+    expect(escFromEditor2.defaultPrevented).toBe(true);
+    expect(h.abortDocumentExport).toHaveBeenCalledTimes(1);
+
+    h.closeFind.mockClear();
+    h.abortDocumentExport.mockClear();
+    h.state.activeExport = true;
+    h.state.findOpen = true;
+    h.state.searchOpen = true;
+    searchInput.focus();
+
+    searchInput.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(h.closeFind).toHaveBeenCalledTimes(1);
+    expect(h.abortDocumentExport).not.toHaveBeenCalled();
+    expect(h.closeWorkspaceSearch).not.toHaveBeenCalled();
+
+    searchInput.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(h.abortDocumentExport).toHaveBeenCalledTimes(1);
+    expect(h.closeWorkspaceSearch).not.toHaveBeenCalled();
+
+    searchInput.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
     expect(h.closeWorkspaceSearch).toHaveBeenCalledTimes(1);
   });
 

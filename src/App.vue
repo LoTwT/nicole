@@ -827,6 +827,7 @@ const linkImageEditorPanel = ref<InstanceType<typeof LinkImageEditor> | null>(
 );
 let nextLinkImageEditorID = 1;
 let linkImageEditorRevision = 0;
+let linkImageComposingElement: HTMLInputElement | null = null;
 const workspaceSnippetCommands = shallowRef<readonly CommandDefinition[]>([]);
 const workspaceSnippetCommandsLoading = ref(false);
 let snippetLoadSequence = 0;
@@ -3957,14 +3958,50 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
   schedulePersistTabs();
 }
 
+function handleLinkImageCompositionStart(event: CompositionEvent) {
+  const target = event.target;
+  if (
+    target instanceof HTMLInputElement &&
+    target.closest("[data-link-image-editor]") !== null
+  ) {
+    linkImageComposingElement = target;
+  }
+}
+
+function handleLinkImageCompositionEnd(event: CompositionEvent) {
+  if (linkImageComposingElement === null) {
+    return;
+  }
+  if (
+    event.target === linkImageComposingElement ||
+    !linkImageComposingElement.isConnected ||
+    linkImageComposingElement.closest("[data-link-image-editor]") === null
+  ) {
+    linkImageComposingElement = null;
+  }
+}
+
+function isLinkImageEditorComposing(dialogEl: HTMLElement): boolean {
+  if (linkImageComposingElement === null) {
+    return false;
+  }
+  if (
+    !linkImageComposingElement.isConnected ||
+    !dialogEl.contains(linkImageComposingElement)
+  ) {
+    linkImageComposingElement = null;
+    return false;
+  }
+  return true;
+}
+
 function hasUncommittedLinkImageDraft(tabId: number): boolean {
   const state = linkImageEditor.value;
   if (
     state === null ||
     !state.session.valid ||
     mountedEditorTabId !== tabId ||
-    activeTabId.value !== tabId ||
-    state.fieldRevision === 0
+    activeTabId.value !== tabId
   ) {
     return false;
   }
@@ -3972,19 +4009,37 @@ function hasUncommittedLinkImageDraft(tabId: number): boolean {
     "[data-link-image-editor]",
   );
   if (dialogEl === null) {
+    return state.fieldRevision > 0;
+  }
+  if (isLinkImageEditorComposing(dialogEl)) {
     return true;
   }
   const inputs = dialogEl.querySelectorAll<HTMLInputElement>(
     "[data-link-image-fields] input",
   );
   if (inputs.length !== state.initialFields.length * 2) {
-    return true;
+    return state.fieldRevision > 0;
   }
-  return state.initialFields.some(
-    (initial, index) =>
-      inputs[index * 2]?.value !== initial.text ||
-      inputs[index * 2 + 1]?.value !== initial.url,
-  );
+  for (let index = 0; index < state.initialFields.length; index += 1) {
+    const initial = state.initialFields[index]!;
+    const textInput = inputs[index * 2];
+    const urlInput = inputs[index * 2 + 1];
+    if (
+      Boolean(
+        (textInput as (HTMLInputElement & { composing?: boolean }) | undefined)
+          ?.composing,
+      ) ||
+      Boolean(
+        (urlInput as (HTMLInputElement & { composing?: boolean }) | undefined)
+          ?.composing,
+      ) ||
+      textInput?.value !== initial.text ||
+      urlInput?.value !== initial.url
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function hasOpenDocumentOverlayDraft(tabId: number): boolean {
@@ -5014,6 +5069,7 @@ function pushNativeSettingsShortcut() {
 function closeLinkImageEditor(options: { restoreFocus?: boolean } = {}) {
   const state = linkImageEditor.value;
   if (state === null) return;
+  linkImageComposingElement = null;
   linkImageEditorRevision += 1;
   linkImageEditor.value = null;
   state.session.dispose();
@@ -5031,6 +5087,7 @@ function handleEditLinkImage(session: LinkImageEditorSession | null) {
     closeLinkImageEditor();
     return;
   }
+  linkImageComposingElement = null;
   linkImageEditorRevision += 1;
   closePopoverMenus();
   linkImageFocus.capture(editor?.view.contentDOM ?? null);
@@ -6422,6 +6479,16 @@ onMounted(async () => {
   window.addEventListener("resize", handleResize);
   window.addEventListener("dragover", preventWindowDragNavigation);
   window.addEventListener("drop", preventWindowDragNavigation);
+  document.addEventListener(
+    "compositionstart",
+    handleLinkImageCompositionStart,
+    true,
+  );
+  document.addEventListener(
+    "compositionend",
+    handleLinkImageCompositionEnd,
+    true,
+  );
   shortcuts.mount();
   popovers.mount();
   window.addEventListener("nicole:edit-command", handleEditCommand);
@@ -6496,6 +6563,17 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", handleResize);
   window.removeEventListener("dragover", preventWindowDragNavigation);
   window.removeEventListener("drop", preventWindowDragNavigation);
+  document.removeEventListener(
+    "compositionstart",
+    handleLinkImageCompositionStart,
+    true,
+  );
+  document.removeEventListener(
+    "compositionend",
+    handleLinkImageCompositionEnd,
+    true,
+  );
+  linkImageComposingElement = null;
   window.removeEventListener("nicole:edit-command", handleEditCommand);
   window.removeEventListener("nicole:run-command", handleRunCommand);
   offOpenFile?.();

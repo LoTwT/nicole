@@ -1145,4 +1145,51 @@ describe("external changes", () => {
     expect(editorView().state.doc.toString()).toBe(initial);
     expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
   });
+
+  it("reloads silently when LinkImageEditor is untouched, but protects first-time IME composition drafts before compositionend", async () => {
+    const initial = "# 标题\n\n[链接](https://example.com)\n";
+    const reloaded = "# 标题（磁盘更新）\n\n[链接](https://example.com)\n";
+    await openFile("a.md", initial);
+
+    editorView().focus();
+    editorView().dispatch({ selection: { anchor: initial.indexOf("链接") } });
+    pressMod("k", "KeyK", "macos");
+    await settle();
+    expect(linkImageDialog()).not.toBeNull();
+
+    mocks.readFile.mockResolvedValueOnce(reloaded);
+    appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
+    await settle();
+    expect(linkImageDialog()).toBeNull();
+    expect(editorView().state.doc.toString()).toBe(reloaded);
+    expect(appState.host.textContent).not.toContain("此文件已在 Nicole 之外被修改");
+
+    editorView().focus();
+    editorView().dispatch({ selection: { anchor: reloaded.indexOf("链接") } });
+    pressMod("k", "KeyK", "macos");
+    await settle();
+    const textInput = linkImageDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="文本"]',
+    )!;
+    expect(textInput).not.toBeNull();
+
+    textInput.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+    textInput.value = "zhongwen";
+    textInput.dispatchEvent(
+      new InputEvent("input", { bubbles: true, isComposing: true }),
+    );
+
+    mocks.readFile.mockResolvedValueOnce("# Disk Overwrite During IME\n");
+    appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
+    await settle();
+    expect(linkImageDialog()).not.toBeNull();
+    expect(
+      linkImageDialog()?.querySelector<HTMLInputElement>('input[aria-label="文本"]')
+        ?.value,
+    ).toBe("zhongwen");
+    expect(editorView().state.doc.toString()).toBe(reloaded);
+    expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
+  });
 });
