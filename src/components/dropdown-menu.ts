@@ -1,16 +1,10 @@
 import { nextTick, onBeforeUnmount, onMounted, type Ref } from "vue";
 
-const MENU_ITEM_SELECTOR =
-  '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
+const MENU_ITEM_SELECTOR = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
 
 export function focusIsLostToPage(): boolean {
   const active = document.activeElement;
-  return (
-    !(active instanceof HTMLElement) ||
-    !active.isConnected ||
-    active === document.body ||
-    active === document.documentElement
-  );
+  return !(active instanceof HTMLElement) || !active.isConnected || active === document.body || active === document.documentElement;
 }
 
 export function focusFirstMenuItem(container: HTMLElement | null): void {
@@ -26,16 +20,12 @@ export interface DropdownMenuOptions {
 
 export function useDropdownMenu(options: DropdownMenuOptions) {
   let focusRequest = 0;
-
-  function cancelPendingFocusRestore(): number {
-    return ++focusRequest;
-  }
+  const cancelPendingFocusRestore = () => ++focusRequest;
 
   function scheduleFocusRestore(restore: () => void): void {
-    const request = cancelPendingFocusRestore();
+    const req = cancelPendingFocusRestore();
     void nextTick(() => {
-      if (request !== focusRequest || options.isOpen()) return;
-      restore();
+      if (req === focusRequest && !options.isOpen()) restore();
     });
   }
 
@@ -48,27 +38,15 @@ export function useDropdownMenu(options: DropdownMenuOptions) {
 
   function handlePointerDown(event: PointerEvent): void {
     if (!options.isOpen()) return;
-    if (
-      event.target instanceof Node &&
-      options.container.value?.contains(event.target)
-    ) {
-      return;
-    }
+    if (event.target instanceof Node && options.container.value?.contains(event.target)) return;
     options.onDismiss();
   }
 
-  onMounted(() => {
-    document.addEventListener("pointerdown", handlePointerDown, true);
-  });
-
+  onMounted(() => document.addEventListener("pointerdown", handlePointerDown, true));
   onBeforeUnmount(() => {
     cancelPendingFocusRestore();
     document.removeEventListener("pointerdown", handlePointerDown, true);
   });
 
-  return {
-    handleKeydown,
-    cancelPendingFocusRestore,
-    scheduleFocusRestore,
-  };
+  return { handleKeydown, cancelPendingFocusRestore, scheduleFocusRestore };
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,77 +10,39 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
 )
 
 var (
-	errTargetExists = errors.New("workspace: an item with that name already exists")
-	errExcluded     = errors.New("workspace: hidden system item")
-	errSymlinkEntry = errors.New("workspace: symbolic links are not listed or changed")
-	errNotFolder    = errors.New("workspace: not a folder")
-	errNotRegular   = errors.New("workspace: not a regular file")
-	errInvalidName  = errors.New("workspace: invalid name")
-	errLauncherType = errors.New("workspace: executable file types cannot be opened")
-	errOpenChanged  = errors.New("workspace: file changed while confirming")
+	errTargetExists, errExcluded    = errors.New("workspace: an item with that name already exists"), errors.New("workspace: hidden system item")
+	errSymlinkEntry, errNotFolder   = errors.New("workspace: symbolic links are not listed or changed"), errors.New("workspace: not a folder")
+	errNotRegular, errInvalidName   = errors.New("workspace: not a regular file"), errors.New("workspace: invalid name")
+	errLauncherType, errOpenChanged = errors.New("workspace: executable file types cannot be opened"), errors.New("workspace: file changed while confirming")
+	directOpenExtensions            = stringSet(".avif .bmp .gif .heic .heif .ico .jpeg .jpg .png .tif .tiff .webp .pdf .txt .md .markdown .csv .tsv .log .json .xml .yaml .yml .toml .ini .cfg .conf .tex .doc .docx .xls .xlsx .ppt .pptx .odt .ods .odp .rtf .pages .numbers .key")
+	launcherExtensions              = stringSet(".com .exe .bat .cmd .vbs .vbe .js .jse .wsf .wsh .msc .cpl .scr .pif .msi .ps1 .lnk .url .hta .scf .reg .application .appref-ms .settingcontent-ms .msp .chm .jnlp .ws .command .tool .terminal .fileloc .inetloc .webloc .jar .pkg .scpt .desktop")
+	trashWorkspaceItem              = func(absPath string) error { return mygo.Shell.TrashItem(absPath) }
+	revealWorkspaceItem             = func(absPath string) { mygo.Shell.ShowItemInFolder(absPath) }
+	openWorkspaceItem               = func(absPath string) error { return mygo.Shell.OpenPath(absPath) }
+	evalTreeSymlinks                = filepath.EvalSymlinks
+	confirmRiskyOpen                = func(win *mygo.Window, name string, executable bool) (bool, error) {
+		msg := name + " 不是 Nicole 可直接打开的类型，打开后可能会运行程序。"
+		if executable {
+			msg = name + " 带有执行权限，打开后可能会运行程序。"
+		}
+		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent: win, Type: mygo.MessageWarning, Title: "打开文件", Message: msg,
+			Detail: "只在你信任这个文件时继续。", Buttons: []string{"打开", "取消"}, DefaultButton: 1, CancelButton: 1,
+		})
+		return err == nil && res.Button == 0, err
+	}
 )
-
-var directOpenExtensions = map[string]bool{
-	".avif": true, ".bmp": true, ".gif": true, ".heic": true, ".heif": true,
-	".ico": true, ".jpeg": true, ".jpg": true, ".png": true, ".tif": true,
-	".tiff": true, ".webp": true,
-	".pdf": true,
-	".txt": true, ".md": true, ".markdown": true, ".csv": true, ".tsv": true,
-	".log": true, ".json": true, ".xml": true, ".yaml": true, ".yml": true,
-	".toml": true, ".ini": true, ".cfg": true, ".conf": true, ".tex": true,
-	".doc": true, ".docx": true, ".xls": true, ".xlsx": true, ".ppt": true,
-	".pptx": true, ".odt": true, ".ods": true, ".odp": true, ".rtf": true,
-	".pages": true, ".numbers": true, ".key": true,
-}
-
-var launcherExtensions = map[string]bool{
-	".com": true, ".exe": true, ".bat": true, ".cmd": true, ".vbs": true,
-	".vbe": true, ".js": true, ".jse": true, ".wsf": true, ".wsh": true,
-	".msc": true, ".cpl": true, ".scr": true, ".pif": true, ".msi": true,
-	".ps1": true, ".lnk": true, ".url": true, ".hta": true, ".scf": true,
-	".reg":         true,
-	".application": true, ".appref-ms": true, ".settingcontent-ms": true,
-	".msp": true, ".chm": true, ".jnlp": true, ".ws": true,
-	".command": true, ".tool": true, ".terminal": true, ".fileloc": true,
-	".inetloc": true, ".webloc": true, ".jar": true, ".pkg": true, ".scpt": true,
-	".desktop": true,
-}
 
 type openAction int
 
-const (
-	openDirectly openAction = iota
-	openAfterConfirmation
-	openRejected
-)
-
-var confirmRiskyOpen = func(win *mygo.Window, name string, executable bool) (bool, error) {
-	reason := fmt.Sprintf("%s 不是 Nicole 可直接打开的类型，打开后可能会运行程序。", name)
-	if executable {
-		reason = fmt.Sprintf("%s 带有执行权限，打开后可能会运行程序。", name)
-	}
-	result, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:        win,
-		Type:          mygo.MessageWarning,
-		Title:         "打开文件",
-		Message:       reason,
-		Detail:        "只在你信任这个文件时继续。",
-		Buttons:       []string{"打开", "取消"},
-		DefaultButton: 1,
-		CancelButton:  1,
-	})
-	if err != nil {
-		return false, err
-	}
-	return result.Button == 0, nil
-}
+const openDirectly, openAfterConfirmation, openRejected openAction = 0, 1, 2
 
 type FileEntry struct {
 	Name        string `json:"name"`
@@ -90,119 +53,57 @@ type FileEntry struct {
 	PreviewKind string `json:"previewKind,omitempty"`
 	OpenPolicy  string `json:"openPolicy,omitempty"`
 }
-
 type DirectoryListing struct {
 	Path    string      `json:"path"`
 	Entries []FileEntry `json:"entries"`
 }
 
-var (
-	trashWorkspaceItem  = func(absPath string) error { return mygo.Shell.TrashItem(absPath) }
-	revealWorkspaceItem = func(absPath string) {
-		mygo.Shell.ShowItemInFolder(absPath)
-	}
-	openWorkspaceItem = func(absPath string) error { return mygo.Shell.OpenPath(absPath) }
-
-	evalTreeSymlinks = filepath.EvalSymlinks
-)
-
 func (w *Workspace) ListDirectory(rel string) (DirectoryListing, error) {
-	root, _ := w.state.snapshot()
-	if root == "" {
-		return DirectoryListing{}, errNoWorkspace
-	}
-	dir := normalizeTreeDir(rel)
-	if dir != "." {
-		target, info, err := resolveTreeEntry(root, dir)
-		if err != nil {
-			return DirectoryListing{}, err
-		}
-		if !info.IsDir() {
-			return DirectoryListing{}, fmt.Errorf("%w: %q", errNotFolder, dir)
-		}
-		dir = target
-	}
-
-	rootFS, err := os.OpenRoot(root)
-	if err != nil {
-		return DirectoryListing{}, err
-	}
-	defer rootFS.Close()
-
-	dirRoot := rootFS
-	if dir != "." {
-		parent, name, cleanup, err := openVerifiedParentDir(rootFS, dir)
-		if err != nil {
-			return DirectoryListing{}, err
-		}
-		defer cleanup()
-		openedDir, err := openVerifiedDir(parent, name)
-		if err != nil {
-			if errors.Is(err, errVerifiedNotDir) || errors.Is(err, errVerifiedDirChanged) {
-				return DirectoryListing{}, fmt.Errorf("%w: %q", errSymlinkEntry, rel)
-			}
-			return DirectoryListing{}, err
-		}
-		defer openedDir.Close()
-		dirRoot = openedDir
-	}
-
-	items, err := fs.ReadDir(dirRoot.FS(), ".")
-	if err != nil {
-		return DirectoryListing{}, err
-	}
-	entries := make([]FileEntry, 0, len(items))
-	for _, item := range items {
-		name := item.Name()
-		if item.Type()&fs.ModeSymlink != 0 {
-			continue
-		}
-		isDir := item.IsDir()
-		if !isDir && !item.Type().IsRegular() {
-			continue
-		}
-		if excludedTreeEntry(name) {
-			continue
-		}
-		info, err := item.Info()
-		if err != nil {
-			return DirectoryListing{}, err
-		}
-		relative := name
+	return withOpenRoot(w.openRoot(), func(root string, rootFS *os.Root) (DirectoryListing, error) {
+		dir, dirRoot := cmp.Or(rel, "."), rootFS
 		if dir != "." {
-			relative = path.Join(dir, name)
+			target, info, err := resolveTreeEntryIn(root, rootFS, dir)
+			if err != nil || !info.IsDir() {
+				return DirectoryListing{}, cmpError(err, fmt.Errorf("%w: %q", errNotFolder, dir))
+			}
+			parent, name, cleanup, err := openVerifiedParentDir(rootFS, target)
+			if err != nil {
+				return DirectoryListing{}, err
+			}
+			defer cleanup()
+			if dirRoot, err = openVerifiedDir(parent, name); err != nil {
+				if errors.Is(err, errVerifiedNotDir) || errors.Is(err, errVerifiedDirChanged) {
+					err = fmt.Errorf("%w: %q", errSymlinkEntry, rel)
+				}
+				return DirectoryListing{}, err
+			}
+			defer dirRoot.Close()
+			dir = target
 		}
-		isMarkdown := !isDir && isMarkdownName(name)
-		entry := FileEntry{
-			Name:       name,
-			Path:       relative,
-			IsDir:      isDir,
-			IsMarkdown: isMarkdown,
-			Size:       info.Size(),
+		items, err := fs.ReadDir(dirRoot.FS(), ".")
+		if err != nil {
+			return DirectoryListing{}, err
 		}
-		if !isDir && !isMarkdown {
-			entry.PreviewKind = classifyWorkspacePreviewKind(relative)
-			entry.OpenPolicy = openPolicyFor(name, info)
+		entries := make([]FileEntry, 0, len(items))
+		for _, item := range items {
+			name, isDir := item.Name(), item.IsDir()
+			if item.Type()&fs.ModeSymlink != 0 || (!isDir && !item.Type().IsRegular()) || excludedTreeEntry(name) {
+				continue
+			}
+			info, err := item.Info()
+			if err != nil {
+				return DirectoryListing{}, err
+			}
+			relative, isMD := path.Join(dir, name), !isDir && isMarkdownName(name)
+			entry := FileEntry{Name: name, Path: relative, IsDir: isDir, IsMarkdown: isMD, Size: info.Size()}
+			if !isDir && !isMD {
+				entry.PreviewKind, entry.OpenPolicy = classifyWorkspacePreviewKind(relative), openPolicyFor(name, info)
+			}
+			entries = append(entries, entry)
 		}
-		entries = append(entries, entry)
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
-	return DirectoryListing{Path: dir, Entries: entries}, nil
-}
-
-func (w *Workspace) withLockedRoot(generation int, fn func(root string, rootFS *os.Root) (string, error)) (string, error) {
-	w.referenceMu.Lock()
-	defer w.referenceMu.Unlock()
-	root, err := w.currentRoot(generation)
-	if err != nil {
-		return "", err
-	}
-	rootFS, err := os.OpenRoot(root)
-	if err != nil {
-		return "", err
-	}
-	defer rootFS.Close()
-	return fn(root, rootFS)
+		slices.SortFunc(entries, func(a, b FileEntry) int { return cmp.Compare(a.Name, b.Name) })
+		return DirectoryListing{Path: dir, Entries: entries}, nil
+	})
 }
 
 func wrapTargetExists(err error, target string) error {
@@ -211,9 +112,8 @@ func wrapTargetExists(err error, target string) error {
 	}
 	return err
 }
-
 func (w *Workspace) CreateFile(dir, name string, generation int) (string, error) {
-	return w.withLockedRoot(generation, func(root string, rootFS *os.Root) (string, error) {
+	return withRoot(w, generation, true, func(root string, rootFS *os.Root) (string, error) {
 		if strings.TrimSpace(name) == "" {
 			return "", fmt.Errorf("workspace: invalid name: %q", name)
 		}
@@ -223,7 +123,7 @@ func (w *Workspace) CreateFile(dir, name string, generation int) (string, error)
 		if !isMarkdownName(name) {
 			return "", fmt.Errorf("%w: %q", errNotMarkdown, name)
 		}
-		target, err := resolveNewTreeEntry(root, dir, name)
+		target, err := resolveNewTreeEntry(root, rootFS, dir, name)
 		if err != nil {
 			return "", err
 		}
@@ -238,185 +138,116 @@ func (w *Workspace) CreateFile(dir, name string, generation int) (string, error)
 			_ = rootFS.Remove(filepath.FromSlash(target))
 			return "", err
 		}
-		if err := syncRootDirectory(rootFS, path.Dir(target)); err != nil {
-			return "", err
-		}
-		return target, nil
+		return target, syncRootDirectory(rootFS, path.Dir(target))
 	})
 }
-
 func (w *Workspace) CreateFolder(dir, name string, generation int) (string, error) {
-	return w.withLockedRoot(generation, func(root string, rootFS *os.Root) (string, error) {
-		target, err := resolveNewTreeEntry(root, dir, name)
+	return withRoot(w, generation, true, func(root string, rootFS *os.Root) (string, error) {
+		target, err := resolveNewTreeEntry(root, rootFS, dir, name)
 		if err != nil {
 			return "", err
 		}
 		if err := rootFS.Mkdir(filepath.FromSlash(target), 0o777); err != nil {
 			return "", wrapTargetExists(err, target)
 		}
-		if err := syncRootDirectory(rootFS, path.Dir(target)); err != nil {
-			return "", err
-		}
-		return target, nil
+		return target, syncRootDirectory(rootFS, path.Dir(target))
 	})
 }
-
 func (w *Workspace) RenameEntry(rel, name string, generation int) (string, error) {
-	return w.withLockedRoot(generation, func(root string, rootFS *os.Root) (string, error) {
-		source, sourceInfo, err := resolveTreeEntry(root, rel)
+	return withRoot(w, generation, true, func(root string, rootFS *os.Root) (string, error) {
+		source, sourceInfo, err := resolveTreeEntryIn(root, rootFS, rel)
 		if err != nil {
 			return "", err
 		}
-		if err := validateTreeName(name); err != nil {
-			return "", err
-		}
 		target := path.Join(path.Dir(source), name)
-		if target == source {
-			return source, nil
+		if err := validateTreeName(name); err != nil || target == source {
+			return source, err
 		}
-		if err := validateTreePath(target); err != nil {
+		if err := cmpError(validateTreePath(target), referenceTargetAbsent(rootFS, source, sourceInfo, target)); err != nil {
 			return "", err
 		}
-		if targetInfo, err := rootFS.Lstat(filepath.FromSlash(target)); err == nil {
-			if !strings.EqualFold(source, target) || !os.SameFile(sourceInfo, targetInfo) {
-				return "", fmt.Errorf("%w: %q", errTargetExists, target)
-			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		if err := retryRename(func() error {
-			return rootFS.Rename(filepath.FromSlash(source), filepath.FromSlash(target))
-		}); err != nil {
+		if err := retryRename(func() error { return rootFS.Rename(filepath.FromSlash(source), filepath.FromSlash(target)) }); err != nil {
 			return "", wrapTargetExists(err, target)
 		}
-		if err := syncRootDirectory(rootFS, path.Dir(target)); err != nil {
-			return "", err
+		return target, syncRootDirectory(rootFS, path.Dir(target))
+	})
+}
+func (w *Workspace) TrashEntry(rel string, generation int) error {
+	return w.runRoot(generation, true, func(root string, rootFS *os.Root) error {
+		target, _, err := resolveTreeEntryIn(root, rootFS, rel)
+		if err != nil {
+			return err
 		}
-		return target, nil
+		return trashWorkspaceItem(filepath.Join(root, filepath.FromSlash(target)))
 	})
 }
 
-func (w *Workspace) TrashEntry(rel string, generation int) error {
-	w.referenceMu.Lock()
-	defer w.referenceMu.Unlock()
-	root, err := w.currentRoot(generation)
-	if err != nil {
-		return err
-	}
-	target, _, err := resolveTreeEntry(root, rel)
-	if err != nil {
-		return err
-	}
-	return trashWorkspaceItem(filepath.Join(root, filepath.FromSlash(target)))
+func isExecMode(info fs.FileInfo) bool {
+	return runtime.GOOS != "windows" && info.Mode().Perm()&0o111 != 0
 }
-
+func classifyOpenAction(name string, info fs.FileInfo) openAction {
+	ext := strings.ToLower(filepath.Ext(name))
+	if launcherExtensions[ext] || (runtime.GOOS == "windows" && slices.ContainsFunc(strings.Split(os.Getenv("PATHEXT"), ";"), func(s string) bool { return strings.EqualFold(strings.TrimSpace(s), ext) })) {
+		return openRejected
+	}
+	if !directOpenExtensions[ext] || isExecMode(info) {
+		return openAfterConfirmation
+	}
+	return openDirectly
+}
 func (w *Workspace) OpenWithDefaultApp(ctx context.Context, rel string, generation int) error {
 	root, err := w.currentRoot(generation)
 	if err != nil {
 		return err
 	}
-	target, info, err := resolveTreeEntry(root, rel)
-	if err != nil {
-		return err
+	check := func() (string, fs.FileInfo, openAction, error) {
+		t, info, e := resolveTreeEntry(root, rel)
+		if e != nil || !info.Mode().IsRegular() {
+			return "", nil, 0, cmpError(e, fmt.Errorf("%w: %q", errNotRegular, rel))
+		}
+		return t, info, classifyOpenAction(filepath.Base(t), info), nil
 	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: %q", errNotRegular, rel)
-	}
-	name := filepath.Base(target)
-	action := classifyOpenAction(name, info)
-	if action == openRejected {
-		return fmt.Errorf("%w: %q", errLauncherType, name)
+	target, info, action, err := check()
+	if err != nil || action == openRejected {
+		return cmpError(err, fmt.Errorf("%w: %q", errLauncherType, filepath.Base(target)))
 	}
 	if action == openAfterConfirmation {
-		ok, err := confirmRiskyOpen(mygo.CallerWindow(ctx), name, isExecutableFile(info))
-		if err != nil {
+		if ok, err := confirmRiskyOpen(mygo.CallerWindow(ctx), filepath.Base(target), isExecMode(info)); err != nil || !ok {
 			return err
 		}
-		if !ok {
-			return nil
+		if cRoot, err := w.currentRoot(generation); err != nil || cRoot != root {
+			return cmpError(err, errWorkspaceChange)
 		}
-		confirmedRoot, err := w.currentRoot(generation)
-		if err != nil {
-			return err
-		}
-		if confirmedRoot != root {
-			return errWorkspaceChange
-		}
-
-		confirmedTarget, confirmedInfo, err := resolveTreeEntry(root, rel)
-		if err != nil {
-			return fmt.Errorf("%w: %q: %v", errOpenChanged, rel, err)
-		}
-		if !confirmedInfo.Mode().IsRegular() ||
-			!os.SameFile(info, confirmedInfo) ||
-			confirmedTarget != target ||
-			classifyOpenAction(filepath.Base(confirmedTarget), confirmedInfo) != action ||
-			isExecutableFile(confirmedInfo) != isExecutableFile(info) {
+		if cTarget, cInfo, cAct, err := check(); err != nil || !os.SameFile(info, cInfo) || cTarget != target || cAct != action || isExecMode(cInfo) != isExecMode(info) {
 			return fmt.Errorf("%w: %q", errOpenChanged, rel)
 		}
 	}
 	return openWorkspaceItem(filepath.Join(root, filepath.FromSlash(target)))
 }
-
-func classifyOpenAction(name string, info fs.FileInfo) openAction {
-	extension := strings.ToLower(filepath.Ext(name))
-	if isLauncherExtension(extension) {
-		return openRejected
-	}
-	if !directOpenExtensions[extension] || isExecutableFile(info) {
-		return openAfterConfirmation
-	}
-	return openDirectly
-}
-
-func isLauncherExtension(extension string) bool {
-	if launcherExtensions[extension] {
-		return true
-	}
-	if runtime.GOOS != "windows" {
-		return false
-	}
-	for _, item := range strings.Split(os.Getenv("PATHEXT"), ";") {
-		if strings.EqualFold(strings.TrimSpace(item), extension) {
-			return true
-		}
-	}
-	return false
-}
-
-func isExecutableFile(info fs.FileInfo) bool {
-	return runtime.GOOS != "windows" && info.Mode().Perm()&0o111 != 0
-}
-
 func (w *Workspace) RevealImage(rel string, generation int) error {
 	root, err := w.currentRoot(generation)
 	if err != nil {
 		return err
 	}
 	target, file, _, err := openExistingImage(root, rel)
-	if err != nil {
-		return err
+	if err == nil {
+		_ = file.Close()
+		revealWorkspaceItem(filepath.Join(root, filepath.FromSlash(target)))
 	}
-	_ = file.Close()
-	revealWorkspaceItem(filepath.Join(root, filepath.FromSlash(target)))
-	return nil
+	return err
 }
-
 func (w *Workspace) RevealEntry(rel string, generation int) error {
-	root, err := w.currentRoot(generation)
-	if err != nil {
+	return w.runRoot(generation, false, func(root string, rootFS *os.Root) error {
+		if rel == "" || rel == "." {
+			revealWorkspaceItem(root)
+			return nil
+		}
+		target, _, err := resolveTreeEntryIn(root, rootFS, rel)
+		if err == nil {
+			revealWorkspaceItem(filepath.Join(root, filepath.FromSlash(target)))
+		}
 		return err
-	}
-	if normalizeTreeDir(rel) == "." {
-		revealWorkspaceItem(root)
-		return nil
-	}
-	target, _, err := resolveTreeEntry(root, rel)
-	if err != nil {
-		return err
-	}
-	revealWorkspaceItem(filepath.Join(root, filepath.FromSlash(target)))
-	return nil
+	})
 }
 
 func (w *Workspace) currentRoot(generation int) (string, error) {
@@ -429,36 +260,26 @@ func (w *Workspace) currentRoot(generation int) (string, error) {
 	}
 	return root, nil
 }
-
-func normalizeTreeDir(rel string) string {
-	if rel == "" || rel == "." {
-		return "."
-	}
-	return rel
-}
-
 func resolveTreeEntry(root, rel string) (string, fs.FileInfo, error) {
-	if err := validateTreePath(rel); err != nil {
-		return "", nil, err
-	}
 	rootFS, err := os.OpenRoot(root)
 	if err != nil {
 		return "", nil, err
 	}
 	defer rootFS.Close()
-
+	return resolveTreeEntryIn(root, rootFS, rel)
+}
+func resolveTreeEntryIn(root string, rootFS *os.Root, rel string) (string, fs.FileInfo, error) {
+	if err := validateTreePath(rel); err != nil {
+		return "", nil, err
+	}
 	parent, name, cleanup, err := openVerifiedParentDir(rootFS, rel)
 	if err != nil {
 		return "", nil, err
 	}
 	defer cleanup()
-
 	linkInfo, err := parent.Lstat(name)
-	if err != nil {
-		return "", nil, err
-	}
-	if linkInfo.Mode()&fs.ModeSymlink != 0 {
-		return "", nil, fmt.Errorf("%w: %q", errSymlinkEntry, rel)
+	if err != nil || linkInfo.Mode()&fs.ModeSymlink != 0 {
+		return "", nil, cmpError(err, fmt.Errorf("%w: %q", errSymlinkEntry, rel))
 	}
 	resolved, err := evalTreeSymlinks(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
@@ -474,92 +295,60 @@ func resolveTreeEntry(root, rel string) (string, fs.FileInfo, error) {
 	if err := validateTreePath(target); err != nil {
 		return "", nil, err
 	}
-	targetParent, targetName, targetCleanup, err := openVerifiedParentDir(rootFS, target)
-	if err != nil {
-		return "", nil, err
+	if target != rel {
+		var tClean func()
+		if parent, name, tClean, err = openVerifiedParentDir(rootFS, target); err != nil {
+			return "", nil, err
+		}
+		defer tClean()
 	}
-	defer targetCleanup()
-	info, err := targetParent.Lstat(targetName)
-	if err != nil {
-		return "", nil, err
-	}
-	if info.Mode()&fs.ModeSymlink != 0 || !os.SameFile(linkInfo, info) {
-		return "", nil, fmt.Errorf("%w: %q", errSymlinkEntry, rel)
+	info, err := parent.Lstat(name)
+	if err != nil || info.Mode()&fs.ModeSymlink != 0 || !os.SameFile(linkInfo, info) {
+		return "", nil, cmpError(err, fmt.Errorf("%w: %q", errSymlinkEntry, rel))
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() {
 		return "", nil, fmt.Errorf("workspace: not a file or folder: %q", rel)
 	}
 	return target, info, nil
 }
-
-func resolveNewTreeEntry(root, dir, name string) (string, error) {
+func resolveNewTreeEntry(root string, rootFS *os.Root, dir, name string) (string, error) {
 	if err := validateTreeName(name); err != nil {
 		return "", err
 	}
-	dir = normalizeTreeDir(dir)
-	dirTarget := dir
-	if dir != "." {
-		target, info, err := resolveTreeEntry(root, dir)
-		if err != nil {
-			return "", err
+	if dir = cmp.Or(dir, "."); dir != "." {
+		target, info, err := resolveTreeEntryIn(root, rootFS, dir)
+		if err != nil || !info.IsDir() {
+			return "", cmpError(err, fmt.Errorf("%w: %q", errNotFolder, dir))
 		}
-		if !info.IsDir() {
-			return "", fmt.Errorf("%w: %q", errNotFolder, dir)
-		}
-		dirTarget = target
+		dir = target
 	}
-	target := name
-	if dirTarget != "." {
-		target = path.Join(dirTarget, name)
-	}
+	target := path.Join(dir, name)
 	if err := validateTreePath(target); err != nil {
 		return "", err
 	}
-
-	rootFS, err := os.OpenRoot(root)
-	if err != nil {
-		return "", err
+	_, err := rootFS.Lstat(filepath.FromSlash(target))
+	if errors.Is(err, fs.ErrNotExist) {
+		return target, nil
 	}
-	defer rootFS.Close()
-	if _, err := rootFS.Lstat(filepath.FromSlash(target)); err == nil {
-		return "", fmt.Errorf("%w: %q", errTargetExists, target)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	return target, nil
+	return "", cmpError(err, fmt.Errorf("%w: %q", errTargetExists, target))
 }
-
 func validateTreePath(rel string) error {
 	if err := validateRelativePath(rel); err != nil {
 		return err
 	}
-	for _, part := range strings.Split(rel, "/") {
-		if excludedTreeEntry(part) {
-			return fmt.Errorf("%w: %q", errExcluded, rel)
-		}
+	if slices.ContainsFunc(strings.Split(rel, "/"), excludedTreeEntry) {
+		return fmt.Errorf("%w: %q", errExcluded, rel)
 	}
 	return nil
 }
-
 func validateTreeName(name string) error {
-	if name == "" || name == "." || name == ".." ||
-		strings.ContainsRune(name, '/') || strings.ContainsRune(name, '\\') || strings.ContainsRune(name, ':') {
-		return fmt.Errorf("%w: %q", errInvalidName, name)
-	}
-	if !fs.ValidPath(name) || !filepath.IsLocal(name) {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\:`) || !fs.ValidPath(name) || !filepath.IsLocal(name) {
 		return fmt.Errorf("%w: %q", errInvalidName, name)
 	}
 	return validateTreePath(name)
 }
-
 func excludedTreeEntry(name string) bool {
 	lower := strings.ToLower(name)
-	switch lower {
-	case ".git", ".ds_store", "thumbs.db", "desktop.ini":
-		return true
-	}
-	if strings.HasPrefix(lower, referenceBackupPrefix) {
-		return true
-	}
-	return isWorkspaceTempName(name)
+	return lower == ".git" || lower == ".ds_store" || lower == "thumbs.db" || lower == "desktop.ini" ||
+		strings.HasPrefix(lower, referenceBackupPrefix) || isWorkspaceTempName(name)
 }

@@ -1,20 +1,21 @@
 import { EditorState, Text } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
-import { ensureSyntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, forceParsing } from "@codemirror/language";
 import { describe, expect, it } from "vitest";
 
 import { forAll, forAllAsync } from "../test-property";
 import { attachCheckboxFocusGuard } from "./checkbox-focus";
 import { collectCodeBlocks } from "./code-block";
 import { scanFrontmatter, scanFrontmatterLines } from "./frontmatter";
-import { extractHeadingsWithStatus } from "./headings";
+import { extractHeadingsWithStatus, readHeadingsFromTree } from "./headings";
 import {
   advanceHeadingScan,
   createHeadingScanState,
 } from "./headings-scanner";
 import { createEditor } from "./index";
 import { leadingMarkInfo, normalizeImmersiveSelection } from "./immersive-guard";
+import { inExcludedContext } from "./markdown-context";
 import { calloutHeading, frontmatterMarkdown, mathMarkdown } from "./rendering/syntax";
 import { renderMarkdownPreview } from "./rendering/preview";
 import {
@@ -23,6 +24,7 @@ import {
   visibleTopHeight,
 } from "./scroll";
 import { splitTableRow } from "./tables/model";
+import { splitEdgeWhitespace } from "./whitespace";
 import type { AppPlatform } from "../app/platform";
 
 function mountParent(): HTMLDivElement {
@@ -135,7 +137,7 @@ describe("editor historical-bug and invariant properties", () => {
       const parent = mountParent();
       const handle = createEditor({ parent, doc, mode: "live" });
       try {
-        ensureSyntaxTree(handle.view.state, handle.view.state.doc.length, 50);
+        forceParsing(handle.view, handle.view.state.doc.length, 50);
         const { chunks } = collectCodeBlocks(handle.view);
         for (let i = 0; i < chunks.length; i += 1) {
           const item = chunks[i]!;
@@ -169,7 +171,7 @@ describe("editor historical-bug and invariant properties", () => {
         parents.push(parent);
         const handle = createEditor({ parent, doc, mode: "live" });
         try {
-          ensureSyntaxTree(handle.view.state, handle.view.state.doc.length, 1000);
+          forceParsing(handle.view, handle.view.state.doc.length, 1000);
           handle.view.dispatch({ selection: { anchor: 0 } });
           const text = handle.view.contentDOM.textContent ?? "";
           if (multiLineTail) {
@@ -201,7 +203,7 @@ describe("editor historical-bug and invariant properties", () => {
     const doc = "- [ ] task one\n\nparagraph";
     const handle = createEditor({ parent, doc, mode: "live" });
     try {
-      ensureSyntaxTree(handle.view.state, handle.view.state.doc.length, 1000);
+      forceParsing(handle.view, handle.view.state.doc.length, 1000);
       handle.view.dispatch({ selection: { anchor: doc.length } });
       const checkbox = handle.view.contentDOM.querySelector<HTMLInputElement>("input[type=checkbox]");
       expect(checkbox).not.toBeNull();
@@ -319,6 +321,10 @@ describe("editor historical-bug and invariant properties", () => {
       '[a]: /url\n"t1\nt2"\n===',
       "$$　\n# Heading\n$$",
       ">\t$$\n>\t# Heading\n>\t$$",
+      ">\tFoo\n>\t===",
+      '[a]: /url\nParagraph\n"title"\n===',
+      "| a | b |\n| --- | --- |",
+      `${"- ".repeat(9000)}\n# After Huge Thematic Break`,
     ];
 
     const checkEquivalence = (docText: string) => {
@@ -326,8 +332,8 @@ describe("editor historical-bug and invariant properties", () => {
         doc: docText,
         extensions: [markdown({ extensions: [GFM, frontmatterMarkdown, mathMarkdown] })],
       });
-      ensureSyntaxTree(state, state.doc.length, 5000);
-      const fromLezer = extractHeadingsWithStatus(state).headings;
+      const fullTree = ensureSyntaxTree(state, state.doc.length, 5000)!;
+      const fromLezer = readHeadingsFromTree(state, fullTree);
       const scan = createHeadingScanState(state.doc);
       while (!advanceHeadingScan(state.doc, scan, 1000)) {}
       expect(scan.headings).toEqual(fromLezer);
@@ -529,6 +535,125 @@ describe("editor historical-bug and invariant properties", () => {
         }
         checkCase(initial, query, cs, edits);
       });
+    } finally {
+      parent.remove();
+    }
+  });
+
+  it("splitEdgeWhitespace runs in linear time and matches exact Unicode whitespace oracle", () => {
+    const oracleSplit = (text: string) => {
+      let start = 0;
+      while (start < text.length && /\s/.test(text[start]!)) start++;
+      let end = text.length;
+      while (end > start && /\s/.test(text[end - 1]!)) end--;
+      return {
+        leading: text.slice(0, start),
+        core: text.slice(start, end),
+        trailing: text.slice(end),
+      };
+    };
+    const chars = [" ", "\t", "\n", "\u00a0", "\u3000", "a", "中", "😀", ""];
+    forAll(200, 0xe1d9, (rng) => {
+      const sample = Array.from({ length: rng.int(0, 24) }, () => rng.pick(chars)).join("");
+      expect(splitEdgeWhitespace(sample)).toEqual(oracleSplit(sample));
+    });
+
+    const adversarial = `${" ".repeat(30_000)}x`;
+    const t0 = performance.now();
+    const got = splitEdgeWhitespace(adversarial);
+    expect(performance.now() - t0).toBeLessThan(20);
+    expect(got.core).toBe("x");
+    expect(got.trailing).toBe("");
+  });
+
+  it("Find incremental cache handles NFKD ligatures, astral emoji, and disjoint multi-range ChangeSet edits (#120)", () => {
+    const parent = mountParent();
+    try {
+      const doc = "ﬁrst 😀 alpha\nmiddle\nomega ﬀ end";
+      const inc = createEditor({ parent, doc, mode: "source" });
+      try {
+        inc.search.open(false);
+        inc.search.setCaseSensitive(false);
+        for (const q of ["fi", "ff", "😀", "a"]) {
+          inc.search.setQuery(q);
+          inc.view.dispatch({
+            changes: [
+              { from: 0, to: 0, insert: "fi " },
+              { from: doc.length, to: doc.length, insert: " ff 😀" },
+            ],
+          });
+          const fresh = createEditor({
+            parent,
+            doc: inc.view.state.doc.toString(),
+            mode: "source",
+          });
+          try {
+            fresh.search.open(false);
+            fresh.search.setCaseSensitive(false);
+            fresh.search.setQuery(q);
+            expect(inc.search.snapshot().total).toBe(fresh.search.snapshot().total);
+          } finally {
+            fresh.destroy();
+          }
+        }
+      } finally {
+        inc.destroy();
+      }
+    } finally {
+      parent.remove();
+    }
+  });
+
+  it("20k math cap 3-way parity, GFM task trailing-whitespace parity, Live link/callout/image decorations, and inExcludedContext hold (#116, #120)", async () => {
+    const overCapInline = `$${"x".repeat(20_005)}$`;
+    const overCapState = EditorState.create({
+      doc: overCapInline,
+      extensions: [markdown({ extensions: [GFM, frontmatterMarkdown, mathMarkdown] })],
+    });
+    ensureSyntaxTree(overCapState, overCapState.doc.length, 2000);
+    let hasMathNode = false;
+    ensureSyntaxTree(overCapState, overCapState.doc.length, 2000)!.iterate({
+      enter(n) {
+        if (n.name === "InlineMath" || n.name === "BlockMath") hasMathNode = true;
+      },
+    });
+    expect(hasMathNode).toBe(false);
+    const overCapHtml = await renderMarkdownPreview(overCapInline);
+    expect(overCapHtml).not.toContain("katex");
+
+    const parent = mountParent();
+    try {
+      const richDoc = [
+        "- [x]   ",
+        "",
+        "[empty]() and [titled](https://example.com \"Title\") and [ref][id]",
+        "",
+        "[id]: https://example.com",
+        "",
+        ">   [!NOTE] Padded Callout",
+        "> Body",
+        "",
+        "<!-- comment block -->",
+        "",
+        "Inline $a + b$ math",
+      ].join("\n");
+      const handle = createEditor({ parent, doc: richDoc, mode: "live" });
+      try {
+        forceParsing(handle.view, handle.view.state.doc.length, 2000);
+        handle.view.dispatch({ selection: { anchor: richDoc.length } });
+        expect(handle.view.contentDOM.querySelectorAll("input[type=checkbox]").length).toBe(1);
+        const renderedText = handle.view.contentDOM.textContent ?? "";
+        expect(renderedText).not.toContain("](");
+        expect(renderedText).not.toContain("][id]");
+        expect(handle.view.contentDOM.querySelector(".cm-nicole-callout-label")).not.toBeNull();
+
+        const commentPos = richDoc.indexOf("comment block");
+        const mathPos = richDoc.indexOf("a + b");
+        expect(inExcludedContext(handle.view.state, commentPos)).toBe(true);
+        expect(inExcludedContext(handle.view.state, mathPos)).toBe(true);
+      } finally {
+        handle.destroy();
+      }
     } finally {
       parent.remove();
     }

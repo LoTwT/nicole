@@ -1,321 +1,94 @@
-import {
-  beginOpeningGuard as defaultBeginOpeningGuard,
-  completeOpeningGuard as defaultCompleteOpeningGuard,
-} from "../services/backend";
-
-export interface OpeningGuardBackend {
-  beginOpeningGuard: (
-    kind: "workspace",
-    root: string,
-    path: string,
-  ) => Promise<number>;
-  settleOpeningGuard: (token: number) => Promise<void>;
-}
-
-export interface BeginOpeningGuardRequest {
-  tabId?: number | null;
-  kind?: "workspace";
-  root: string;
-  path: string;
-  fallbackMs?: number;
-}
+import { beginOpeningGuard as defaultBegin, completeOpeningGuard as defaultComplete } from "../services/backend";
 
 export interface OpeningGuardHandle {
-  readonly id: number;
-  readonly tabId: number | null;
-  waitReady(): Promise<boolean>;
-  settle(): void;
-  cancel(): void;
-  scheduleAfterPaint(fallbackMs?: number): void;
-  armFallback(fallbackMs?: number): void;
-  isCurrent(): boolean;
+  readonly id: number; readonly tabId: number | null;
+  waitReady(): Promise<boolean>; settle(): void; cancel(): void;
+  scheduleAfterPaint(fallbackMs?: number): void; armFallback(fallbackMs?: number): void; isCurrent(): boolean;
 }
-
 interface GuardSession {
-  readonly id: number;
-  readonly tabId: number | null;
-  token: number | null;
-  settled: boolean;
-  canceled: boolean;
-  completed: boolean;
-  frameId: number | null;
-  usingTimeoutFrame: boolean;
-  timerId: ReturnType<typeof setTimeout> | null;
-  ready: Promise<number>;
+  readonly id: number; readonly tabId: number | null;
+  token: number | null; settled: boolean; canceled: boolean; completed: boolean;
+  frameId: number | null; usingTimeoutFrame: boolean; timerId: ReturnType<typeof setTimeout> | null; ready: Promise<number>;
 }
 
-function requestFrame(callback: () => void): { id: number; timeout: boolean } {
-  if (typeof requestAnimationFrame === "function") {
-    return { id: requestAnimationFrame(callback), timeout: false };
-  }
-  return {
-    id: setTimeout(callback, 16) as unknown as number,
-    timeout: true,
-  };
-}
+export function useOpeningGuard(backend: {
+  beginOpeningGuard?: (kind: "workspace", root: string, path: string) => Promise<number>;
+  settleOpeningGuard?: (token: number) => Promise<void>;
+} = {}) {
+  const beginOpeningGuard = backend.beginOpeningGuard ?? defaultBegin;
+  const settleOpeningGuard = backend.settleOpeningGuard ?? defaultComplete;
+  let nextId = 1, activeSession: GuardSession | null = null;
+  const isActive = (s: GuardSession): boolean => activeSession === s && !s.canceled && !s.settled;
 
-function cancelFrame(id: number, timeout: boolean) {
-  if (timeout) {
-    clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
-    return;
-  }
-  if (typeof cancelAnimationFrame === "function") {
-    cancelAnimationFrame(id);
-  }
-}
-
-export function useOpeningGuard(backend: Partial<OpeningGuardBackend> = {}) {
-  const api: OpeningGuardBackend = {
-    beginOpeningGuard:
-      backend.beginOpeningGuard ?? defaultBeginOpeningGuard,
-    settleOpeningGuard:
-      backend.settleOpeningGuard ?? defaultCompleteOpeningGuard,
-  };
-
-  let nextId = 1;
-  let activeSession: GuardSession | null = null;
-
-  function clearSessionTimers(session: GuardSession) {
-    if (session.frameId !== null) {
-      cancelFrame(session.frameId, session.usingTimeoutFrame);
-      session.frameId = null;
-      session.usingTimeoutFrame = false;
+  function clearTimers(s: GuardSession) {
+    if (s.frameId !== null) {
+      if (s.usingTimeoutFrame) clearTimeout(s.frameId as unknown as ReturnType<typeof setTimeout>);
+      else if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(s.frameId);
+      s.frameId = null; s.usingTimeoutFrame = false;
     }
-    if (session.timerId !== null) {
-      clearTimeout(session.timerId);
-      session.timerId = null;
-    }
+    if (s.timerId !== null) { clearTimeout(s.timerId); s.timerId = null; }
   }
 
-  function completeTokenOnce(session: GuardSession, token: number) {
-    if (session.completed || token <= 0) {
-      return;
-    }
-    session.completed = true;
-    try {
-      void api.settleOpeningGuard(token).catch(() => {});
-    } catch {}
+  function completeOnce(s: GuardSession, token: number) {
+    if (!s.completed && token > 0) { s.completed = true; try { void settleOpeningGuard(token).catch(() => {}); } catch {} }
   }
 
-  function finalizeSession(
-    session: GuardSession,
-    reason: "settled" | "canceled",
-  ) {
-    clearSessionTimers(session);
-    if (reason === "settled") {
-      session.settled = true;
-    } else {
-      session.canceled = true;
-    }
-    if (activeSession === session) {
-      activeSession = null;
-    }
-    if (session.token !== null) {
-      completeTokenOnce(session, session.token);
-    }
+  function finalize(s: GuardSession, reason: "settled" | "canceled") {
+    clearTimers(s);
+    if (reason === "settled") s.settled = true; else s.canceled = true;
+    if (activeSession === s) activeSession = null;
+    if (s.token !== null) completeOnce(s, s.token);
   }
 
-  function armSessionFallback(session: GuardSession, fallbackMs: number) {
-    if (
-      fallbackMs <= 0 ||
-      session.settled ||
-      session.canceled ||
-      activeSession !== session
-    ) {
-      return;
-    }
-    if (session.timerId !== null) {
-      clearTimeout(session.timerId);
-    }
-    session.timerId = setTimeout(() => {
-      session.timerId = null;
-      finalizeSession(session, "settled");
-    }, fallbackMs);
+  function armFallbackFor(s: GuardSession, ms: number) {
+    if (ms <= 0 || !isActive(s)) return;
+    if (s.timerId !== null) clearTimeout(s.timerId);
+    s.timerId = setTimeout(() => { s.timerId = null; finalize(s, "settled"); }, ms);
   }
 
-  function createInertHandle(tabId: number | null): OpeningGuardHandle {
-    return {
-      id: 0,
-      tabId,
-      waitReady: () => Promise.resolve(false),
-      settle() {},
-      cancel() {},
-      scheduleAfterPaint() {},
-      armFallback() {},
-      isCurrent: () => false,
+  function begin(req: { tabId?: number | null; kind?: "workspace"; root: string; path: string; fallbackMs?: number }): OpeningGuardHandle {
+    if (activeSession !== null) finalize(activeSession, "canceled");
+    const tabId = req.tabId ?? null;
+    if (!req.root || !req.path) {
+      return { id: 0, tabId, waitReady: () => Promise.resolve(false), settle() {}, cancel() {}, scheduleAfterPaint() {}, armFallback() {}, isCurrent: () => false };
+    }
+    const s: GuardSession = {
+      id: nextId++, tabId, token: null, settled: false, canceled: false, completed: false,
+      frameId: null, usingTimeoutFrame: false, timerId: null, ready: Promise.resolve(0),
     };
-  }
-
-  function begin(request: BeginOpeningGuardRequest): OpeningGuardHandle {
-    if (activeSession !== null) {
-      finalizeSession(activeSession, "canceled");
-    }
-    const tabId = request.tabId ?? null;
-    if (request.root === "" || request.path === "") {
-      return createInertHandle(tabId);
-    }
-    const session: GuardSession = {
-      id: nextId++,
-      tabId,
-      token: null,
-      settled: false,
-      canceled: false,
-      completed: false,
-      frameId: null,
-      usingTimeoutFrame: false,
-      timerId: null,
-      ready: Promise.resolve(0),
-    };
-    activeSession = session;
-
-    if (request.fallbackMs !== undefined && request.fallbackMs > 0) {
-      armSessionFallback(session, request.fallbackMs);
-    }
-
+    activeSession = s;
+    if (req.fallbackMs && req.fallbackMs > 0) armFallbackFor(s, req.fallbackMs);
     let pending: Promise<number>;
-    try {
-      pending = api.beginOpeningGuard(
-        request.kind ?? "workspace",
-        request.root,
-        request.path,
-      );
-    } catch {
-      pending = Promise.resolve(0);
-    }
-
-    session.ready = pending.then(
-      (acquired) => {
-        if (typeof acquired !== "number" || acquired <= 0) {
-          clearSessionTimers(session);
-          session.canceled = true;
-          if (activeSession === session) {
-            activeSession = null;
-          }
-          return 0;
-        }
-        if (
-          session.settled ||
-          session.canceled ||
-          activeSession !== session
-        ) {
-          completeTokenOnce(session, acquired);
-          return acquired;
-        }
-        session.token = acquired;
-        return acquired;
-      },
-      () => {
-        clearSessionTimers(session);
-        session.canceled = true;
-        if (activeSession === session) {
-          activeSession = null;
-        }
-        return 0;
-      },
-    );
-
+    try { pending = beginOpeningGuard(req.kind ?? "workspace", req.root, req.path); } catch { pending = Promise.resolve(0); }
+    const abortUnavailable = () => { clearTimers(s); s.canceled = true; if (activeSession === s) activeSession = null; return 0; };
+    s.ready = pending.then((tok) => {
+      if (typeof tok !== "number" || tok <= 0) return abortUnavailable();
+      if (!isActive(s)) completeOnce(s, tok); else s.token = tok;
+      return tok;
+    }, abortUnavailable);
+    const queueFrame = (cb: () => void) => {
+      const run = () => { s.frameId = null; s.usingTimeoutFrame = false; cb(); };
+      s.usingTimeoutFrame = typeof requestAnimationFrame !== "function";
+      s.frameId = s.usingTimeoutFrame ? (setTimeout(run, 16) as unknown as number) : requestAnimationFrame(run);
+    };
     return {
-      get id() {
-        return session.id;
-      },
-      get tabId() {
-        return session.tabId;
-      },
-      waitReady() {
-        return session.ready.then(
-          () =>
-            activeSession === session &&
-            !session.canceled &&
-            !session.settled,
-        );
-      },
-      settle() {
-        finalizeSession(session, "settled");
-      },
-      cancel() {
-        finalizeSession(session, "canceled");
-      },
+      get id() { return s.id; }, get tabId() { return s.tabId; },
+      waitReady: () => s.ready.then(() => isActive(s)),
+      settle: () => finalize(s, "settled"), cancel: () => finalize(s, "canceled"),
       scheduleAfterPaint(fallbackMs = 2000) {
-        if (
-          session.settled ||
-          session.canceled ||
-          activeSession !== session
-        ) {
-          return;
-        }
-        clearSessionTimers(session);
-        const finish = () => finalizeSession(session, "settled");
-        if (fallbackMs > 0) {
-          session.timerId = setTimeout(() => {
-            session.timerId = null;
-            finish();
-          }, fallbackMs);
-        }
-        const first = requestFrame(() => {
-          session.frameId = null;
-          session.usingTimeoutFrame = false;
-          if (
-            session.settled ||
-            session.canceled ||
-            activeSession !== session
-          ) {
-            return;
-          }
-          const second = requestFrame(() => {
-            session.frameId = null;
-            session.usingTimeoutFrame = false;
-            finish();
-          });
-          session.frameId = second.id;
-          session.usingTimeoutFrame = second.timeout;
-        });
-        session.frameId = first.id;
-        session.usingTimeoutFrame = first.timeout;
+        if (!isActive(s)) return;
+        clearTimers(s); armFallbackFor(s, fallbackMs);
+        queueFrame(() => { if (isActive(s)) queueFrame(() => finalize(s, "settled")); });
       },
-      armFallback(fallbackMs = 4000) {
-        if (
-          session.settled ||
-          session.canceled ||
-          activeSession !== session
-        ) {
-          return;
-        }
-        clearSessionTimers(session);
-        armSessionFallback(session, fallbackMs);
-      },
-      isCurrent() {
-        return (
-          activeSession === session && !session.canceled && !session.settled
-        );
-      },
+      armFallback(fallbackMs = 4000) { if (isActive(s)) { clearTimers(s); armFallbackFor(s, fallbackMs); } },
+      isCurrent: () => isActive(s),
     };
   }
 
-  function currentId(): number | null {
-    return activeSession?.id ?? null;
-  }
-
-  function settleTab(tabId: number) {
-    if (activeSession !== null && activeSession.tabId === tabId) {
-      finalizeSession(activeSession, "settled");
-    }
-  }
-
-  function cancelCurrent() {
-    if (activeSession !== null) {
-      finalizeSession(activeSession, "canceled");
-    }
-  }
-
-  function dispose() {
-    cancelCurrent();
-  }
-
+  const cancelCurrent = () => { if (activeSession !== null) finalize(activeSession, "canceled"); };
   return {
-    begin,
-    currentId,
-    settleTab,
-    cancelCurrent,
-    dispose,
+    begin, currentId: () => activeSession?.id ?? null,
+    settleTab: (tabId: number) => { if (activeSession?.tabId === tabId) finalize(activeSession, "settled"); },
+    cancelCurrent, dispose: cancelCurrent,
   };
 }

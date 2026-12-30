@@ -1,24 +1,11 @@
 <script setup lang="ts">
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from "vue";
-
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { formatByteSize } from "../app/format";
 import { revealLabel, type AppPlatform } from "../app/platform";
 import AppIcon from "./AppIcon.vue";
 
 export type ImageBackdrop = "checker" | "light" | "dark";
-
-interface WebKitGestureEvent extends UIEvent {
-  scale: number;
-  clientX?: number;
-  clientY?: number;
-}
+interface WebKitGestureEvent extends UIEvent { scale: number; clientX?: number; clientY?: number }
 
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
 const MIN_SCALE = ZOOM_STEPS[0];
@@ -28,36 +15,21 @@ const MAX_RENDER_EDGE_PX = 16384;
 const CANVAS_INSET_PX = 50;
 const DEFAULT_SVG_BASE_WIDTH = 640;
 const FALLBACK_SVG_HEIGHT = 480;
-
 const BACKDROP_ORDER: readonly ImageBackdrop[] = ["checker", "light", "dark"];
-const BACKDROP_LABELS: Record<ImageBackdrop, string> = {
-  checker: "棋盘",
-  light: "浅底",
-  dark: "深底",
+const BACKDROP_META: Record<ImageBackdrop, { short: string; full: string; frameClass: string; swatchClass: string }> = {
+  checker: { short: "棋盘", full: "棋盘格", frameClass: "image-backdrop-checker", swatchClass: "image-backdrop-swatch--checker" },
+  light: { short: "浅底", full: "浅色底", frameClass: "image-backdrop-light", swatchClass: "image-backdrop-light" },
+  dark: { short: "深底", full: "深色底", frameClass: "image-backdrop-dark", swatchClass: "image-backdrop-dark" },
 };
-const BACKDROP_NAMES: Record<ImageBackdrop, string> = {
-  checker: "棋盘格",
-  light: "浅色底",
-  dark: "深色底",
-};
+const CARD_BTN = "button-secondary focus-ring rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]";
+const TOOL_ACT_BTN = "button-secondary focus-ring h-6 rounded-[var(--radius-control)] border px-2 text-[12px] disabled:cursor-default disabled:opacity-40 @[640px]:px-2.5";
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 const props = defineProps<{
-  src: string;
-  name: string;
-  size: number;
-  folder: string;
-  relativePath: string;
-  platform: AppPlatform;
-  missing?: boolean;
-  backdrop: ImageBackdrop;
+  src: string; name: string; size: number; folder: string; relativePath: string;
+  platform: AppPlatform; missing?: boolean; backdrop: ImageBackdrop;
 }>();
-
-const emit = defineEmits<{
-  "open-default": [];
-  reveal: [];
-  "update:backdrop": [value: ImageBackdrop];
-  settled: [];
-}>();
+const emit = defineEmits<{ "open-default": []; reveal: []; "update:backdrop": [value: ImageBackdrop]; settled: [] }>();
 
 const scrollerEl = ref<HTMLDivElement | null>(null);
 const imgEl = ref<HTMLImageElement | null>(null);
@@ -76,800 +48,286 @@ const isOverflowing = ref(false);
 let resizeObserver: ResizeObserver | null = null;
 let gestureActive = false;
 let gestureStartScale = 1;
-let panState: {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  scrollLeft: number;
-  scrollTop: number;
-} | null = null;
+let panState: { pointerId: number; startX: number; startY: number; scrollLeft: number; scrollTop: number } | null = null;
 
 const sizeLabel = computed(() => formatByteSize(props.size));
-
 const resolutionLabel = computed(() => {
-  const size = naturalSize.value;
-  if (!size || size.width <= 0 || size.height <= 0) {
-    return null;
-  }
-  return `${size.width} × ${size.height}`;
+  const s = naturalSize.value;
+  return s && s.width > 0 && s.height > 0 ? `${s.width} × ${s.height}` : null;
 });
-
-const availableCanvas = computed(() => ({
-  width: Math.max(1, canvasSize.value.width - CANVAS_INSET_PX),
-  height: Math.max(1, canvasSize.value.height - CANVAS_INSET_PX),
-}));
-
-const metadataTitle = computed(() =>
-  resolutionLabel.value
-    ? `${resolutionLabel.value} · ${sizeLabel.value} · ${props.relativePath}`
-    : `${sizeLabel.value} · ${props.relativePath}`,
-);
+const availW = computed(() => Math.max(1, canvasSize.value.width - CANVAS_INSET_PX));
+const availH = computed(() => Math.max(1, canvasSize.value.height - CANVAS_INSET_PX));
+const metadataTitle = computed(() => [resolutionLabel.value, sizeLabel.value, props.relativePath].filter(Boolean).join(" · "));
 
 const fitScale = computed(() => {
-  const size = naturalSize.value;
-  if (size && size.width > 0 && size.height > 0) {
-    if (canvasSize.value.width <= 0 || canvasSize.value.height <= 0) {
-      return 1;
-    }
-    return Math.min(
-      1,
-      availableCanvas.value.width / size.width,
-      availableCanvas.value.height / size.height,
-    );
-  }
-  return 1;
+  const s = naturalSize.value;
+  if (!s || s.width <= 0 || s.height <= 0 || canvasSize.value.width <= 0 || canvasSize.value.height <= 0) return 1;
+  return Math.min(1, availW.value / s.width, availH.value / s.height);
 });
 
-const effectiveScale = computed(() =>
-  zoomMode.value === "fit" ? fitScale.value : manualScale.value,
+const effectiveScale = computed(() => (zoomMode.value === "fit" ? fitScale.value : manualScale.value));
+const scalePercentLabel = computed(() => `${Math.max(1, Math.round(effectiveScale.value * 100))}%`);
+const canZoomControls = computed(() => !props.missing && !largeDeferred.value && loadState.value === "loaded");
+const canZoomIn = computed(() => canZoomControls.value && ZOOM_STEPS.some((s) => s > effectiveScale.value + 0.01));
+const canZoomOut = computed(() => canZoomControls.value && ZOOM_STEPS.some((s) => s < effectiveScale.value - 0.01));
+const scaleToggleTooltip = computed(() =>
+  zoomMode.value === "fit"
+    ? fitScale.value < 0.999 ? `适应窗口（${scalePercentLabel.value}），点击切换 100%` : "实际大小（100%），点击放大到 200%"
+    : `缩放 ${scalePercentLabel.value}，点击适应窗口`,
 );
-
-const scalePercentLabel = computed(
-  () => `${Math.max(1, Math.round(effectiveScale.value * 100))}%`,
-);
-
-const canZoomControls = computed(
-  () =>
-    !props.missing &&
-    !largeDeferred.value &&
-    loadState.value === "loaded",
-);
-
-const canZoomIn = computed(
-  () =>
-    canZoomControls.value &&
-    ZOOM_STEPS.some((step) => step > effectiveScale.value + 0.01),
-);
-
-const canZoomOut = computed(
-  () =>
-    canZoomControls.value &&
-    ZOOM_STEPS.some((step) => step < effectiveScale.value - 0.01),
-);
-
-const scaleToggleTooltip = computed(() => {
-  if (zoomMode.value === "fit") {
-    return fitScale.value < 0.999
-      ? `适应窗口（${scalePercentLabel.value}），点击切换 100%`
-      : "实际大小（100%），点击放大到 200%";
-  }
-  return `缩放 ${scalePercentLabel.value}，点击适应窗口`;
-});
-
-const nextBackdrop = computed<ImageBackdrop>(() => {
-  const index = BACKDROP_ORDER.indexOf(props.backdrop);
-  return BACKDROP_ORDER[(index + 1) % BACKDROP_ORDER.length]!;
-});
-
-const backdropTitle = computed(
-  () =>
-    `透明背景 ${BACKDROP_NAMES[props.backdrop]}，点击切换为${BACKDROP_NAMES[nextBackdrop.value]}`,
-);
-
-const backdropClass = computed(() => {
-  if (props.backdrop === "light") return "image-backdrop-light";
-  if (props.backdrop === "dark") return "image-backdrop-dark";
-  return "image-backdrop-checker";
-});
-
-const swatchClass = computed(() => {
-  if (props.backdrop === "light") return "image-backdrop-light";
-  if (props.backdrop === "dark") return "image-backdrop-dark";
-  return "image-backdrop-swatch--checker";
-});
+const nextBackdrop = computed<ImageBackdrop>(() => BACKDROP_ORDER[(BACKDROP_ORDER.indexOf(props.backdrop) + 1) % BACKDROP_ORDER.length]!);
+const backdropTitle = computed(() => `透明背景 ${BACKDROP_META[props.backdrop].full}，点击切换为${BACKDROP_META[nextBackdrop.value].full}`);
 
 const imageFrameStyle = computed((): Record<string, string> => {
-  if (loadState.value !== "loaded") {
-    return {};
+  if (loadState.value !== "loaded") return {};
+  const s = naturalSize.value;
+  const round = zoomMode.value === "fit" ? Math.floor : Math.round;
+  if (s && s.width > 0 && s.height > 0) {
+    const applied = Math.min(effectiveScale.value, MAX_RENDER_EDGE_PX / s.width, MAX_RENDER_EDGE_PX / s.height);
+    return { width: `${Math.max(1, round(s.width * applied))}px`, height: `${Math.max(1, round(s.height * applied))}px` };
   }
-  const size = naturalSize.value;
-  if (size && size.width > 0 && size.height > 0) {
-    const maxEdgeScale = Math.min(
-      MAX_RENDER_EDGE_PX / size.width,
-      MAX_RENDER_EDGE_PX / size.height,
-    );
-    const applied = Math.min(effectiveScale.value, maxEdgeScale);
-    const round = zoomMode.value === "fit" ? Math.floor : Math.round;
-    return {
-      width: `${Math.max(1, round(size.width * applied))}px`,
-      height: `${Math.max(1, round(size.height * applied))}px`,
-    };
-  }
-  if (svgIntrinsicFallback.value) {
-    const baseWidth = Math.min(
-      canvasSize.value.width > CANVAS_INSET_PX
-        ? availableCanvas.value.width
-        : DEFAULT_SVG_BASE_WIDTH,
-      DEFAULT_SVG_BASE_WIDTH,
-    );
-    const round = zoomMode.value === "fit" ? Math.floor : Math.round;
-    const width = Math.min(
-      MAX_RENDER_EDGE_PX,
-      Math.max(1, round(baseWidth * effectiveScale.value)),
-    );
-    if (svgFallbackHeight.value) {
-      const height = Math.min(
-        MAX_RENDER_EDGE_PX,
-        Math.max(1, round(FALLBACK_SVG_HEIGHT * effectiveScale.value)),
-      );
-      return {
-        width: `${width}px`,
-        height: `${height}px`,
-      };
-    }
-    return {
-      width: `${width}px`,
-      height: "auto",
-    };
-  }
-  return {};
+  if (!svgIntrinsicFallback.value) return {};
+  const baseW = Math.min(canvasSize.value.width > CANVAS_INSET_PX ? availW.value : DEFAULT_SVG_BASE_WIDTH, DEFAULT_SVG_BASE_WIDTH);
+  return {
+    width: `${clamp(round(baseW * effectiveScale.value), 1, MAX_RENDER_EDGE_PX)}px`,
+    height: svgFallbackHeight.value ? `${clamp(round(FALLBACK_SVG_HEIGHT * effectiveScale.value), 1, MAX_RENDER_EDGE_PX)}px` : "auto",
+  };
 });
 
-function measureCanvas() {
-  const el = scrollerEl.value;
-  if (!el) return;
-  canvasSize.value = {
-    width: el.clientWidth,
-    height: el.clientHeight,
-  };
-  updateOverflowState();
+function resetImageMetrics() {
+  naturalSize.value = null; svgIntrinsicFallback.value = false; svgFallbackHeight.value = false; isOverflowing.value = false;
 }
-
 function updateOverflowState() {
   const el = scrollerEl.value;
-  if (!el || loadState.value !== "loaded" || props.missing || largeDeferred.value) {
-    isOverflowing.value = false;
-    return;
-  }
-  isOverflowing.value =
-    el.scrollWidth > el.clientWidth + 1 ||
-    el.scrollHeight > el.clientHeight + 1;
+  isOverflowing.value = Boolean(el && canZoomControls.value && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1));
+}
+function measureCanvas() {
+  const el = scrollerEl.value;
+  if (el) { canvasSize.value = { width: el.clientWidth, height: el.clientHeight }; updateOverflowState(); }
 }
 
-function clampScale(value: number): number {
-  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
-}
-
-async function applyZoomWithAnchor(
-  update: () => void,
-  clientX?: number,
-  clientY?: number,
-) {
+async function applyZoomWithAnchor(update: () => void, clientX?: number, clientY?: number) {
   const scroller = scrollerEl.value;
   const img = imgEl.value;
-  if (!scroller || !img || loadState.value !== "loaded") {
-    update();
-    await nextTick();
-    updateOverflowState();
-    return;
-  }
+  if (!scroller || !img || loadState.value !== "loaded") { update(); await nextTick(); return updateOverflowState(); }
   const rect = scroller.getBoundingClientRect();
   const imgRect = img.getBoundingClientRect();
-  const anchorX =
-    clientX !== undefined ? clientX - rect.left : scroller.clientWidth / 2;
-  const anchorY =
-    clientY !== undefined ? clientY - rect.top : scroller.clientHeight / 2;
-  const rawFx =
-    imgRect.width > 0 ? (anchorX - (imgRect.left - rect.left)) / imgRect.width : 0.5;
-  const rawFy =
-    imgRect.height > 0 ? (anchorY - (imgRect.top - rect.top)) / imgRect.height : 0.5;
-  const fx = Math.min(1, Math.max(0, rawFx));
-  const fy = Math.min(1, Math.max(0, rawFy));
+  const anchorX = clientX !== undefined ? clientX - rect.left : scroller.clientWidth / 2;
+  const anchorY = clientY !== undefined ? clientY - rect.top : scroller.clientHeight / 2;
+  const fx = clamp(imgRect.width > 0 ? (anchorX - (imgRect.left - rect.left)) / imgRect.width : 0.5, 0, 1);
+  const fy = clamp(imgRect.height > 0 ? (anchorY - (imgRect.top - rect.top)) / imgRect.height : 0.5, 0, 1);
 
   update();
   await nextTick();
   updateOverflowState();
 
-  const nextImgRect = img.getBoundingClientRect();
-  if (nextImgRect.width <= 0 || nextImgRect.height <= 0) {
-    return;
-  }
+  const nextImg = img.getBoundingClientRect();
+  if (nextImg.width <= 0 || nextImg.height <= 0) return;
   const nextRect = scroller.getBoundingClientRect();
-  const contentX =
-    nextImgRect.left - nextRect.left + scroller.scrollLeft + fx * nextImgRect.width;
-  const contentY =
-    nextImgRect.top - nextRect.top + scroller.scrollTop + fy * nextImgRect.height;
-  scroller.scrollLeft = Math.max(0, contentX - anchorX);
-  scroller.scrollTop = Math.max(0, contentY - anchorY);
+  scroller.scrollLeft = Math.max(0, nextImg.left - nextRect.left + scroller.scrollLeft + fx * nextImg.width - anchorX);
+  scroller.scrollTop = Math.max(0, nextImg.top - nextRect.top + scroller.scrollTop + fy * nextImg.height - anchorY);
 }
 
-function setManualScale(scale: number, clientX?: number, clientY?: number) {
-  const nextScale = clampScale(scale);
-  void applyZoomWithAnchor(
-    () => {
-      zoomMode.value = "manual";
-      manualScale.value = nextScale;
-    },
-    clientX,
-    clientY,
-  );
-}
+const setManualScale = (scale: number, clientX?: number, clientY?: number) =>
+  void applyZoomWithAnchor(() => { zoomMode.value = "manual"; manualScale.value = clamp(scale, MIN_SCALE, MAX_SCALE); }, clientX, clientY);
 
 function zoomIn(clientX?: number, clientY?: number) {
   if (!canZoomControls.value) return;
-  const next = ZOOM_STEPS.find((step) => step > effectiveScale.value + 0.01);
+  const next = ZOOM_STEPS.find((s) => s > effectiveScale.value + 0.01);
   if (next !== undefined) setManualScale(next, clientX, clientY);
 }
-
 function zoomOut(clientX?: number, clientY?: number) {
   if (!canZoomControls.value) return;
-  let next: number | undefined;
-  for (let index = ZOOM_STEPS.length - 1; index >= 0; index--) {
-    const candidate = ZOOM_STEPS[index]!;
-    if (candidate < effectiveScale.value - 0.01) {
-      next = candidate;
-      break;
-    }
-  }
-  if (next !== undefined) setManualScale(next, clientX, clientY);
+  for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) if (ZOOM_STEPS[i]! < effectiveScale.value - 0.01) return setManualScale(ZOOM_STEPS[i]!, clientX, clientY);
 }
-
-function setFit() {
-  if (!canZoomControls.value) return;
-  void applyZoomWithAnchor(() => {
-    zoomMode.value = "fit";
-  });
-}
-
-function setActualSize(clientX?: number, clientY?: number) {
-  if (!canZoomControls.value) return;
-  setManualScale(1, clientX, clientY);
-}
-
+const setFit = () => { if (canZoomControls.value) void applyZoomWithAnchor(() => { zoomMode.value = "fit"; }); };
 function toggleScalePreset(clientX?: number, clientY?: number) {
-  if (!canZoomControls.value) return;
-  if (zoomMode.value === "fit") {
-    setManualScale(fitScale.value < 0.999 ? 1 : 2, clientX, clientY);
-    return;
-  }
-  setFit();
+  if (canZoomControls.value) zoomMode.value === "fit" ? setManualScale(fitScale.value < 0.999 ? 1 : 2, clientX, clientY) : setFit();
 }
+function loadLargeImage() { manualLargeLoadSrc.value = props.src; largeDeferred.value = false; loadState.value = "loading"; }
 
-function handleDoubleClick(event: MouseEvent) {
-  if (!canZoomControls.value) return;
-  toggleScalePreset(event.clientX, event.clientY);
-}
-
-function cycleBackdrop() {
-  emit("update:backdrop", nextBackdrop.value);
-}
-
-function loadLargeImage() {
-  manualLargeLoadSrc.value = props.src;
-  largeDeferred.value = false;
-  loadState.value = "loading";
-}
+const statusCard = computed(() => {
+  if (props.missing) return { kind: "missing" as const, title: "图片已不在磁盘上", detail: props.name, detailTitle: props.relativePath, detailClass: "truncate", actions: [] };
+  if (largeDeferred.value) return {
+    kind: "deferred" as const, title: `图片体积较大（${sizeLabel.value}）`, detail: "自动解码可能占用较多内存，可手动载入或交给外部应用查看",
+    detailTitle: undefined, detailClass: "", actions: [{ label: "仍要加载", run: loadLargeImage }, { label: "用默认应用打开", run: () => emit("open-default") }],
+  };
+  if (loadState.value === "error") return {
+    kind: "error" as const, title: "无法加载这张图片", detail: `${props.name} · ${sizeLabel.value}`, detailTitle: props.folder,
+    detailClass: "truncate tabular-nums", actions: [{ label: "用默认应用打开", run: () => emit("open-default") }, { label: revealLabel(props.platform), run: () => emit("reveal") }],
+  };
+  return null;
+});
 
 function handleImageLoad() {
   const img = imgEl.value;
   if (!img) return;
   measureCanvas();
-  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-    naturalSize.value = {
-      width: img.naturalWidth,
-      height: img.naturalHeight,
-    };
-    svgIntrinsicFallback.value = false;
-    svgFallbackHeight.value = false;
-  } else {
-    naturalSize.value = null;
-    svgIntrinsicFallback.value = true;
-    svgFallbackHeight.value = false;
-  }
+  const hasNatural = img.naturalWidth > 0 && img.naturalHeight > 0;
+  naturalSize.value = hasNatural ? { width: img.naturalWidth, height: img.naturalHeight } : null;
+  svgIntrinsicFallback.value = !hasNatural;
+  svgFallbackHeight.value = false;
   loadState.value = "loaded";
   void nextTick(() => {
-    if (svgIntrinsicFallback.value && imgEl.value && imgEl.value.clientHeight === 0) {
-      svgFallbackHeight.value = true;
-    }
+    if (svgIntrinsicFallback.value && imgEl.value?.clientHeight === 0) svgFallbackHeight.value = true;
     updateOverflowState();
   });
   emit("settled");
 }
 
-function handleImageError() {
-  naturalSize.value = null;
-  svgIntrinsicFallback.value = false;
-  svgFallbackHeight.value = false;
-  loadState.value = "error";
-  isOverflowing.value = false;
-  emit("settled");
-}
+function handleImageError() { resetImageMetrics(); loadState.value = "error"; emit("settled"); }
 
 function handleWheel(event: WheelEvent) {
   if (!(event.metaKey || event.ctrlKey)) return;
   event.preventDefault();
-  if (gestureActive || !canZoomControls.value) return;
-  const clampedDelta = Math.sign(event.deltaY) * Math.min(Math.abs(event.deltaY), 100);
-  setManualScale(effectiveScale.value * Math.exp(-clampedDelta * 0.004), event.clientX, event.clientY);
+  if (!gestureActive && canZoomControls.value) {
+    setManualScale(effectiveScale.value * Math.exp(-clamp(event.deltaY, -100, 100) * 0.004), event.clientX, event.clientY);
+  }
 }
-
-function handleGestureStart(raw: Event) {
-  const event = raw as WebKitGestureEvent;
-  event.preventDefault();
-  gestureActive = true;
-  gestureStartScale = effectiveScale.value;
-}
-
+function handleGestureStart(raw: Event) { raw.preventDefault(); gestureActive = true; gestureStartScale = effectiveScale.value; }
+function handleGestureEnd(raw: Event) { raw.preventDefault(); gestureActive = false; }
+const resetGestureState = () => { gestureActive = false; };
 function handleGestureChange(raw: Event) {
-  const event = raw as WebKitGestureEvent;
-  event.preventDefault();
-  if (
-    !canZoomControls.value ||
-    typeof event.scale !== "number" ||
-    !Number.isFinite(event.scale) ||
-    event.scale <= 0
-  )
-    return;
-  setManualScale(gestureStartScale * event.scale, event.clientX, event.clientY);
-}
-
-function handleGestureEnd(raw: Event) {
-  raw.preventDefault();
-  gestureActive = false;
-}
-
-function resetGestureState() {
-  gestureActive = false;
+  const e = raw as WebKitGestureEvent;
+  e.preventDefault();
+  if (canZoomControls.value && typeof e.scale === "number" && Number.isFinite(e.scale) && e.scale > 0) setManualScale(gestureStartScale * e.scale, e.clientX, e.clientY);
 }
 
 function endPan() {
   gestureActive = false;
-  const scroller = scrollerEl.value;
-  if (panState && scroller && scroller.hasPointerCapture?.(panState.pointerId)) {
-    scroller.releasePointerCapture(panState.pointerId);
-  }
-  panState = null;
-  panning.value = false;
+  if (panState && scrollerEl.value?.hasPointerCapture?.(panState.pointerId)) scrollerEl.value.releasePointerCapture(panState.pointerId);
+  panState = null; panning.value = false;
 }
 
 function handlePointerDown(event: PointerEvent) {
   const scroller = scrollerEl.value;
-  if (!scroller || event.button !== 0) {
-    return;
-  }
+  if (!scroller || event.button !== 0) return;
   const rect = scroller.getBoundingClientRect();
-  if (
-    event.clientX - rect.left >= scroller.clientWidth ||
-    event.clientY - rect.top >= scroller.clientHeight
-  ) {
-    return;
-  }
+  if (event.clientX - rect.left >= scroller.clientWidth || event.clientY - rect.top >= scroller.clientHeight) return;
   scroller.focus({ preventScroll: true });
-  if (
-    !canZoomControls.value ||
-    (scroller.scrollWidth <= scroller.clientWidth + 1 &&
-      scroller.scrollHeight <= scroller.clientHeight + 1)
-  ) {
-    return;
-  }
+  if (!canZoomControls.value || (scroller.scrollWidth <= scroller.clientWidth + 1 && scroller.scrollHeight <= scroller.clientHeight + 1)) return;
   event.preventDefault();
   scroller.setPointerCapture?.(event.pointerId);
-  panState = {
-    pointerId: event.pointerId,
-    startX: event.clientX,
-    startY: event.clientY,
-    scrollLeft: scroller.scrollLeft,
-    scrollTop: scroller.scrollTop,
-  };
+  panState = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, scrollLeft: scroller.scrollLeft, scrollTop: scroller.scrollTop };
   panning.value = true;
 }
 
 function handlePointerMove(event: PointerEvent) {
   const scroller = scrollerEl.value;
-  if (!scroller || !panState || event.pointerId !== panState.pointerId) {
-    return;
-  }
+  if (!scroller || !panState || event.pointerId !== panState.pointerId) return;
   scroller.scrollLeft = panState.scrollLeft - (event.clientX - panState.startX);
   scroller.scrollTop = panState.scrollTop - (event.clientY - panState.startY);
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (
-    event.isComposing ||
-    event.keyCode === 229 ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.altKey
-  ) {
-    return;
-  }
-  if (!canZoomControls.value) {
-    return;
-  }
-  if (event.key === "+" || (event.key === "=" && !event.shiftKey)) {
+  if (!canZoomControls.value || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key === "+" || (event.key === "=" && !event.shiftKey)) { event.preventDefault(); zoomIn(); }
+  else if (!event.shiftKey && (event.key === "-" || event.key === "0" || event.key === "1")) {
     event.preventDefault();
-    zoomIn();
-    return;
-  }
-  if (event.key === "-" && !event.shiftKey) {
-    event.preventDefault();
-    zoomOut();
-    return;
-  }
-  if (event.key === "0" && !event.shiftKey) {
-    event.preventDefault();
-    setFit();
-    return;
-  }
-  if (event.key === "1" && !event.shiftKey) {
-    event.preventDefault();
-    setActualSize();
+    if (event.key === "-") zoomOut(); else if (event.key === "0") setFit(); else setManualScale(1);
   }
 }
 
-function focusCanvas() {
-  scrollerEl.value?.focus({ preventScroll: true });
-}
+defineExpose({ focusCanvas: () => scrollerEl.value?.focus({ preventScroll: true }) });
 
-defineExpose({ focusCanvas });
+watch(() => [props.src, props.missing, props.size] as const, ([src, missing, size], prev) => {
+  if (prev !== undefined && prev[0] === src && prev[1] === missing) {
+    if (missing) return;
+    if (size <= MAX_AUTO_LOAD_BYTES && largeDeferred.value) { largeDeferred.value = false; loadState.value = "loading"; }
+    else if (size > MAX_AUTO_LOAD_BYTES && !largeDeferred.value && manualLargeLoadSrc.value !== src) {
+      endPan(); resetImageMetrics(); largeDeferred.value = true; loadState.value = "loading"; emit("settled");
+    }
+    return;
+  }
+  endPan(); manualLargeLoadSrc.value = null; resetImageMetrics();
+  if (missing) { largeDeferred.value = false; loadState.value = "error"; emit("settled"); return; }
+  if (prev?.[0] === undefined || prev[0].split("?")[0] !== src.split("?")[0]) { zoomMode.value = "fit"; manualScale.value = 1; }
+  largeDeferred.value = size > MAX_AUTO_LOAD_BYTES; loadState.value = "loading";
+  if (largeDeferred.value) emit("settled");
+}, { immediate: true });
 
-watch(
-  () => [props.src, props.missing, props.size] as const,
-  ([src, missing, size], previous) => {
-    const srcChanged = previous === undefined || previous[0] !== src;
-    const missingChanged = previous === undefined || previous[1] !== missing;
+const SCROLLER_EVENTS = [["wheel", handleWheel as EventListener], ["gesturestart", handleGestureStart], ["gesturechange", handleGestureChange], ["gestureend", handleGestureEnd]] as const;
 
-    if (!srcChanged && !missingChanged) {
-      if (missing) {
-        return;
-      }
-      if (size <= MAX_AUTO_LOAD_BYTES && largeDeferred.value) {
-        largeDeferred.value = false;
-        loadState.value = "loading";
-      } else if (
-        size > MAX_AUTO_LOAD_BYTES &&
-        !largeDeferred.value &&
-        manualLargeLoadSrc.value !== src
-      ) {
-        endPan();
-        naturalSize.value = null;
-        svgIntrinsicFallback.value = false;
-        svgFallbackHeight.value = false;
-        isOverflowing.value = false;
-        largeDeferred.value = true;
-        loadState.value = "loading";
-        emit("settled");
-      }
-      return;
-    }
-
-    endPan();
-    manualLargeLoadSrc.value = null;
-    naturalSize.value = null;
-    svgIntrinsicFallback.value = false;
-    svgFallbackHeight.value = false;
-    isOverflowing.value = false;
-    if (missing) {
-      largeDeferred.value = false;
-      loadState.value = "error";
-      emit("settled");
-      return;
-    }
-    const previousSrc = previous?.[0];
-    if (previousSrc === undefined || previousSrc.split("?")[0] !== src.split("?")[0]) {
-      zoomMode.value = "fit";
-      manualScale.value = 1;
-    }
-    if (size > MAX_AUTO_LOAD_BYTES) {
-      largeDeferred.value = true;
-      loadState.value = "loading";
-      emit("settled");
-      return;
-    }
-    largeDeferred.value = false;
-    loadState.value = "loading";
-  },
-  { immediate: true },
-);
-
-watch(
-  scrollerEl,
-  (el, _previous, onCleanup) => {
-    if (!el) return;
-    el.addEventListener("wheel", handleWheel, { passive: false });
-    el.addEventListener("gesturestart", handleGestureStart, { passive: false });
-    el.addEventListener("gesturechange", handleGestureChange, { passive: false });
-    el.addEventListener("gestureend", handleGestureEnd, { passive: false });
-    if (typeof ResizeObserver === "function") {
-      resizeObserver ??= new ResizeObserver(measureCanvas);
-      resizeObserver.observe(el);
-    }
-    measureCanvas();
-    onCleanup(() => {
-      resizeObserver?.unobserve(el);
-      el.removeEventListener("wheel", handleWheel);
-      el.removeEventListener("gesturestart", handleGestureStart);
-      el.removeEventListener("gesturechange", handleGestureChange);
-      el.removeEventListener("gestureend", handleGestureEnd);
-    });
-  },
-  { flush: "post" },
-);
+watch(scrollerEl, (el, _prev, onCleanup) => {
+  if (!el) return;
+  for (const [evt, fn] of SCROLLER_EVENTS) el.addEventListener(evt, fn, { passive: false });
+  if (typeof ResizeObserver === "function") { resizeObserver ??= new ResizeObserver(measureCanvas); resizeObserver.observe(el); }
+  measureCanvas();
+  onCleanup(() => { resizeObserver?.unobserve(el); for (const [evt, fn] of SCROLLER_EVENTS) el.removeEventListener(evt, fn); });
+}, { flush: "post" });
 
 onMounted(() => {
   window.addEventListener("blur", resetGestureState);
   measureCanvas();
-  const img = imgEl.value;
-  if (img && img.complete && img.naturalWidth > 0 && loadState.value === "loading") {
-    handleImageLoad();
-  }
+  if (imgEl.value?.complete && imgEl.value.naturalWidth > 0 && loadState.value === "loading") handleImageLoad();
 });
-
 onBeforeUnmount(() => {
   window.removeEventListener("blur", resetGestureState);
-  endPan();
-  resizeObserver?.disconnect();
-  resizeObserver = null;
-  imgEl.value?.removeAttribute("src");
+  endPan(); resizeObserver?.disconnect(); resizeObserver = null; imgEl.value?.removeAttribute("src");
 });
 </script>
 
 <template>
-  <div
-    class="flex h-full min-h-0 flex-col"
-    data-image-preview
-    @keydown="handleKeydown"
-  >
-    <div
-      class="@container flex h-9 shrink-0 select-none items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--nicole-toolbar-bg)] px-3 text-[12px] text-[var(--text-muted)]"
-      data-image-preview-toolbar
-    >
-      <div
-        class="flex min-w-0 items-center gap-1.5"
-        :title="metadataTitle"
-      >
-        <span
-          v-if="resolutionLabel"
-          class="hidden shrink-0 tabular-nums text-[var(--text-secondary)] @[580px]:inline"
-          data-image-resolution
-        >
-          {{ resolutionLabel }}
-        </span>
-        <span
-          v-if="resolutionLabel"
-          aria-hidden="true"
-          class="hidden shrink-0 @[580px]:inline"
-        >
-          ·
-        </span>
+  <div class="flex h-full min-h-0 flex-col" data-image-preview @keydown="handleKeydown">
+    <div class="@container flex h-9 shrink-0 select-none items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--nicole-toolbar-bg)] px-3 text-[12px] text-[var(--text-muted)]" data-image-preview-toolbar>
+      <div class="flex min-w-0 items-center gap-1.5" :title="metadataTitle">
+        <template v-if="resolutionLabel">
+          <span class="hidden shrink-0 tabular-nums text-[var(--text-secondary)] @[580px]:inline" data-image-resolution>{{ resolutionLabel }}</span>
+          <span aria-hidden="true" class="hidden shrink-0 @[580px]:inline">·</span>
+        </template>
         <span class="shrink-0 tabular-nums" data-image-size>{{ sizeLabel }}</span>
-        <span
-          v-if="folder"
-          aria-hidden="true"
-          class="hidden shrink-0 @[680px]:inline"
-        >
-          ·
-        </span>
-        <span
-          v-if="folder"
-          class="hidden min-w-0 truncate @[680px]:inline"
-          :title="folder"
-          data-image-folder
-        >
-          {{ folder }}
-        </span>
+        <template v-if="folder">
+          <span aria-hidden="true" class="hidden shrink-0 @[680px]:inline">·</span>
+          <span class="hidden min-w-0 truncate @[680px]:inline" :title="folder" data-image-folder>{{ folder }}</span>
+        </template>
       </div>
 
       <div class="flex shrink-0 items-center gap-1.5">
-        <div
-          class="flex items-center gap-0.5"
-          role="group"
-          aria-label="缩放控制"
-        >
+        <div class="flex items-center gap-0.5" role="group" aria-label="缩放控制">
+          <button type="button" class="icon-button focus-ring size-6" :disabled="!canZoomOut" aria-label="缩小 -" title="缩小 -" @click="zoomOut()"><AppIcon name="minus" :size="13" /></button>
           <button
-            type="button"
-            class="icon-button focus-ring size-6"
-            :disabled="!canZoomOut"
-            aria-label="缩小 -"
-            title="缩小 -"
-            @click="zoomOut()"
-          >
-            <AppIcon name="minus" :size="13" />
-          </button>
-          <button
-            type="button"
+            type="button" :disabled="!canZoomControls" :aria-label="scaleToggleTooltip" :title="scaleToggleTooltip" data-image-scale
             class="focus-ring h-6 min-w-[46px] rounded-[var(--radius-sm)] px-1.5 text-center text-[12px] tabular-nums text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-40"
-            :disabled="!canZoomControls"
-            :aria-label="scaleToggleTooltip"
-            :title="scaleToggleTooltip"
-            data-image-scale
             @click="toggleScalePreset()"
-          >
-            {{ scalePercentLabel }}
-          </button>
-          <button
-            type="button"
-            class="icon-button focus-ring size-6"
-            :disabled="!canZoomIn"
-            aria-label="放大 +"
-            title="放大 +"
-            @click="zoomIn()"
-          >
-            <AppIcon name="plus" :size="13" />
-          </button>
+          >{{ scalePercentLabel }}</button>
+          <button type="button" class="icon-button focus-ring size-6" :disabled="!canZoomIn" aria-label="放大 +" title="放大 +" @click="zoomIn()"><AppIcon name="plus" :size="13" /></button>
         </div>
 
-        <button
-          type="button"
-          class="button-secondary focus-ring flex h-6 items-center gap-1.5 rounded-[var(--radius-control)] border px-2 text-[12px]"
-          :aria-label="backdropTitle"
-          :title="backdropTitle"
-          data-image-backdrop-toggle
-          @click="cycleBackdrop"
-        >
-          <span
-            class="size-2.5 shrink-0 rounded-[2px] border border-[var(--border-strong)]"
-            :class="swatchClass"
-            aria-hidden="true"
-          ></span>
-          <span>{{ BACKDROP_LABELS[backdrop] }}</span>
+        <button type="button" data-image-backdrop-toggle :aria-label="backdropTitle" :title="backdropTitle" class="button-secondary focus-ring flex h-6 items-center gap-1.5 rounded-[var(--radius-control)] border px-2 text-[12px]" @click="emit('update:backdrop', nextBackdrop)">
+          <span class="size-2.5 shrink-0 rounded-[2px] border border-[var(--border-strong)]" :class="BACKDROP_META[backdrop].swatchClass" aria-hidden="true" />
+          <span>{{ BACKDROP_META[backdrop].short }}</span>
         </button>
 
-        <button
-          type="button"
-          class="button-secondary focus-ring h-6 rounded-[var(--radius-control)] border px-2 text-[12px] disabled:cursor-default disabled:opacity-40 @[640px]:px-2.5"
-          :disabled="missing === true"
-          @click="emit('open-default')"
-        >
-          用默认应用打开
-        </button>
-        <button
-          type="button"
-          class="button-secondary focus-ring h-6 rounded-[var(--radius-control)] border px-2 text-[12px] disabled:cursor-default disabled:opacity-40 @[640px]:px-2.5"
-          :disabled="missing === true"
-          @click="emit('reveal')"
-        >
-          {{ revealLabel(platform) }}
-        </button>
+        <button type="button" :class="TOOL_ACT_BTN" :disabled="missing === true" @click="emit('open-default')">用默认应用打开</button>
+        <button type="button" :class="TOOL_ACT_BTN" :disabled="missing === true" @click="emit('reveal')">{{ revealLabel(platform) }}</button>
       </div>
     </div>
 
     <div
-      ref="scrollerEl"
-      tabindex="0"
-      role="region"
-      :aria-label="`图片预览 ${name}`"
-      data-image-preview-canvas
+      ref="scrollerEl" tabindex="0" role="region" :aria-label="`图片预览 ${name}`" data-image-preview-canvas
       class="focus-ring-inset scrollbar-thin flex min-h-0 flex-1 overflow-auto"
-      :class="{
-        'cursor-grab': isOverflowing && !panning,
-        'cursor-grabbing select-none': panning,
-      }"
-      @pointerdown="handlePointerDown"
-      @pointermove="handlePointerMove"
-      @pointerup="endPan"
-      @pointercancel="endPan"
-      @lostpointercapture="endPan"
+      :class="{ 'cursor-grab': isOverflowing && !panning, 'cursor-grabbing select-none': panning }"
+      @pointerdown="handlePointerDown" @pointermove="handlePointerMove" @pointerup="endPan" @pointercancel="endPan" @lostpointercapture="endPan"
     >
       <div
-        v-if="missing"
-        class="m-auto max-w-[420px] px-6 py-10 text-center"
-        data-image-missing
+        v-if="statusCard" class="m-auto max-w-[420px] px-6 py-10 text-center"
+        :data-image-missing="statusCard.kind === 'missing' ? '' : undefined"
+        :data-image-large-deferred="statusCard.kind === 'deferred' ? '' : undefined"
+        :data-image-error="statusCard.kind === 'error' ? '' : undefined"
       >
-        <div
-          class="mx-auto mb-3 grid size-11 place-items-center rounded-md border border-[var(--border-default)] text-[var(--text-muted)]"
-          aria-hidden="true"
-        >
-          <AppIcon name="image" :size="20" />
-        </div>
-        <p class="m-0 text-[13px] text-[var(--text-secondary)]">
-          图片已不在磁盘上
-        </p>
-        <p class="mt-1 mb-4 truncate text-[12px] text-[var(--text-muted)]" :title="relativePath">
-          {{ name }}
-        </p>
-      </div>
-
-      <div
-        v-else-if="largeDeferred"
-        class="m-auto max-w-[420px] px-6 py-10 text-center"
-        data-image-large-deferred
-      >
-        <div
-          class="mx-auto mb-3 grid size-11 place-items-center rounded-md border border-[var(--border-default)] text-[var(--text-muted)]"
-          aria-hidden="true"
-        >
-          <AppIcon name="image" :size="20" />
-        </div>
-        <p class="m-0 text-[13px] text-[var(--text-secondary)]">
-          图片体积较大（{{ sizeLabel }}）
-        </p>
-        <p class="mt-1 mb-4 text-[12px] text-[var(--text-muted)]">
-          自动解码可能占用较多内存，可手动载入或交给外部应用查看
-        </p>
-        <div class="flex justify-center gap-2">
-          <button
-            type="button"
-            class="button-secondary focus-ring rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]"
-            @click="loadLargeImage"
-          >
-            仍要加载
-          </button>
-          <button
-            type="button"
-            class="button-secondary focus-ring rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]"
-            @click="emit('open-default')"
-          >
-            用默认应用打开
-          </button>
-        </div>
-      </div>
-
-      <div
-        v-else-if="loadState === 'error'"
-        class="m-auto max-w-[420px] px-6 py-10 text-center"
-        data-image-error
-      >
-        <div
-          class="mx-auto mb-3 grid size-11 place-items-center rounded-md border border-[var(--border-default)] text-[var(--text-muted)]"
-          aria-hidden="true"
-        >
-          <AppIcon name="image" :size="20" />
-        </div>
-        <p class="m-0 text-[13px] text-[var(--text-secondary)]">
-          无法加载这张图片
-        </p>
-        <p class="mt-1 mb-4 truncate text-[12px] tabular-nums text-[var(--text-muted)]" :title="folder">
-          {{ name }} · {{ sizeLabel }}
-        </p>
-        <div class="flex justify-center gap-2">
-          <button
-            type="button"
-            class="button-secondary focus-ring rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]"
-            @click="emit('open-default')"
-          >
-            用默认应用打开
-          </button>
-          <button
-            type="button"
-            class="button-secondary focus-ring rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]"
-            @click="emit('reveal')"
-          >
-            {{ revealLabel(platform) }}
-          </button>
+        <div class="mx-auto mb-3 grid size-11 place-items-center rounded-md border border-[var(--border-default)] text-[var(--text-muted)]" aria-hidden="true"><AppIcon name="image" :size="20" /></div>
+        <p class="m-0 text-[13px] text-[var(--text-secondary)]">{{ statusCard.title }}</p>
+        <p class="mt-1 mb-4 text-[12px] text-[var(--text-muted)]" :class="statusCard.detailClass" :title="statusCard.detailTitle">{{ statusCard.detail }}</p>
+        <div v-if="statusCard.actions.length" class="flex justify-center gap-2">
+          <button v-for="act in statusCard.actions" :key="act.label" type="button" :class="CARD_BTN" @click="act.run()">{{ act.label }}</button>
         </div>
       </div>
 
       <div v-else class="m-auto p-6">
-        <div
-          class="border border-[var(--border-subtle)] leading-none"
-          :class="[
-            backdropClass,
-            loadState === 'loaded' ? '' : 'opacity-0 pointer-events-none',
-          ]"
-          data-image-frame
-          :data-backdrop="backdrop"
-        >
+        <div class="border border-[var(--border-subtle)] leading-none" data-image-frame :data-backdrop="backdrop" :class="[BACKDROP_META[backdrop].frameClass, loadState === 'loaded' ? '' : 'pointer-events-none opacity-0']">
           <img
-            ref="imgEl"
-            :src="src"
-            :alt="name"
-            draggable="false"
-            class="image-preview-img block select-none"
-            :style="imageFrameStyle"
-            @load="handleImageLoad"
-            @error="handleImageError"
-            @dblclick="handleDoubleClick"
+            ref="imgEl" :src="src" :alt="name" draggable="false" class="image-preview-img block select-none" :style="imageFrameStyle"
+            @load="handleImageLoad" @error="handleImageError" @dblclick="canZoomControls && toggleScalePreset($event.clientX, $event.clientY)"
           />
         </div>
       </div>

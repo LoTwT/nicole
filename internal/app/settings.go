@@ -8,7 +8,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
@@ -16,36 +15,19 @@ import (
 )
 
 const (
-	settingsFileName = "settings.json"
-
-	defaultSidebarWidth = 252
-	minSidebarWidth     = 200
-	maxSidebarWidth     = 400
-	maxRecentFolders    = 10
-
-	themeSystem     = "system"
-	themeLight      = "light"
-	themeDark       = "dark"
-	themeBackground = "background"
-
-	codeThemeDefault    = "default"
-	codeThemeVitesse    = "vitesse"
-	codeThemeGitHub     = "github"
-	codeThemeOne        = "one"
-	codeThemeCatppuccin = "catppuccin"
-	codeThemeRosePine   = "rose-pine"
-	codeThemeTokyoNight = "tokyo-night"
-	codeThemeMonochrome = "monochrome"
-
-	editorModeLive      = "live"
-	editorModeImmersive = "immersive"
-	editorModeSource    = "source"
+	settingsFileName, defaultSidebarWidth, minSidebarWidth, maxSidebarWidth, maxRecentFolders = "settings.json", 252, 200, 400, 10
+	themeSystem, themeLight, themeDark, themeBackground                                       = "system", "light", "dark", "background"
+	codeThemeDefault, codeThemeVitesse, codeThemeGitHub, codeThemeOne                         = "default", "vitesse", "github", "one"
+	codeThemeCatppuccin, codeThemeRosePine, codeThemeTokyoNight, codeThemeMonochrome          = "catppuccin", "rose-pine", "tokyo-night", "monochrome"
+	editorModeLive, editorModeImmersive, editorModeSource                                     = "live", "immersive", "source"
 )
 
 var (
-	errInvalidTheme      = errors.New("settings: theme must be system, light, dark or background")
-	errInvalidCodeTheme  = errors.New("settings: invalid code theme")
-	errInvalidEditorMode = errors.New("settings: editor mode must be live, immersive or source")
+	errInvalidTheme, errInvalidCodeTheme = errors.New("settings: theme must be system, light, dark or background"), errors.New("settings: invalid code theme")
+	errInvalidEditorMode                 = errors.New("settings: editor mode must be live, immersive or source")
+	validThemes                          = stringSet("system light dark background")
+	validEditorModes                     = stringSet("live immersive source")
+	validCodeThemes                      = stringSet("default vitesse github one catppuccin rose-pine tokyo-night monochrome")
 )
 
 type SlashEnabledSettings struct {
@@ -55,37 +37,23 @@ type SlashEnabledSettings struct {
 }
 
 type AppSettings struct {
-	WritingPreferences WritingPreferences `json:"writingPreferences,omitempty"`
-
-	Theme string `json:"theme"`
-
-	CodeTheme string `json:"codeTheme"`
-
-	Background BackgroundSettings `json:"background"`
-
-	EditorMode string `json:"editorMode"`
-
-	OutlineVisible bool `json:"outlineVisible"`
-
-	FormatToolbarVisible bool `json:"formatToolbarVisible"`
-
-	ShowAllFiles bool `json:"showAllFiles"`
-
-	HideMarkdownExtension bool `json:"hideMarkdownExtension"`
-
-	UIFont      string `json:"uiFont"`
-	ReadingFont string `json:"readingFont"`
-	CodeFont    string `json:"codeFont"`
-
-	SlashEnabled SlashEnabledSettings `json:"slashEnabled"`
-
-	SidebarWidth int `json:"sidebarWidth"`
-
-	RecentFolders []string `json:"recentFolders"`
-
-	ExpandedFolders map[string][]string `json:"expandedFolders"`
-
-	WorkspaceClosed bool `json:"workspaceClosed,omitempty"`
+	WritingPreferences    WritingPreferences   `json:"writingPreferences,omitempty"`
+	Theme                 string               `json:"theme"`
+	CodeTheme             string               `json:"codeTheme"`
+	Background            BackgroundSettings   `json:"background"`
+	EditorMode            string               `json:"editorMode"`
+	OutlineVisible        bool                 `json:"outlineVisible"`
+	FormatToolbarVisible  bool                 `json:"formatToolbarVisible"`
+	ShowAllFiles          bool                 `json:"showAllFiles"`
+	HideMarkdownExtension bool                 `json:"hideMarkdownExtension"`
+	UIFont                string               `json:"uiFont"`
+	ReadingFont           string               `json:"readingFont"`
+	CodeFont              string               `json:"codeFont"`
+	SlashEnabled          SlashEnabledSettings `json:"slashEnabled"`
+	SidebarWidth          int                  `json:"sidebarWidth"`
+	RecentFolders         []string             `json:"recentFolders"`
+	ExpandedFolders       map[string][]string  `json:"expandedFolders"`
+	WorkspaceClosed       bool                 `json:"workspaceClosed,omitempty"`
 }
 
 type Settings struct {
@@ -94,114 +62,76 @@ type Settings struct {
 }
 
 func NewSettings(store *settingsStore) *Settings {
-	return &Settings{
-		store:          store,
-		pickBackground: defaultPickBackgroundImage,
-	}
+	return &Settings{store: store, pickBackground: func(ctx context.Context) ([]string, error) {
+		return mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent: mygo.CallerWindow(ctx), Title: "选择背景图片", ButtonLabel: "选择",
+			Filters: []mygo.FileFilter{{Name: "图片", Extensions: []string{"png", "jpg", "jpeg", "webp", "gif"}}},
+		})
+	}}
 }
 
-func (s *Settings) Get() (AppSettings, error) {
-	return s.store.get()
+func (s *Settings) set(fn func(*AppSettings)) error { return s.store.update(fn) }
+func (s *Settings) Get() (AppSettings, error)       { return s.store.get() }
+func (s *Settings) MigrateLegacyTheme(l string) (AppSettings, error) {
+	return s.store.migrateLegacyTheme(l)
 }
-
-func (s *Settings) MigrateLegacyTheme(legacy string) (AppSettings, error) {
-	return s.store.migrateLegacyTheme(legacy)
+func (s *Settings) SetTheme(theme string) error { return s.store.setTheme(theme) }
+func (s *Settings) SetOutlineVisible(v bool) error {
+	return s.set(func(a *AppSettings) { a.OutlineVisible = v })
 }
-
-func (s *Settings) SetTheme(theme string) error {
-	return s.store.setTheme(theme)
+func (s *Settings) SetFormatToolbarVisible(v bool) error {
+	return s.set(func(a *AppSettings) { a.FormatToolbarVisible = v })
 }
-
+func (s *Settings) SetShowAllFiles(v bool) error {
+	return s.set(func(a *AppSettings) { a.ShowAllFiles = v })
+}
+func (s *Settings) SetHideMarkdownExtension(v bool) error {
+	return s.set(func(a *AppSettings) { a.HideMarkdownExtension = v })
+}
+func (s *Settings) SetSidebarWidth(w int) error {
+	return s.set(func(a *AppSettings) { a.SidebarWidth = w })
+}
+func (s *Settings) SetFonts(ui, reading, code string) error {
+	return s.set(func(v *AppSettings) {
+		v.UIFont, v.ReadingFont, v.CodeFont = strings.TrimSpace(ui), strings.TrimSpace(reading), strings.TrimSpace(code)
+	})
+}
 func (s *Settings) SetCodeTheme(theme string) error {
-	return s.store.setCodeTheme(theme)
+	if theme = strings.TrimSpace(strings.ToLower(theme)); !validCodeThemes[theme] {
+		return errInvalidCodeTheme
+	}
+	return s.set(func(a *AppSettings) { a.CodeTheme = theme })
 }
-
 func (s *Settings) SetEditorMode(mode string) error {
-	return s.store.setEditorMode(mode)
-}
-
-func (s *Settings) SetOutlineVisible(visible bool) error {
-	return s.store.update(func(settings *AppSettings) {
-		settings.OutlineVisible = visible
-	})
-}
-
-func (s *Settings) SetFormatToolbarVisible(visible bool) error {
-	return s.store.update(func(settings *AppSettings) {
-		settings.FormatToolbarVisible = visible
-	})
-}
-
-func (s *Settings) SetFonts(uiFont string, readingFont string, codeFont string) error {
-	return s.store.update(func(settings *AppSettings) {
-		settings.UIFont = strings.TrimSpace(uiFont)
-		settings.ReadingFont = strings.TrimSpace(readingFont)
-		settings.CodeFont = strings.TrimSpace(codeFont)
-	})
-}
-
-func (s *Settings) SetShowAllFiles(visible bool) error {
-	return s.store.update(func(settings *AppSettings) {
-		settings.ShowAllFiles = visible
-	})
-}
-
-func (s *Settings) SetHideMarkdownExtension(hidden bool) error {
-	return s.store.update(func(settings *AppSettings) {
-		settings.HideMarkdownExtension = hidden
-	})
-}
-
-func (s *Settings) SetSlashEnabled(mode string, enabled bool) error {
-	mode = strings.TrimSpace(strings.ToLower(mode))
-	switch mode {
-	case editorModeLive:
-		return s.store.update(func(settings *AppSettings) {
-			settings.SlashEnabled.Live = enabled
-		})
-	case editorModeImmersive:
-		return s.store.update(func(settings *AppSettings) {
-			settings.SlashEnabled.Immersive = enabled
-		})
-	case editorModeSource:
-		return s.store.update(func(settings *AppSettings) {
-			settings.SlashEnabled.Source = enabled
-		})
-	default:
+	if mode = strings.TrimSpace(strings.ToLower(mode)); !validEditorModes[mode] {
 		return errInvalidEditorMode
 	}
+	return s.set(func(a *AppSettings) { a.EditorMode = mode })
 }
-
-func (s *Settings) SetSidebarWidth(width int) error {
-	return s.store.update(func(settings *AppSettings) {
-		settings.SidebarWidth = width
+func (s *Settings) SetSlashEnabled(mode string, enabled bool) error {
+	if mode = strings.TrimSpace(strings.ToLower(mode)); !validEditorModes[mode] {
+		return errInvalidEditorMode
+	}
+	return s.set(func(a *AppSettings) {
+		*map[string]*bool{editorModeLive: &a.SlashEnabled.Live, editorModeImmersive: &a.SlashEnabled.Immersive, editorModeSource: &a.SlashEnabled.Source}[mode] = enabled
 	})
 }
-
 func (s *Settings) SetExpandedFolders(root string, folders []string) error {
-	root = filepath.Clean(root)
-	if root == "." || !filepath.IsAbs(root) {
+	if root = filepath.Clean(root); root == "." || !filepath.IsAbs(root) {
 		return fmt.Errorf("settings: workspace root must be absolute: %q", root)
 	}
-	return s.store.update(func(settings *AppSettings) {
+	return s.set(func(a *AppSettings) {
 		if folders = sanitizeRelativeFolders(folders); len(folders) == 0 {
-			delete(settings.ExpandedFolders, root)
-			return
+			delete(a.ExpandedFolders, root)
+		} else {
+			a.ExpandedFolders[root] = folders
 		}
-		settings.ExpandedFolders[root] = folders
 	})
 }
-
 func (s *Settings) RemoveRecentFolder(folder string) error {
 	folder = filepath.Clean(folder)
-	return s.store.update(func(settings *AppSettings) {
-		kept := settings.RecentFolders[:0]
-		for _, item := range settings.RecentFolders {
-			if item != folder {
-				kept = append(kept, item)
-			}
-		}
-		settings.RecentFolders = append([]string(nil), kept...)
+	return s.set(func(a *AppSettings) {
+		a.RecentFolders = slices.DeleteFunc(slices.Clone(a.RecentFolders), func(item string) bool { return item == folder })
 	})
 }
 
@@ -211,111 +141,30 @@ type settingsStore struct {
 }
 
 func startupSettingsStore() (*settingsStore, error) {
-	filePath, err := startupUserDataPath(settingsFileName)
-	if err != nil {
-		return nil, err
-	}
-	return newSettingsStoreIn(filePath), nil
+	p, err := startupUserDataPath(settingsFileName)
+	return newSettingsStoreIn(p), err
 }
-
-func newSettingsStoreIn(filePath string) *settingsStore {
-	return &settingsStore{filePath: filePath}
-}
-
-type settingsFile struct {
-	WritingPreferences    json.RawMessage     `json:"writingPreferences"`
-	Theme                 *string             `json:"theme"`
-	CodeTheme             json.RawMessage     `json:"codeTheme"`
-	Background            json.RawMessage     `json:"background"`
-	EditorMode            json.RawMessage     `json:"editorMode"`
-	OutlineVisible        json.RawMessage     `json:"outlineVisible"`
-	FormatToolbarVisible  json.RawMessage     `json:"formatToolbarVisible"`
-	ShowAllFiles          json.RawMessage     `json:"showAllFiles"`
-	HideMarkdownExtension json.RawMessage     `json:"hideMarkdownExtension"`
-	UIFont                json.RawMessage     `json:"uiFont"`
-	ReadingFont           json.RawMessage     `json:"readingFont"`
-	CodeFont              json.RawMessage     `json:"codeFont"`
-	SlashEnabled          json.RawMessage     `json:"slashEnabled"`
-	SidebarWidth          int                 `json:"sidebarWidth"`
-	RecentFolders         []string            `json:"recentFolders"`
-	ExpandedFolders       map[string][]string `json:"expandedFolders"`
-	WorkspaceClosed       bool                `json:"workspaceClosed"`
-}
-
-func defaultSettings() AppSettings {
-	return AppSettings{
-		WritingPreferences: defaultWritingPreferences(),
-		Theme:              themeSystem,
-		CodeTheme:          codeThemeDefault,
-		Background:         defaultBackgroundSettings(),
-		EditorMode:         editorModeLive,
-		OutlineVisible:     false,
-		ShowAllFiles:       true,
-		SlashEnabled:       SlashEnabledSettings{Live: true, Immersive: true, Source: true},
-		SidebarWidth:       defaultSidebarWidth,
-		RecentFolders:      []string{},
-		ExpandedFolders:    map[string][]string{},
-	}
-}
-
+func newSettingsStoreIn(filePath string) *settingsStore { return &settingsStore{filePath: filePath} }
 func (s *settingsStore) get() (AppSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	settings, _, err := s.readLocked()
 	return settings, err
 }
-
 func (s *settingsStore) setTheme(theme string) error {
-	theme = strings.TrimSpace(strings.ToLower(theme))
-	if !validTheme(theme) {
+	if theme = strings.TrimSpace(strings.ToLower(theme)); !validThemes[theme] {
 		return errInvalidTheme
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	settings, _, err := s.readLocked()
-	if err != nil {
-		return err
-	}
-	settings.Theme = theme
-	settings = normalizeSettings(settings)
-	if err := writeJSONFileAtomic(s.filePath, settings); err != nil {
-		return err
-	}
-	applyThemeSource(resolvedTheme(settings))
-	return nil
+	_, err := s.updateWithHook(func(c *AppSettings) { c.Theme = theme }, func(saved AppSettings) { applyThemeSource(resolvedTheme(saved)) })
+	return err
 }
-
-func (s *settingsStore) setCodeTheme(theme string) error {
-	theme = strings.TrimSpace(strings.ToLower(theme))
-	if !validCodeTheme(theme) {
-		return errInvalidCodeTheme
-	}
-	return s.update(func(settings *AppSettings) {
-		settings.CodeTheme = theme
-	})
-}
-
-func (s *settingsStore) setEditorMode(mode string) error {
-	mode = strings.TrimSpace(strings.ToLower(mode))
-	if !validEditorMode(mode) {
-		return errInvalidEditorMode
-	}
-	return s.update(func(settings *AppSettings) {
-		settings.EditorMode = mode
-	})
-}
-
 func (s *settingsStore) migrateLegacyTheme(legacy string) (AppSettings, error) {
 	legacy = strings.TrimSpace(strings.ToLower(legacy))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
 	settings, themePresent, err := s.readLocked()
-	if err != nil {
+	if err != nil || themePresent || !validThemes[legacy] {
 		return settings, err
-	}
-	if themePresent || !validTheme(legacy) {
-		return settings, nil
 	}
 	settings.Theme = legacy
 	settings = normalizeSettings(settings)
@@ -325,240 +174,151 @@ func (s *settingsStore) migrateLegacyTheme(legacy string) (AppSettings, error) {
 	applyThemeSource(resolvedTheme(settings))
 	return settings, nil
 }
-
-func (s *settingsStore) recordRecentFolder(folder string) error {
-	return s.update(func(settings *AppSettings) {
-		settings.RecentFolders = prependRecentFolder(settings.RecentFolders, folder)
-	})
+func (s *settingsStore) recordRecentFolder(f string) error {
+	return s.update(func(a *AppSettings) { a.RecentFolders = prependRecentFolder(a.RecentFolders, f) })
 }
-
 func (s *settingsStore) markWorkspaceClosed() error {
-	return s.update(func(settings *AppSettings) {
-		settings.WorkspaceClosed = true
-	})
+	return s.update(func(a *AppSettings) { a.WorkspaceClosed = true })
 }
-
 func (s *settingsStore) clearWorkspaceClosed() error {
-	return s.update(func(settings *AppSettings) {
-		settings.WorkspaceClosed = false
-	})
+	return s.update(func(a *AppSettings) { a.WorkspaceClosed = false })
 }
-
-func (s *settingsStore) update(change func(*AppSettings)) error {
+func (s *settingsStore) update(fn func(*AppSettings)) error {
+	_, err := s.updateWithHook(fn, nil)
+	return err
+}
+func (s *settingsStore) updateWithHook(change func(*AppSettings), afterWrite func(AppSettings)) (AppSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	settings, _, err := s.readLocked()
 	if err != nil {
-		return err
+		return AppSettings{}, err
 	}
 	change(&settings)
 	settings = normalizeSettings(settings)
-	return writeJSONFileAtomic(s.filePath, settings)
+	if err := writeJSONFileAtomic(s.filePath, settings); err != nil {
+		return AppSettings{}, err
+	}
+	if afterWrite != nil {
+		afterWrite(settings)
+	}
+	return settings, nil
 }
-
 func (s *settingsStore) readLocked() (AppSettings, bool, error) {
-	file, ok, err := readJSONFileWithBackup[settingsFile]("settings", s.filePath)
+	f, ok, err := readJSONFileWithBackup[map[string]json.RawMessage]("settings", s.filePath)
 	if err != nil || !ok {
-		return defaultSettings(), false, err
+		return normalizeSettings(AppSettings{WritingPreferences: defaultWritingPreferences(), ShowAllFiles: true, SlashEnabled: SlashEnabledSettings{Live: true, Immersive: true, Source: true}}), false, err
 	}
-	themePresent := file.Theme != nil
+	var rawTheme string
+	raw, slash := f["theme"], decodeFields(f["slashEnabled"])
+	themePresent := len(raw) > 0 && string(raw) != "null" && json.Unmarshal(raw, &rawTheme) == nil
 	settings := AppSettings{
-		WritingPreferences:    decodeWritingPreferences(file.WritingPreferences),
-		Theme:                 themeSystem,
-		CodeTheme:             decodeJSON(file.CodeTheme, ""),
-		Background:            decodeBackgroundSettings(file.Background),
-		EditorMode:            decodeJSON(file.EditorMode, editorModeLive),
-		OutlineVisible:        decodeJSON(file.OutlineVisible, false),
-		FormatToolbarVisible:  decodeJSON(file.FormatToolbarVisible, false),
-		ShowAllFiles:          decodeJSON(file.ShowAllFiles, true),
-		HideMarkdownExtension: decodeJSON(file.HideMarkdownExtension, false),
-		UIFont:                decodeJSON(file.UIFont, ""),
-		ReadingFont:           decodeJSON(file.ReadingFont, ""),
-		CodeFont:              decodeJSON(file.CodeFont, ""),
-		SlashEnabled:          decodeSlashEnabled(file.SlashEnabled),
-		SidebarWidth:          file.SidebarWidth,
-		RecentFolders:         file.RecentFolders,
-		ExpandedFolders:       file.ExpandedFolders,
-		WorkspaceClosed:       file.WorkspaceClosed,
+		WritingPreferences: decodeWritingPreferences(f["writingPreferences"]), Theme: themeSystem,
+		CodeTheme: decodeJSON(f["codeTheme"], ""), Background: decodeBackgroundSettings(f["background"]),
+		EditorMode: decodeJSON(f["editorMode"], editorModeLive), OutlineVisible: decodeJSON(f["outlineVisible"], false),
+		FormatToolbarVisible: decodeJSON(f["formatToolbarVisible"], false), ShowAllFiles: decodeJSON(f["showAllFiles"], true),
+		HideMarkdownExtension: decodeJSON(f["hideMarkdownExtension"], false),
+		UIFont:                decodeJSON(f["uiFont"], ""), ReadingFont: decodeJSON(f["readingFont"], ""), CodeFont: decodeJSON(f["codeFont"], ""),
+		SlashEnabled:    SlashEnabledSettings{Live: decodeJSON(slash["live"], true), Immersive: decodeJSON(slash["immersive"], true), Source: decodeJSON(slash["source"], true)},
+		SidebarWidth:    decodeJSON(f["sidebarWidth"], 0),
+		RecentFolders:   decodeJSON[[]string](f["recentFolders"], nil),
+		ExpandedFolders: decodeJSON[map[string][]string](f["expandedFolders"], nil),
+		WorkspaceClosed: decodeJSON(f["workspaceClosed"], false),
 	}
-	if file.Theme != nil {
-		settings.Theme = *file.Theme
+	if themePresent {
+		settings.Theme = rawTheme
 	}
 	settings = normalizeSettings(settings)
 	if settings.Background.ImageFile != "" && !backgroundFilePresent(filepath.Dir(s.filePath), settings.Background.ImageFile) {
-		settings.Background.ImageFile = ""
-		settings.Background.DetectedTheme = ""
+		settings.Background.ImageFile, settings.Background.DetectedTheme = "", ""
 	}
 	return settings, themePresent, nil
 }
-
-func decodeJSON[T any](raw json.RawMessage, fallback T) T {
-	if len(raw) == 0 || string(raw) == "null" {
-		return fallback
+func decodeFields(raw json.RawMessage) (fields map[string]json.RawMessage) {
+	if len(raw) > 0 && string(raw) != "null" {
+		_ = json.Unmarshal(raw, &fields)
 	}
+	return fields
+}
+func decodeJSON[T any](raw json.RawMessage, fallback T) T {
 	var value T
-	if err := json.Unmarshal(raw, &value); err != nil {
+	if len(raw) == 0 || string(raw) == "null" || json.Unmarshal(raw, &value) != nil {
 		return fallback
 	}
 	return value
 }
-
-func decodeSlashEnabled(raw json.RawMessage) SlashEnabledSettings {
-	settings := SlashEnabledSettings{Live: true, Immersive: true, Source: true}
-	if len(raw) == 0 {
-		return settings
+func normalizeSettings(s AppSettings) AppSettings {
+	s.WritingPreferences, s.Background = normalizeWritingPreferences(s.WritingPreferences), normalizeBackgroundSettings(s.Background)
+	if s.Theme = strings.TrimSpace(strings.ToLower(s.Theme)); !validThemes[s.Theme] {
+		s.Theme = themeSystem
 	}
-	var file struct {
-		Live      json.RawMessage `json:"live"`
-		Immersive json.RawMessage `json:"immersive"`
-		Source    json.RawMessage `json:"source"`
+	if s.CodeTheme = strings.TrimSpace(strings.ToLower(s.CodeTheme)); !validCodeThemes[s.CodeTheme] {
+		s.CodeTheme = codeThemeDefault
 	}
-	if err := json.Unmarshal(raw, &file); err != nil {
-		return settings
+	if s.EditorMode = strings.TrimSpace(strings.ToLower(s.EditorMode)); !validEditorModes[s.EditorMode] {
+		s.EditorMode = editorModeLive
 	}
-	settings.Live = decodeJSON(file.Live, true)
-	settings.Immersive = decodeJSON(file.Immersive, true)
-	settings.Source = decodeJSON(file.Source, true)
-	return settings
-}
-
-func normalizeSettings(settings AppSettings) AppSettings {
-	settings.WritingPreferences = normalizeWritingPreferences(settings.WritingPreferences)
-	settings.Theme = strings.TrimSpace(strings.ToLower(settings.Theme))
-	if !validTheme(settings.Theme) {
-		settings.Theme = themeSystem
+	s.UIFont, s.ReadingFont, s.CodeFont = strings.TrimSpace(s.UIFont), strings.TrimSpace(s.ReadingFont), strings.TrimSpace(s.CodeFont)
+	if s.SidebarWidth <= 0 {
+		s.SidebarWidth = defaultSidebarWidth
 	}
-	settings.CodeTheme = strings.TrimSpace(strings.ToLower(settings.CodeTheme))
-	if !validCodeTheme(settings.CodeTheme) {
-		settings.CodeTheme = codeThemeDefault
-	}
-	settings.Background = normalizeBackgroundSettings(settings.Background)
-	settings.EditorMode = strings.TrimSpace(strings.ToLower(settings.EditorMode))
-	if !validEditorMode(settings.EditorMode) {
-		settings.EditorMode = editorModeLive
-	}
-	settings.UIFont = strings.TrimSpace(settings.UIFont)
-	settings.ReadingFont = strings.TrimSpace(settings.ReadingFont)
-	settings.CodeFont = strings.TrimSpace(settings.CodeFont)
-	if settings.SidebarWidth <= 0 {
-		settings.SidebarWidth = defaultSidebarWidth
-	}
-	settings.SidebarWidth = min(max(settings.SidebarWidth, minSidebarWidth), maxSidebarWidth)
-
-	recent := make([]string, 0, len(settings.RecentFolders))
-	for _, folder := range settings.RecentFolders {
-		folder = filepath.Clean(strings.TrimSpace(folder))
-		if folder == "." || !filepath.IsAbs(folder) || slices.Contains(recent, folder) {
-			continue
-		}
-		recent = append(recent, folder)
-		if len(recent) == maxRecentFolders {
-			break
+	s.SidebarWidth = min(max(s.SidebarWidth, minSidebarWidth), maxSidebarWidth)
+	recent := make([]string, 0, len(s.RecentFolders))
+	for _, f := range s.RecentFolders {
+		if f = filepath.Clean(strings.TrimSpace(f)); f != "." && filepath.IsAbs(f) && !slices.Contains(recent, f) && len(recent) < maxRecentFolders {
+			recent = append(recent, f)
 		}
 	}
-	settings.RecentFolders = recent
-
-	expanded := make(map[string][]string, len(settings.ExpandedFolders))
-	for root, folders := range settings.ExpandedFolders {
-		root = filepath.Clean(root)
-		if root == "." || !filepath.IsAbs(root) {
-			continue
-		}
-		if folders = sanitizeRelativeFolders(folders); len(folders) > 0 {
-			expanded[root] = folders
+	s.RecentFolders = recent
+	expanded := make(map[string][]string, len(s.ExpandedFolders))
+	for root, folders := range s.ExpandedFolders {
+		if root = filepath.Clean(root); root != "." && filepath.IsAbs(root) {
+			if folders = sanitizeRelativeFolders(folders); len(folders) > 0 {
+				expanded[root] = folders
+			}
 		}
 	}
-	settings.ExpandedFolders = expanded
-	return settings
+	s.ExpandedFolders = expanded
+	return s
 }
-
-func validTheme(theme string) bool {
-	return theme == themeSystem || theme == themeLight || theme == themeDark || theme == themeBackground
-}
-
-var validCodeThemes = []string{
-	codeThemeDefault,
-	codeThemeVitesse,
-	codeThemeGitHub,
-	codeThemeOne,
-	codeThemeCatppuccin,
-	codeThemeRosePine,
-	codeThemeTokyoNight,
-	codeThemeMonochrome,
-}
-
-func validCodeTheme(theme string) bool {
-	return slices.Contains(validCodeThemes, theme)
-}
-
-func resolvedTheme(settings AppSettings) string {
-	if settings.Theme == themeBackground {
-		if settings.Background.ImageFile != "" && (settings.Background.DetectedTheme == themeLight || settings.Background.DetectedTheme == themeDark) {
-			return settings.Background.DetectedTheme
-		}
-		return themeSystem
+func resolvedTheme(s AppSettings) string {
+	if s.Theme == themeBackground && s.Background.ImageFile != "" && (s.Background.DetectedTheme == themeLight || s.Background.DetectedTheme == themeDark) {
+		return s.Background.DetectedTheme
 	}
-	if settings.Theme == themeLight || settings.Theme == themeDark {
-		return settings.Theme
+	if s.Theme == themeLight || s.Theme == themeDark {
+		return s.Theme
 	}
 	return themeSystem
 }
 
-func validEditorMode(mode string) bool {
-	return mode == editorModeLive || mode == editorModeImmersive || mode == editorModeSource
-}
-
-func themeSource(theme string) mygo.ThemeSource {
-	switch theme {
-	case themeLight:
-		return mygo.ThemeLight
-	case themeDark:
-		return mygo.ThemeDark
-	default:
-		return mygo.ThemeSystem
-	}
-}
-
 var applyThemeSource = func(theme string) {
-	mygo.Theme.SetSource(themeSource(theme))
-}
-
-func applySavedTheme(store *settingsStore) {
-	settings, err := store.get()
-	if err != nil {
-		return
+	src := mygo.ThemeSystem
+	if theme == themeLight {
+		src = mygo.ThemeLight
+	} else if theme == themeDark {
+		src = mygo.ThemeDark
 	}
-	applyThemeSource(resolvedTheme(settings))
+	mygo.Theme.SetSource(src)
 }
 
 func prependRecentFolder(folders []string, folder string) []string {
 	next := []string{folder}
 	for _, item := range folders {
-		if item != folder {
+		if item != folder && len(next) < maxRecentFolders {
 			next = append(next, item)
-		}
-		if len(next) == maxRecentFolders {
-			break
 		}
 	}
 	return next
 }
-
 func sanitizeRelativeFolders(folders []string) []string {
-	seen := make(map[string]bool, len(folders))
-	kept := make([]string, 0, len(folders))
-	for _, folder := range folders {
-		folder = strings.TrimSpace(folder)
-		if validateRelativePath(folder) != nil {
-			continue
+	seen, kept := make(map[string]bool, len(folders)), make([]string, 0, len(folders))
+	for _, f := range folders {
+		if f = strings.TrimSpace(f); validateRelativePath(f) == nil {
+			if f = path.Clean(f); !seen[f] {
+				seen[f], kept = true, append(kept, f)
+			}
 		}
-		folder = path.Clean(folder)
-		if seen[folder] {
-			continue
-		}
-		seen[folder] = true
-		kept = append(kept, folder)
 	}
-	sort.Strings(kept)
+	slices.Sort(kept)
 	return kept
 }

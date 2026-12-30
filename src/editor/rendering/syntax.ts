@@ -1,69 +1,51 @@
-import type { Element, MarkdownConfig } from "@lezer/markdown";
 import type { Input } from "@lezer/common";
 import { tags } from "@lezer/highlight";
+import type { Element, MarkdownConfig } from "@lezer/markdown";
 
 let advancingInput: Input | null = null;
 
 export function continuationStart(text: string, prefix: string): number | null {
   if (!text.trim() && !prefix.includes(">")) return text.length;
   let at = 0;
-  for (let index = 0; index < prefix.length;) {
-    if (prefix[index] === ">") {
+  for (let i = 0; i < prefix.length; ) {
+    if (prefix[i] === ">") {
       let extra = 0;
       while (text[at] === " " && extra++ < 3) at++;
       if (text[at++] !== ">") return null;
-      index++;
-      if (prefix[index] === " ") {
+      if (prefix[++i] === " ") {
         if (text[at] === " " || text[at] === "\t") at++;
-        index++;
+        i++;
       }
     } else {
-      const start = index;
-      while (prefix[index] === " ") index++;
-      const required = index - start;
+      const start = i;
+      while (prefix[i] === " ") i++;
       let width = 0;
-      while (width < required && (text[at] === " " || text[at] === "\t")) {
-        width += text[at++] === "\t" ? 4 - width % 4 : 1;
-      }
-      if (width < required) return null;
+      while (width < i - start && (text[at] === " " || text[at] === "\t")) width += text[at++] === "\t" ? 4 - (width % 4) : 1;
+      if (width < i - start) return null;
     }
   }
   return at;
 }
 
 export function continuationPrefix(prefix: string): string {
-  let column = 0;
-  return prefix.replace(/./g, (character) => {
-    const width = character === "\t" ? 4 - column % 4 : 1;
-    column += width;
-    return character === ">" ? ">" : " ".repeat(width);
+  let col = 0;
+  return prefix.replace(/./g, (ch) => {
+    const w = ch === "\t" ? 4 - (col % 4) : 1;
+    col += w;
+    return ch === ">" ? ">" : " ".repeat(w);
   });
 }
 
-export function inlineMathEnd(
-  text: string,
-  from: number,
-): number | null {
-  if (
-    text[from] !== "$" ||
-    text[from + 1] === "$" ||
-    from > 0 && text[from - 1] === "$" ||
-    !text[from + 1] ||
-    /\s/.test(text[from + 1]!)
-  ) return null;
-  for (let end = from + 1; end < Math.min(text.length, from + 20_000); end++) {
+export function inlineMathEnd(text: string, from: number): number | null {
+  if (text[from] !== "$" || text[from + 1] === "$" || (from > 0 && text[from - 1] === "$") || !text[from + 1] || /\s/.test(text[from + 1]!)) {
+    return null;
+  }
+  const limit = Math.min(text.length, from + 20_000);
+  for (let end = from + 1; end < limit; end++) {
     const ch = text[end];
     if (ch === "\n") return null;
-    if (ch === "\\") {
-      end++;
-      continue;
-    }
-    if (
-      ch === "$" &&
-      !/\s/.test(text[end - 1]!) &&
-      text[end + 1] !== "$" &&
-      !/[0-9]/.test(text[end + 1] ?? "")
-    ) return end + 1;
+    if (ch === "\\") end++;
+    else if (ch === "$" && !/\s/.test(text[end - 1]!) && text[end + 1] !== "$" && !/[0-9]/.test(text[end + 1] ?? "")) return end + 1;
   }
   return null;
 }
@@ -71,13 +53,8 @@ export function inlineMathEnd(
 const FRONTMATTER_OPENING_LINE = /^(?:\uFEFF)?---[ \t]*\r?$/;
 const FRONTMATTER_CLOSING_LINE = /^(?:---|\.\.\.)[ \t]*\r?$/;
 
-function findFrontmatterClosing(
-  input: Input,
-  startOffset: number,
-): { closingLineFrom: number; closingLineEnd: number } | null {
-  let lineFrom = startOffset;
-  let buffer = "";
-  let bufferStart = startOffset;
+function findFrontmatterClosing(input: Input, startOffset: number) {
+  let lineFrom = startOffset, buffer = "", bufferStart = startOffset;
   while (lineFrom <= input.length) {
     let localPos = lineFrom - bufferStart;
     let nl = buffer.indexOf("\n", localPos);
@@ -91,8 +68,8 @@ function findFrontmatterClosing(
       nl = buffer.indexOf("\n", 0);
     }
     const lineEnd = nl === -1 ? bufferStart + buffer.length : bufferStart + nl;
-    const lineText = buffer.slice(localPos, lineEnd - bufferStart);
-    if (FRONTMATTER_CLOSING_LINE.test(lineText)) {
+    const c0 = buffer.charCodeAt(localPos);
+    if ((c0 === 45 || c0 === 46) && FRONTMATTER_CLOSING_LINE.test(buffer.slice(localPos, lineEnd - bufferStart))) {
       return { closingLineFrom: lineFrom, closingLineEnd: lineEnd };
     }
     if (nl === -1) return null;
@@ -101,41 +78,32 @@ function findFrontmatterClosing(
   return null;
 }
 
-export const frontmatterMarkdown: MarkdownConfig = {
-  wrap(parse, input) {
-    return {
-      get parsedPos() { return parse.parsedPos; },
-      get stoppedAt() { return parse.stoppedAt; },
-      stopAt(position) { parse.stopAt(position); },
-      advance() {
-        const previous = advancingInput;
-        advancingInput = input;
-        try {
-          return parse.advance();
-        } finally {
-          advancingInput = previous;
-        }
-      },
-    };
+const wrapAdvancingInput: NonNullable<MarkdownConfig["wrap"]> = (parse, input) => ({
+  get parsedPos() { return parse.parsedPos; },
+  get stoppedAt() { return parse.stoppedAt; },
+  stopAt: (pos) => parse.stopAt(pos),
+  advance() {
+    if (advancingInput === input) return parse.advance();
+    const prev = advancingInput;
+    advancingInput = input;
+    try { return parse.advance(); } finally { advancingInput = prev; }
   },
-  defineNodes: [
-    { name: "Frontmatter", block: true },
-  ],
+});
+
+export const frontmatterMarkdown: MarkdownConfig = {
+  wrap: wrapAdvancingInput,
+  defineNodes: [{ name: "Frontmatter", block: true }],
   parseBlock: [{
     name: "Frontmatter",
     before: "HorizontalRule",
     parse(cx, line) {
-      if (cx.lineStart !== 0 || cx.depth !== 1) return false;
-      if (!FRONTMATTER_OPENING_LINE.test(line.text)) return false;
-      const input = advancingInput;
-      if (!input) return false;
       const nextLineFrom = line.text.length + 1;
-      if (nextLineFrom > input.length) return false;
-      const closing = findFrontmatterClosing(input, nextLineFrom);
-      if (!closing) return false;
-      while (cx.nextLine()) {
-        if (cx.lineStart === closing.closingLineFrom) break;
+      if (cx.lineStart !== 0 || cx.depth !== 1 || !FRONTMATTER_OPENING_LINE.test(line.text) || !advancingInput || nextLineFrom > advancingInput.length) {
+        return false;
       }
+      const closing = findFrontmatterClosing(advancingInput, nextLineFrom);
+      if (!closing) return false;
+      while (cx.nextLine()) if (cx.lineStart === closing.closingLineFrom) break;
       cx.addElement(cx.elt("Frontmatter", 0, closing.closingLineEnd));
       cx.nextLine();
       return true;
@@ -144,22 +112,7 @@ export const frontmatterMarkdown: MarkdownConfig = {
 };
 
 export const mathMarkdown: MarkdownConfig = {
-  wrap(parse, input) {
-    return {
-      get parsedPos() { return parse.parsedPos; },
-      get stoppedAt() { return parse.stoppedAt; },
-      stopAt(position) { parse.stopAt(position); },
-      advance() {
-        const previous = advancingInput;
-        advancingInput = input;
-        try {
-          return parse.advance();
-        } finally {
-          advancingInput = previous;
-        }
-      },
-    };
-  },
+  wrap: wrapAdvancingInput,
   defineNodes: [
     { name: "InlineMath", style: tags.special(tags.string) },
     { name: "BlockMath", block: true, style: tags.special(tags.string) },
@@ -185,10 +138,7 @@ export const mathMarkdown: MarkdownConfig = {
     name: "BlockMath",
     before: "FencedCode",
     parse(cx, line) {
-      if (
-        line.indent - line.baseIndent > 3 ||
-        line.text.slice(line.pos, line.pos + 2) !== "$$"
-      ) return false;
+      if (line.indent - line.baseIndent > 3 || line.text.slice(line.pos, line.pos + 2) !== "$$") return false;
       const from = cx.lineStart + line.pos;
       const rest = line.text.slice(line.pos + 2);
       const sameLine = rest.lastIndexOf("$$");
@@ -196,46 +146,31 @@ export const mathMarkdown: MarkdownConfig = {
         const close = from + 2 + sameLine;
         if (close + 2 - from > 20_000) return false;
         cx.addElement(cx.elt("BlockMath", from, close + 2, [
-          cx.elt("MathMark", from, from + 2),
-          cx.elt("MathText", from + 2, close),
-          cx.elt("MathMark", close, close + 2),
+          cx.elt("MathMark", from, from + 2), cx.elt("MathText", from + 2, close), cx.elt("MathMark", close, close + 2),
         ]));
         cx.nextLine();
         return true;
       }
-      if (rest.trim() !== "") return false;
+      if (rest.trim() !== "" || !advancingInput) return false;
       const input = advancingInput;
-      if (!input) return false;
-      const nextLineFrom = cx.lineStart + line.text.length + 1;
-      const spanLimit = from + 20_000;
+      const nextLineFrom = cx.lineStart + line.text.length + 1, spanLimit = from + 20_000;
       if (nextLineFrom > spanLimit || nextLineFrom > input.length) return false;
       const readLimit = Math.min(input.length, spanLimit + 1);
-      const tail = input.read(nextLineFrom, readLimit);
+      const following = input.read(nextLineFrom, readLimit).split("\n");
       const prefix = continuationPrefix(line.text.slice(0, line.basePos));
-      let closingLineFrom = nextLineFrom;
-      let close = -1;
-      const following = tail.split("\n");
-      for (let index = 0; index < following.length; index++) {
-        const text = following[index]!;
-        if (
-          closingLineFrom + text.length > spanLimit ||
-          (index === following.length - 1 && readLimit < input.length)
-        ) break;
+      let closingLineFrom = nextLineFrom, close = -1;
+      for (let i = 0; i < following.length; i++) {
+        const text = following[i]!;
+        if (closingLineFrom + text.length > spanLimit || (i === following.length - 1 && readLimit < input.length)) break;
         const start = continuationStart(text, prefix);
         if (start === null) return false;
-        if (/^ {0,3}\$\$[ \t]*\r?$/.test(text.slice(start))) {
-          close = closingLineFrom + text.indexOf("$$", start);
-          break;
-        }
+        if (/^ {0,3}\$\$[ \t]*\r?$/.test(text.slice(start))) { close = closingLineFrom + text.indexOf("$$", start); break; }
         closingLineFrom += text.length + 1;
       }
       if (close < 0) return false;
       const children: Element[] = [cx.elt("MathMark", from, from + 2)];
-      let textFrom = from + 2;
-      let textTo = cx.lineStart + line.text.length;
-      const flush = () => {
-        if (textTo > textFrom) children.push(cx.elt("MathText", textFrom, textTo));
-      };
+      let textFrom = from + 2, textTo = cx.lineStart + line.text.length;
+      const flush = () => { if (textTo > textFrom) children.push(cx.elt("MathText", textFrom, textTo)); };
       const appendText = (start: number, end: number) => {
         if (start > textTo) { flush(); textFrom = start; }
         textTo = end;
@@ -247,10 +182,7 @@ export const mathMarkdown: MarkdownConfig = {
           children.push(...line.markers);
           textFrom = textTo = cx.lineStart + line.basePos;
         }
-        if (cx.lineStart === closingLineFrom) {
-          appendText(cx.lineStart + line.basePos, close);
-          break;
-        }
+        if (cx.lineStart === closingLineFrom) { appendText(cx.lineStart + line.basePos, close); break; }
         appendText(cx.lineStart + line.basePos, cx.lineStart + line.text.length);
       }
       flush();
@@ -262,32 +194,14 @@ export const mathMarkdown: MarkdownConfig = {
   }],
 };
 
-export const CALLOUT_LABELS: Readonly<Record<string, string>> = {
-  note: "笔记",
-  info: "信息",
-  tip: "提示",
-  important: "重要",
-  warning: "警告",
-  caution: "注意",
-  danger: "危险",
-  success: "成功",
-  question: "问题",
-  example: "示例",
-  quote: "引用",
-  abstract: "摘要",
-  summary: "摘要",
-  todo: "待办",
-  bug: "问题",
-  failure: "失败",
+const CALLOUT_LABELS: Readonly<Record<string, string>> = {
+  note: "笔记", info: "信息", tip: "提示", important: "重要",
+  warning: "警告", caution: "注意", danger: "危险", success: "成功",
+  question: "问题", example: "示例", quote: "引用", abstract: "摘要",
+  summary: "摘要", todo: "待办", bug: "问题", failure: "失败",
 };
 
-export function calloutHeading(text: string): {
-  type: string;
-  label: string;
-  title: string;
-  markerLength: number;
-  fold: "+" | "-" | null;
-} | null {
+export function calloutHeading(text: string) {
   const match = /^\[!([a-z]+)\]([+-])?(?:[ \t]+(.*))?$/i.exec(text);
   if (!match) return null;
   const type = match[1]!.toLowerCase();

@@ -1,4 +1,3 @@
-<!-- Icon geometry from Lucide v1.66.0, ISC. See THIRD-PARTY-NOTICES.md. -->
 <script lang="ts">
 type IconShape = readonly [tag: "path" | "line" | "rect" | "circle", attrs: Record<string, string | number>];
 
@@ -62,34 +61,15 @@ const ICONS = {
   plus: [p("M5 12h14"), p("M12 5v14")],
 } as const satisfies Record<string, readonly IconShape[]>;
 
-type IconName = keyof typeof ICONS;
+export type IconName = keyof typeof ICONS;
 </script>
 
 <script setup lang="ts">
-withDefaults(
-  defineProps<{ name: IconName; size?: number }>(),
-  { size: 16 },
-);
+withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 16 });
 </script>
 
 <template>
-  <svg
-    :width="size"
-    :height="size"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.75"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-    focusable="false"
-  >
-    <component
-      :is="shape[0]"
-      v-for="(shape, index) in ICONS[name] ?? CODE_SHAPES"
-      :key="index"
-      v-bind="shape[1]"
-    />
+  <svg :width="size" :height="size" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <component :is="shape[0]" v-for="(shape, index) in ICONS[name] ?? CODE_SHAPES" :key="index" v-bind="shape[1]" />
   </svg>
 </template>

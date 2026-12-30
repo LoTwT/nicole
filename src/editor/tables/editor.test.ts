@@ -1,5 +1,5 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree } from "@codemirror/language";
+import { forceParsing } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import MarkdownIt from "markdown-it";
@@ -74,7 +74,7 @@ function mount(
       onSession?.(session);
     },
   });
-  ensureSyntaxTree(editor.view.state, editor.view.state.doc.length, 1000);
+  forceParsing(editor.view, editor.view.state.doc.length, 1000);
   return editor;
 }
 

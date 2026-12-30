@@ -8,15 +8,6 @@ import (
 	"syscall"
 )
 
-const (
-	winErrInvalidFunction = syscall.Errno(1)
-	winErrNotSameDevice   = syscall.Errno(17)
-	winErrNotSupported    = syscall.Errno(50)
-)
-
 func hardLinkUnsupported(err error) bool {
-	return errors.Is(err, fs.ErrPermission) ||
-		errors.Is(err, winErrInvalidFunction) ||
-		errors.Is(err, winErrNotSameDevice) ||
-		errors.Is(err, winErrNotSupported)
+	return errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.Errno(1)) || errors.Is(err, syscall.Errno(17)) || errors.Is(err, syscall.Errno(50))
 }

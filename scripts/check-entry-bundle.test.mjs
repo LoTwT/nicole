@@ -265,4 +265,78 @@ describe("check-entry-bundle", () => {
       "./reexport-named.js",
     ]);
   });
+
+  it("handles contextual 'of', heritage object-literal bases, class import/export fields, Unicode bindings, and string escapes across randomized ESM bundles", () => {
+    expect(
+      stripLiteralsAndExtractStaticSpecifiers(
+        String.raw`const of = 10; const x = of / 2 / /"x";import".\/fake-of.js"/.source; for (const item of /"x";import".\/fake-for-of.js"/g) {} import "./real-of.js"`,
+      ),
+    ).toEqual(["./real-of.js"]);
+
+    expect(
+      stripLiteralsAndExtractStaticSpecifiers(
+        String.raw`class Derived extends { Base: class {} }.Base {} /"x";import".\/fake-heritage-obj.js"/.test(s); class Fields { import = "./fake-field.js"; export = "./fake-export-field.js" } import "./real-heritage.js"`,
+      ),
+    ).toEqual(["./real-heritage.js"]);
+
+    expect(
+      stripLiteralsAndExtractStaticSpecifiers(
+        String.raw`import café from "./\x63\u0061\u{66}e.js"; export { 变量 as π } from './\u0075nicode-\x31.js';`,
+      ),
+    ).toEqual(["./cafe.js", "./unicode-1.js"]);
+
+    let seed = 0x121beef;
+    const nextInt = (max) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed % max;
+    };
+    const encodeRandomSpecifier = (spec) => {
+      const mode = nextInt(4);
+      if (mode === 1) return spec.replace("chunk", "\\x63hunk");
+      if (mode === 2) return spec.replace("chunk", "\\u0063hunk");
+      if (mode === 3) return spec.replace("chunk", "\\u{63}hunk");
+      return spec;
+    };
+
+    const noiseSnippets = [
+      String.raw`const of = 8, r0 = of / 2 / /"x";import".\/fake1.js"/.source;`,
+      String.raw`for (const v of /"x";import".\/fake2.js"/g) { void v }`,
+      String.raw`class Sub extends { B: function() {} }.B { import = "./fake3.js"; export = "./fake4.js" } /"x";import".\/fake5.js"/.test(s);`,
+      String.raw`const fn = function() {} / 2 / /"x";import".\/fake6.js"/.source;`,
+      String.raw`const obj = { of: 1, import: "./fake7.js" } / 2 / /"x";import".\/fake8.js"/.source;`,
+      "const tpl = `${ { a: 1 } / b / /\"x\";import\".\\/fake9.js\"/.source } import \"./fake10.js\"`;",
+      String.raw`loader.import("./fake-member.js"); const dyn = () => import("./fake-dyn.js");`,
+    ];
+
+    for (let run = 0; run < 120; run++) {
+      const parts = [];
+      const expected = [];
+      const count = 3 + nextInt(6);
+      for (let step = 0; step < count; step++) {
+        if (nextInt(2) === 0) {
+          parts.push(noiseSnippets[nextInt(noiseSnippets.length)]);
+        } else {
+          const spec = `./chunk-${run}-${step}.js`;
+          const lit = encodeRandomSpecifier(spec);
+          const quote = nextInt(2) === 0 ? '"' : "'";
+          const form = nextInt(5);
+          if (form === 0) {
+            parts.push(`import${quote}${lit}${quote};`);
+          } else if (form === 1) {
+            parts.push(`import café_${step} from${quote}${lit}${quote};`);
+          } else if (form === 2) {
+            parts.push(`import{a_${step} as π_${step}}from${quote}${lit}${quote};`);
+          } else if (form === 3) {
+            parts.push(`export*from${quote}${lit}${quote};`);
+          } else {
+            parts.push(`export{x_${step} as 变量_${step}}from${quote}${lit}${quote};`);
+          }
+          expected.push(spec);
+        }
+      }
+      expect(stripLiteralsAndExtractStaticSpecifiers(parts.join("\n"))).toEqual(
+        expected,
+      );
+    }
+  });
 });

@@ -1,5 +1,5 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, forceParsing } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -63,14 +63,18 @@ describe("editor performance hot-path contracts", () => {
     const unclosed = "---\ntitle: unclosed\n" + "body line\n".repeat(4_000);
     const state = EditorState.create({ doc: unclosed });
     const lineSpy = vi.spyOn(state.doc, "line");
+    const iterSpy = vi.spyOn(state.doc, "iterLines");
 
     expect(frontmatterEnd(state)).toBeNull();
-    const firstPassCalls = lineSpy.mock.calls.length;
-    expect(firstPassCalls).toBeGreaterThan(4_000);
+    const firstPassLineCalls = lineSpy.mock.calls.length;
+    const firstPassIterCalls = iterSpy.mock.calls.length;
+    expect(firstPassLineCalls).toBe(2);
+    expect(firstPassIterCalls).toBe(1);
 
     expect(frontmatterEnd(state)).toBeNull();
     expect(frontmatterEnd(state)).toBeNull();
-    expect(lineSpy.mock.calls.length).toBe(firstPassCalls);
+    expect(lineSpy.mock.calls.length).toBe(firstPassLineCalls);
+    expect(iterSpy.mock.calls.length).toBe(firstPassIterCalls);
 
     const closedState = state.update({
       changes: { from: state.doc.line(3).from, insert: "---\n" },
@@ -82,7 +86,7 @@ describe("editor performance hot-path contracts", () => {
     const filler = "普通中文段落内容，用于构造十万字节长文测试基线与选区早退验证。\n".repeat(1_200);
     const doc = `Intro line.\n\nInline math $x + y$ here.\n\n> [!NOTE]- Folded\n> Hidden body\n\n${filler}`;
     const { editor } = mountEditor(doc, "live");
-    ensureSyntaxTree(editor.view.state, doc.length, 1_000);
+    forceParsing(editor.view, doc.length, 1_000);
     editor.view.dispatch({ selection: { anchor: 0 } });
 
     const richDecorationSets = () =>

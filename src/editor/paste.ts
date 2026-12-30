@@ -2,163 +2,100 @@ import type { EditorState } from "@codemirror/state";
 import { formatMarkdownDestination } from "../image-url";
 import { inExcludedContext, rangeInOrdinaryBody } from "./markdown-context";
 import { safeLink } from "./rendering/text-utils";
+import { MAX_TABLE_CELLS, alignmentCell, escapeCellPipes, formatPipeRow, type TableAlignment } from "./tables/model";
 import { splitEdgeWhitespace } from "./whitespace";
 
 const MAX_HTML_BYTES = 4 * 1024 * 1024;
 const MAX_NESTING_DEPTH = 48;
 const MAX_TABLE_COLS = 64;
-const MAX_TABLE_CELLS = 2000;
 const MAX_COLSPAN = 16;
 
 const IGNORED_TAGS = new Set([
-  "HEAD",
-  "SCRIPT",
-  "STYLE",
-  "META",
-  "LINK",
-  "NOSCRIPT",
-  "SVG",
-  "IFRAME",
-  "OBJECT",
-  "EMBED",
-  "FORM",
-  "TEMPLATE",
-  "TITLE",
+  "HEAD", "SCRIPT", "STYLE", "META", "LINK", "NOSCRIPT", "SVG",
+  "IFRAME", "OBJECT", "EMBED", "FORM", "TEMPLATE", "TITLE",
 ]);
-
 const BLOCK_CONTAINER_TAGS = new Set([
-  "DIV",
-  "SECTION",
-  "ARTICLE",
-  "MAIN",
-  "HEADER",
-  "FOOTER",
-  "ASIDE",
-  "NAV",
-  "FIGURE",
-  "FIGCAPTION",
+  "DIV", "SECTION", "ARTICLE", "MAIN", "HEADER", "FOOTER", "ASIDE", "NAV", "FIGURE", "FIGCAPTION",
 ]);
-
 const BLOCK_ELEMENT_SELECTOR =
   "p,div,h1,h2,h3,h4,h5,h6,ul,ol,table,pre,blockquote,hr,section,article,main,header,footer,aside,nav,figure,figcaption";
 
-export type SmartPasteResult =
+type SmartPasteResult =
   | { readonly kind: "image" }
   | { readonly kind: "markdown"; readonly text: string }
   | { readonly kind: "default" };
 
-export interface HtmlConversionResult {
-  readonly markdown: string;
-  readonly rich: boolean;
-}
+const normalizeNewlines = (text: string) => text.replace(/\r\n?/g, "\n");
 
-function normalizeNewlines(text: string): string {
-  return text.replace(/\r\n?/g, "\n");
-}
-
-function readClipboardString(
-  data: DataTransfer | null,
-  type: string,
-): string {
+function readClipboardString(data: DataTransfer | null, type: string): string {
   if (!data || typeof data.getData !== "function") return "";
-  try {
-    return data.getData(type) ?? "";
-  } catch {
-    return "";
-  }
+  try { return data.getData(type) ?? ""; } catch { return ""; }
 }
 
-function collectImageFiles(data: DataTransfer): {
-  hasImage: boolean;
-  names: string[];
-} {
+function collectImageFiles(data: DataTransfer): { hasImage: boolean; names: string[] } {
   let hasImage = false;
   const names: string[] = [];
   const seen = new Set<string>();
-  const recordName = (name: string | undefined) => {
-    if (!name) return;
-    const trimmed = name.trim();
-    if (!trimmed || seen.has(trimmed)) return;
-    seen.add(trimmed);
-    names.push(trimmed);
+  const record = (name?: string) => {
+    const t = name?.trim();
+    if (t && !seen.has(t)) { seen.add(t); names.push(t); }
   };
-
-  if (data.items) {
-    for (let index = 0; index < data.items.length; index++) {
-      const item = data.items[index];
-      if (item?.kind === "file" && item.type.startsWith("image/")) {
-        hasImage = true;
-        if (typeof item.getAsFile === "function") {
-          recordName(item.getAsFile()?.name);
-        }
-      }
+  for (let i = 0; data.items && i < data.items.length; i++) {
+    const item = data.items[i];
+    if (item?.kind === "file" && item.type.startsWith("image/")) {
+      hasImage = true;
+      if (typeof item.getAsFile === "function") record(item.getAsFile()?.name);
     }
   }
-  if (data.files) {
-    for (const file of [...data.files]) {
-      if (file.type.startsWith("image/")) {
-        hasImage = true;
-        recordName(file.name);
-      }
-    }
+  for (let i = 0; data.files && i < data.files.length; i++) {
+    const file = data.files[i]!;
+    if (file.type.startsWith("image/")) { hasImage = true; record(file.name); }
   }
   return { hasImage, names };
 }
 
-function visibleTextLength(node: Node): number {
-  if (node.nodeType === 3) {
-    return (node.textContent ?? "").replace(/\s+/g, "").length;
-  }
-  if (node.nodeType !== 1) return 0;
+const isHiddenElement = (el: Element): boolean =>
+  el.hasAttribute("hidden") ||
+  Boolean(el.getAttribute("style") && /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\b/i.test(el.getAttribute("style")!));
+
+function hasVisibleText(node: Node): boolean {
+  if (node.nodeType === 3) return /\S/.test(node.textContent ?? "");
+  if (node.nodeType !== 1) return false;
   const el = node as Element;
-  if (IGNORED_TAGS.has(el.tagName) || isHiddenElement(el)) return 0;
-  let total = 0;
-  for (const child of [...el.childNodes]) {
-    total += visibleTextLength(child);
-    if (total > 0) return total;
+  if (IGNORED_TAGS.has(el.tagName) || isHiddenElement(el)) return false;
+  for (let c = el.firstChild; c; c = c.nextSibling) if (hasVisibleText(c)) return true;
+  return false;
+}
+
+function extractHtmlFragment(raw: string): string {
+  const marker = "<!--StartFragment-->";
+  const start = raw.indexOf(marker);
+  if (start !== -1) {
+    const end = raw.indexOf("<!--EndFragment-->", start + marker.length);
+    if (end !== -1) return raw.slice(start + marker.length, end);
   }
-  return total;
+  const htmlStart = raw.search(/<(?:!doctype|html|body|p|div|h[1-6]|ul|ol|table|pre|blockquote)\b/i);
+  return htmlStart > 0 && /^Version:\d/i.test(raw) ? raw.slice(htmlStart) : raw;
 }
 
 function isImageOnlyHtml(html: string): boolean {
   const fragment = extractHtmlFragment(html).trim();
   if (!fragment) return true;
   if (typeof DOMParser === "undefined") return false;
-  const parsed = new DOMParser().parseFromString(fragment, "text/html");
-  const body = parsed.body;
-  if (!body) return false;
-  if (body.querySelector("img") === null) return false;
-  return visibleTextLength(body) === 0;
+  const body = new DOMParser().parseFromString(fragment, "text/html").body;
+  return Boolean(body?.querySelector("img") && !hasVisibleText(body));
 }
 
-function safeDecodeURIComponent(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
-function plainTextMatchesImageFiles(
-  plainText: string,
-  fileNames: readonly string[],
-): boolean {
-  if (fileNames.length === 0) return false;
-  const lines = normalizeNewlines(plainText)
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  if (lines.length === 0) return false;
-  const lowerNames = new Set(fileNames.map((name) => name.toLowerCase()));
+function plainTextMatchesImageFiles(plainText: string, fileNames: readonly string[]): boolean {
+  if (!fileNames.length) return false;
+  const lines = normalizeNewlines(plainText).split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return false;
+  const lowerNames = new Set(fileNames.map((n) => n.toLowerCase()));
   return lines.every((line) => {
-    const clean = line.replace(/^file:\/\//i, "");
-    const parts = clean.split(/[\\/]/);
-    const rawBase = parts[parts.length - 1] ?? "";
-    const decodedBase = safeDecodeURIComponent(rawBase);
-    return (
-      lowerNames.has(rawBase.toLowerCase()) ||
-      lowerNames.has(decodedBase.toLowerCase())
-    );
+    const rawBase = line.replace(/^file:\/\//i, "").split(/[\\/]/).pop() ?? "";
+    let decoded = rawBase;
+    try { decoded = decodeURIComponent(rawBase); } catch {}
+    return lowerNames.has(rawBase.toLowerCase()) || lowerNames.has(decoded.toLowerCase());
   });
 }
 
@@ -166,67 +103,16 @@ export function shouldTreatAsImagePaste(data: DataTransfer | null): boolean {
   if (!data) return false;
   const { hasImage, names } = collectImageFiles(data);
   if (!hasImage) return false;
-
   const plainText = readClipboardString(data, "text/plain");
   const html = readClipboardString(data, "text/html");
-
-  if (plainText.trim() === "") {
-    return html.trim() === "" || isImageOnlyHtml(html);
-  }
-  if (html.trim() === "" && plainTextMatchesImageFiles(plainText, names)) {
-    return true;
-  }
-  return false;
+  return !plainText.trim() ? !html.trim() || isImageOnlyHtml(html) : !html.trim() && plainTextMatchesImageFiles(plainText, names);
 }
 
-export function isLiteralPasteContext(state: EditorState): boolean {
-  for (const range of state.selection.ranges) {
-    if (range.empty) {
-      if (inExcludedContext(state, range.head)) return true;
-    } else {
-      if (!rangeInOrdinaryBody(state, range.from, range.to)) return true;
-    }
-  }
-  return false;
-}
+export const isLiteralPasteContext = (state: EditorState): boolean =>
+  state.selection.ranges.some((r) => (r.empty ? inExcludedContext(state, r.head) : !rangeInOrdinaryBody(state, r.from, r.to)));
 
-function extractHtmlFragment(raw: string): string {
-  const startMarker = "<!--StartFragment-->";
-  const endMarker = "<!--EndFragment-->";
-  const start = raw.indexOf(startMarker);
-  if (start !== -1) {
-    const end = raw.indexOf(endMarker, start + startMarker.length);
-    if (end !== -1) {
-      return raw.slice(start + startMarker.length, end);
-    }
-  }
-  const htmlStart = raw.search(
-    /<(?:!doctype|html|body|p|div|h[1-6]|ul|ol|table|pre|blockquote)\b/i,
-  );
-  if (htmlStart > 0 && /^Version:\d/i.test(raw)) {
-    return raw.slice(htmlStart);
-  }
-  return raw;
-}
-
-function isHiddenElement(el: Element): boolean {
-  if (el.hasAttribute("hidden")) return true;
-  const style = el.getAttribute("style");
-  if (!style) return false;
-  return (
-    /(?:^|;)\s*display\s*:\s*none\b/i.test(style) ||
-    /(?:^|;)\s*visibility\s*:\s*(?:hidden|collapse)\b/i.test(style)
-  );
-}
-
-interface InlineStyleFlags {
-  bold: boolean | null;
-  italic: boolean | null;
-  strike: boolean | null;
-}
-
-function styleMarks(el: Element): InlineStyleFlags {
-  const flags: InlineStyleFlags = { bold: null, italic: null, strike: null };
+function styleMarks(el: Element): { bold: boolean | null; italic: boolean | null; strike: boolean | null } {
+  const flags: { bold: boolean | null; italic: boolean | null; strike: boolean | null } = { bold: null, italic: null, strike: null };
   const style = el.getAttribute("style");
   if (!style) return flags;
   for (const decl of style.split(";")) {
@@ -235,15 +121,9 @@ function styleMarks(el: Element): InlineStyleFlags {
     const prop = decl.slice(0, colon).trim().toLowerCase();
     const val = decl.slice(colon + 1).trim().toLowerCase();
     if (prop === "font-weight") {
-      if (val === "bold" || val === "bolder") flags.bold = true;
-      else if (val === "normal" || val === "lighter") flags.bold = false;
-      else {
-        const numeric = Number.parseInt(val, 10);
-        if (!Number.isNaN(numeric)) {
-          if (numeric >= 600) flags.bold = true;
-          else if (numeric <= 500) flags.bold = false;
-        }
-      }
+      const n = Number.parseInt(val, 10);
+      if (val === "bold" || val === "bolder" || n >= 600) flags.bold = true;
+      else if (val === "normal" || val === "lighter" || (!Number.isNaN(n) && n <= 500)) flags.bold = false;
     } else if (prop === "font-style") {
       if (val === "italic" || val === "oblique") flags.italic = true;
       else if (val === "normal") flags.italic = false;
@@ -255,143 +135,92 @@ function styleMarks(el: Element): InlineStyleFlags {
   return flags;
 }
 
-function sanitizeHref(raw: string | null): string | null {
-  const trimmed = raw?.trim() ?? "";
-  return trimmed && safeLink(trimmed) ? trimmed : null;
+const LINK_LABEL_ASCII_PUNCT = /[!-/:-@[-`{-~]/;
+
+export function escapeMarkdownLinkText(label: string): string {
+  let out = "";
+  for (let i = 0; i < label.length; i++) {
+    const ch = label[i]!;
+    if (ch === "`") {
+      let ticks = 1;
+      while (label[i + ticks] === "`") ticks++;
+      let closeAt = -1;
+      for (let j = i + ticks; j < label.length && label[j] !== "\n" && label[j] !== "\r"; j++) {
+        if (label[j] === "`") {
+          let run = 1;
+          while (label[j + run] === "`") run++;
+          if (run === ticks) { closeAt = j + run - 1; break; }
+          j += run - 1;
+        }
+      }
+      if (closeAt !== -1) { out += label.slice(i, closeAt + 1); i = closeAt; }
+      else { out += "`".repeat(ticks); i += ticks - 1; }
+    } else if (ch === "\\") {
+      out += i + 1 < label.length && LINK_LABEL_ASCII_PUNCT.test(label[i + 1]!) ? ch + label[++i]! : i === label.length - 1 ? "\\\\" : ch;
+    } else out += ch === "[" || ch === "]" ? `\\${ch}` : ch;
+  }
+  return out;
 }
 
-function escapeLinkLabel(label: string): string {
-  return label.replace(/([\[\]])/g, "\\$1");
-}
+const maxBacktickRun = (text: string, pattern: RegExp, init: number) =>
+  [...text.matchAll(pattern)].reduce((max, m) => Math.max(max, m[0].length), init);
 
 function formatInlineCode(text: string): string {
   const cleaned = text.replace(/\u00a0/g, " ");
-  let maxRun = 0;
-  for (const match of cleaned.matchAll(/`+/g)) {
-    if (match[0].length > maxRun) maxRun = match[0].length;
-  }
-  const fence = "`".repeat(maxRun + 1);
-  const needsSpace =
-    cleaned.startsWith("`") ||
-    cleaned.endsWith("`") ||
-    (cleaned.startsWith(" ") && cleaned.endsWith(" ") && cleaned.trim() !== "");
-  return needsSpace
-    ? `${fence} ${cleaned} ${fence}`
-    : `${fence}${cleaned}${fence}`;
+  const fence = "`".repeat(maxBacktickRun(cleaned, /`+/g, 0) + 1);
+  const pad = cleaned.startsWith("`") || cleaned.endsWith("`") || (cleaned.startsWith(" ") && cleaned.endsWith(" ") && cleaned.trim() !== "");
+  return pad ? `${fence} ${cleaned} ${fence}` : `${fence}${cleaned}${fence}`;
 }
 
 function formatCodeFence(code: string, language: string): string {
   const normalized = normalizeNewlines(code).replace(/\n$/, "");
-  let maxRun = 2;
-  for (const match of normalized.matchAll(/`{3,}/g)) {
-    if (match[0].length > maxRun) maxRun = match[0].length;
-  }
-  const fence = "`".repeat(maxRun + 1);
-  const info = language.replace(/[^a-zA-Z0-9_+#.-]/g, "");
-  return `${fence}${info}\n${normalized}\n${fence}`;
+  const fence = "`".repeat(maxBacktickRun(normalized, /`{3,}/g, 2) + 1);
+  return `${fence}${language.replace(/[^a-zA-Z0-9_+#.-]/g, "")}\n${normalized}\n${fence}`;
 }
 
 function extractCodeLanguage(el: Element): string {
-  const candidates = [el, el.querySelector("code")].filter(
-    (node): node is Element => node !== null,
-  );
-  for (const node of candidates) {
-    const cls = node.getAttribute("class") ?? "";
-    const match = cls.match(/(?:^|\s)(?:language|lang)-([a-zA-Z0-9_+#.-]+)/i);
-    if (match?.[1]) return match[1].toLowerCase();
+  for (const node of [el, el.querySelector("code")]) {
+    const m = node?.getAttribute("class")?.match(/(?:^|\s)(?:language|lang)-([a-zA-Z0-9_+#.-]+)/i);
+    if (m?.[1]) return m[1].toLowerCase();
   }
   return "";
 }
 
 function extractPreText(node: Node): string {
-  if (node.nodeType === 3) {
-    return (node.textContent ?? "").replace(/\u00a0/g, " ");
-  }
+  if (node.nodeType === 3) return (node.textContent ?? "").replace(/\u00a0/g, " ");
   if (node.nodeType !== 1) return "";
   const el = node as Element;
   if (IGNORED_TAGS.has(el.tagName) || isHiddenElement(el)) return "";
   if (el.tagName === "BR") return "\n";
   let out = "";
-  const isLineWrapper = el.tagName === "DIV" || el.tagName === "P";
-  for (const child of [...el.childNodes]) {
-    out += extractPreText(child);
-  }
-  if (isLineWrapper && !out.endsWith("\n")) {
-    out += "\n";
-  }
-  return out;
+  for (let c = el.firstChild; c; c = c.nextSibling) out += extractPreText(c);
+  return (el.tagName === "DIV" || el.tagName === "P") && !out.endsWith("\n") ? `${out}\n` : out;
 }
 
 function wrapInlineMark(text: string, marker: string): string {
   const { leading, core, trailing } = splitEdgeWhitespace(text);
-  if (!core) return text;
-  return `${leading}${marker}${core}${marker}${trailing}`;
+  return core ? `${leading}${marker}${core}${marker}${trailing}` : text;
 }
 
-function escapeTableCell(text: string): string {
-  const normalized = text
-    .replace(/\r\n?|\n/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  let result = "";
-  let backslashes = 0;
-  for (const character of normalized) {
-    if (character === "|" && backslashes % 2 === 0) result += "\\";
-    result += character;
-    backslashes = character === "\\" ? backslashes + 1 : 0;
-  }
-  return result;
+const escapeTableCell = (text: string) => escapeCellPipes(text.replace(/\r\n?|\n/g, " ").replace(/\s+/g, " ").trim());
+
+function detectCellAlignment(cell: Element): TableAlignment {
+  const attr = (cell.getAttribute("align") ?? "").trim().toLowerCase();
+  if (attr === "left" || attr === "center" || attr === "right") return attr;
+  const m = (cell.getAttribute("style") ?? "").match(/(?:^|;)\s*text-align\s*:\s*(left|center|right)\b/i);
+  return m?.[1] ? (m[1].toLowerCase() as TableAlignment) : null;
 }
 
-function detectCellAlignment(
-  cell: Element,
-): "left" | "center" | "right" | null {
-  const alignAttr = (cell.getAttribute("align") ?? "").trim().toLowerCase();
-  if (alignAttr === "left" || alignAttr === "center" || alignAttr === "right") {
-    return alignAttr;
-  }
-  const style = cell.getAttribute("style") ?? "";
-  const match = style.match(
-    /(?:^|;)\s*text-align\s*:\s*(left|center|right)\b/i,
-  );
-  if (match?.[1]) return match[1].toLowerCase() as "left" | "center" | "right";
-  return null;
-}
+interface ConversionState { rich: boolean; paragraphs: number; blockAncestors: Set<Element> }
 
-function alignmentSeparator(
-  align: "left" | "center" | "right" | null,
-): string {
-  if (align === "left") return ":---";
-  if (align === "center") return ":---:";
-  if (align === "right") return "---:";
-  return "---";
-}
-
-interface ConversionState {
-  rich: boolean;
-  paragraphs: number;
-  blockAncestors: Set<Element>;
-}
-
-function serializeInline(
-  node: Node,
-  state: ConversionState,
-  depth: number,
-): string {
+function serializeInline(node: Node, state: ConversionState, depth: number): string {
   if (depth > MAX_NESTING_DEPTH) return "";
-  if (node.nodeType === 3) {
-    return (node.textContent ?? "")
-      .replace(/\u00a0/g, " ")
-      .replace(/[\t\r\n]+/g, " ");
-  }
+  if (node.nodeType === 3) return (node.textContent ?? "").replace(/\u00a0/g, " ").replace(/[\t\r\n]+/g, " ");
   if (node.nodeType !== 1) return "";
   const el = node as Element;
   const tag = el.tagName;
-  if (IGNORED_TAGS.has(tag) || isHiddenElement(el)) return "";
-
+  if (IGNORED_TAGS.has(tag) || isHiddenElement(el) || tag === "INPUT") return "";
   if (tag === "BR") return "\n";
-  if (tag === "INPUT") return "";
-
   if (tag === "CODE" || tag === "KBD" || tag === "SAMP" || tag === "TT") {
     const raw = (el.textContent ?? "").replace(/\r\n?|\n/g, " ");
     if (!raw) return "";
@@ -399,285 +228,126 @@ function serializeInline(
     return formatInlineCode(raw);
   }
 
-  const isInlineBlockBoundary = tag === "P" || tag === "DIV";
   let inner = "";
-  for (const child of [...el.childNodes]) {
+  for (let child = el.firstChild; child; child = child.nextSibling) {
     const part = serializeInline(child, state, depth + 1);
     if (!part) continue;
-    if (
-      inner !== "" &&
-      child.nodeType === 1 &&
-      ((child as Element).tagName === "P" ||
-        (child as Element).tagName === "DIV") &&
-      !/\s$/.test(inner) &&
-      !/^\s/.test(part)
-    ) {
+    if (inner && child.nodeType === 1 && ((child as Element).tagName === "P" || (child as Element).tagName === "DIV") && !/\s$/.test(inner) && !/^\s/.test(part)) {
       inner += " ";
     }
     inner += part;
   }
 
   if (tag === "A") {
-    const href = sanitizeHref(el.getAttribute("href"));
-    let label = inner.trim();
-    if (!label) {
-      const imgAlt = el.querySelector("img")?.getAttribute("alt")?.trim() ?? "";
-      label = imgAlt;
-    }
-    if (href && label) {
+    const hrefRaw = el.getAttribute("href")?.trim() ?? "";
+    const label = inner.trim() || el.querySelector("img")?.getAttribute("alt")?.trim() || "";
+    if (hrefRaw && safeLink(hrefRaw) && label) {
       state.rich = true;
-      return `[${escapeLinkLabel(label)}](${formatMarkdownDestination(href)})`;
+      return `[${escapeMarkdownLinkText(label)}](${formatMarkdownDestination(hrefRaw)})`;
     }
     return inner;
   }
-
-  if (isInlineBlockBoundary) {
-    return inner;
-  }
+  if (tag === "P" || tag === "DIV" || !inner.trim()) return inner;
 
   const css = styleMarks(el);
-  const isBold = css.bold ?? (tag === "STRONG" || tag === "B");
-  const isItalic =
-    css.italic ??
-    (tag === "EM" || tag === "I" || tag === "CITE" || tag === "DFN" || tag === "VAR");
-  const isStrike = css.strike ?? (tag === "DEL" || tag === "S" || tag === "STRIKE");
-
-  let result = inner;
-  if (result.trim() !== "") {
-    if (isStrike) {
-      state.rich = true;
-      result = wrapInlineMark(result, "~~");
-    }
-    if (isItalic) {
-      state.rich = true;
-      result = wrapInlineMark(result, "*");
-    }
-    if (isBold) {
-      state.rich = true;
-      result = wrapInlineMark(result, "**");
-    }
+  for (const [active, mark] of [
+    [css.strike ?? (tag === "DEL" || tag === "S" || tag === "STRIKE"), "~~"],
+    [css.italic ?? (tag === "EM" || tag === "I" || tag === "CITE" || tag === "DFN" || tag === "VAR"), "*"],
+    [css.bold ?? (tag === "STRONG" || tag === "B"), "**"],
+  ] as const) {
+    if (active) { state.rich = true; inner = wrapInlineMark(inner, mark); }
   }
-  return result;
+  return inner;
 }
 
-function collapseInlineSpaces(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => line.replace(/ {2,}/g, " ").trim())
-    .join("\n")
-    .trim();
-}
+const collapseInlineSpaces = (text: string) => text.split("\n").map((l) => l.replace(/ {2,}/g, " ").trim()).join("\n").trim();
 
-function serializeTable(
-  table: Element,
-  state: ConversionState,
-  depth: number,
-): string {
+function serializeTable(table: Element, state: ConversionState, depth: number): string {
   const rowElements: Element[] = [];
-  const collectRows = (parent: Element) => {
-    for (const child of [...parent.children]) {
-      if (child.tagName === "TR") {
-        rowElements.push(child);
-      } else if (
-        child.tagName === "THEAD" ||
-        child.tagName === "TBODY" ||
-        child.tagName === "TFOOT"
-      ) {
-        collectRows(child);
-      }
+  const collectRows = (p: Element) => {
+    for (let c = p.firstElementChild; c; c = c.nextElementSibling) {
+      if (c.tagName === "TR") rowElements.push(c);
+      else if (c.tagName === "THEAD" || c.tagName === "TBODY" || c.tagName === "TFOOT") collectRows(c);
     }
   };
   collectRows(table);
-  if (rowElements.length === 0) return "";
+  if (!rowElements.length) return "";
 
   const grid: string[][] = [];
-  const alignments: Array<"left" | "center" | "right" | null> = [];
-  let maxCols = 0;
-  let totalCells = 0;
-  let hasHeaderCell = false;
+  const alignments: TableAlignment[] = [];
+  let maxCols = 0, totalCells = 0, hasHeaderCell = false;
 
   for (const tr of rowElements) {
     const cells: string[] = [];
-    for (const cell of [...tr.children]) {
+    for (let cell = tr.firstElementChild; cell; cell = cell.nextElementSibling) {
       if (cell.tagName !== "TD" && cell.tagName !== "TH") continue;
       if (cell.tagName === "TH") hasHeaderCell = true;
       const spanRaw = Number.parseInt(cell.getAttribute("colspan") ?? "1", 10);
-      const span = Math.min(
-        MAX_COLSPAN,
-        Number.isNaN(spanRaw) || spanRaw < 1 ? 1 : spanRaw,
-      );
+      const span = Math.min(MAX_COLSPAN, Number.isNaN(spanRaw) || spanRaw < 1 ? 1 : spanRaw);
       const content = escapeTableCell(serializeInline(cell, state, depth + 1));
       const align = detectCellAlignment(cell);
-      for (let i = 0; i < span; i++) {
-        if (cells.length >= MAX_TABLE_COLS) break;
-        const colIdx = cells.length;
-        if (alignments[colIdx] === undefined) alignments[colIdx] = align;
+      for (let i = 0; i < span && cells.length < MAX_TABLE_COLS; i++) {
+        if (alignments[cells.length] === undefined) alignments[cells.length] = align;
         cells.push(i === 0 ? content : "");
         totalCells++;
       }
     }
-    if (cells.length > 0) {
-      if (cells.length > maxCols) maxCols = cells.length;
-      grid.push(cells);
-    }
+    if (cells.length) { maxCols = Math.max(maxCols, cells.length); grid.push(cells); }
     if (totalCells > MAX_TABLE_CELLS) break;
   }
 
-  if (grid.length === 0 || maxCols === 0) return "";
-
-  if (grid.length === 1 && maxCols === 1 && !hasHeaderCell) {
-    return grid[0]![0] ?? "";
-  }
+  if (!grid.length || !maxCols) return "";
+  if (grid.length === 1 && maxCols === 1 && !hasHeaderCell) return grid[0]![0] ?? "";
 
   state.rich = true;
-
-  const padRow = (row: string[]) => {
-    const padded = [...row];
-    while (padded.length < maxCols) padded.push("");
-    return `| ${padded.join(" | ")} |`;
-  };
-
-  const sepCells: string[] = [];
-  for (let col = 0; col < maxCols; col++) {
-    sepCells.push(alignmentSeparator(alignments[col] ?? null));
-  }
-
-  const lines = [padRow(grid[0]!), `| ${sepCells.join(" | ")} |`];
-  for (let i = 1; i < grid.length; i++) {
-    lines.push(padRow(grid[i]!));
-  }
-  return lines.join("\n");
+  const padRow = (r: string[]) => formatPipeRow(r.length < maxCols ? [...r, ...Array(maxCols - r.length).fill("")] : r);
+  const sepRow = formatPipeRow(Array.from({ length: maxCols }, (_, col) => alignmentCell(alignments[col] ?? null)));
+  return [padRow(grid[0]!), sepRow, ...grid.slice(1).map(padRow)].join("\n");
 }
 
-function serializeList(
-  list: Element,
-  state: ConversionState,
-  depth: number,
-  indent: string,
-): string {
+function serializeList(list: Element, state: ConversionState, depth: number, indent: string): string {
   state.rich = true;
   const ordered = list.tagName === "OL";
   const startAttr = Number.parseInt(list.getAttribute("start") ?? "1", 10);
   let counter = Number.isNaN(startAttr) || startAttr < 1 ? 1 : startAttr;
-
   const lines: string[] = [];
-  for (const child of [...list.children]) {
+
+  for (let child = list.firstElementChild; child; child = child.nextElementSibling) {
     if (child.tagName === "UL" || child.tagName === "OL") {
       const nested = serializeList(child, state, depth + 1, `${indent}  `);
       if (nested) lines.push(nested);
       continue;
     }
     if (child.tagName !== "LI") continue;
-
-    let taskPrefix = "";
-    const checkbox = child.querySelector(
-      ':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]',
-    );
-    if (checkbox) {
-      const checked =
-        checkbox.hasAttribute("checked") ||
-        (checkbox as HTMLInputElement).checked === true;
-      taskPrefix = checked ? "[x] " : "[ ] ";
-    }
-
-    const prefix = ordered ? `${counter++}. ${taskPrefix}` : `- ${taskPrefix}`;
-    const continuationIndent = " ".repeat(indent.length + prefix.length);
-    const bodyBlocks: string[] = [];
+    const cb = child.querySelector(':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]');
+    const task = cb ? (cb.hasAttribute("checked") || (cb as HTMLInputElement).checked ? "[x] " : "[ ] ") : "";
+    const prefix = ordered ? `${counter++}. ${task}` : `- ${task}`;
+    const contIndent = " ".repeat(indent.length + prefix.length);
     const nestedLists: string[] = [];
-    let inlineAcc = "";
+    const body = serializeBlocks(child, state, depth + 1, { indent, nestedLists });
 
-    const flushInline = () => {
-      const text = collapseInlineSpaces(inlineAcc);
-      inlineAcc = "";
-      if (text) bodyBlocks.push(text);
-    };
-
-    for (const liChild of [...child.childNodes]) {
-      if (liChild.nodeType === 1) {
-        const el = liChild as Element;
-        if (IGNORED_TAGS.has(el.tagName) || isHiddenElement(el)) continue;
-        if (el.tagName === "UL" || el.tagName === "OL") {
-          flushInline();
-          const nested = serializeList(el, state, depth + 1, `${indent}  `);
-          if (nested) nestedLists.push(nested);
-          continue;
-        }
-        if (el.tagName === "PRE") {
-          flushInline();
-          const code = extractPreText(el);
-          if (code.trim() !== "") {
-            bodyBlocks.push(formatCodeFence(code, extractCodeLanguage(el)));
-          }
-          continue;
-        }
-        if (el.tagName === "BLOCKQUOTE") {
-          flushInline();
-          const innerBlocks = serializeBlocks(el, state, depth + 1);
-          if (innerBlocks.length > 0) {
-            bodyBlocks.push(
-              innerBlocks
-                .join("\n\n")
-                .split("\n")
-                .map((line) => (line ? `> ${line}` : ">"))
-                .join("\n"),
-            );
-          }
-          continue;
-        }
-        if (el.tagName === "P" || el.tagName === "DIV") {
-          flushInline();
-          const subBlocks = serializeBlocks(el, state, depth + 1);
-          for (const sub of subBlocks) {
-            if (sub) bodyBlocks.push(sub);
-          }
-          continue;
-        }
-      }
-      inlineAcc += serializeInline(liChild, state, depth + 1);
-    }
-    flushInline();
-
-    if (bodyBlocks.length === 0) {
-      lines.push(`${indent}${prefix}`);
-    } else {
-      const firstBlockLines = bodyBlocks[0]!.split("\n");
-      lines.push(`${indent}${prefix}${firstBlockLines[0]}`);
-      for (let i = 1; i < firstBlockLines.length; i++) {
-        lines.push(`${continuationIndent}${firstBlockLines[i]}`);
-      }
-      for (let b = 1; b < bodyBlocks.length; b++) {
-        for (const blockLine of bodyBlocks[b]!.split("\n")) {
-          lines.push(blockLine ? `${continuationIndent}${blockLine}` : "");
-        }
+    if (!body.length) lines.push(`${indent}${prefix}`);
+    else {
+      const firstLines = body[0]!.split("\n");
+      lines.push(`${indent}${prefix}${firstLines[0]}`, ...firstLines.slice(1).map((l) => `${contIndent}${l}`));
+      for (const blk of body.slice(1)) {
+        for (const l of blk.split("\n")) lines.push(l ? `${contIndent}${l}` : "");
       }
     }
-    for (const nested of nestedLists) {
-      lines.push(nested);
-    }
+    lines.push(...nestedLists);
   }
   return lines.join("\n");
-}
-
-function collectBlockAncestors(root: Element): Set<Element> {
-  const ancestors = new Set<Element>();
-  for (const block of root.querySelectorAll(BLOCK_ELEMENT_SELECTOR)) {
-    for (let parent = block.parentElement; parent && parent !== root; parent = parent.parentElement) {
-      if (ancestors.has(parent)) break;
-      ancestors.add(parent);
-    }
-  }
-  return ancestors;
 }
 
 function serializeBlocks(
   container: Node,
   state: ConversionState,
   depth: number,
+  listItem?: { indent: string; nestedLists: string[] },
 ): string[] {
   if (depth > MAX_NESTING_DEPTH) return [];
   const blocks: string[] = [];
   let inlineBuffer = "";
-
   const flushInline = () => {
     const text = collapseInlineSpaces(inlineBuffer);
     inlineBuffer = "";
@@ -687,11 +357,7 @@ function serializeBlocks(
   for (let child = container.firstChild; child; child = child.nextSibling) {
     if (child.nodeType === 3) {
       const text = child.textContent ?? "";
-      if (text.trim() !== "" || inlineBuffer !== "") {
-        inlineBuffer += text
-          .replace(/\u00a0/g, " ")
-          .replace(/[\t\r\n]+/g, " ");
-      }
+      if (text.trim() || inlineBuffer) inlineBuffer += text.replace(/\u00a0/g, " ").replace(/[\t\r\n]+/g, " ");
       continue;
     }
     if (child.nodeType !== 1) continue;
@@ -699,111 +365,63 @@ function serializeBlocks(
     const tag = el.tagName;
     if (IGNORED_TAGS.has(tag) || isHiddenElement(el)) continue;
 
-    if (/^H[1-6]$/.test(tag)) {
+    if (/^H[1-6]$/.test(tag) && !listItem) {
       flushInline();
-      const level = Number.parseInt(tag.slice(1), 10);
-      const headingText = collapseInlineSpaces(
-        serializeInline(el, state, depth + 1),
-      ).replace(/\n+/g, " ");
-      if (headingText) {
-        state.rich = true;
-        blocks.push(`${"#".repeat(level)} ${headingText}`);
-      }
-      continue;
-    }
-
-    if (tag === "HR") {
+      const text = collapseInlineSpaces(serializeInline(el, state, depth + 1)).replace(/\n+/g, " ");
+      if (text) { state.rich = true; blocks.push(`${"#".repeat(Number(tag.slice(1)))} ${text}`); }
+    } else if (tag === "HR" && !listItem) {
       flushInline();
       state.rich = true;
       blocks.push("---");
-      continue;
-    }
-
-    if (tag === "PRE") {
+    } else if (tag === "PRE") {
       flushInline();
       const code = extractPreText(el);
-      if (code.trim() !== "") {
-        state.rich = true;
-        blocks.push(formatCodeFence(code, extractCodeLanguage(el)));
-      }
-      continue;
-    }
-
-    if (tag === "BLOCKQUOTE") {
+      if (code.trim()) { state.rich = true; blocks.push(formatCodeFence(code, extractCodeLanguage(el))); }
+    } else if (tag === "BLOCKQUOTE") {
       flushInline();
-      const innerBlocks = serializeBlocks(el, state, depth + 1);
-      if (innerBlocks.length > 0) {
+      const inner = serializeBlocks(el, state, depth + 1);
+      if (inner.length) {
         state.rich = true;
-        const quoted = innerBlocks
-          .join("\n\n")
-          .split("\n")
-          .map((line) => (line ? `> ${line}` : ">"))
-          .join("\n");
-        blocks.push(quoted);
+        blocks.push(inner.join("\n\n").split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n"));
       }
-      continue;
-    }
-
-    if (tag === "UL" || tag === "OL") {
+    } else if (tag === "UL" || tag === "OL") {
       flushInline();
-      const listMd = serializeList(el, state, depth + 1, "");
-      if (listMd) blocks.push(listMd);
-      continue;
-    }
-
-    if (tag === "TABLE") {
+      const listMd = serializeList(el, state, depth + 1, listItem ? `${listItem.indent}  ` : "");
+      if (listMd) (listItem ? listItem.nestedLists : blocks).push(listMd);
+    } else if (tag === "TABLE" && !listItem) {
       flushInline();
       const tableMd = serializeTable(el, state, depth + 1);
       if (tableMd) blocks.push(tableMd);
-      continue;
-    }
-
-    if (tag === "P") {
+    } else if (tag === "P") {
       flushInline();
-      state.paragraphs++;
+      if (!listItem) state.paragraphs++;
       const text = collapseInlineSpaces(serializeInline(el, state, depth + 1));
       if (text) blocks.push(text);
-      continue;
-    }
-
-    if (BLOCK_CONTAINER_TAGS.has(tag) || state.blockAncestors.has(el)) {
+    } else if (BLOCK_CONTAINER_TAGS.has(tag) || (!listItem && state.blockAncestors.has(el))) {
       flushInline();
       blocks.push(...serializeBlocks(el, state, depth + 1));
-      continue;
+    } else {
+      inlineBuffer += serializeInline(el, state, depth + 1);
     }
-
-    inlineBuffer += serializeInline(el, state, depth + 1);
   }
-
   flushInline();
   return blocks;
 }
 
-export function htmlToMarkdown(rawHtml: string): HtmlConversionResult {
-  if (!rawHtml || rawHtml.length > MAX_HTML_BYTES) {
-    return { markdown: "", rich: false };
-  }
-  if (typeof DOMParser === "undefined") {
-    return { markdown: "", rich: false };
-  }
+export function htmlToMarkdown(rawHtml: string): { readonly markdown: string; readonly rich: boolean } {
+  if (!rawHtml || rawHtml.length > MAX_HTML_BYTES || typeof DOMParser === "undefined") return { markdown: "", rich: false };
   const fragment = extractHtmlFragment(rawHtml);
   if (!fragment.trim()) return { markdown: "", rich: false };
+  const body = new DOMParser().parseFromString(fragment, "text/html").body;
+  if (!body) return { markdown: "", rich: false };
 
-  const doc = new DOMParser().parseFromString(fragment, "text/html");
-  if (!doc.body) return { markdown: "", rich: false };
-
-  const state: ConversionState = {
-    rich: false,
-    paragraphs: 0,
-    blockAncestors: collectBlockAncestors(doc.body),
-  };
-  const blocks = serializeBlocks(doc.body, state, 0);
-  if (state.paragraphs >= 2) {
-    state.rich = true;
+  const blockAncestors = new Set<Element>();
+  for (const node of body.querySelectorAll(BLOCK_ELEMENT_SELECTOR)) {
+    for (let p = node.parentElement; p && p !== body && !blockAncestors.has(p); p = p.parentElement) blockAncestors.add(p);
   }
-  const markdown = blocks.join("\n\n").trim();
-  if (!markdown) return { markdown: "", rich: false };
-  return { markdown, rich: state.rich };
+  const state: ConversionState = { rich: false, paragraphs: 0, blockAncestors };
+  const markdown = serializeBlocks(body, state, 0).join("\n\n").trim();
+  return markdown ? { markdown, rich: state.rich || state.paragraphs >= 2 } : { markdown: "", rich: false };
 }
 
 export function tsvToMarkdownTable(rawText: string): string | null {
@@ -813,63 +431,34 @@ export function tsvToMarkdownTable(rawText: string): string | null {
 
   const rows: string[][] = [];
   let cols = 0;
-  let totalCells = 0;
-
   for (const line of lines) {
     if (!line.includes("\t")) return null;
-    const cells = line.split("\t").map((cell) => escapeTableCell(cell));
+    const cells = line.split("\t").map(escapeTableCell);
     if (cols === 0) {
       cols = cells.length;
       if (cols < 2 || cols > MAX_TABLE_COLS) return null;
-    } else if (cells.length !== cols) {
-      return null;
-    }
-    totalCells += cols;
-    if (totalCells > MAX_TABLE_CELLS) return null;
+    } else if (cells.length !== cols) return null;
     rows.push(cells);
+    if (rows.length * cols > MAX_TABLE_CELLS) return null;
   }
-
-  if (rows.every((row) => row[0] === "")) return null;
-
-  let nonEmptyColumns = 0;
-  for (let col = 0; col < cols; col++) {
-    if (rows.some((row) => row[col] !== "")) nonEmptyColumns++;
-  }
-  if (nonEmptyColumns < 2) return null;
-
-  const header = `| ${rows[0]!.join(" | ")} |`;
-  const separator = `| ${Array(cols).fill("---").join(" | ")} |`;
-  const body = rows.slice(1).map((row) => `| ${row.join(" | ")} |`);
-  return [header, separator, ...body].join("\n");
+  if (rows.every((r) => r[0] === "")) return null;
+  let nonEmptyCols = 0;
+  for (let col = 0; col < cols; col++) if (rows.some((r) => r[col] !== "")) nonEmptyCols++;
+  return nonEmptyCols < 2
+    ? null
+    : [formatPipeRow(rows[0]!), formatPipeRow(Array(cols).fill("---")), ...rows.slice(1).map(formatPipeRow)].join("\n");
 }
 
-export function resolveSmartPaste(
-  state: EditorState,
-  data: DataTransfer | null,
-): SmartPasteResult {
+export function resolveSmartPaste(state: EditorState, data: DataTransfer | null): SmartPasteResult {
   if (!data) return { kind: "default" };
-  if (shouldTreatAsImagePaste(data)) {
-    return { kind: "image" };
-  }
-  if (isLiteralPasteContext(state)) {
-    return { kind: "default" };
-  }
-
+  if (shouldTreatAsImagePaste(data)) return { kind: "image" };
+  if (isLiteralPasteContext(state)) return { kind: "default" };
   const html = readClipboardString(data, "text/html");
   if (html) {
     const converted = htmlToMarkdown(html);
-    if (converted.rich && converted.markdown) {
-      return { kind: "markdown", text: converted.markdown };
-    }
+    if (converted.rich && converted.markdown) return { kind: "markdown", text: converted.markdown };
   }
-
   const plainText = readClipboardString(data, "text/plain");
-  if (plainText) {
-    const table = tsvToMarkdownTable(plainText);
-    if (table) {
-      return { kind: "markdown", text: table };
-    }
-  }
-
-  return { kind: "default" };
+  const table = plainText ? tsvToMarkdownTable(plainText) : null;
+  return table ? { kind: "markdown", text: table } : { kind: "default" };
 }

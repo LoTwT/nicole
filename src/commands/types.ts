@@ -1,26 +1,13 @@
 import type { EditorState, TransactionSpec } from "@codemirror/state";
-
 import type { CommandPaletteMode } from "../app/command-palette";
 import type { TreeNode } from "../app/file-tree";
 import type { AppPlatform } from "../app/platform";
 
 export type CommandScope = "editor" | "app" | "file-tree";
+type CommandGroup = "inline" | "paragraph" | "block" | "insert" | "app";
 
-export type CommandGroup = "inline" | "paragraph" | "block" | "insert" | "app";
-
-export interface CommandKeyBinding {
-  key?: string;
-  mac?: string;
-  win?: string;
-  linux?: string;
-}
-
-export interface CommandTarget {
-  readonly state: EditorState;
-  dispatch(...specs: TransactionSpec[]): void;
-}
-
-export type CommandEditorMode = "live" | "immersive" | "source";
+export interface CommandKeyBinding { key?: string; mac?: string; win?: string; linux?: string }
+export interface CommandTarget { readonly state: EditorState; dispatch(...specs: TransactionSpec[]): void }
 
 export interface AppCommandActions {
   chooseFolder(): void | Promise<void>;
@@ -38,7 +25,7 @@ export interface AppCommandActions {
   pastePlainText?(): void | Promise<void>;
   cleanupUnusedImages?(): void | Promise<void>;
   setFormatToolbarVisible(visible: boolean): void | Promise<void>;
-  setMode(mode: CommandEditorMode): void | Promise<void>;
+  setMode(mode: "live" | "immersive" | "source"): void | Promise<void>;
   toggleTheme(): void | Promise<void>;
   openSettings(): void | Promise<void>;
   checkForUpdates?(): void | Promise<void>;
@@ -62,27 +49,16 @@ export interface FileTreeCommandContext {
 }
 
 export interface CommandContext {
-  view: CommandTarget | null;
-  platform: AppPlatform;
-  app?: AppCommandActions;
-  fileTree?: FileTreeCommandContext;
+  view: CommandTarget | null; platform: AppPlatform;
+  app?: AppCommandActions; fileTree?: FileTreeCommandContext;
 }
 
 export interface CommandDefinition {
-  id: string;
-  label: string;
-  pinyin?: string;
-  icon?: string;
-  group: CommandGroup;
-  scope: CommandScope;
-  glyph?: string;
-  keys?: readonly CommandKeyBinding[];
-  inSlashMenu?: boolean;
-  requiresWorkspace?: boolean;
-  requiresOpenTab?: boolean;
-  requiresActiveMarkdown?: boolean;
-  requiresMultipleTabs?: boolean;
-  requiresClosedTab?: boolean;
-  formatToolbarState?: "visible" | "hidden";
+  id: string; label: string; pinyin?: string; icon?: string;
+  group: CommandGroup; scope: CommandScope; glyph?: string;
+  keys?: readonly CommandKeyBinding[]; inSlashMenu?: boolean;
+  requiresWorkspace?: boolean; requiresOpenTab?: boolean;
+  requiresActiveMarkdown?: boolean; requiresMultipleTabs?: boolean;
+  requiresClosedTab?: boolean; formatToolbarState?: "visible" | "hidden";
   run: (context: CommandContext) => boolean;
 }

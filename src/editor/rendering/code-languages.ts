@@ -4,39 +4,21 @@ import type { Parser } from "@lezer/common";
 let cachedLanguages: readonly LanguageDescription[] | null = null;
 let loadingLanguages: Promise<readonly LanguageDescription[]> | null = null;
 
-export function getCachedCodeLanguages(): readonly LanguageDescription[] | null {
-  return cachedLanguages;
-}
+export const getCachedCodeLanguages = (): readonly LanguageDescription[] | null => cachedLanguages;
 
 export function loadCodeLanguages(): Promise<readonly LanguageDescription[]> {
   if (cachedLanguages) return Promise.resolve(cachedLanguages);
-  loadingLanguages ??= import("@codemirror/language-data")
-    .then(({ languages }) => {
-      cachedLanguages = languages;
-      return languages;
-    })
-    .catch((error) => {
-      loadingLanguages = null;
-      throw error;
-    });
-  return loadingLanguages;
+  return (loadingLanguages ??= import("@codemirror/language-data")
+    .then(({ languages }) => (cachedLanguages = languages))
+    .catch((err) => { loadingLanguages = null; throw err; }));
 }
 
 export function resolveFencedCodeParser(info: string): Parser | null {
-  if (!info) return null;
-  const name = /\S*/.exec(info)?.[0];
+  const name = /\S+/.exec(info)?.[0];
   if (!name || name.toLowerCase() === "mermaid") return null;
   if (!cachedLanguages) {
-    return ParseContext.getSkippingParser(
-      loadCodeLanguages().then((languages) => {
-        const found = LanguageDescription.matchLanguageName(languages, name, true);
-        return found ? found.load() : undefined;
-      }),
-    );
+    return ParseContext.getSkippingParser(loadCodeLanguages().then((langs) => LanguageDescription.matchLanguageName(langs, name, true)?.load()));
   }
   const found = LanguageDescription.matchLanguageName(cachedLanguages, name, true);
-  if (!found) return null;
-  return found.support
-    ? found.support.language.parser
-    : ParseContext.getSkippingParser(found.load());
+  return found ? (found.support?.language.parser ?? ParseContext.getSkippingParser(found.load())) : null;
 }

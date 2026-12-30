@@ -1,29 +1,16 @@
 export type AppPlatform = "macos" | "windows" | "linux";
 
-export function appPlatform(os: string): AppPlatform {
-  if (os === "darwin" || os === "macos") {
-    return "macos";
-  }
-  if (os === "windows" || os === "win32") {
-    return "windows";
-  }
-  return "linux";
-}
+export const appPlatform = (os: string): AppPlatform =>
+  os === "darwin" || os === "macos" ? "macos" : os === "windows" || os === "win32" ? "windows" : "linux";
 
-export function isMac(platform: AppPlatform): boolean {
-  return platform === "macos";
-}
+export const isMac = (platform: AppPlatform): boolean => platform === "macos";
 
-export function revealLabel(platform: AppPlatform): string {
-  if (platform === "windows") {
-    return "在资源管理器中显示";
-  }
-  if (platform === "linux") {
-    return "在文件管理器中显示";
-  }
-  return "在 Finder 中显示";
-}
+export const revealLabel = (platform: AppPlatform): string =>
+  platform === "windows"
+    ? "在资源管理器中显示"
+    : platform === "linux"
+      ? "在文件管理器中显示"
+      : "在 Finder 中显示";
 
-export function trashLabel(platform: AppPlatform): string {
-  return isMac(platform) ? "移到废纸篓" : "移到回收站";
-}
+export const trashLabel = (platform: AppPlatform): string =>
+  isMac(platform) ? "移到废纸篓" : "移到回收站";

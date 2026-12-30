@@ -1,11 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,21 +17,18 @@ import (
 	"github.com/egoist/mygo/transfer"
 )
 
-const maxExportBytes = 48 * 1024 * 1024
-const exportGrantLifetime = 10 * time.Minute
+const maxExportBytes, exportGrantLifetime = 48 << 20, 10 * time.Minute
 
 type ExportDestination struct {
 	Token    string `json:"token"`
 	Canceled bool   `json:"canceled"`
 }
-
 type exportGrant struct {
 	path, format string
 	created      time.Time
 	started      bool
 	cancel       context.CancelFunc
 }
-
 type DocumentExports struct {
 	mu        sync.Mutex
 	grants    map[string]*exportGrant
@@ -42,188 +39,193 @@ type DocumentExports struct {
 	now       func() time.Time
 }
 
-var (
-	exportCallerWindow = mygo.CallerWindow
-	exportSaveDialog   = mygo.Dialog.Save
-)
+var exportCallerWindow, exportSaveDialog = mygo.CallerWindow, mygo.Dialog.Save
 
+func exportPrintWindowOptions() mygo.WindowOptions {
+	return mygo.WindowOptions{
+		Title: "Nicole PDF Export", Hidden: true, SkipTaskbar: true, Width: 794, Height: 1123,
+		Page: mygo.PageOptions{Session: mygo.NewEphemeralSession(), Untrusted: true},
+	}
+}
 func NewDocumentExports() *DocumentExports {
+	const policy = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">`
+	const ready = `if (!document.querySelector("[data-nicole-reading]")) throw new Error("导出页面尚未加载"); document.body.getBoundingClientRect(); await document.fonts.ready; await Promise.all([...document.images].map(async image => { if (image.decode) await image.decode(); else if (!image.complete) await new Promise((r,j)=>{image.onload=r;image.onerror=j;}); if (!image.naturalWidth) throw new Error("导出图片加载失败"); })); document.body.getBoundingClientRect(); if ([...document.fonts].some(f => f.status === "error")) throw new Error("导出字体加载失败"); return true;`
 	return &DocumentExports{
-		grants: make(map[string]*exportGrant),
+		grants: map[string]*exportGrant{}, writeFile: writeFileAtomicAbs, now: time.Now,
+		clipboard: func(d transfer.Data) error { return mygo.Clipboard.Write(d) },
 		pick: func(ctx context.Context, format, name string) (string, error) {
+			up := strings.ToUpper(format)
 			return exportSaveDialog(mygo.SaveDialogOptions{
-				Parent: exportCallerWindow(ctx), Title: "导出为 " + strings.ToUpper(format),
-				DefaultPath: name, CreateDirectories: true,
-				Filters: []mygo.FileFilter{{Name: strings.ToUpper(format), Extensions: []string{format}}},
+				Parent: exportCallerWindow(ctx), Title: "导出为 " + up, DefaultPath: name, CreateDirectories: true,
+				Filters: []mygo.FileFilter{{Name: up, Extensions: []string{format}}},
 			})
 		},
-		printPDF: printExportPDF, writeFile: writeFileAtomicAbs,
-		clipboard: func(data transfer.Data) error { return mygo.Clipboard.Write(data) }, now: time.Now,
+		printPDF: func(ctx context.Context, html string) ([]byte, error) {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			win := mygo.NewWindow(exportPrintWindowOptions())
+			defer win.Destroy()
+			defer context.AfterFunc(ctx, win.Destroy)()
+			page, loaded := win.Page(), make(chan error, 1)
+			page.OnWillNavigate(func(ev *mygo.NavigateEvent) {
+				if ev.URL != "about:blank" {
+					ev.PreventDefault()
+				}
+			})
+			page.SetWindowOpenHandler(denyMainWindowOpen)
+			send := func(err error) {
+				select {
+				case loaded <- err:
+				default:
+				}
+			}
+			defer page.OnDidFinishLoad(func() { send(nil) })()
+			defer page.OnDidFailLoad(func(err *mygo.LoadError) { send(fmt.Errorf("导出页面加载失败: %v", err)) })()
+			page.LoadHTML(policy+html, "about:blank")
+			select {
+			case err := <-loaded:
+				if err != nil {
+					return nil, err
+				}
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if _, err := page.EvalContext(ctx, ready); err != nil || ctx.Err() != nil {
+				return nil, cmpError(err, ctx.Err())
+			}
+			return page.PrintToPDF(mygo.PDFOptions{PageSize: mygo.PageA4, Background: true, Margins: &mygo.Margins{Top: .5, Right: .5, Bottom: .5, Left: .5}})
+		},
 	}
 }
 
 func exportName(title, format string) string {
-	name := strings.Map(func(r rune) rune {
-		if r < 32 || strings.ContainsRune(`/\:*?"<>|`, r) {
+	name := strings.Trim(strings.Map(func(r rune) rune {
+		if r < 32 || r == 0x7f || strings.ContainsRune(`/\:*?"<>|`, r) {
 			return '-'
 		}
 		return r
-	}, title)
-	name = strings.Trim(name, ". -\t\r\n")
-	for _, extension := range []string{".markdown", ".md", ".html", ".pdf"} {
-		if strings.HasSuffix(strings.ToLower(name), extension) {
-			name = name[:len(name)-len(extension)]
+	}, title), " \t\r\n")
+	for _, ext := range []string{".markdown", ".md", ".html", ".pdf"} {
+		if strings.HasSuffix(strings.ToLower(name), ext) {
+			name = name[:len(name)-len(ext)]
 			break
 		}
 	}
-	runes := []rune(name)
-	if len(runes) > 100 {
-		name = string(runes[:100])
-	}
-	if name == "" {
+	runes := []rune(strings.Trim(name, ". -\t\r\n"))
+	if name = strings.TrimRight(string(runes[:min(len(runes), 100)]), ". -\t\r\n"); name == "" {
 		name = "未命名"
 	}
 	return name + "." + format
+}
+func checkExportTarget(path, errMsg string) error {
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return errors.New(errMsg)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (e *DocumentExports) Pick(ctx context.Context, format, title string) (ExportDestination, error) {
 	if format != "html" && format != "pdf" {
 		return ExportDestination{}, errors.New("不支持的导出格式")
 	}
-	if err := ctx.Err(); err != nil {
-		return ExportDestination{}, err
+	if ctx.Err() != nil {
+		return ExportDestination{}, ctx.Err()
 	}
 	path, err := e.pick(ctx, format, exportName(title, format))
-	if err != nil {
-		return ExportDestination{}, err
-	}
-	if path == "" {
-		return ExportDestination{Canceled: true}, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return ExportDestination{}, err
+	if err != nil || path == "" {
+		return ExportDestination{Canceled: path == ""}, err
 	}
 	if filepath.Ext(path) == "" {
 		path += "." + format
 	}
+	if ctx.Err() != nil {
+		return ExportDestination{}, ctx.Err()
+	}
 	if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), "."+format) {
 		return ExportDestination{}, fmt.Errorf("请选择 .%s 文件，源文档不会被覆盖", format)
 	}
-	if info, err := os.Lstat(path); err == nil {
-		if !info.Mode().IsRegular() {
-			return ExportDestination{}, errors.New("导出目标必须是普通文件，不能是符号链接或目录")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := checkExportTarget(path, "导出目标必须是普通文件，不能是符号链接或目录"); err != nil {
 		return ExportDestination{}, err
 	}
-	var random [24]byte
-	if _, err := rand.Read(random[:]); err != nil {
+	token, err := randomHex(24)
+	if err != nil {
 		return ExportDestination{}, err
 	}
-	token := hex.EncodeToString(random[:])
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for key, grant := range e.grants {
-		if e.now().Sub(grant.created) > exportGrantLifetime {
-			if grant.cancel != nil {
-				grant.cancel()
-			}
-			delete(e.grants, key)
+	now := e.now()
+	maps.DeleteFunc(e.grants, func(_ string, g *exportGrant) bool {
+		if now.Sub(g.created) <= exportGrantLifetime {
+			return false
 		}
-	}
+		if g.cancel != nil {
+			g.cancel()
+		}
+		return true
+	})
 	if len(e.grants) >= 8 {
 		return ExportDestination{}, errors.New("有过多未完成的导出，请取消后重试")
 	}
-	e.grants[token] = &exportGrant{path: path, format: format, created: e.now()}
+	e.grants[token] = &exportGrant{path: path, format: format, created: now}
 	return ExportDestination{Token: token}, nil
 }
-
 func (e *DocumentExports) Cancel(token string) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if grant := e.grants[token]; grant != nil {
-		if grant.cancel != nil {
-			grant.cancel()
-		}
-		delete(e.grants, token)
+	if g := e.grants[token]; g != nil && g.cancel != nil {
+		g.cancel()
 	}
+	delete(e.grants, token)
+	e.mu.Unlock()
 }
-
 func validateExportHTML(html string) error {
 	if !utf8.ValidString(html) || html == "" || len(html) > maxExportBytes {
 		return errors.New("导出文档为空、编码无效或超过 48 MB")
 	}
 	return nil
 }
-
-func (e *DocumentExports) begin(ctx context.Context, token, format string) (*exportGrant, context.Context, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	grant := e.grants[token]
-	if grant == nil || grant.started || grant.format != format || e.now().Sub(grant.created) > exportGrantLifetime {
-		return nil, nil, errors.New("导出位置已失效，请重新选择")
+func (e *DocumentExports) runExport(ctx context.Context, token, format, html string, produce func(context.Context) ([]byte, error)) (string, error) {
+	if err := validateExportHTML(html); err != nil {
+		return "", err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+	e.mu.Lock()
+	grant := e.grants[token]
+	if grant == nil || grant.started || grant.format != format || e.now().Sub(grant.created) > exportGrantLifetime || ctx.Err() != nil {
+		e.mu.Unlock()
+		return "", cmpError(ctx.Err(), errors.New("导出位置已失效，请重新选择"))
 	}
 	job, cancel := context.WithTimeout(ctx, 30*time.Second)
 	grant.started, grant.cancel = true, cancel
-	return grant, job, nil
-}
-
-func (e *DocumentExports) finish(token string, grant *exportGrant, ctx context.Context, data []byte) (string, error) {
+	e.mu.Unlock()
+	defer e.Cancel(token)
+	data, err := produce(job)
+	if err != nil {
+		return "", err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.grants[token] != grant {
 		return "", context.Canceled
 	}
-	if err := ctx.Err(); err != nil {
+	if err := cmpError(job.Err(), checkExportTarget(grant.path, "导出目标已变化，请重新选择")); err != nil {
 		return "", err
 	}
-	if info, err := os.Lstat(grant.path); err == nil {
-		if !info.Mode().IsRegular() {
-			return "", errors.New("导出目标已变化，请重新选择")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	if err := e.writeFile(grant.path, data); err != nil {
-		return "", err
-	}
-	return grant.path, nil
+	return grant.path, e.writeFile(grant.path, data)
 }
-
 func (e *DocumentExports) SaveHTML(ctx context.Context, token, html string) (string, error) {
-	if err := validateExportHTML(html); err != nil {
-		return "", err
-	}
-	grant, job, err := e.begin(ctx, token, "html")
-	if err != nil {
-		return "", err
-	}
-	defer e.Cancel(token)
-	return e.finish(token, grant, job, []byte(html))
+	return e.runExport(ctx, token, "html", html, func(context.Context) ([]byte, error) { return []byte(html), nil })
 }
-
 func (e *DocumentExports) SavePDF(ctx context.Context, token, html string) (string, error) {
-	if err := validateExportHTML(html); err != nil {
-		return "", err
-	}
-	grant, job, err := e.begin(ctx, token, "pdf")
-	if err != nil {
-		return "", err
-	}
-	defer e.Cancel(token)
-	pdf, err := e.printPDF(job, html)
-	if err != nil {
-		return "", err
-	}
-	if len(pdf) == 0 || !strings.HasPrefix(string(pdf[:min(len(pdf), 5)]), "%PDF-") {
-		return "", errors.New("原生 PDF 生成失败，目标文件未写入")
-	}
-	return e.finish(token, grant, job, pdf)
+	return e.runExport(ctx, token, "pdf", html, func(job context.Context) ([]byte, error) {
+		pdf, err := e.printPDF(job, html)
+		if err == nil && !bytes.HasPrefix(pdf, []byte("%PDF-")) {
+			err = errors.New("原生 PDF 生成失败，目标文件未写入")
+		}
+		return pdf, err
+	})
 }
-
 func (e *DocumentExports) CopyRichText(html, plainText string) error {
 	if err := validateExportHTML(html); err != nil {
 		return err
@@ -231,86 +233,5 @@ func (e *DocumentExports) CopyRichText(html, plainText string) error {
 	if !utf8.ValidString(plainText) || len(plainText) > maxExportBytes {
 		return errors.New("复制文本编码无效或过大")
 	}
-	return e.clipboard(transfer.New(transfer.NewItem(
-		transfer.Bytes(transfer.HTML, []byte(html)), transfer.Bytes(transfer.Text, []byte(plainText)),
-	)))
-}
-
-const exportPrintPolicy = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">`
-
-const exportPrintReady = `if (!document.querySelector("[data-nicole-reading]")) throw new Error("导出页面尚未加载");
-document.body.getBoundingClientRect();
-await document.fonts.ready;
-await Promise.all([...document.images].map(async image => {
-  if (image.decode) await image.decode();
-  else if (!image.complete) await new Promise((resolve,reject) => { image.onload=resolve; image.onerror=reject; });
-  if (!image.naturalWidth) throw new Error("导出图片加载失败");
-}));
-document.body.getBoundingClientRect();
-if ([...document.fonts].some(font => font.status === "error")) throw new Error("导出字体加载失败");
-return true;`
-
-func exportPrintWindowOptions() mygo.WindowOptions {
-	return mygo.WindowOptions{
-		Title: "Nicole PDF Export", Hidden: true, SkipTaskbar: true, Width: 794, Height: 1123,
-		Page: mygo.PageOptions{
-			Session:   mygo.NewEphemeralSession(),
-			Untrusted: true,
-		},
-	}
-}
-
-func printExportPDF(ctx context.Context, html string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	window := mygo.NewWindow(exportPrintWindowOptions())
-	defer window.Destroy()
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			window.Destroy()
-		case <-done:
-		}
-	}()
-	page := window.Page()
-	page.OnWillNavigate(func(event *mygo.NavigateEvent) {
-		if event.URL != "about:blank" {
-			event.PreventDefault()
-		}
-	})
-	page.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
-	loaded := make(chan error, 1)
-	offLoad := page.OnDidFinishLoad(func() {
-		select {
-		case loaded <- nil:
-		default:
-		}
-	})
-	defer offLoad()
-	offError := page.OnDidFailLoad(func(err *mygo.LoadError) {
-		select {
-		case loaded <- fmt.Errorf("导出页面加载失败: %v", err):
-		default:
-		}
-	})
-	defer offError()
-	page.LoadHTML(exportPrintPolicy+html, "about:blank")
-	select {
-	case err := <-loaded:
-		if err != nil {
-			return nil, err
-		}
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if _, err := page.EvalContext(ctx, exportPrintReady); err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return page.PrintToPDF(mygo.PDFOptions{PageSize: mygo.PageA4, Background: true, Margins: &mygo.Margins{Top: .5, Right: .5, Bottom: .5, Left: .5}})
+	return e.clipboard(transfer.New(transfer.NewItem(transfer.Bytes(transfer.HTML, []byte(html)), transfer.Bytes(transfer.Text, []byte(plainText)))))
 }

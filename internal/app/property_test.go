@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"html"
 	"image"
@@ -9,6 +10,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -16,6 +18,9 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/egoist/mygo"
+	"golang.org/x/text/unicode/norm"
 )
 
 func TestPropertyAtomicWriteRejectsNonRegularWithoutWindowStateLeak(t *testing.T) {
@@ -290,13 +295,13 @@ func TestPropertySVGDoctypeTabsOffsetAndExifD4Bijection(t *testing.T) {
 	for run := 0; run < 20; run++ {
 		w := rng.IntN(9) + 2
 		h := rng.IntN(9) + 2
-		src := image.NewNRGBA(image.Rect(0, 0, w, h))
+		src := image.NewRGBA(image.Rect(0, 0, w, h))
 		origCounts := map[uint32]int{}
 		for y := 0; y < h; y++ {
 			for x := 0; x < w; x++ {
 				v := uint32(y*w + x + 1)
-				c := color.NRGBA{R: byte(v), G: byte(v >> 8), B: byte(v >> 16), A: 255}
-				src.SetNRGBA(x, y, c)
+				c := color.RGBA{R: byte(v), G: byte(v >> 8), B: byte(v >> 16), A: 255}
+				src.SetRGBA(x, y, c)
 				origCounts[v]++
 			}
 		}
@@ -695,6 +700,542 @@ func TestPropertyAssetsCleanupDifferentialOracle(t *testing.T) {
 			if !got[idx] {
 				t.Fatalf("run %d: fast matcher missed referenced asset %q in:\n%s", run, candidates[idx].Name, text)
 			}
+		}
+	}
+}
+
+func TestPropertyNavigationAllowlistAndExportNameInvariants(t *testing.T) {
+	allowedMain := []string{
+		"mygo://localhost/",
+		"mygo://localhost/index.html",
+		"mygo://localhost/index.html?mode=live#top",
+		"MYGO://LOCALHOST/index.html",
+	}
+	for _, raw := range allowedMain {
+		if !isAllowedMainNavigationURL(raw, false) {
+			t.Fatalf("expected allowed main navigation URL: %q", raw)
+		}
+	}
+	if !isAllowedMainNavigationURL("http://localhost:5173/", true) {
+		t.Fatalf("expected default dev origin allowed when dev=true")
+	}
+	blockedMain := []string{
+		"",
+		"mygo://evil.localhost/index.html",
+		"mygo://user:pass@localhost/index.html",
+		"mygo://localhost:8080/index.html",
+		"http://localhost:5173/",
+		"https://example.com/index.html",
+		"file:///etc/passwd",
+		"javascript:alert(1)",
+		"data:text/html,<script>alert(1)</script>",
+		"nicole-image://localhost/1/assets/a.png",
+		"mygo://localhost/index.html\x00",
+		"mygo://localhost/index.html\x7f",
+	}
+	for _, raw := range blockedMain {
+		if isAllowedMainNavigationURL(raw, false) {
+			t.Fatalf("expected blocked main navigation URL: %q", raw)
+		}
+	}
+
+	rng := rand.New(rand.NewPCG(0x112a, 0x112b))
+	schemes := []string{"http", "https", "HTTP", "HTTPS", "mailto", "javascript", "file", "data", "mygo", "ftp"}
+	hosts := []string{"example.com", "sub.domain.org:8443", "", "user@example.com", "localhost"}
+	tails := []string{"", "/a/b?x=1#frag", "/path", "\x00", "\x7f", "\n"}
+	for i := 0; i < 160; i++ {
+		scheme := schemes[rng.IntN(len(schemes))]
+		host := hosts[rng.IntN(len(hosts))]
+		tail := tails[rng.IntN(len(tails))]
+		var candidate string
+		if scheme == "mailto" {
+			candidate = "mailto:user@example.com" + tail
+		} else {
+			candidate = scheme + "://" + host + tail
+		}
+		ok := validExternalURL(candidate)
+		lowerScheme := strings.ToLower(scheme)
+		hasControl := strings.IndexFunc(candidate, func(r rune) bool { return r <= 0x1f || r == 0x7f }) >= 0
+		if hasControl || host == "" || (lowerScheme != "http" && lowerScheme != "https") {
+			if ok {
+				t.Fatalf("validExternalURL accepted invalid URL %q", candidate)
+			}
+		}
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		ext  string
+		want string
+	}{
+		{"?.md", "pdf", "未命名.pdf"},
+		{"***.MARKDOWN", "html", "未命名.html"},
+		{"... .HTML", "pdf", "未命名.pdf"},
+		{"hello\x7fworld.md", "pdf", "hello-world.pdf"},
+		{strings.Repeat("a", 99) + ".extra.md", "pdf", strings.Repeat("a", 99) + ".pdf"},
+		{strings.Repeat("中", 120) + ".md", "html", strings.Repeat("中", 100) + ".html"},
+	} {
+		if got := exportName(tc.raw, tc.ext); got != tc.want {
+			t.Fatalf("exportName(%q, %q) = %q, want %q", tc.raw, tc.ext, got, tc.want)
+		}
+	}
+
+	nameParts := []string{"?", "*", ".", " ", "/", "\\", ":", "<", ">", "|", "\"", "\x00", "\x1f", "\x7f", "报告", "note", ".md", ".MD", ".html", ".pdf", ".markdown"}
+	for run := 0; run < 200; run++ {
+		var sb strings.Builder
+		n := rng.IntN(16)
+		for i := 0; i < n; i++ {
+			sb.WriteString(nameParts[rng.IntN(len(nameParts))])
+		}
+		format := []string{"html", "pdf"}[rng.IntN(2)]
+		ext := "." + format
+		got := exportName(sb.String(), format)
+		if !utf8.ValidString(got) || !strings.HasSuffix(got, ext) {
+			t.Fatalf("invalid exportName output %q for %q", got, sb.String())
+		}
+		stem := strings.TrimSuffix(got, ext)
+		if stem == "" || strings.HasSuffix(stem, ".") || strings.HasSuffix(stem, " ") {
+			t.Fatalf("bad exportName stem %q from %q", stem, sb.String())
+		}
+		if utf8.RuneCountInString(stem) > 100 {
+			t.Fatalf("exportName stem > 100 runes: %d", utf8.RuneCountInString(stem))
+		}
+		if strings.ContainsAny(stem, `<>:"/\|?*`+"\x7f") {
+			t.Fatalf("exportName stem retained forbidden char: %q", stem)
+		}
+	}
+}
+
+func TestPropertySingleFileOpenedFilesAndRecoveryStateMachines(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests skipped on Windows")
+	}
+	dirRaw := t.TempDir()
+	dir, err := filepath.EvalSymlinks(dirRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realFile := filepath.Join(dir, "real.md")
+	mustWriteFile(t, realFile, []byte("# V1\n"))
+	aliasDir := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, aliasDir); err != nil {
+		t.Fatal(err)
+	}
+	aliasFile := filepath.Join(aliasDir, "real.md")
+
+	hashes := newDiskHashes()
+	single := NewSingleFileService()
+	single.useDiskHashes(hashes)
+	if id := single.offer(""); id != "" {
+		t.Fatalf("expected empty offer ID for empty path, got %q", id)
+	}
+	relOffer := single.offer("relative/note.md")
+	if _, err := single.AcceptSingleFile("relative/note.md", relOffer); err == nil {
+		t.Fatalf("expected AcceptSingleFile to reject relative path even with offer")
+	}
+
+	signals := 0
+	fakeWin := &mygo.Window{}
+	opened := newOpenedFiles(
+		func() *mygo.Window { return fakeWin },
+		func(*mygo.Window, bool) error {
+			signals++
+			return nil
+		},
+	)
+	offer1 := single.offer(realFile)
+	opened.addWithOffer(realFile, offer1)
+	offer2 := single.offer(aliasFile)
+	opened.addWithOffer(aliasFile, offer2)
+	if signals != 1 {
+		t.Fatalf("expected exactly 1 signal for coalesced alias offers, got %d", signals)
+	}
+	pending := opened.TakePendingOpenedFilesWithOffers()
+	if len(pending) != 1 || pending[0].OfferID != offer2 {
+		t.Fatalf("expected 1 coalesced pending entry with offer2, got %+v", pending)
+	}
+
+	offer3 := single.offer(aliasFile)
+	if !single.takeOfferedFolder(dir) {
+		t.Fatalf("expected takeOfferedFolder to match canonical parent dir")
+	}
+	if _, err := single.AcceptSingleFile(aliasFile, offer3); err == nil {
+		t.Fatalf("expected offer3 invalidated after takeOfferedFolder")
+	}
+
+	recDir := filepath.Join(t.TempDir(), "recovery")
+	if err := os.MkdirAll(recDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store := newRecoveryStoreIn(recDir)
+	rec := NewRecovery(store, single, hashes)
+	rec.useWorkspace(func() string { return dir }, func() int { return 1 })
+	id := recoveryID(recoveryKindWorkspace, dir, "real.md")
+	danglingTarget := filepath.Join(recDir, "does-not-exist-target")
+	if err := os.Symlink(danglingTarget, filepath.Join(recDir, id+".json")); err != nil {
+		t.Fatal(err)
+	}
+	savedID, err := rec.Save(RecoveryCopy{
+		Kind:       recoveryKindWorkspace,
+		Root:       dir,
+		Path:       "real.md",
+		LineEnding: "\n",
+		Text:       "unsaved draft",
+	}, 1)
+	if err != nil || savedID != id {
+		t.Fatalf("Recovery.Save wedged on dangling symlink in recovery dir: id=%q err=%v", savedID, err)
+	}
+	list, err := rec.List(1)
+	if err != nil || len(list.Items) != 1 || list.Items[0].Text != "unsaved draft" {
+		t.Fatalf("unexpected recovery list after quarantining dangling symlink: %+v err=%v", list, err)
+	}
+}
+
+func TestPropertyAssetsCleanupCaseParenAndOverrideOracle(t *testing.T) {
+	rng := rand.New(rand.NewPCG(0x117a, 0x117b))
+	specialNames := []string{
+		"fig(1).png",
+		"nested (a) (b).jpg",
+		"space & percnt%20.webp",
+		"literal%2e.png",
+		"中文 (草稿) 1.svg",
+		norm.NFD.String("café (1).png"),
+		norm.NFC.String("café (1).png"),
+	}
+	candidates := make([]UnusedImageEntry, len(specialNames))
+	for i, name := range specialNames {
+		candidates[i] = UnusedImageEntry{Path: "assets/" + name, Name: name}
+	}
+	matcher := newAssetReferenceMatcher(candidates)
+	for i, c := range candidates {
+		mdPath, err := markdownImagePath("notes/doc.md", c.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.ContainsAny(mdPath, "() \t\r\n") {
+			t.Fatalf("markdownImagePath(%q) = %q contains unescaped delimiter", c.Path, mdPath)
+		}
+		doc := strings.Repeat("这是一段用于压力测试宽窗口边界的中文正文内容。", rng.IntN(40)+10) +
+			fmt.Sprintf("\n![说明](%s)\n", mdPath)
+		hits := matcher.findReferenced(doc)
+		found := false
+		for _, h := range hits {
+			if h == i {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("matcher missed markdownImagePath output %q for %q (hits=%v)", mdPath, c.Name, hits)
+		}
+	}
+
+	rootRaw := t.TempDir()
+	root, err := filepath.EvalSymlinks(rootRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upperAssets := filepath.Join(root, "Assets")
+	if err := os.MkdirAll(upperAssets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	probeInfo, probeErr := os.Lstat(filepath.Join(root, "assets"))
+	if probeErr == nil && probeInfo != nil {
+		pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+		mustWriteFile(t, filepath.Join(upperAssets, "used(1).png"), pngBytes)
+		mustWriteFile(t, filepath.Join(upperAssets, "unused.png"), pngBytes)
+		mustWriteFile(t, filepath.Join(root, "note.md"), []byte("# Empty on disk\n"))
+
+		ws := NewWorkspace()
+		folder, err := ws.open(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assetsSvc := NewAssets(ws)
+		usedPath, err := markdownImagePath("note.md", "Assets/used(1).png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		overrides := map[string]string{
+			"note.md":          "# Still empty\n",
+			"single:1:note.md": "![x](" + usedPath + ")\n",
+		}
+		rep, err := assetsSvc.ScanUnusedImages(folder.Generation, overrides)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.BlockedReason != "" || rep.TotalAssets != 2 || len(rep.Unused) != 1 || path.Base(rep.Unused[0].Path) != "unused.png" {
+			t.Fatalf("unexpected uppercase Assets scan report: %+v", rep)
+		}
+		origTrash := trashWorkspaceItem
+		var trashed []string
+		trashWorkspaceItem = func(abs string) error {
+			trashed = append(trashed, abs)
+			return os.Remove(abs)
+		}
+		defer func() { trashWorkspaceItem = origTrash }()
+		res, err := assetsSvc.TrashUnusedImages([]string{rep.Unused[0].Path}, folder.Generation)
+		if err != nil || len(res.Failed) != 0 || len(res.Trashed) != 1 || len(trashed) != 1 {
+			t.Fatalf("TrashUnusedImages failed on uppercase Assets path %q: res=%+v err=%v", rep.Unused[0].Path, res, err)
+		}
+	}
+}
+
+func TestPropertyReferenceRenameRollbackAndTrimSearchParts(t *testing.T) {
+	rng := rand.New(rand.NewPCG(0x118a, 0x118b))
+	for failAt := 0; failAt < 3; failAt++ {
+		rootRaw := t.TempDir()
+		root, err := filepath.EvalSymlinks(rootRaw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{
+			"target.md": "# Target\n[self](target.md)\n",
+			"a.md":      "See [t](target.md)\n",
+			"sub/b.md":  "See [t](../target.md)\n",
+		}
+		for rel, content := range files {
+			full := filepath.Join(root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			mustWriteFile(t, full, []byte(content))
+		}
+		hashes := newDiskHashes()
+		ws := NewWorkspace()
+		ws.useDiskHashes(hashes)
+		folder, err := ws.open(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rel := range files {
+			if _, err := ws.ReadFile(rel); err != nil {
+				t.Fatal(err)
+			}
+		}
+		snap, err := ws.ReadReferenceSnapshot(folder.Generation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ws.renameEntryWithReferences(WorkspaceReferenceRenameRequest{
+			Source:     "target.md",
+			Name:       "renamed.md",
+			Generation: folder.Generation,
+			Documents:  snap.Files,
+			Updates: []WorkspaceReferenceDocument{
+				{Path: "target.md", Content: "# Target\n[self](renamed.md)\n"},
+				{Path: "a.md", Content: "See [t](renamed.md)\n"},
+				{Path: "sub/b.md", Content: "See [t](../renamed.md)\n"},
+			},
+		}, func(index int, _ string) error {
+			if index == failAt {
+				return errors.New("injected failure")
+			}
+			return nil
+		})
+		if err == nil {
+			t.Fatalf("expected injected failure at index %d", failAt)
+		}
+		if _, statErr := os.Lstat(filepath.Join(root, "renamed.md")); !os.IsNotExist(statErr) {
+			t.Fatalf("renamed.md still exists after rollback at failAt=%d", failAt)
+		}
+		for rel, want := range files {
+			abs := filepath.Join(root, filepath.FromSlash(rel))
+			got, readErr := os.ReadFile(abs)
+			if readErr != nil || string(got) != want {
+				t.Fatalf("failAt=%d: %s got %q want %q (err=%v)", failAt, rel, string(got), want, readErr)
+			}
+			if sum, ok := hashes.lookup(abs); ok && sum != hashBytesHex(got) {
+				t.Fatalf("failAt=%d: stale diskHash for %s: %s != %s", failAt, rel, sum, hashBytesHex(got))
+			}
+		}
+	}
+
+	for run := 0; run < 120; run++ {
+		partCount := rng.IntN(6)
+		parts := make([]SearchPart, partCount)
+		totalIn := 0
+		for i := 0; i < partCount; i++ {
+			mCount := rng.IntN(5) + 1
+			matches := make([]SearchMatch, mCount)
+			for j := 0; j < mCount; j++ {
+				matches[j] = SearchMatch{Column: i*10 + j, Length: 1}
+			}
+			parts[i] = SearchPart{Type: "line", Path: fmt.Sprintf("f%d.md", i), Line: i + 1, Matches: matches}
+			totalIn += mCount
+		}
+		limit := rng.IntN(totalIn+4) - 1
+		trimmed := trimSearchParts(parts, limit)
+		gotCount := 0
+		for _, p := range trimmed {
+			gotCount += len(p.Matches)
+		}
+		wantCount := min(totalIn, max(0, limit))
+		if gotCount != wantCount {
+			t.Fatalf("trimSearchParts count=%d want=%d (limit=%d totalIn=%d)", gotCount, wantCount, limit, totalIn)
+		}
+		if len(trimmed) > 0 && len(trimmed[len(trimmed)-1].Matches) > 0 {
+			orig := parts[len(trimmed)-1].Matches[0].Column
+			trimmed[len(trimmed)-1].Matches[0].Column = -999
+			if len(trimmed[len(trimmed)-1].Matches) < len(parts[len(trimmed)-1].Matches) && parts[len(trimmed)-1].Matches[0].Column != orig {
+				t.Fatalf("trimSearchParts aliased underlying truncated slice")
+			}
+		}
+	}
+}
+
+func TestPropertySettingsFieldIsolationTabsGetCSSAndSearchHighlight(t *testing.T) {
+	badValues := map[string]string{
+		"writingPreferences":    `"wrong"`,
+		"theme":                 `123`,
+		"codeTheme":             `[]`,
+		"background":            `"none"`,
+		"editorMode":            `999`,
+		"outlineVisible":        `"yes"`,
+		"formatToolbarVisible":  `1`,
+		"showAllFiles":          `"true"`,
+		"hideMarkdownExtension": `{}`,
+		"uiFont":                `42`,
+		"readingFont":           `false`,
+		"codeFont":              `[]`,
+		"slashEnabled":          `"all"`,
+		"sidebarWidth":          `252.5`,
+		"recentFolders":         `123`,
+		"expandedFolders":       `["bad"]`,
+		"workspaceClosed":       `"no"`,
+	}
+	for badKey, badRaw := range badValues {
+		dir := t.TempDir()
+		wsDir := filepath.Join(dir, "notes")
+		if err := os.MkdirAll(wsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fields := map[string]string{
+			"theme":                 `"dark"`,
+			"codeTheme":             `"github"`,
+			"editorMode":            `"source"`,
+			"outlineVisible":        `true`,
+			"formatToolbarVisible":  `true`,
+			"showAllFiles":          `false`,
+			"hideMarkdownExtension": `true`,
+			"uiFont":                `"Inter"`,
+			"readingFont":           `"Lora"`,
+			"codeFont":              `"JetBrains Mono"`,
+			"sidebarWidth":          `310`,
+			"recentFolders":         fmt.Sprintf(`[%q]`, wsDir),
+			"workspaceClosed":       `true`,
+		}
+		fields[badKey] = badRaw
+		parts := make([]string, 0, len(fields))
+		for k, v := range fields {
+			parts = append(parts, fmt.Sprintf("%q:%s", k, v))
+		}
+		settingsPath := filepath.Join(dir, "settings.json")
+		mustWriteFile(t, settingsPath, []byte("{"+strings.Join(parts, ",")+"}"))
+		got, err := NewSettings(newSettingsStoreIn(settingsPath)).Get()
+		if err != nil {
+			t.Fatalf("bad field %s=%s caused settings load error: %v", badKey, badRaw, err)
+		}
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if strings.Contains(e.Name(), corruptBackupMarker) {
+				t.Fatalf("bad field %s=%s quarantined entire settings.json into %s", badKey, badRaw, e.Name())
+			}
+		}
+		if badKey != "theme" && got.Theme != themeDark {
+			t.Fatalf("bad field %s wiped sibling theme: %q", badKey, got.Theme)
+		}
+		if badKey != "sidebarWidth" && got.SidebarWidth != 310 {
+			t.Fatalf("bad field %s wiped sibling sidebarWidth: %d", badKey, got.SidebarWidth)
+		}
+		if badKey != "uiFont" && got.UIFont != "Inter" {
+			t.Fatalf("bad field %s wiped sibling uiFont: %q", badKey, got.UIFont)
+		}
+	}
+
+	backupDir := t.TempDir()
+	siblingBackup := filepath.Join(backupDir, "other.json"+corruptBackupMarker+"0001")
+	mustWriteFile(t, siblingBackup, []byte("keep"))
+	targetJSON := filepath.Join(backupDir, "settings.json")
+	for i := 0; i < 25; i++ {
+		mustWriteFile(t, targetJSON, []byte("{corrupt"))
+		_, _, err := readJSONFileWithBackup[map[string]any]("settings", targetJSON)
+		if err != nil {
+			t.Fatalf("readJSONFileWithBackup failed on iteration %d: %v", i, err)
+		}
+	}
+	if _, err := os.Lstat(siblingBackup); err != nil {
+		t.Fatalf("pruneCorruptBackups deleted sibling store backup: %v", err)
+	}
+	dirEntries, _ := os.ReadDir(backupDir)
+	settingsBackups := 0
+	for _, e := range dirEntries {
+		if strings.HasPrefix(e.Name(), "settings.json"+corruptBackupMarker) {
+			settingsBackups++
+		}
+	}
+	if settingsBackups > maxCorruptBackups {
+		t.Fatalf("expected <= %d backups, got %d", maxCorruptBackups, settingsBackups)
+	}
+
+	tabsFilePath := filepath.Join(t.TempDir(), "tabs.json")
+	wsRoot := filepath.Join(t.TempDir(), "ws")
+	if err := os.MkdirAll(wsRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tabsStore := newTabsStoreIn(tabsFilePath)
+	tabsSvc := NewWorkspaceTabs(tabsStore)
+	tabsSvc.useCurrentRoot(func() string { return wsRoot })
+	rawTabs := fmt.Sprintf(`{"roots":{%q:{"tabs":[{"kind":"markdown","path":".git/config"},{"kind":"markdown","path":".nicole-0123456789abcdef.tmp"},{"kind":"markdown","path":"sub/../note.md"},{"kind":"markdown","path":"note.md","scrollTopOffset":-5},{"kind":"markdown","path":"note.md","scrollTopOffset":12}],"active":".git/config","recentFiles":[".git/HEAD","note.md","note.md"]}}}`, filepath.Clean(wsRoot))
+	mustWriteFile(t, tabsFilePath, []byte(rawTabs))
+	loadedTabs, err := tabsSvc.Get(wsRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loadedTabs.Tabs) != 1 || loadedTabs.Tabs[0].Path != "note.md" || loadedTabs.Tabs[0].ScrollTopOffset != 0 || loadedTabs.Active != "" || len(loadedTabs.RecentFiles) != 1 {
+		t.Fatalf("WorkspaceTabs.Get failed to sanitize stored tabs: %+v", loadedTabs)
+	}
+
+	if !isUnsafeWritingCSS(`p { background: red/**/image/*x*/("https://evil.test/a.png"); }`) {
+		t.Fatalf("isUnsafeWritingCSS missed comment-adjacent image()")
+	}
+	if isUnsafeWritingCSS(`/* @author: nicole */ p { color: red; }`) {
+		t.Fatalf("isUnsafeWritingCSS rejected safe comment containing @")
+	}
+
+	for _, polyglot := range []string{
+		`<?xml ><html><script>alert(1)</script><!-- ?><svg xmlns="http://www.w3.org/2000/svg"/>`,
+		`<!DOCTYPE svg [ <? ><html><script>alert(1)</script><!-- ?> ]><svg xmlns="http://www.w3.org/2000/svg"/>`,
+		`<!--><svg xmlns="http://www.w3.org/2000/svg"/>`,
+		`<!---><svg xmlns="http://www.w3.org/2000/svg"/>`,
+		`<!-- ok --!><svg xmlns="http://www.w3.org/2000/svg"/>`,
+		`<!-- a -- b --><svg xmlns="http://www.w3.org/2000/svg"/>`,
+	} {
+		if isSVG([]byte(polyglot)) {
+			t.Fatalf("isSVG accepted HTML5/XML polyglot: %q", polyglot)
+		}
+	}
+
+	matcher, err := compileSearchMatcher(SearchRequest{Query: "needle", CaseSensitive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	longLine := strings.Repeat("a", 95) + "needle" + strings.Repeat("b", 394) + "needle" + strings.Repeat("c", 30)
+	var emitted []SearchPart
+	_, _, err = searchFile("long.md", longLine, matcher, 20, func(part SearchPart) error {
+		emitted = append(emitted, part)
+		return nil
+	}, func() bool { return false })
+	if err != nil || len(emitted) != 1 || len(emitted[0].Matches) != 2 {
+		t.Fatalf("unexpected searchFile result: parts=%+v err=%v", emitted, err)
+	}
+	snippetUnits, _ := utf16LengthChecked(emitted[0].Text, func() bool { return false })
+	for i, m := range emitted[0].Matches {
+		if m.HighlightStart == -1 && m.HighlightEnd == -1 {
+			continue
+		}
+		if m.HighlightStart < 0 || m.HighlightEnd > snippetUnits || m.HighlightStart >= m.HighlightEnd {
+			t.Fatalf("match[%d] violated non-empty highlight invariant on snippet (len=%d): [%d, %d]", i, snippetUnits, m.HighlightStart, m.HighlightEnd)
 		}
 	}
 }

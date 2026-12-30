@@ -1,382 +1,119 @@
 import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { watch, type ComputedRef, type Ref } from "vue";
-
 import type { EditorHandle, LinkImageEditorSession } from "../editor";
-import {
-  isDocumentTab,
-  isEditableTab,
-  type DocumentTabModel,
-  type TabModel,
-} from "./tabs";
+import { isDocumentTab, isEditableTab, type DocumentTabModel, type TabModel } from "./tabs";
 
-export interface WorkspaceState {
-  root: string;
-  generation: number;
-}
+export interface WorkspaceState { root: string; generation: number }
+export interface LinkImageEditorLike { readonly id: number; readonly session: LinkImageEditorSession; readonly fieldRevision: number }
+interface LinkImageDialogSnapshot { readonly revision: number; readonly id: number | null; readonly session: LinkImageEditorSession | null; readonly fieldRevision: number }
 
-export interface LinkImageEditorLike {
-  readonly id: number;
-  readonly session: LinkImageEditorSession;
-  readonly fieldRevision: number;
-}
-
-export interface LinkImageDialogSnapshot {
-  readonly revision: number;
-  readonly id: number | null;
-  readonly session: LinkImageEditorSession | null;
-  readonly fieldRevision: number;
-}
-
-export function captureLinkImageDialogSnapshot(
-  revision: number,
-  current: LinkImageEditorLike | null,
-): LinkImageDialogSnapshot {
-  return {
-    revision,
-    id: current?.id ?? null,
-    session: current?.session ?? null,
-    fieldRevision: current?.fieldRevision ?? 0,
-  };
-}
-
-export function isLinkImageDialogSnapshotCurrent(
-  snapshot: LinkImageDialogSnapshot,
-  revision: number,
-  current: LinkImageEditorLike | null,
-): boolean {
-  if (revision !== snapshot.revision) return false;
-  if (snapshot.id === null) return current === null;
-  return (
-    current !== null &&
-    current.id === snapshot.id &&
-    current.session === snapshot.session &&
-    current.fieldRevision === snapshot.fieldRevision
-  );
-}
+export const captureLinkImageDialogSnapshot = (revision: number, current: LinkImageEditorLike | null): LinkImageDialogSnapshot => ({
+  revision, id: current?.id ?? null, session: current?.session ?? null, fieldRevision: current?.fieldRevision ?? 0,
+});
+export const isLinkImageDialogSnapshotCurrent = (snapshot: LinkImageDialogSnapshot, revision: number, current: LinkImageEditorLike | null): boolean =>
+  revision === snapshot.revision &&
+  (snapshot.id === null
+    ? current === null
+    : current !== null && current.id === snapshot.id && current.session === snapshot.session && current.fieldRevision === snapshot.fieldRevision);
 
 export interface WorkspaceActivation {
-  navigationIntent: number;
-  tabNavigationRevision: number;
-  tabId: number;
-  kind: "workspace" | "single";
-  path: string;
-  workspaceRoot: string | null;
-  workspaceGeneration: number;
-  text: string;
-  view: EditorView;
-  doc: Text;
-  dialog: LinkImageDialogSnapshot;
+  navigationIntent: number; tabNavigationRevision: number; tabId: number; kind: "workspace" | "single"; path: string;
+  workspaceRoot: string | null; workspaceGeneration: number; text: string; view: EditorView; doc: Text; dialog: LinkImageDialogSnapshot;
 }
-
 export interface NavigationSourceSnapshot {
-  navigationIntent: number;
-  tabNavigationRevision: number;
-  workspaceRoot: string | null;
-  workspaceGeneration: number;
-  tabId: number | null;
-  tabKind: TabModel["kind"] | null;
-  tabPath: string | null;
-  tabText: string | null;
-  editor: EditorHandle | null;
-  view: EditorView | null;
-  doc: Text | null;
-  dialog: LinkImageDialogSnapshot;
+  navigationIntent: number; tabNavigationRevision: number; workspaceRoot: string | null; workspaceGeneration: number;
+  tabId: number | null; tabKind: TabModel["kind"] | null; tabPath: string | null; tabText: string | null;
+  editor: EditorHandle | null; view: EditorView | null; doc: Text | null; dialog: LinkImageDialogSnapshot;
 }
-
 export interface WorkspaceOpenRequest {
-  isRequestCurrent?: () => boolean;
-  onHandoff?: (activation: WorkspaceActivation) => void;
-  handedOff: boolean;
-  navigationIntent: number;
+  isRequestCurrent?: () => boolean; onHandoff?: (activation: WorkspaceActivation) => void; handedOff: boolean; navigationIntent: number;
 }
 
-export interface WorkspaceNavigationOptions {
-  workspace: Ref<WorkspaceState | null>;
-  activeTabId: Ref<number | null>;
-  currentTab: ComputedRef<TabModel | null>;
-  findTab: (id: number | null) => TabModel | null;
-  getEditor: () => EditorHandle | null;
-  getLinkImageEditor: () => LinkImageEditorLike | null;
-  getLinkImageEditorRevision: () => number;
+export function useWorkspaceNavigation(options: {
+  workspace: Ref<WorkspaceState | null>; activeTabId: Ref<number | null>; currentTab: ComputedRef<TabModel | null>;
+  findTab: (id: number | null) => TabModel | null; getEditor: () => EditorHandle | null;
+  getLinkImageEditor: () => LinkImageEditorLike | null; getLinkImageEditorRevision: () => number;
   onActiveTabChanged?: (id: number | null, previous: number | null) => void;
-}
+}) {
+  let tabNavRev = 0, settingsEntryRev = 0, searchSeq = 0, linkSeq = 0, ordinaryOpenRev = 0, navIntentRev = 0;
+  const stopActiveTabWatch = watch(options.activeTabId, (id, prev) => {
+    if (id !== prev) { tabNavRev += 1; options.onActiveTabChanged?.(id, prev); }
+  }, { flush: "sync" });
 
-export type WorkspaceNavigationController = ReturnType<
-  typeof useWorkspaceNavigation
->;
-
-export function useWorkspaceNavigation(options: WorkspaceNavigationOptions) {
-  let tabNavigationRevision = 0;
-  let settingsEntryRevision = 0;
-  let searchNavigationSequence = 0;
-  let linkNavigationSequence = 0;
-  let ordinaryOpenActivationRevision = 0;
-  let workspaceNavigationIntentRevision = 0;
-
-  const stopActiveTabWatch = watch(
-    options.activeTabId,
-    (id, previous) => {
-      if (id !== previous) {
-        tabNavigationRevision += 1;
-        options.onActiveTabChanged?.(id, previous);
-      }
-    },
-    { flush: "sync" },
-  );
-
-  const currentWorkspaceContext = (): WorkspaceState | null => {
-    const current = options.workspace.value;
-    return current === null
-      ? null
-      : { root: current.root, generation: current.generation };
-  };
-
+  const currentWorkspaceContext = (): WorkspaceState | null =>
+    options.workspace.value ? { root: options.workspace.value.root, generation: options.workspace.value.generation } : null;
   const isCurrentWorkspace = (root: string, generation: number): boolean =>
-    options.workspace.value !== null &&
-    options.workspace.value.root === root &&
-    options.workspace.value.generation === generation;
+    options.workspace.value?.root === root && options.workspace.value.generation === generation;
+  const captureDialog = () => captureLinkImageDialogSnapshot(options.getLinkImageEditorRevision(), options.getLinkImageEditor());
+  const isDialogCurrent = (s: LinkImageDialogSnapshot) =>
+    isLinkImageDialogSnapshotCurrent(s, options.getLinkImageEditorRevision(), options.getLinkImageEditor());
 
-  const getTabNavigationRevision = () => tabNavigationRevision;
-  const getSettingsEntryRevision = () => settingsEntryRevision;
-  const noteExplicitSettingsEntry = () => {
-    settingsEntryRevision += 1;
-  };
-  const getOrdinaryOpenActivationRevision = () => ordinaryOpenActivationRevision;
-  const invalidateOlderOrdinaryOpens = () => {
-    ordinaryOpenActivationRevision += 1;
-  };
-
-  function latestCurrentSingleOpenRequest(
-    requests: readonly number[],
-  ): number | undefined {
-    for (let index = requests.length - 1; index >= 0; index -= 1) {
-      const revision = requests[index]!;
-      if (revision === ordinaryOpenActivationRevision) return revision;
-    }
-    return undefined;
-  }
-
-  const beginWorkspaceNavigationIntent = () => ++workspaceNavigationIntentRevision;
-  const nextSearchNavigationSequence = () => ++searchNavigationSequence;
-  const isSearchNavigationSequenceCurrent = (sequence: number) =>
-    searchNavigationSequence === sequence;
-  const nextLinkNavigationSequence = () => ++linkNavigationSequence;
-  const isLinkNavigationSequenceCurrent = (sequence: number) =>
-    linkNavigationSequence === sequence;
-
-  function captureDialog(): LinkImageDialogSnapshot {
-    return captureLinkImageDialogSnapshot(
-      options.getLinkImageEditorRevision(),
-      options.getLinkImageEditor(),
-    );
-  }
-
-  function isDialogCurrent(snapshot: LinkImageDialogSnapshot): boolean {
-    return isLinkImageDialogSnapshotCurrent(
-      snapshot,
-      options.getLinkImageEditorRevision(),
-      options.getLinkImageEditor(),
-    );
-  }
-
-  function captureWorkspaceActivation(
-    tab: DocumentTabModel,
-    navigationIntent: number,
-  ): WorkspaceActivation | null {
-    const activeEditor = options.getEditor();
-    if (activeEditor === null || !isEditableTab(tab)) return null;
+  function captureWorkspaceActivation(tab: DocumentTabModel, navigationIntent: number): WorkspaceActivation | null {
+    const ed = options.getEditor();
+    if (!ed || !isEditableTab(tab)) return null;
     return {
-      navigationIntent,
-      tabNavigationRevision,
-      tabId: tab.id,
-      kind: tab.kind,
-      path: tab.path,
-      workspaceRoot: options.workspace.value?.root ?? null,
-      workspaceGeneration: options.workspace.value?.generation ?? 0,
-      text: tab.text,
-      view: activeEditor.view,
-      doc: activeEditor.view.state.doc,
-      dialog: captureDialog(),
+      navigationIntent, tabNavigationRevision: tabNavRev, tabId: tab.id, kind: tab.kind, path: tab.path,
+      workspaceRoot: options.workspace.value?.root ?? null, workspaceGeneration: options.workspace.value?.generation ?? 0,
+      text: tab.text, view: ed.view, doc: ed.view.state.doc, dialog: captureDialog(),
     };
   }
 
-  function workspaceActivationCurrent(activation: WorkspaceActivation): boolean {
-    if (activation.navigationIntent !== workspaceNavigationIntentRevision) {
-      return false;
-    }
-    if (activation.tabNavigationRevision !== tabNavigationRevision) {
-      return false;
-    }
-    if (
-      (options.workspace.value?.root ?? null) !== activation.workspaceRoot ||
-      (options.workspace.value?.generation ?? 0) !==
-        activation.workspaceGeneration
-    ) {
-      return false;
-    }
-    if (options.activeTabId.value !== activation.tabId) return false;
-    const tab = options.findTab(activation.tabId);
-    if (
-      tab === null ||
-      tab.kind !== activation.kind ||
-      tab.path !== activation.path ||
-      tab.text !== activation.text
-    ) {
-      return false;
-    }
-    const activeEditor = options.getEditor();
-    if (
-      activeEditor === null ||
-      activeEditor.view !== activation.view ||
-      activation.view.state.doc !== activation.doc
-    ) {
-      return false;
-    }
-    return isDialogCurrent(activation.dialog);
-  }
-
-  function captureNavigationSource(
-    navigationIntent: number,
-  ): NavigationSourceSnapshot {
-    const tab = options.currentTab.value;
-    const documentTab = tab !== null && isDocumentTab(tab) ? tab : null;
-    const sourceEditor = options.getEditor();
-    const view = sourceEditor?.view ?? null;
-    return {
-      navigationIntent,
-      tabNavigationRevision,
-      workspaceRoot: options.workspace.value?.root ?? null,
-      workspaceGeneration: options.workspace.value?.generation ?? 0,
-      tabId: tab?.id ?? null,
-      tabKind: tab?.kind ?? null,
-      tabPath: documentTab?.path ?? null,
-      tabText: documentTab?.text ?? null,
-      editor: sourceEditor,
-      view,
-      doc: view?.state.doc ?? null,
-      dialog: captureDialog(),
-    };
-  }
-
-  function sourceDialogCurrent(source: NavigationSourceSnapshot): boolean {
-    return isDialogCurrent(source.dialog);
-  }
-
-  function navigationSourceCurrent(source: NavigationSourceSnapshot): boolean {
-    if (source.navigationIntent !== workspaceNavigationIntentRevision) {
-      return false;
-    }
-    if (source.tabNavigationRevision !== tabNavigationRevision) return false;
-    if (
-      (options.workspace.value?.root ?? null) !== source.workspaceRoot ||
-      (options.workspace.value?.generation ?? 0) !== source.workspaceGeneration
-    ) {
-      return false;
-    }
-    const activeEditor = options.getEditor();
-    if (source.tabId === null) {
-      if (
-        options.currentTab.value !== null ||
-        options.activeTabId.value !== null ||
-        activeEditor !== null
-      ) {
-        return false;
-      }
-    } else {
-      if (options.activeTabId.value !== source.tabId) return false;
-      const tab = options.findTab(source.tabId);
-      if (tab === null) return false;
-      if (source.tabKind === "settings") {
-        if (
-          tab.kind !== "settings" ||
-          options.currentTab.value?.kind !== "settings" ||
-          source.tabPath !== null ||
-          source.tabText !== null ||
-          source.editor !== null ||
-          source.view !== null ||
-          source.doc !== null ||
-          activeEditor !== null
-        ) {
-          return false;
-        }
-      } else {
-        if (
-          !isDocumentTab(tab) ||
-          tab.kind !== source.tabKind ||
-          tab.path !== source.tabPath ||
-          tab.text !== source.tabText
-        ) {
-          return false;
-        }
-        if (source.editor === null) {
-          if (activeEditor !== null) return false;
-        } else if (
-          activeEditor !== source.editor ||
-          source.view === null ||
-          source.doc === null ||
-          activeEditor.view !== source.view ||
-          source.view.state.doc !== source.doc
-        ) {
-          return false;
-        }
-      }
-    }
-    return sourceDialogCurrent(source);
-  }
-
-  function workspaceOpenRequestCurrent(request: WorkspaceOpenRequest): boolean {
+  function workspaceActivationCurrent(a: WorkspaceActivation): boolean {
+    const tab = options.findTab(a.tabId), ed = options.getEditor();
     return (
-      request.isRequestCurrent === undefined || request.isRequestCurrent()
+      a.navigationIntent === navIntentRev && a.tabNavigationRevision === tabNavRev &&
+      (options.workspace.value?.root ?? null) === a.workspaceRoot && (options.workspace.value?.generation ?? 0) === a.workspaceGeneration &&
+      options.activeTabId.value === a.tabId && tab !== null && tab.kind === a.kind && tab.path === a.path && tab.text === a.text &&
+      ed !== null && ed.view === a.view && ed.view.state.doc === a.doc && isDialogCurrent(a.dialog)
     );
   }
 
-  function latestCurrentWorkspaceOpenRequest(
-    requests: readonly WorkspaceOpenRequest[],
-  ): WorkspaceOpenRequest | undefined {
-    for (let index = requests.length - 1; index >= 0; index -= 1) {
-      const request = requests[index]!;
-      if (workspaceOpenRequestCurrent(request)) return request;
-    }
-    return undefined;
+  function captureNavigationSource(navigationIntent: number): NavigationSourceSnapshot {
+    const tab = options.currentTab.value, docTab = tab !== null && isDocumentTab(tab) ? tab : null;
+    const editor = options.getEditor(), view = editor?.view ?? null;
+    return {
+      navigationIntent, tabNavigationRevision: tabNavRev,
+      workspaceRoot: options.workspace.value?.root ?? null, workspaceGeneration: options.workspace.value?.generation ?? 0,
+      tabId: tab?.id ?? null, tabKind: tab?.kind ?? null, tabPath: docTab?.path ?? null, tabText: docTab?.text ?? null,
+      editor, view, doc: view?.state.doc ?? null, dialog: captureDialog(),
+    };
   }
 
-  function grantWorkspaceOpenHandoff(
-    request: WorkspaceOpenRequest,
-    activation: WorkspaceActivation,
-  ) {
-    if (request.handedOff) return;
-    if (!workspaceActivationCurrent(activation)) return;
-    request.handedOff = true;
-    request.onHandoff?.(activation);
+  const sourceDialogCurrent = (source: NavigationSourceSnapshot): boolean => isDialogCurrent(source.dialog);
+  function navigationSourceCurrent(s: NavigationSourceSnapshot): boolean {
+    if (
+      options.activeTabId.value !== s.tabId || (s.tabId !== null && options.findTab(s.tabId) !== options.currentTab.value) ||
+      (s.tabId === null && s.editor !== null) ||
+      (s.tabKind === "settings" && (s.tabPath !== null || s.tabText !== null || s.editor !== null)) ||
+      (s.editor !== null && (s.view === null || s.doc === null))
+    ) return false;
+    const now = captureNavigationSource(navIntentRev);
+    return (
+      s.navigationIntent === now.navigationIntent && s.tabNavigationRevision === now.tabNavigationRevision &&
+      s.workspaceRoot === now.workspaceRoot && s.workspaceGeneration === now.workspaceGeneration &&
+      s.tabId === now.tabId && s.tabKind === now.tabKind && s.tabPath === now.tabPath && s.tabText === now.tabText &&
+      s.editor === now.editor && s.view === now.view && s.doc === now.doc && sourceDialogCurrent(s)
+    );
   }
 
-  function dispose() {
-    stopActiveTabWatch();
-  }
+  const workspaceOpenRequestCurrent = (req: WorkspaceOpenRequest): boolean => req.isRequestCurrent === undefined || req.isRequestCurrent();
 
   return {
-    currentWorkspaceContext,
-    isCurrentWorkspace,
-    getTabNavigationRevision,
-    getSettingsEntryRevision,
-    noteExplicitSettingsEntry,
-    getOrdinaryOpenActivationRevision,
-    invalidateOlderOrdinaryOpens,
-    latestCurrentSingleOpenRequest,
-    beginWorkspaceNavigationIntent,
-    nextSearchNavigationSequence,
-    isSearchNavigationSequenceCurrent,
-    nextLinkNavigationSequence,
-    isLinkNavigationSequenceCurrent,
-    captureWorkspaceActivation,
-    workspaceActivationCurrent,
-    captureNavigationSource,
-    sourceDialogCurrent,
-    navigationSourceCurrent,
+    currentWorkspaceContext, isCurrentWorkspace,
+    getTabNavigationRevision: () => tabNavRev, getSettingsEntryRevision: () => settingsEntryRev,
+    noteExplicitSettingsEntry: () => { settingsEntryRev += 1; },
+    getOrdinaryOpenActivationRevision: () => ordinaryOpenRev, invalidateOlderOrdinaryOpens: () => { ordinaryOpenRev += 1; },
+    latestCurrentSingleOpenRequest: (reqs: readonly number[]) => [...reqs].reverse().find((rev) => rev === ordinaryOpenRev),
+    beginWorkspaceNavigationIntent: () => ++navIntentRev,
+    nextSearchNavigationSequence: () => ++searchSeq, isSearchNavigationSequenceCurrent: (seq: number) => searchSeq === seq,
+    nextLinkNavigationSequence: () => ++linkSeq, isLinkNavigationSequenceCurrent: (seq: number) => linkSeq === seq,
+    captureWorkspaceActivation, workspaceActivationCurrent, captureNavigationSource, sourceDialogCurrent, navigationSourceCurrent,
     workspaceOpenRequestCurrent,
-    latestCurrentWorkspaceOpenRequest,
-    grantWorkspaceOpenHandoff,
-    dispose,
+    latestCurrentWorkspaceOpenRequest: (reqs: readonly WorkspaceOpenRequest[]) => [...reqs].reverse().find(workspaceOpenRequestCurrent),
+    grantWorkspaceOpenHandoff(req: WorkspaceOpenRequest, activation: WorkspaceActivation) {
+      if (!req.handedOff && workspaceActivationCurrent(activation)) { req.handedOff = true; req.onHandoff?.(activation); }
+    },
+    dispose: () => stopActiveTabWatch(),
   };
 }

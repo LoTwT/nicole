@@ -1,9 +1,17 @@
+import { history, historyField, undo } from "@codemirror/commands";
+import { EditorState } from "@codemirror/state";
 import { computed, ref } from "vue";
 import { describe, expect, it, vi } from "vitest";
 
+import { expandSnippet } from "../commands/snippets";
+import {
+  parseMarkdownTable,
+  serializeMarkdownTable,
+} from "../editor/tables/model";
 import { forAll, forAllAsync } from "../test-property";
 import { parseDelimitedTable } from "./csv";
 import { findNode, type TreeNode } from "./file-tree";
+import { applyFrontmatter, readFrontmatter } from "./frontmatter";
 import {
   detectLineEndings,
   normalizeLineEndings,
@@ -11,15 +19,31 @@ import {
   type LineEnding,
 } from "./line-endings";
 import { activeOutlineHeadingIndex } from "./outline";
+import {
+  absoluteParent,
+  displayPath,
+  isInFolder,
+  isVisibleWorkspacePath,
+  joinWorkspacePath,
+  relativePath,
+  sameFilePath,
+} from "./paths";
 import { layoutRecentRows } from "./recent-layout";
 import { interpolateScroll } from "./scroll-synchronization";
 import { folderOpenFailureMessage } from "./status";
-import { referenceUpdatedSnapshot, type DocumentTabModel } from "./tabs";
+import {
+  distinguishingSuffixes,
+  mapSnapshotForReplacement,
+  referenceUpdatedSnapshot,
+  type DocumentTabModel,
+} from "./tabs";
 import { useCrashRecovery } from "./use-crash-recovery";
+import { useOpeningGuard } from "./use-opening-guard";
 import { useTabSaving } from "./use-tab-saving";
 import { useWorkspaceNavigation } from "./use-workspace-navigation";
 import { countWordsWithBreakdown } from "./word-count";
 import {
+  compileReadingCSS,
   defaultWritingTypographyPreferences,
   normalizeWritingPreferences,
   READING_TYPOGRAPHY_LIMITS,
@@ -531,6 +555,234 @@ describe("app-state historical-bug and equivalence properties", () => {
       } finally {
         recovery.stopAllRecoveryTimers();
       }
+    });
+  });
+
+  it("cross-platform paths algebra and distinguishingSuffixes invariants hold across Windows and POSIX (#118, #119)", () => {
+    expect(absoluteParent("C:\\notes")).toBe("C:\\");
+    expect(absoluteParent("C:/notes")).toBe("C:/");
+    expect(absoluteParent("C:\\")).toBe("C:\\");
+    expect(absoluteParent("/notes")).toBe("/");
+    expect(sameFilePath("c:/Users/Test/Notes/", "C:\\Users\\Test\\Notes")).toBe(true);
+    expect(sameFilePath("c:/", "C:\\")).toBe(true);
+    expect(displayPath("c:\\Users\\tester\\notes", "C:\\Users\\tester")).toBe("~\\notes");
+    expect(isVisibleWorkspacePath(".nicole-reference-backup-1234/0.before")).toBe(false);
+    expect(isVisibleWorkspacePath(".nicole-0123456789abcdef.tmp")).toBe(false);
+    expect(isVisibleWorkspacePath("docs/guide.md")).toBe(true);
+
+    const segs = ["alpha", "beta", "sub", "notes", "core"];
+    forAll(150, 0x118d, (rng) => {
+      const win = rng.bool();
+      const sep = win ? "\\" : "/";
+      const root = win
+        ? `${rng.bool() ? "c:" : "C:"}\\${rng.pick(segs)}`
+        : `/${rng.pick(segs)}`;
+      const relParts = Array.from({ length: rng.int(1, 4) }, () => rng.pick(segs));
+      const rel = `${relParts.join("/")}.md`;
+      const joined = joinWorkspacePath(root, rel);
+      expect(joined.includes(win ? "/" : "\\")).toBe(false);
+      expect(isInFolder(root, joined)).toBe(true);
+      expect(relativePath(root, joined)).toBe(rel);
+      expect(sameFilePath(joined, `${joined}${sep}`)).toBe(true);
+    });
+
+    const suffixes = distinguishingSuffixes(
+      [
+        { id: 1, name: "index.md", path: "packages/core/src/index.md", kind: "workspace" },
+        { id: 2, name: "index.md", path: "packages/cli/src/index.md", kind: "workspace" },
+        { id: 3, name: "README.md", path: "README.md", kind: "workspace" },
+        { id: 4, name: "README.md", path: "/README.md", kind: "single" },
+        { id: 5, name: "README.md", path: "C:\\README.md", kind: "single" },
+      ],
+      "工作区",
+    );
+    expect(suffixes.get(1)).toBe("core/src");
+    expect(suffixes.get(2)).toBe("cli/src");
+    expect(suffixes.get(3)).toBe("工作区");
+    expect(suffixes.get(4)).toBe("/");
+    expect(suffixes.get(5)).toBe("C:\\");
+  });
+
+  it("mapSnapshotForReplacement preserves surrogate pairs and undo history, and referenceUpdatedSnapshot preserves scrollTopLine across distant edits (#118, #119)", () => {
+    const emojis = ["😀", "😎", "🚀", "🧪", "中文", "abc"];
+    forAll(80, 0x119e, (rng) => {
+      const oldParts = Array.from({ length: rng.int(2, 8) }, () => rng.pick(emojis));
+      const oldText = oldParts.join("");
+      const idx = rng.int(0, oldParts.length - 1);
+      const newParts = [...oldParts];
+      newParts[idx] = rng.pick(emojis);
+      const newText = newParts.join("");
+
+      let st = EditorState.create({ doc: oldText, extensions: [history()] });
+      st = st.update({ changes: { from: 0, to: 0, insert: "!" } }).state;
+      const beforeDoc = st.doc.toString();
+      const targetDoc = `!${newText}`;
+      const snap = {
+        selection: { ranges: [{ anchor: 1, head: Math.min(3, beforeDoc.length) }], main: 0 },
+        history: st.toJSON({ history: historyField }).history,
+        scrollTopLine: 1,
+        scrollTopOffset: 4,
+      };
+      const mapped = mapSnapshotForReplacement(snap, beforeDoc, targetDoc);
+      expect(mapped).not.toBeNull();
+      expect(mapped!.history).not.toBeNull();
+      for (const r of mapped!.selection?.ranges ?? []) {
+        const prev = targetDoc.charCodeAt(r.anchor - 1);
+        const cur = targetDoc.charCodeAt(r.anchor);
+        expect(prev >= 0xd800 && prev <= 0xdbff && cur >= 0xdc00 && cur <= 0xdfff).toBe(false);
+      }
+    });
+
+    const lines = Array.from({ length: 120 }, (_, i) =>
+      i === 5 ? "[a](old.md)" : i === 100 ? "[b](old.md)" : `line-${i}`,
+    );
+    const content = lines.join("\n");
+    const updatedLines = [...lines];
+    updatedLines[5] = "[a](renamed/new-target.md)\nextra";
+    updatedLines[100] = "[b](renamed/new-target.md)";
+    const updatedContent = updatedLines.join("\n");
+    const e1From = content.indexOf("old.md");
+    const e2From = content.lastIndexOf("old.md");
+    let baseState = EditorState.create({ doc: content, extensions: [history()] });
+    baseState = baseState.update({ changes: { from: 0, to: 0, insert: "" } }).state;
+    const updatedSnap = referenceUpdatedSnapshot(
+      {
+        selection: { ranges: [{ anchor: content.indexOf("line-50"), head: content.indexOf("line-50") + 4 }], main: 0 },
+        history: baseState.toJSON({ history: historyField }).history,
+        scrollTopLine: 50,
+        scrollTopOffset: 12,
+      },
+      {
+        path: "doc.md",
+        newPath: "doc.md",
+        content,
+        updatedContent,
+        edits: [
+          { from: e1From, to: e1From + 7, before: "old.md)", after: "renamed/new-target.md)\nextra" },
+          { from: e2From, to: e2From + 6, before: "old.md", after: "renamed/new-target.md" },
+        ],
+      },
+    );
+    expect(updatedSnap?.scrollTopLine).toBe(51);
+    let restored = EditorState.fromJSON(
+      {
+        doc: updatedContent,
+        selection: updatedSnap!.selection,
+        history: updatedSnap!.history,
+      },
+      { extensions: [history()] },
+      { history: historyField },
+    );
+    undo({
+      state: restored,
+      dispatch(tr) {
+        restored = tr.state;
+      },
+    });
+    expect(restored.doc.toString()).toBe(content);
+  });
+
+  it("useOpeningGuard settles every acquired positive token at most once under arbitrary races (#119)", async () => {
+    await forAllAsync(40, 0x119f, async (rng) => {
+      let nextToken = 0;
+      const settledTokens: number[] = [];
+      const guard = useOpeningGuard({
+        beginOpeningGuard: async () => ++nextToken,
+        settleOpeningGuard: async (token) => {
+          settledTokens.push(token);
+        },
+      });
+      const handles = [];
+      const steps = rng.int(3, 10);
+      for (let i = 0; i < steps; i++) {
+        const op = rng.int(0, 4);
+        if (op <= 1 || handles.length === 0) {
+          handles.push(guard.begin({ tabId: rng.int(1, 4), root: "/ws", path: `f${i}.md` }));
+        } else if (op === 2) {
+          rng.pick(handles).settle();
+        } else if (op === 3) {
+          rng.pick(handles).cancel();
+        } else {
+          guard.settleTab(rng.int(1, 4));
+        }
+        if (rng.bool()) await Promise.resolve();
+      }
+      guard.dispose();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(new Set(settledTokens).size).toBe(settledTokens.length);
+      expect(settledTokens.length).toBe(nextToken);
+    });
+  });
+
+  it("compileReadingCSS, BOM CSV, non-finite YAML frontmatter, expandSnippet, and MarkdownTable invariants hold (#44, #60, #116, #120)", () => {
+    expect(compileReadingCSS("/* @author: nicole */ p { color: rgb(1, 2, 3); }").error).toBeNull();
+    for (const invalidCss of [
+      ". { color: red; }",
+      "# { color: red; }",
+      "p: { color: red; }",
+      ".123 { color: red; }",
+      "a..b { color: red; }",
+      "p { color: rgb(1, 2, 3; }",
+      "p { background-color: red/**/url(https://evil.test/a.png); }",
+      "p { background-color: 0/**/image-set('a.png' 1x); }",
+    ]) {
+      expect(compileReadingCSS(invalidCss).error, invalidCss).not.toBeNull();
+    }
+
+    forAll(60, 0xfeff, (rng) => {
+      const raw = `col1,col2\r\nval-${rng.int(0, 99)},val-${rng.int(0, 99)}\r\n`;
+      expect(parseDelimitedTable(`\uFEFF${raw}`, ",")).toEqual(
+        parseDelimitedTable(raw, ","),
+      );
+    });
+
+    for (const specialNum of [".inf", "-.inf", ".nan"]) {
+      const doc = `---\nlimit: ${specialNum}\ntitle: ok\n---\n# Body\n`;
+      const draft = readFrontmatter(doc);
+      expect(draft.fields[0]?.kind).toBe("yaml");
+      const change = applyFrontmatter(draft, [
+        draft.fields[0]!,
+        { id: 1, key: "title", kind: "text", value: "updated" },
+      ]);
+      expect(change).not.toBeNull();
+      const updatedDoc = doc.slice(0, change!.from) + change!.insert + doc.slice(change!.to);
+      expect(readFrontmatter(updatedDoc).fields[0]?.kind).toBe("yaml");
+    }
+
+    const fixedDate = new Date(2026, 3, 19);
+    const expanded = expandSnippet("A {{cursor}} B {{date}} C {{cursor}}", fixedDate);
+    expect(expanded.text).toBe("A  B 2026-04-19 C ");
+    expect(expanded.cursor).toBe(2);
+
+    forAll(60, 0x44ab, (rng) => {
+      const cols = rng.int(1, 4);
+      const rows = rng.int(1, 4);
+      const sanitizeCell = (s: string) => s.replace(/\r|\n/g, " ").trim();
+      const headers = Array.from({ length: cols }, (_, c) =>
+        sanitizeCell(`H${c} ${rng.bool(0.3) ? "a|b" : "ok"}`),
+      );
+      const alignments = Array.from({ length: cols }, () =>
+        rng.pick([null, "left", "center", "right"] as const),
+      );
+      const body = Array.from({ length: rows }, () =>
+        Array.from({ length: cols }, () =>
+          sanitizeCell(rng.pick(["x", "a|b", "`c|d`", "中文", ""])),
+        ),
+      );
+      const serialized = serializeMarkdownTable({
+        source: "",
+        headers,
+        alignments,
+        rows: body,
+        headerPrefix: "",
+        delimiterPrefix: "",
+        rowPrefixes: body.map(() => ""),
+      });
+      const reparsed = parseMarkdownTable(serialized);
+      expect(reparsed).not.toBeNull();
+      expect(reparsed!.alignments).toEqual(alignments);
+      expect(serializeMarkdownTable(reparsed!)).toBe(serialized);
     });
   });
 });

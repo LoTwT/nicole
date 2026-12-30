@@ -14,127 +14,87 @@ import (
 	"time"
 )
 
-const (
-	tempFilePrefix = ".nicole-"
-	tempFileSuffix = ".tmp"
-)
+const tempFilePrefix, tempFileSuffix = ".nicole-", ".tmp"
 
+func randomHex(numBytes int) (string, error) {
+	buf := make([]byte, numBytes)
+	_, err := rand.Read(buf)
+	return hex.EncodeToString(buf), err
+}
 func writeChmodAndSyncFile(f *os.File, data []byte, mode fs.FileMode, preserveMode bool) error {
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
+	_, err := f.Write(data)
+	if err == nil && preserveMode {
+		err = f.Chmod(mode)
 	}
-	if preserveMode {
-		if err := f.Chmod(mode); err != nil {
-			_ = f.Close()
-			return err
-		}
+	if err == nil {
+		err = f.Sync()
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return cmpError(err, f.Close())
 }
-
-func writeAndSyncFile(f *os.File, data []byte) error {
-	return writeChmodAndSyncFile(f, data, 0, false)
-}
-
-func createRootTempFile(root *os.Root, dir string, data []byte, remove func(*os.Root, string) error) (string, error) {
-	return createRootTempFileWithMode(root, dir, data, 0, remove)
-}
-
-func createRootTempFileWithMode(root *os.Root, dir string, data []byte, mode fs.FileMode, remove func(*os.Root, string) error) (string, error) {
-	tempName, err := newTempFileName()
+func writeTempFile(makePath func(string) string, open func(string) (*os.File, error), remove func(string), data []byte, mode fs.FileMode, preserve bool) (string, error) {
+	token, err := randomHex(8)
 	if err != nil {
 		return "", err
 	}
-	tempPath := filepath.FromSlash(path.Join(dir, tempName))
-	tmp, err := root.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	tempPath := makePath(tempFilePrefix + token + tempFileSuffix)
+	tmp, err := open(tempPath)
 	if err != nil {
 		return "", err
 	}
-	if err := writeChmodAndSyncFile(tmp, data, mode.Perm(), mode != 0); err != nil {
-		if remove != nil {
-			_ = remove(root, tempPath)
-		} else {
-			_ = root.Remove(tempPath)
-		}
+	if err := writeChmodAndSyncFile(tmp, data, mode, preserve); err != nil {
+		remove(tempPath)
 		return "", err
 	}
 	return tempPath, nil
 }
-
-func writeWorkspaceFile(root *os.Root, target string, data []byte, mode fs.FileMode) error {
-	return writeWorkspaceFileWith(root, target, data, mode, func(root *os.Root, oldName, newName string) error {
-		return retryRename(func() error { return root.Rename(oldName, newName) })
-	})
+func createRootTempFileWithMode(root *os.Root, dir string, data []byte, mode fs.FileMode, remove func(*os.Root, string) error) (string, error) {
+	rm := root.Remove
+	if remove != nil {
+		rm = func(p string) error { return remove(root, p) }
+	}
+	return writeTempFile(
+		func(name string) string { return filepath.FromSlash(path.Join(dir, name)) },
+		func(p string) (*os.File, error) { return root.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666) },
+		func(p string) { _ = rm(p) }, data, mode.Perm(), mode != 0,
+	)
 }
-
-func writeWorkspaceFileWith(root *os.Root, target string, data []byte, mode fs.FileMode, rename func(*os.Root, string, string) error) (err error) {
+func writeWorkspaceFileWith(root *os.Root, target string, data []byte, mode fs.FileMode, rename func(*os.Root, string, string) error) error {
 	dir := path.Dir(target)
-	targetPath := filepath.FromSlash(target)
 	tempPath, err := createRootTempFileWithMode(root, dir, data, mode, nil)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil {
-			_ = root.Remove(tempPath)
-		}
-	}()
-	if err = rename(root, tempPath, targetPath); err != nil {
+	if err := rename(root, tempPath, filepath.FromSlash(target)); err != nil {
+		_ = root.Remove(tempPath)
 		return err
 	}
 	return syncRootDirectory(root, dir)
 }
-
-func writeFileAtomicAbs(target string, data []byte) (err error) {
-	mode := fs.FileMode(0o644)
-	preserveMode := false
-	if info, statErr := os.Lstat(target); statErr == nil {
+func writeFileAtomicAbs(target string, data []byte) error {
+	mode, preserve := fs.FileMode(0o644), false
+	if info, err := os.Lstat(target); err == nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("not a file: %q", target)
 		}
-		mode = info.Mode().Perm()
-		preserveMode = true
-	} else if !errors.Is(statErr, fs.ErrNotExist) {
-		return statErr
-	}
-
-	tempName, err := newTempFileName()
-	if err != nil {
+		mode, preserve = info.Mode().Perm(), true
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	dir := filepath.Dir(target)
-	tempPath := filepath.Join(dir, tempName)
-	tmp, err := os.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	tempPath, err := writeTempFile(
+		func(name string) string { return filepath.Join(dir, name) },
+		func(p string) (*os.File, error) { return os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666) },
+		func(p string) { _ = os.Remove(p) }, data, mode, preserve,
+	)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tempPath)
-		}
-	}()
-	if err = writeChmodAndSyncFile(tmp, data, mode, preserveMode); err != nil {
+	if err := retryRename(func() error { return os.Rename(tempPath, target) }); err != nil {
+		_ = os.Remove(tempPath)
 		return err
 	}
-	if err = retryRename(func() error { return os.Rename(tempPath, target) }); err != nil {
-		return err
-	}
-	return syncDirectoryPath(dir)
+	return syncOpenedDirectory(func() (*os.File, error) { return os.Open(dir) })
 }
-
-func newTempFileName() (string, error) {
-	var random [8]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return "", err
-	}
-	return tempFilePrefix + hex.EncodeToString(random[:]) + tempFileSuffix, nil
-}
-
 func syncOpenedDirectory(open func() (*os.File, error)) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -146,26 +106,15 @@ func syncOpenedDirectory(open func() (*os.File, error)) error {
 	defer f.Close()
 	return f.Sync()
 }
-
-func syncDirectoryPath(dir string) error {
-	return syncOpenedDirectory(func() (*os.File, error) {
-		return os.Open(dir)
-	})
-}
-
 func syncRootDirectory(root *os.Root, dir string) error {
-	return syncOpenedDirectory(func() (*os.File, error) {
-		return root.Open(filepath.FromSlash(dir))
-	})
+	return syncOpenedDirectory(func() (*os.File, error) { return root.Open(filepath.FromSlash(dir)) })
 }
-
 func retryRename(fn func() error) error {
 	for i := 1; ; i++ {
 		err := fn()
-		if err == nil || i == 10 || runtime.GOOS != "windows" ||
-			!errors.Is(err, syscall.Errno(32)) && !errors.Is(err, syscall.Errno(5)) {
+		if err == nil || i == 10 || runtime.GOOS != "windows" || (!errors.Is(err, syscall.Errno(32)) && !errors.Is(err, syscall.Errno(5))) {
 			return err
 		}
-		time.Sleep(time.Duration(i) * time.Millisecond * 100)
+		time.Sleep(time.Duration(i) * 100 * time.Millisecond)
 	}
 }

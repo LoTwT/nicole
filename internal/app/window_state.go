@@ -7,34 +7,22 @@ import (
 )
 
 const (
-	windowStateFile    = "window-state.json"
-	mainWindowStateKey = "main"
-
-	titleBarHeight = 40
-
-	trafficLightX = 16
-	trafficLightY = (titleBarHeight - 14) / 2
+	windowStateFile, mainWindowStateKey          = "window-state.json", "main"
+	titleBarHeight, trafficLightX, trafficLightY = 40, 16, (40 - 14) / 2
 )
 
 var defaultWindowSize = mygo.Size{Width: 1100, Height: 780}
 
 func mainWindowOptions() mygo.WindowOptions {
-	options := mygo.WindowOptions{
-		Title:           "Nicole",
-		Width:           defaultWindowSize.Width,
-		Height:          defaultWindowSize.Height,
-		MinWidth:        640,
-		MinHeight:       480,
-		BackgroundColor: "light-dark(#f8f8f7, #131318)",
-		StateKey:        mainWindowStateKey,
-		URL:             "/",
-		TitleBarStyle:   mygo.TitleBarHidden,
-		TitleBarHeight:  titleBarHeight,
+	opts := mygo.WindowOptions{
+		Title: "Nicole", Width: defaultWindowSize.Width, Height: defaultWindowSize.Height,
+		MinWidth: 640, MinHeight: 480, BackgroundColor: "light-dark(#f8f8f7, #131318)",
+		StateKey: mainWindowStateKey, URL: "/", TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: titleBarHeight,
 	}
 	if runtime.GOOS == "darwin" {
-		options.TrafficLightPosition = &mygo.Point{X: trafficLightX, Y: trafficLightY}
+		opts.TrafficLightPosition = &mygo.Point{X: trafficLightX, Y: trafficLightY}
 	}
-	return options
+	return opts
 }
 
 type windowStateStore struct {
@@ -42,65 +30,47 @@ type windowStateStore struct {
 	workArea func() mygo.Rectangle
 }
 
-var _ mygo.WindowStateStore = (*windowStateStore)(nil)
-
 func startupWindowStateStore() (*windowStateStore, error) {
 	filePath, err := startupUserDataPath(windowStateFile)
 	if err != nil {
 		return nil, err
 	}
-	return &windowStateStore{
-		filePath: filePath,
-		workArea: cursorScreenWorkArea,
-	}, nil
-}
-
-func cursorScreenWorkArea() mygo.Rectangle {
-	display := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
-	if display.WorkArea.Width <= 0 || display.WorkArea.Height <= 0 {
-		display = mygo.Screen.PrimaryDisplay()
-	}
-	return display.WorkArea
+	return &windowStateStore{filePath: filePath, workArea: func() mygo.Rectangle {
+		d := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
+		if d.WorkArea.Width <= 0 || d.WorkArea.Height <= 0 {
+			d = mygo.Screen.PrimaryDisplay()
+		}
+		return d.WorkArea
+	}}, nil
 }
 
 func (s *windowStateStore) LoadWindowStates() (map[string]mygo.WindowState, error) {
 	states, err := readWindowStates(s.filePath)
-	if err != nil {
-
-		states = nil
-	}
-	if states == nil {
+	if err != nil || states == nil {
 		states = map[string]mygo.WindowState{}
 	}
 	states[mainWindowStateKey] = centerWindow(states[mainWindowStateKey], s.workArea(), defaultWindowSize)
 	return states, nil
 }
-
 func (s *windowStateStore) SaveWindowStates(states map[string]mygo.WindowState) error {
 	return writeJSONFileAtomic(s.filePath, states)
 }
-
 func readWindowStates(filePath string) (map[string]mygo.WindowState, error) {
-	states, ok, err := readJSONFileWithBackup[map[string]mygo.WindowState]("window-state", filePath)
-	if err != nil || !ok {
-		return nil, err
-	}
-	return states, nil
+	states, _, err := readJSONFileWithBackup[map[string]mygo.WindowState]("window-state", filePath)
+	return states, err
 }
 
 func centerWindow(saved mygo.WindowState, area mygo.Rectangle, fallback mygo.Size) mygo.WindowState {
-	width, height := saved.Width, saved.Height
-	if width <= 0 || height <= 0 {
-		width, height = fallback.Width, fallback.Height
+	w, h := saved.Width, saved.Height
+	if w <= 0 || h <= 0 {
+		w, h = fallback.Width, fallback.Height
 	}
 	if area.Width > 0 {
-		width = min(width, area.Width)
+		w = min(w, area.Width)
 	}
 	if area.Height > 0 {
-		height = min(height, area.Height)
+		h = min(h, area.Height)
 	}
-	saved.Width, saved.Height = width, height
-	saved.X = area.X + max(area.Width-width, 0)/2
-	saved.Y = area.Y + max(area.Height-height, 0)/2
+	saved.Width, saved.Height, saved.X, saved.Y = w, h, area.X+max(area.Width-w, 0)/2, area.Y+max(area.Height-h, 0)/2
 	return saved
 }

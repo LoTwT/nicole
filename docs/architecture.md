@@ -53,7 +53,7 @@ internal/
     window_state.go       窗口选项与状态
     *_test.go             与实现同包的后端测试
 src/
-  App.vue                 单窗口外壳：装订册布局、多标签文档模型、自动保存、外部变化与主题
+  App.vue                 单窗口外壳：装订册布局、多标签文档模型、自动保存、外部变化/恢复横幅与主题
   main.ts                 挂载 Vue
   style.css               Tailwind、主题和字体变量
   styles/                 八套双极性代码高亮主题配色表（code-themes.css）
@@ -71,7 +71,7 @@ src/
     line-endings.ts       换行风格检测与写回
     link-navigation.ts    链接地址语义、工作区路径分类与标题锚点
     outline.ts            大纲标题过滤、活动章节与布局阈值
-    paths.ts              工作区相对路径解析、URL 段编码、路径拆分与主目录缩写
+    paths.ts              工作区相对路径解析与可见性守卫、标准相对链接路径计算、URL 段编码、路径拆分与主目录缩写
     platform.ts           平台判断、平台文字与本地化标签
     recent-layout.ts      开始写作页最近文件夹胶囊的均衡分行计算
     recovery.ts           副本计时器与恢复时间格式
@@ -82,7 +82,7 @@ src/
     writing-preferences.ts  写作偏好默认值与归一化、阅读排版范围裁剪、字数阅读统计与 CSS 作用域编译
     frontmatter.ts        YAML 表单草稿与 CST 局部修改
     document-export.ts    安全 HTML、资源内嵌与导出样式快照
-    link-references.ts    标准 Markdown 链接路径与重命名引用规划
+    link-references.ts    重命名引用规划（按需动态加载）
     scroll-synchronization.ts  源行/比例双向同步与监听生命周期
     use-crash-recovery.ts 崩溃恢复副本队列、代际失效、扫描与恢复对话框控制器
     use-global-shortcuts.ts  窗口级四段 keydown 捕获/冒泡路由、IME 保护与 Esc 浮层优先级
@@ -113,7 +113,6 @@ src/
     TopBar.vue            多标签标签栏与排序、模式切换、侧栏与大纲入口
     StatusBar.vue         字数与阅读时间、保存状态与临时提示、侧栏不可见时的主题与设置按钮
     ComparisonPane.vue    安全的只读文档对照、目标选择与链接转交
-    AppBanner.vue         外部修改、删除、保存失败和恢复内容横幅
     AppDialog.vue         模态对话框、焦点陷阱与焦点恢复
     CommandPalette.vue    命令、文件和标题三种模式的命令面板
     FindReplacePanel.vue  正文宿主右上角的查找替换面板
@@ -130,9 +129,7 @@ src/
     TablePreview.vue      工作区可见 CSV/TSV 文件的只读表格与原文预览
     NoFilePlaceholder.vue 工作区已打开但无活动文件时的占位页
     NonMarkdownPlaceholder.vue  不可预览的非 Markdown 文件占位页（含缺失态与启动器禁用提示）
-    SettingsView.vue      全局设置页（分类导航、响应式折叠、外观、文件树、编辑与写作、快捷键、关于）
-    WritingSettings.vue   长文写作开关、阅读排版尺寸与受限阅读 CSS
-    ShortcutSettings.vue  快捷键搜索过滤、平台键位录制、冲突替换与重置面板
+    SettingsView.vue      全局设置页（分类导航、响应式折叠、外观、文件树、长文写作与受限阅读 CSS、快捷键录制/冲突替换与重置、关于）
     FrontmatterDialog.vue  元数据字段表单、显式应用与取消
     TableDialog.vue       GFM 表格可视化行列、对齐与单元格编辑模态对话框
     Outline.vue           大纲列表、定点跳转与当前章节
@@ -313,7 +310,7 @@ Go（internal/app/，由根目录 main.go 启动）
 
 因此：
 
-- 渲染出来的 HTML 一律先经过 DOMPurify 清洗。
+- 渲染出来的 HTML 一律先经过 DOMPurify 清洗；预览 HTML、内联 SVG 与受限阅读 CSS 在检测 `url(...)`、`image-set(...)`、`@import` 等外部资源原语时，同时核对空白替换与零宽剥离注释两种归一化结果，阻断借 `red/**/url(...)`、`0/**/image-set(...)` 等注释切分词法绕过外部资源拦截。
 - 沙箱 iframe 可能会额外起进程，尽量不用。
 - Go 的文件服务限制见[工作区与文件](specs/workspace.md#路径守卫)。工作区内的读取、写入和文件操作都以 `os.OpenRoot` 的根为边界，并在操作前用 `filepath.EvalSymlinks` 确认目标仍在工作区内；文件树操作不能借 `..`、绝对路径、盘符路径或符号链接越出根目录。
 - 全文搜索只接受 generation、查询和两个选项，没有路径或根目录参数；Go 用 `os.Root` 扫描当前根，打开文件时逐级核对目录和文件身份，跳过枚举后变成符号链接或非普通文件的条目，并跳过隐藏目录和 `node_modules`。返回的行片段有长度上限，完整行、结束行和匹配只发送固定长度指纹。切换工作区后旧搜索按 generation 停止，页面也不能把单文件授权当成搜索范围。见[搜索](specs/workspace.md#搜索)。
@@ -332,7 +329,7 @@ Go（internal/app/，由根目录 main.go 启动）
 - 协议只接受 `.png`、`.jpg`、`.jpeg`、`.gif`、`.webp`、`.svg`，只接受 GET 和 HEAD；路径经过与文件读写相同的检查并用 `os.Root` 打开，越界、隐藏目录、`node_modules`、符号链接逃逸和目录都返回 404。
 - 响应显式设置 `Content-Type`、`X-Content-Type-Options: nosniff` 和 `Cache-Control: private, no-cache`，不会把伪装成图片的 HTML 当页面执行；URL 中的 `generation` 保证切换工作区不命中旧目录缓存，同时允许对原地修改的图片重新校验生效。
 - **顶层导航与宿主信任边界**：MyGo 默认把自定义协议、`file:` 和 `about:` 页面当作可调用 Go 方法的受信任页面。主窗口通过 `OnWillNavigate` 只放行应用自身前端源 `mygo://localhost`（开发模式下额外放行当前 Vite `devUrl` 源），取消 `nicole-image:`、`file:`、`about:`、`data:`、`blob:` 与外部 `http(s):` 等其余顶层导航，并通过 `SetWindowOpenHandler` 拒绝打开新窗口，既防止本地文件或图片协议借导航取得 Go IPC 权限，也避免拖拽或原生链接动作在未触发 `OnClose` 保存前卸载页面。PDF 导出的隐藏打印窗口同时启用临时会话与 `PageOptions.Untrusted`（并锁定 `about:blank`、拒绝新窗口），使 `about:blank` 打印页不能调用 Go IPC 或接收广播事件，宿主自身的 `EvalContext` 与 `PrintToPDF` 仍正常工作；导出保存对话框以 `CallerWindow(ctx)` 绑定发起窗口。
-- **SVG**：SVG 可能内嵌脚本。页面只用 `<img>` 加载图片；导入时去掉 BOM、XML 声明、注释和 DOCTYPE 后要求第一个元素是 `<svg`。协议响应同时设置 `Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; sandbox`，即使直接访问 SVG，脚本也不会执行，外部资源和内嵌对象也不会加载。因此允许显示工作区里的 SVG，但禁止它成为可执行页面。
+- **SVG**：SVG 可能内嵌脚本。页面只用 `<img>` 加载图片；导入时去掉 BOM、XML 声明（禁止在 `?>` 前出现 `>` 以防 HTML5 提前闭合处理指令）、合法 XML 注释（拒绝 `<!-->`、`<!--->`、`--!>` 及内部含 `--` 的多义注释）和 DOCTYPE（内部子集仅允许单双引号字面量且深度有界）后要求第一个元素是 `<svg`。协议响应同时设置 `Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; sandbox`，即使直接访问 SVG，脚本也不会执行，外部资源和内嵌对象也不会加载。因此允许显示工作区里的 SVG，但禁止它成为可执行页面。
 
 ## 主要风险
 

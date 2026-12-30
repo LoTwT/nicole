@@ -1,233 +1,144 @@
-import { encodePathSegment, resolveWorkspaceRelativePath } from "./app/paths";
+import { encodePathSegment, isVisibleWorkspacePath, resolveWorkspaceRelativePath } from "./app/paths";
 
 export const IMAGE_SCHEME = "nicole-image";
-
 const IMAGE_ORIGIN = `${IMAGE_SCHEME}://localhost`;
 const ABSOLUTE_URL = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
-
-function imageExtension(name: string): string | null {
-  const dot = name.lastIndexOf(".");
-  if (dot <= 0) return null;
-  const extension = name.slice(dot + 1).toLowerCase();
-  return IMAGE_EXTENSIONS.has(extension) ? extension : null;
-}
-
-type ImageSource =
-  | { kind: "remote"; url: string }
-  | { kind: "local"; path: string };
-
-export function hasMarkdownDestinationShell(source: string): boolean {
-  const trimmed = source.trim();
-  return (
-    trimmed.length >= 2 && trimmed.startsWith("<") && trimmed.endsWith(">")
-  );
-}
-
-export function parseMarkdownDestination(source: string): string {
-  const trimmed = source.trim();
-  return hasMarkdownDestinationShell(trimmed)
-    ? trimmed.slice(1, -1)
-    : trimmed;
-}
-
 const DESTINATION_SPACE_OR_CONTROL = /[\u0000-\u0020\u007F]/;
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
+const CHARACTER_REFERENCE = /^&(?:#([0-9]+)|#[xX]([0-9A-Fa-f]+)|([A-Za-z][A-Za-z0-9]+));/;
+const XML_ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" };
+
+const namedEntityCache = new Map<string, string | null>();
+let entityDecoder: HTMLDivElement | null = null;
+
+function hasImageExtension(path: string): boolean {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && IMAGE_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+}
+
+const isEscapedPunct = (v: string, i: number) => v[i] === "\\" && i + 1 < v.length && ASCII_PUNCTUATION.test(v[i + 1]!);
+
+export function parseMarkdownDestination(source: string): string {
+  const t = source.trim();
+  return t.length >= 2 && t.startsWith("<") && t.endsWith(">") ? t.slice(1, -1) : t;
+}
+
+export function decodeCharacterReference(reference: string): string | null {
+  const numeric = /^&#(?:([0-9]+)|[xX]([0-9A-Fa-f]+));$/.exec(reference);
+  if (numeric) {
+    const code = Number.parseInt(numeric[1] ?? numeric[2]!, numeric[1] ? 10 : 16);
+    return !Number.isFinite(code) || code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? null : String.fromCodePoint(code);
+  }
+  const fast = XML_ENTITIES[reference];
+  if (fast !== undefined) return fast;
+  if (!/^&[A-Za-z][A-Za-z0-9]+;$/.test(reference)) return null;
+  if (namedEntityCache.has(reference)) return namedEntityCache.get(reference)!;
+  if (typeof document === "undefined") return null;
+  (entityDecoder ??= document.createElement("div")).innerHTML = `<span data-entity="${reference}"></span>`;
+  const decoded = entityDecoder.firstElementChild?.getAttribute("data-entity") ?? "";
+  const result = decoded === reference ? null : decoded;
+  if (namedEntityCache.size >= 1024) namedEntityCache.clear();
+  namedEntityCache.set(reference, result);
+  return result;
+}
+
+export function decodeLinkDestination(source: string): string {
+  const value = parseMarkdownDestination(source);
+  if (!value.includes("\\") && !value.includes("&")) return value;
+  let result = "";
+  for (let i = 0; i < value.length; i++) {
+    if (isEscapedPunct(value, i)) { result += value[++i]!; continue; }
+    if (value[i] === "&") {
+      const m = CHARACTER_REFERENCE.exec(value.slice(i));
+      const decoded = m ? decodeCharacterReference(m[0]) : null;
+      if (m && decoded !== null) { result += decoded; i += m[0].length - 1; continue; }
+    }
+    result += value[i]!;
+  }
+  return result;
+}
 
 function endsWithOddBackslashes(value: string): boolean {
   let count = 0;
-  for (let index = value.length - 1; index >= 0; index--) {
-    if (value[index] !== "\\") break;
-    count += 1;
-  }
+  for (let i = value.length - 1; i >= 0 && value[i] === "\\"; i--) count++;
   return count % 2 === 1;
 }
 
 function hasBalancedDestinationParens(value: string): boolean {
   let depth = 0;
-  for (let index = 0; index < value.length; index++) {
-    const character = value[index]!;
-    if (
-      character === "\\" &&
-      index + 1 < value.length &&
-      ASCII_PUNCTUATION.test(value[index + 1]!)
-    ) {
-      index += 1;
-      continue;
-    }
-    if (character === "(") depth += 1;
-    else if (character === ")") {
-      depth -= 1;
-      if (depth < 0) return false;
-    }
+  for (let i = 0; i < value.length; i++) {
+    if (isEscapedPunct(value, i)) i++;
+    else if (value[i] === "(") depth++;
+    else if (value[i] === ")" && --depth < 0) return false;
   }
   return depth === 0;
 }
 
-function isBareMarkdownDestination(value: string): boolean {
-  return (
-    value !== "" &&
-    !value.startsWith("<") &&
-    !DESTINATION_SPACE_OR_CONTROL.test(value) &&
-    !endsWithOddBackslashes(value) &&
-    hasBalancedDestinationParens(value)
-  );
-}
-
 function escapeAngleDestination(value: string): string {
-  const source = endsWithOddBackslashes(value)
-    ? `${value.slice(0, -1)}%5C`
-    : value;
+  const source = endsWithOddBackslashes(value) ? `${value.slice(0, -1)}%5C` : value;
   let result = "";
-  for (let index = 0; index < source.length; index++) {
-    const character = source[index]!;
-    if (
-      character === "\\" &&
-      index + 1 < source.length &&
-      ASCII_PUNCTUATION.test(source[index + 1]!)
-    ) {
-      result += character + source[index + 1]!;
-      index += 1;
-      continue;
-    }
-    if (
-      character === "<" ||
-      character === ">" ||
-      character === "\n" ||
-      character === "\r" ||
-      /[\u0000-\u001F\u007F]/.test(character)
-    ) {
-      result += `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`;
-      continue;
-    }
-    result += character;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]!;
+    if (isEscapedPunct(source, i)) result += ch + source[++i]!;
+    else if (ch === "<" || ch === ">" || /[\u0000-\u001F\u007F]/.test(ch)) {
+      result += `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`;
+    } else result += ch;
   }
   return result;
 }
 
-export function formatMarkdownDestination(
-  value: string,
-  options: { explicitEmpty?: boolean } = {},
-): string {
+export function formatMarkdownDestination(value: string, options: { explicitEmpty?: boolean } = {}): string {
   if (value === "") return options.explicitEmpty ? "<>" : "";
-  if (isBareMarkdownDestination(value)) return value;
-  return `<${escapeAngleDestination(value)}>`;
+  const isBare = !value.startsWith("<") && !DESTINATION_SPACE_OR_CONTROL.test(value) && !endsWithOddBackslashes(value) && hasBalancedDestinationParens(value);
+  return isBare ? value : `<${escapeAngleDestination(value)}>`;
 }
 
-function resolveImageSource(
-  src: string,
-  docPath: string | null,
-): ImageSource | null {
-  const trimmed = parseMarkdownDestination(src);
-  if (trimmed === "") return null;
-
+function resolveImageSource(src: string, docPath: string | null): { kind: "remote"; url: string } | { kind: "local"; path: string } | null {
+  const trimmed = decodeLinkDestination(src);
+  if (!trimmed) return null;
   const scheme = ABSOLUTE_URL.exec(trimmed)?.[1]?.toLowerCase();
   if (scheme !== undefined) {
-    if (scheme === "http" || scheme === "https") {
-      return { kind: "remote", url: trimmed };
-    }
-    if (scheme === "data" && /^data:image\//i.test(trimmed)) {
-      return { kind: "remote", url: trimmed };
-    }
-    return null;
+    return scheme === "http" || scheme === "https" || (scheme === "data" && /^data:image\//i.test(trimmed)) ? { kind: "remote", url: trimmed } : null;
   }
-  if (trimmed.startsWith("//") || trimmed.includes("#")) return null;
-  if (docPath === null || docPath === "") return null;
-
+  if (trimmed.startsWith("//") || trimmed.includes("#") || !docPath) return null;
   const resolved = resolveWorkspaceRelativePath(trimmed, docPath);
-  if (resolved === null) return null;
-  const segments = resolved.split("/");
-
-  for (let index = 0; index < segments.length - 1; index++) {
-    const part = segments[index]!;
-    if (part.startsWith(".") || part.toLowerCase() === "node_modules") return null;
-  }
-  const name = segments[segments.length - 1];
-  if (name === undefined || imageExtension(name) === null) return null;
-
-  return { kind: "local", path: resolved };
+  return resolved && isVisibleWorkspacePath(resolved) && hasImageExtension(resolved) ? { kind: "local", path: resolved } : null;
 }
 
-export function workspaceImageUrl(
-  workspacePath: string,
-  generation: number,
-): string | null {
-  if (!Number.isSafeInteger(generation) || generation <= 0) return null;
-  if (
-    workspacePath === "" ||
-    workspacePath.startsWith("/") ||
-    workspacePath.includes("\\") ||
-    workspacePath.includes(":")
-  ) {
+export function workspaceImageUrl(workspacePath: string, generation: number): string | null {
+  if (!Number.isSafeInteger(generation) || generation <= 0 || !isVisibleWorkspacePath(workspacePath) || !hasImageExtension(workspacePath)) {
     return null;
   }
-  const segments = workspacePath.split("/");
-  for (let index = 0; index < segments.length; index++) {
-    const part = segments[index]!;
-    if (part === "" || part === "." || part === "..") return null;
-    if (
-      index < segments.length - 1 &&
-      (part.startsWith(".") || part.toLowerCase() === "node_modules")
-    ) {
-      return null;
-    }
-  }
-  const name = segments[segments.length - 1];
-  if (name === undefined || imageExtension(name) === null) return null;
-  return `${IMAGE_ORIGIN}/${generation}/${segments
-    .map((part) => encodeURIComponent(part))
-    .join("/")}`;
+  return `${IMAGE_ORIGIN}/${generation}/${workspacePath.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-export function isWorkspacePreviewableImage(workspacePath: string): boolean {
-  return workspaceImageUrl(workspacePath, 1) !== null;
+export const isWorkspacePreviewableImage = (workspacePath: string): boolean => workspaceImageUrl(workspacePath, 1) !== null;
+
+export function resolveImageUrl(src: string, docPath: string | null, generation: number): string | null {
+  const s = resolveImageSource(src, docPath);
+  return !s ? null : s.kind === "remote" ? s.url : workspaceImageUrl(s.path, generation);
 }
 
-export function resolveImageUrl(
-  src: string,
-  docPath: string | null,
-  generation: number,
-): string | null {
-  const source = resolveImageSource(src, docPath);
-  if (source === null) return null;
-  if (source.kind === "remote") return source.url;
-  return workspaceImageUrl(source.path, generation);
-}
-
-export function resolveLocalImagePath(
-  src: string,
-  docPath: string | null,
-): string | null {
-  const source = resolveImageSource(src, docPath);
-  return source?.kind === "local" ? source.path : null;
+export function resolveLocalImagePath(src: string, docPath: string | null): string | null {
+  const s = resolveImageSource(src, docPath);
+  return s?.kind === "local" ? s.path : null;
 }
 
 export function formatImageDestination(raw: string): string {
   const trimmed = parseMarkdownDestination(raw);
-  if (trimmed === "" || trimmed.startsWith("//") || ABSOLUTE_URL.test(trimmed)) {
-    return trimmed;
-  }
+  if (!trimmed || trimmed.startsWith("//") || ABSOLUTE_URL.test(trimmed)) return trimmed;
   const suffixAt = trimmed.search(/[?#]/);
   const pathPart = suffixAt === -1 ? trimmed : trimmed.slice(0, suffixAt);
   const suffix = suffixAt === -1 ? "" : trimmed.slice(suffixAt);
-  const segments = pathPart.split("/");
   const encoded: string[] = [];
-  for (const part of segments) {
-    if (part === "" || part === "." || part === "..") {
-      encoded.push(part);
-      continue;
-    }
-    let decoded: string;
+  for (const part of pathPart.split("/")) {
+    if (part === "" || part === "." || part === "..") { encoded.push(part); continue; }
     try {
-      decoded = decodeURIComponent(part);
-    } catch {
-      return trimmed;
-    }
-    if (decoded === "." || decoded === "..") {
-      encoded.push(part);
-      continue;
-    }
-    encoded.push(encodePathSegment(decoded));
+      const decoded = decodeURIComponent(part);
+      encoded.push(decoded === "." || decoded === ".." ? part : encodePathSegment(decoded));
+    } catch { return trimmed; }
   }
   return encoded.join("/") + suffix;
 }

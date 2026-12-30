@@ -1,23 +1,38 @@
+import { markdown } from "@codemirror/lang-markdown";
+import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { forAll, forAllAsync } from "../test-property";
 import { readFrontmatter, applyFrontmatter } from "../app/frontmatter";
-import { headingAnchorIds, visibleHeadingText } from "../app/link-navigation";
-import { compileReadingCSS } from "../app/writing-preferences";
+import {
+  classifyLinkDestination,
+  findHeadingByFragment,
+  headingAnchorIds,
+  visibleHeadingText,
+} from "../app/link-navigation";
+import {
+  compileReadingCSS,
+  defaultWritingPreferences,
+} from "../app/writing-preferences";
+import { useSettingsStore } from "../app/use-settings-store";
 import {
   planLinkReferenceUpdates,
   renamedReferencePath,
 } from "../app/link-references";
 import { resolveWorkspaceRelativePath } from "../app/paths";
 import { formatCommands } from "../commands/format";
+import { createImageInsertion } from "../image-insertion";
 import {
   formatImageDestination,
   formatMarkdownDestination,
   parseMarkdownDestination,
+  resolveImageUrl,
+  resolveLocalImagePath,
   workspaceImageUrl,
 } from "../image-url";
-import { htmlToMarkdown } from "./paste";
+import { createEditor } from "./index";
+import { escapeMarkdownLinkText, htmlToMarkdown } from "./paste";
 import { renderMermaid } from "./rendering/engines";
 import { renderMarkdownPreview } from "./rendering/preview";
 import { sanitizePreview, sanitizeSvg } from "./rendering/sanitize";
@@ -403,5 +418,157 @@ describe("links, sanitization, frontmatter, and formatting properties", () => {
       expect(result.markdown).not.toContain(`//${host}`);
       expect(result.markdown).toBe("click");
     });
+  });
+
+  it("CSS comment-token smuggling is blocked across sanitizePreview, sanitizeSvg, and compileReadingCSS (#120)", () => {
+    const smuggled = [
+      `background-color: red/**/url("https://evil.example/a.png")`,
+      `background: 0/**/image-set("https://evil.example/a.png" 1x)`,
+      `background: 0/**/-webkit-image-set("a.png" 1x)`,
+      `background-color: red/*x*/image("https://evil.example/a.png")`,
+    ];
+    for (const decl of smuggled) {
+      expect(sanitizePreview(`<div style='${decl}'>x</div>`)).not.toMatch(/style=/i);
+      const svg = sanitizeSvg(
+        `<svg xmlns="http://www.w3.org/2000/svg"><style>rect{${decl}}</style><rect style='${decl}'/></svg>`,
+      );
+      expect(svg).not.toMatch(/<style|style=/i);
+      expect(compileReadingCSS(`p { ${decl}; }`).error).not.toBeNull();
+    }
+  });
+
+  it("resolveImageUrl/resolveLocalImagePath match classifyLinkDestination on escaped parens and entities, and heading anchors handle ref-links & emoji (#117, #118)", () => {
+    const cases = [
+      { raw: String.raw`assets/fig\(1\).png`, expected: "assets/fig(1).png" },
+      { raw: "assets/a&amp;b.png", expected: "assets/a&b.png" },
+      { raw: "assets/photo%201.png", expected: "assets/photo 1.png" },
+      { raw: "<assets/my (1).png>", expected: "assets/my (1).png" },
+    ];
+    for (const tc of cases) {
+      expect(resolveLocalImagePath(tc.raw, "notes/doc.md")).toBe(`notes/${tc.expected}`);
+      expect(resolveImageUrl(tc.raw, "doc.md", 3)).toBe(workspaceImageUrl(tc.expected, 3));
+      const classified = classifyLinkDestination(tc.raw, {
+        kind: "workspace",
+        path: "doc.md",
+        root: "/ws",
+      });
+      expect(classified).toEqual({ kind: "workspace-file", path: tc.expected, fragment: null });
+    }
+
+    expect(visibleHeadingText("[API][ref] and [Guide][]")).toBe("API and Guide");
+    const emojiHeadings = [
+      { level: 1 as const, text: "🚀", position: 0, line: 1 },
+      { level: 2 as const, text: "🎉", position: 5, line: 2 },
+      { level: 2 as const, text: "Intro", position: 10, line: 3 },
+    ];
+    expect(headingAnchorIds(emojiHeadings)).toEqual(["", "", "intro"]);
+    expect(findHeadingByFragment(emojiHeadings, "")).toBeNull();
+    expect(findHeadingByFragment(emojiHeadings, "intro")?.line).toBe(3);
+  });
+
+  it("escapeMarkdownLinkText preserves valid single Link AST across backslashes, brackets, and inline code, createImageInsertion cleans stale tickets, and settingsWriteQueue guards rollback (#113, #117)", async () => {
+    const parts = ["a", "[", "]", "\\", "\\[", "`x]y`", "`a`", "foo(1)", "中文"];
+    forAll(150, 0x113e, (rng) => {
+      const raw = Array.from({ length: rng.int(1, 5) }, () => rng.pick(parts))
+        .join("")
+        .replace(/\r|\n/g, "");
+      const escaped = escapeMarkdownLinkText(raw);
+      const md = `[${escaped}](https://example.com)`;
+      const st = EditorState.create({ doc: md, extensions: [markdown()] });
+      const tree = ensureSyntaxTree(st, st.doc.length, 1000)!;
+      let linkEnd = -1;
+      tree.iterate({
+        enter(n) {
+          if (n.name === "Link" && n.from === 0) linkEnd = n.to;
+        },
+      });
+      expect(linkEnd, `raw=${JSON.stringify(raw)} md=${md}`).toBe(md.length);
+    });
+
+    const tableHtml = `<table><tr><th>H</th></tr><tr><td><a href="https://example.com">a|b\\</a></td></tr></table>`;
+    const converted = htmlToMarkdown(tableHtml).markdown;
+    expect(converted).toContain("\\|");
+    expect(converted).toContain("\\\\](https://example.com)");
+
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const handle = createEditor({ parent, doc: "hello", mode: "live" });
+    try {
+      handle.setReadOnly(true);
+      expect(handle.createInsertionTicket(0, 0)).toBeNull();
+      handle.setReadOnly(false);
+
+      const released: unknown[] = [];
+      let gen = 1;
+      const fakeEditor = {
+        containsPoint: () => true,
+        createInsertionTicket: () => ({ id: 1 }) as never,
+        insertImages: vi.fn((ticket, imgs) => {
+          if (imgs.length === 0) released.push(ticket);
+        }),
+      } as never;
+      const insertion = createImageInsertion({
+        getEditor: () => fakeEditor,
+        getFile: () => null,
+        getGeneration: () => gen,
+      });
+      insertion.handlePaste({ id: 99 } as never);
+      gen = 2;
+      expect(released.length).toBe(1);
+    } finally {
+      handle.destroy();
+      parent.remove();
+    }
+
+    let failFirst = true;
+    const savedThemes: string[] = [];
+    const store = useSettingsStore({
+      onError: () => {},
+      matchMedia: () =>
+        ({
+          matches: false,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+      storage: { getItem: () => null, removeItem: () => {} },
+      backend: {
+        getSettings: async () => ({
+          writingPreferences: defaultWritingPreferences(),
+          theme: "system",
+          codeTheme: "default",
+          background: { imageFile: "", detectedTheme: "", opacity: 0.18, fit: "cover", position: "center" },
+          editorMode: "live",
+          outlineVisible: false,
+          formatToolbarVisible: false,
+          showAllFiles: true,
+          hideMarkdownExtension: false,
+          uiFont: "",
+          readingFont: "",
+          codeFont: "",
+          slashEnabled: { live: true, immersive: true, source: true },
+          sidebarWidth: 252,
+          recentFolders: [],
+          expandedFolders: {},
+        }),
+        setTheme: async (next) => {
+          await Promise.resolve();
+          if (failFirst) {
+            failFirst = false;
+            throw new Error("transient disk error");
+          }
+          savedThemes.push(next);
+        },
+      },
+    });
+    try {
+      await store.loadSettings();
+      store.chooseTheme("dark");
+      store.chooseTheme("light");
+      await store.flushPendingWrites();
+      expect(store.theme.value).toBe("light");
+      expect(savedThemes).toEqual(["light"]);
+    } finally {
+      store.dispose();
+    }
   });
 });

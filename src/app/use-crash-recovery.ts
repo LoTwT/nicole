@@ -1,50 +1,15 @@
 import { nextTick, ref, type ComputedRef, type Ref } from "vue";
-
 import { assessDocumentSize } from "../editor/large-document";
-import {
-  deleteRecovery,
-  discardRecovery,
-  listRecovery,
-  restoreRecoverySingleFile,
-  saveRecovery,
-  type RecoveryCopy,
-  type RecoveryItem,
-  type RecoveryListing,
-} from "../services/backend";
+import * as backendSvc from "../services/backend";
+import type { RecoveryCopy, RecoveryItem, RecoveryListing } from "../services/backend";
 import { errorText } from "./format";
-import {
-  detectLineEndings,
-  normalizeLineEndings,
-  type LineEnding,
-} from "./line-endings";
-import {
-  createRecoveryTimers,
-  formatRecoveryTime,
-  type RecoveryDialogItem,
-} from "./recovery";
-import {
-  isDirty,
-  isDocumentTab,
-  type DocumentTabModel,
-  type TabModel,
-} from "./tabs";
+import { detectLineEndings, normalizeLineEndings, type LineEnding } from "./line-endings";
+import { sameFilePath } from "./paths";
+import { createRecoveryTimers, formatRecoveryTime, type RecoveryDialogItem } from "./recovery";
+import { isDirty, isDocumentTab, isEditableTab, type DocumentTabModel, type TabModel } from "./tabs";
 import { describeWordDifference } from "./word-count";
 
 export const RECOVERY_OPERATION_TIMEOUT_MS = 5000;
-
-export interface RecoveryDialogState {
-  items: RecoveryDialogItem[];
-  raw: RecoveryItem[];
-  otherFolders: number;
-}
-
-interface RecoveryWriteState {
-  written: string | null;
-  writtenBaselineUnconfirmed: boolean | null;
-  writing: boolean;
-  queued: boolean;
-}
-
 export interface RecoveryBackend {
   saveRecovery: (copy: RecoveryCopy, generation: number) => Promise<string>;
   deleteRecovery: (id: string, generation: number) => Promise<void>;
@@ -52,712 +17,292 @@ export interface RecoveryBackend {
   listRecovery: (generation: number) => Promise<RecoveryListing>;
   restoreRecoverySingleFile: (id: string) => Promise<unknown>;
 }
+export interface CrashRecoveryWorkspace { root: string; generation: number }
 
-export interface CrashRecoveryWorkspace {
-  root: string;
-  generation: number;
-}
-
-export interface CrashRecoveryOptions {
-  backend?: Partial<RecoveryBackend>;
-  tabs: Ref<TabModel[]>;
-  activeTabId: Ref<number | null>;
-  currentMarkdown: ComputedRef<DocumentTabModel | null>;
-  workspace: Ref<CrashRecoveryWorkspace | null>;
-  findTab: (id: number | null) => TabModel | null;
-  findOpenTabForWorkspacePath: (
-    root: string,
-    path: string,
-  ) => DocumentTabModel | undefined;
-  makeMarkdownTab: (
-    kind: "workspace" | "single",
-    path: string,
-    name: string,
-    text: string,
-    options?: { generation?: number },
-  ) => DocumentTabModel;
-  insertTab: (tab: DocumentTabModel) => void;
-  activateTab: (id: number, focus?: boolean) => Promise<unknown>;
-  clearTabSaveTimers: (tabId: number) => void;
-  scheduleAutosave: (tabId: number) => void;
-  rescheduleDirtyTabs: () => void;
-  saveTab: (
-    tabId: number,
-    force?: boolean,
-    revisionAtRequest?: number,
-  ) => Promise<boolean>;
-  replaceActiveEditorDocument: (text: string) => void;
-  focusEditor: () => void;
-  onBeforeShowDialog: () => void;
-  showNotice: (text: string, tone: "danger") => void;
-}
-
-function sameFilePath(left: string, right: string): boolean {
-  return left.replace(/\\/g, "/") === right.replace(/\\/g, "/");
-}
-
-function asLineEnding(value: string): LineEnding {
-  return value === "\r\n" || value === "\r" ? value : "\n";
-}
-
-function recoveryKindFor(tab: TabModel): "workspace" | "single" | null {
-  if (tab.kind === "workspace") {
-    return "workspace";
-  }
-  if (tab.kind === "single") {
-    return "single";
-  }
-  return null;
-}
-
-export function needsRecoveryCopy(tab: TabModel): boolean {
-  if (!isDocumentTab(tab)) return false;
-  return (
-    recoveryKindFor(tab) !== null &&
-    (isDirty(tab) || tab.externalState === "deleted")
-  );
-}
+export const needsRecoveryCopy = (tab: TabModel): boolean =>
+  isEditableTab(tab) && (isDirty(tab) || tab.externalState === "deleted");
 
 export function presentRecoveryItem(item: RecoveryItem): RecoveryDialogItem {
-  let note: string;
-  if (!item.restorable) {
-    note = item.reason ? `无法恢复（${item.reason}）` : "无法恢复";
-  } else if (item.diskState === "changed") {
-    note = "磁盘上的文件已更改";
-  } else if (item.diskState === "missing") {
-    note = "文件已不存在";
-  } else {
-    note = describeWordDifference(item.text, item.diskText);
-  }
-  return {
-    id: item.id,
-    name: item.name,
-    location: item.path,
-    time: formatRecoveryTime(item.savedAt),
-    note,
-    unable: !item.restorable,
-  };
+  const note = !item.restorable
+    ? item.reason ? `无法恢复（${item.reason}）` : "无法恢复"
+    : item.diskState === "changed" ? "磁盘上的文件已更改"
+    : item.diskState === "missing" ? "文件已不存在"
+    : describeWordDifference(item.text, item.diskText);
+  return { id: item.id, name: item.name, location: item.path, time: formatRecoveryTime(item.savedAt), note, unable: !item.restorable };
 }
 
-export function useCrashRecovery(options: CrashRecoveryOptions) {
-  const api: RecoveryBackend = {
-    saveRecovery,
-    deleteRecovery,
-    discardRecovery,
-    listRecovery,
-    restoreRecoverySingleFile,
-    ...options.backend,
-  };
-
-  const recoveryDialog = ref<RecoveryDialogState | null>(null);
+export function useCrashRecovery(options: {
+  backend?: Partial<RecoveryBackend>;
+  tabs: Ref<TabModel[]>; activeTabId: Ref<number | null>;
+  currentMarkdown: ComputedRef<DocumentTabModel | null>; workspace: Ref<CrashRecoveryWorkspace | null>;
+  findTab: (id: number | null) => TabModel | null;
+  findOpenTabForWorkspacePath: (root: string, path: string) => DocumentTabModel | undefined;
+  makeMarkdownTab: (kind: "workspace" | "single", path: string, name: string, text: string, opts?: { generation?: number }) => DocumentTabModel;
+  insertTab: (tab: DocumentTabModel) => void; activateTab: (id: number, focus?: boolean) => Promise<unknown>;
+  clearTabSaveTimers: (tabId: number) => void; scheduleAutosave: (tabId: number) => void; rescheduleDirtyTabs: () => void;
+  saveTab: (tabId: number, force?: boolean, revisionAtRequest?: number) => Promise<boolean>;
+  replaceActiveEditorDocument: (text: string) => void; focusEditor: () => void;
+  onBeforeShowDialog: () => void; showNotice: (text: string, tone: "danger") => void;
+}) {
+  const api: RecoveryBackend = { ...backendSvc, ...options.backend };
+  const recoveryDialog = ref<{ items: RecoveryDialogItem[]; raw: RecoveryItem[]; otherFolders: number } | null>(null);
   const recoveryChecking = ref(false);
-  const recoveryWrites = new Map<number, RecoveryWriteState>();
-  const recoveryEpoch = new Map<number, number>();
-  const pendingRecoveryOperations = new Set<Promise<unknown>>();
-  const recoveryTicker = createRecoveryTimers((id) => onRecoveryDue(id));
-  let recoveryClosed: Promise<void> | null = null;
-  let resolveRecoveryClosed: (() => void) | null = null;
-  let recoveryApplying = false;
+  const writes = new Map<number, { written: string | null; unconfirmed: boolean | null; writing: boolean; queued: boolean }>();
+  const epochs = new Map<number, number>();
+  const pendingOps = new Set<Promise<unknown>>();
+  const ticker = createRecoveryTimers((id) => {
+    const tab = options.findTab(id);
+    if (tab === null || !needsRecoveryCopy(tab)) return false;
+    writeRecoveryCopy(id);
+    return true;
+  });
+  let recoveryClosed: Promise<void> | null = null, resolveClosed: (() => void) | null = null, applying = false;
 
-  function recoveryGeneration(): number {
-    return options.workspace.value?.generation ?? 0;
-  }
-
-  function recoveryPayload(tab: TabModel): RecoveryCopy | null {
-    if (!isDocumentTab(tab)) return null;
-    const kind = recoveryKindFor(tab);
-    if (kind === null) {
-      return null;
-    }
-    const root = kind === "workspace" ? (options.workspace.value?.root ?? "") : "";
-    if (kind === "workspace" && root === "") {
-      return null;
-    }
-    return {
-      kind,
-      root,
-      path: tab.path,
-      lineEnding: tab.lineEnding,
-      text: tab.text,
-      baselineUnconfirmed: tab.externalState !== "none" || tab.restored,
-    };
-  }
-
+  const recoveryGeneration = () => options.workspace.value?.generation ?? 0;
   function trackRecovery<T>(promise: Promise<T>): Promise<T> {
-    pendingRecoveryOperations.add(promise);
-    void promise
-      .finally(() => {
-        pendingRecoveryOperations.delete(promise);
-      })
-      .catch(() => {});
+    pendingOps.add(promise);
+    void promise.finally(() => pendingOps.delete(promise)).catch(() => {});
     return promise;
   }
 
-  async function waitForRecoveryOperations(
-    timeoutMs = Number.POSITIVE_INFINITY,
-  ): Promise<boolean> {
-    if (timeoutMs <= 0) {
-      return pendingRecoveryOperations.size === 0;
-    }
-    const deadline = Number.isFinite(timeoutMs)
-      ? Date.now() + timeoutMs
-      : Number.POSITIVE_INFINITY;
-    while (pendingRecoveryOperations.size > 0) {
+  async function waitForRecoveryOperations(timeoutMs = Number.POSITIVE_INFINITY): Promise<boolean> {
+    if (timeoutMs <= 0) return pendingOps.size === 0;
+    const deadline = Number.isFinite(timeoutMs) ? Date.now() + timeoutMs : Number.POSITIVE_INFINITY;
+    while (pendingOps.size > 0) {
       const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        return false;
-      }
-      const pending = [...pendingRecoveryOperations];
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      try {
-        const settled = Promise.allSettled(pending).then(() => undefined);
-        if (deadline === Number.POSITIVE_INFINITY) {
-          await settled;
-        } else {
-          await Promise.race([
-            settled,
-            new Promise<void>((resolve) => {
-              timer = setTimeout(resolve, remaining);
-            }),
-          ]);
-        }
-      } finally {
-        if (timer !== null) {
-          clearTimeout(timer);
-        }
+      if (remaining <= 0) return false;
+      const settled = Promise.allSettled([...pendingOps]);
+      if (!Number.isFinite(deadline)) await settled;
+      else {
+        let timer!: ReturnType<typeof setTimeout>;
+        await Promise.race([settled, new Promise((r) => { timer = setTimeout(r, remaining); })]);
+        clearTimeout(timer);
       }
     }
     return true;
   }
 
-  async function waitForDialogClosed(): Promise<void> {
-    while (recoveryDialog.value !== null) {
-      const wait = recoveryClosed;
-      if (wait === null) {
-        return;
-      }
-      await wait;
-    }
-  }
+  const waitForDialogClosed = async () => { while (recoveryDialog.value !== null && recoveryClosed !== null) await recoveryClosed; };
 
   function tabInRecoveryDialog(tab: TabModel): boolean {
-    const state = recoveryDialog.value;
-    if (state === null) {
-      return false;
-    }
-    if (tab.kind === "workspace") {
-      const root = options.workspace.value?.root ?? "";
-      return state.raw.some(
-        (item) =>
-          item.kind === "workspace" &&
-          item.root === root &&
-          item.path === tab.path,
-      );
-    }
-    if (tab.kind === "single") {
-      return state.raw.some(
-        (item) => item.kind === "single" && sameFilePath(item.path, tab.path),
-      );
-    }
-    return false;
+    const raw = recoveryDialog.value?.raw;
+    if (!raw) return false;
+    const root = options.workspace.value?.root ?? "";
+    return tab.kind === "workspace"
+      ? raw.some((i) => i.kind === "workspace" && i.root === root && i.path === tab.path)
+      : tab.kind === "single" && raw.some((i) => i.kind === "single" && sameFilePath(i.path, tab.path));
   }
 
   function closeRecoveryDialog() {
     recoveryDialog.value = null;
-    const resolve = resolveRecoveryClosed;
-    resolveRecoveryClosed = null;
-    recoveryClosed = null;
+    const resolve = resolveClosed;
+    resolveClosed = null; recoveryClosed = null;
     resolve?.();
     options.rescheduleDirtyTabs();
   }
 
-  function onRecoveryDue(tabId: number): boolean {
-    const tab = options.findTab(tabId);
-    if (tab === null || !needsRecoveryCopy(tab)) {
-      return false;
-    }
-    writeRecoveryCopy(tabId);
-    return true;
-  }
-
-  function startRecoveryTimer(tabId: number) {
-    recoveryTicker.start(tabId);
-  }
-
-  function stopAllRecoveryTimers() {
-    recoveryTicker.stopAll();
-  }
-
-  function deleteRecoveryForTab(tab: TabModel) {
-    if (!isDocumentTab(tab)) return;
-    const id = tab.recoveryId;
-    tab.recoveryId = null;
-    if (id === null) {
-      return;
-    }
-    void trackRecovery(
-      api.deleteRecovery(id, tab.kind === "workspace" ? tab.generation : 0),
-    ).catch((error) => {
-      console.warn("recovery: could not remove copy", error);
-    });
-  }
-
   function forgetRecoveryForTab(tab: TabModel) {
     if (!isDocumentTab(tab)) return;
-    recoveryTicker.stop(tab.id);
-    recoveryWrites.delete(tab.id);
-    recoveryEpoch.set(tab.id, (recoveryEpoch.get(tab.id) ?? 0) + 1);
-    deleteRecoveryForTab(tab);
+    ticker.stop(tab.id); writes.delete(tab.id);
+    epochs.set(tab.id, (epochs.get(tab.id) ?? 0) + 1);
+    const id = tab.recoveryId;
+    tab.recoveryId = null;
+    if (id !== null) {
+      void trackRecovery(api.deleteRecovery(id, tab.kind === "workspace" ? tab.generation : 0))
+        .catch((error) => console.warn("recovery: could not remove copy", error));
+    }
   }
 
-  function pruneClosedTabRecovery(tabId: number) {
-    recoveryTicker.stop(tabId);
-    recoveryWrites.delete(tabId);
-    recoveryEpoch.delete(tabId);
-  }
+  const pruneClosedTabRecovery = (tabId: number) => { ticker.stop(tabId); writes.delete(tabId); epochs.delete(tabId); };
 
   function writeRecoveryCopy(tabId: number) {
     const tab = options.findTab(tabId);
-    if (tab === null || !isDocumentTab(tab) || !needsRecoveryCopy(tab)) {
-      return;
-    }
-    const payload = recoveryPayload(tab);
-    if (payload === null) {
-      return;
-    }
-    let state = recoveryWrites.get(tabId);
-    if (state === undefined) {
-      state = {
-        written: null,
-        writtenBaselineUnconfirmed: null,
-        writing: false,
-        queued: false,
-      };
-      recoveryWrites.set(tabId, state);
-    }
-    if (state.writing) {
-      state.queued = true;
-      return;
-    }
-    const baselineUnconfirmed = payload.baselineUnconfirmed === true;
-    if (
-      state.written === payload.text &&
-      state.writtenBaselineUnconfirmed === baselineUnconfirmed
-    ) {
-      return;
-    }
+    if (tab === null || !isEditableTab(tab) || !needsRecoveryCopy(tab)) return;
+    const root = tab.kind === "workspace" ? (options.workspace.value?.root ?? "") : "";
+    if (tab.kind === "workspace" && !root) return;
+    const unconfirmed = tab.externalState !== "none" || tab.restored;
+    const payload: RecoveryCopy = {
+      kind: tab.kind, root, path: tab.path, lineEnding: tab.lineEnding, text: tab.text, baselineUnconfirmed: unconfirmed,
+    };
+    let state = writes.get(tabId);
+    if (!state) { state = { written: null, unconfirmed: null, writing: false, queued: false }; writes.set(tabId, state); }
+    if (state.writing) { state.queued = true; return; }
+    if (state.written === payload.text && state.unconfirmed === unconfirmed) return;
     state.writing = true;
-    const captured = { ...payload };
-    const generation = tab.kind === "workspace" ? tab.generation : 0;
-    const epoch = recoveryEpoch.get(tabId) ?? 0;
-    void trackRecovery(api.saveRecovery(captured, generation))
-      .then((id) => {
-        const current = options.findTab(tabId);
+    const generation = tab.kind === "workspace" ? tab.generation : 0, epoch = epochs.get(tabId) ?? 0;
+    void (async () => {
+      try {
+        const id = await trackRecovery(api.saveRecovery(payload, generation));
+        const cur = options.findTab(tabId);
         if (
-          (recoveryEpoch.get(tabId) ?? 0) !== epoch ||
-          current === null ||
-          !isDocumentTab(current) ||
-          current.kind !== tab.kind ||
-          current.path !== captured.path ||
-          !needsRecoveryCopy(current)
+          (epochs.get(tabId) ?? 0) !== epoch || cur === null || !isDocumentTab(cur) ||
+          cur.kind !== tab.kind || cur.path !== payload.path || !needsRecoveryCopy(cur)
         ) {
-          if (
-            current === null ||
-            !isDocumentTab(current) ||
-            current.recoveryId !== id
-          ) {
-            void trackRecovery(api.deleteRecovery(id, generation)).catch(
-              () => {},
-            );
+          if (cur === null || !isDocumentTab(cur) || cur.recoveryId !== id) {
+            void trackRecovery(api.deleteRecovery(id, generation)).catch(() => {});
           }
           return;
         }
-        current.recoveryId = id;
-        const currentState = recoveryWrites.get(tabId);
-        if (currentState !== undefined) {
-          currentState.written = captured.text;
-          currentState.writtenBaselineUnconfirmed =
-            captured.baselineUnconfirmed === true;
-        }
-      })
-      .catch((error) => {
-        console.warn("recovery: could not write copy", error);
-      })
-      .finally(() => {
-        const currentState = recoveryWrites.get(tabId);
-        if (currentState === undefined) {
-          return;
-        }
-        currentState.writing = false;
-        const current = options.findTab(tabId);
-        if (
-          currentState.queued &&
-          current !== null &&
-          needsRecoveryCopy(current)
-        ) {
-          currentState.queued = false;
-          writeRecoveryCopy(tabId);
-        } else {
-          currentState.queued = false;
-        }
-      });
-  }
-
-  function writeAllRecoveryCopies() {
-    for (const tab of options.tabs.value) {
-      if (needsRecoveryCopy(tab)) {
-        writeRecoveryCopy(tab.id);
+        cur.recoveryId = id;
+        const cs = writes.get(tabId);
+        if (cs) { cs.written = payload.text; cs.unconfirmed = unconfirmed; }
+      } catch (error) { console.warn("recovery: could not write copy", error); }
+      finally {
+        const cs = writes.get(tabId);
+        if (!cs) return;
+        const { queued } = cs;
+        cs.writing = false; cs.queued = false;
+        const cur = options.findTab(tabId);
+        if (queued && cur !== null && needsRecoveryCopy(cur)) writeRecoveryCopy(tabId);
       }
-    }
+    })();
   }
 
+  const writeAllRecoveryCopies = () => { for (const t of options.tabs.value) if (needsRecoveryCopy(t)) writeRecoveryCopy(t.id); };
   function resumeRecoveryCopies(closing: readonly TabModel[]) {
-    for (const tab of closing) {
-      const current = options.findTab(tab.id);
-      if (current === null || !needsRecoveryCopy(current)) {
-        continue;
-      }
-      startRecoveryTimer(current.id);
-      writeRecoveryCopy(current.id);
+    for (const t of closing) {
+      const cur = options.findTab(t.id);
+      if (cur !== null && needsRecoveryCopy(cur)) { ticker.start(cur.id); writeRecoveryCopy(cur.id); }
     }
   }
-
-  async function resumeRecoveryCopiesAfterPending(
-    closing: readonly TabModel[],
-  ) {
-    while (pendingRecoveryOperations.size > 0) {
-      await Promise.allSettled([...pendingRecoveryOperations]);
-    }
-    for (const tab of closing) {
-      const state = recoveryWrites.get(tab.id);
-      if (state !== undefined) {
-        state.written = null;
-        state.writtenBaselineUnconfirmed = null;
-      }
-    }
+  async function resumeRecoveryCopiesAfterPending(closing: readonly TabModel[]) {
+    while (pendingOps.size > 0) await Promise.allSettled([...pendingOps]);
+    for (const t of closing) { const s = writes.get(t.id); if (s) { s.written = null; s.unconfirmed = null; } }
     resumeRecoveryCopies(closing);
   }
 
   async function maybeShowRecoveryDialog() {
-    if (recoveryChecking.value || recoveryDialog.value !== null) {
-      return;
-    }
+    if (recoveryChecking.value || recoveryDialog.value !== null) return;
     recoveryChecking.value = true;
-    const generation = recoveryGeneration();
+    const gen = recoveryGeneration();
     try {
-      const listing = await api.listRecovery(generation);
-      if (recoveryGeneration() !== generation) {
-        return;
-      }
-      if (listing.items.length === 0) {
-        return;
-      }
-      recoveryClosed = new Promise<void>((resolve) => {
-        resolveRecoveryClosed = resolve;
-      });
+      const listing = await api.listRecovery(gen);
+      if (recoveryGeneration() !== gen || !listing.items.length) return;
+      recoveryClosed = new Promise<void>((resolve) => { resolveClosed = resolve; });
       options.onBeforeShowDialog();
-      recoveryDialog.value = {
-        items: listing.items.map(presentRecoveryItem),
-        raw: listing.items,
-        otherFolders: listing.otherFolders,
-      };
-    } catch (error) {
-      console.warn("recovery: could not list copies", error);
-    } finally {
-      recoveryChecking.value = false;
-    }
+      recoveryDialog.value = { items: listing.items.map(presentRecoveryItem), raw: listing.items, otherFolders: listing.otherFolders };
+    } catch (error) { console.warn("recovery: could not list copies", error); }
+    finally { recoveryChecking.value = false; }
   }
 
   async function discardRecoveryCopies() {
     const state = recoveryDialog.value;
-    if (state === null || recoveryApplying) {
-      return;
-    }
-    recoveryApplying = true;
-    try {
-      await trackRecovery(
-        api.discardRecovery(
-          state.raw.map((item) => item.id),
-          recoveryGeneration(),
-        ),
-      );
-      closeRecoveryDialog();
-    } catch (error) {
-      options.showNotice(`无法丢弃恢复内容：${errorText(error)}`, "danger");
-    } finally {
-      recoveryApplying = false;
-    }
+    if (state === null || applying) return;
+    applying = true;
+    try { await trackRecovery(api.discardRecovery(state.raw.map((i) => i.id), recoveryGeneration())); closeRecoveryDialog(); }
+    catch (error) { options.showNotice(`无法丢弃恢复内容：${errorText(error)}`, "danger"); }
+    finally { applying = false; }
   }
 
-  function setRecoveredContent(
-    tab: DocumentTabModel,
-    item: RecoveryItem,
-    mode: "review" | "restore",
-    existing: boolean,
-  ) {
+  function setRecoveredContent(tab: DocumentTabModel, item: RecoveryItem, mode: "review" | "restore", existing: boolean) {
     options.clearTabSaveTimers(tab.id);
-    recoveryTicker.stop(tab.id);
-    recoveryWrites.delete(tab.id);
-    recoveryEpoch.set(tab.id, (recoveryEpoch.get(tab.id) ?? 0) + 1);
-
+    ticker.stop(tab.id);
+    epochs.set(tab.id, (epochs.get(tab.id) ?? 0) + 1);
     const text = normalizeLineEndings(item.text);
-    recoveryWrites.set(tab.id, {
-      written: text,
-      writtenBaselineUnconfirmed: mode === "review",
-      writing: false,
-      queued: false,
-    });
-
-    const itemDiskText =
-      item.diskState === "missing" ? "" : normalizeLineEndings(item.diskText);
+    writes.set(tab.id, { written: text, unconfirmed: mode === "review", writing: false, queued: false });
+    const itemDiskText = item.diskState === "missing" ? "" : normalizeLineEndings(item.diskText);
     const diskText = existing ? tab.originalText : itemDiskText;
-    let diskState: "same" | "changed" | "missing";
-    if (!existing) {
-      diskState =
-        item.diskState === "missing"
-          ? "missing"
-          : item.diskState === "same"
-            ? "same"
-            : "changed";
-    } else if (item.diskState === "missing") {
-      diskState = "missing";
-    } else if (itemDiskText === diskText) {
-      diskState = item.diskState === "same" ? "same" : "changed";
-    } else if (tab.externalState === "none" && !isDirty(tab)) {
-      diskState = text === diskText ? "same" : "changed";
-    } else {
-      diskState = "changed";
-    }
-    const detected = existing
-      ? { ending: tab.lineEnding, mixed: tab.mixedLineEndings }
-      : item.diskState === "missing"
-        ? { ending: asLineEnding(item.lineEnding), mixed: false }
-        : detectLineEndings(item.diskText);
-
-    const active = tab.id === options.activeTabId.value;
-    tab.text = text;
-    const assessment = assessDocumentSize(text);
-    tab.largeDocument = assessment;
-    if (assessment.tier === "normal") {
-      tab.largeWarningDismissed = false;
-    }
-    tab.originalText = diskText;
-    tab.lineEnding = detected.ending;
-    tab.mixedLineEndings = detected.mixed;
-    tab.saveError = null;
-    tab.saveErrorDetail = null;
-    tab.externalState =
-      diskState === "missing"
-        ? "deleted"
-        : diskState === "changed"
-          ? "modified"
-          : "none";
-    tab.revision += 1;
-    tab.restored = mode === "review";
-    tab.savePhase = tab.restored
-      ? "paused"
-      : detected.mixed
-        ? "mixed"
-        : "editing";
-    tab.recoveryId = item.id;
-    if (!active) {
-      tab.snapshot = null;
-    }
-    if (active) {
-      options.replaceActiveEditorDocument(text);
-    }
+    const diskState = item.diskState === "missing" ? "missing"
+      : !existing || itemDiskText === diskText ? (item.diskState === "same" ? "same" : "changed")
+      : tab.externalState === "none" && !isDirty(tab) && text === diskText ? "same" : "changed";
+    const ending = (item.lineEnding === "\r\n" || item.lineEnding === "\r" ? item.lineEnding : "\n") as LineEnding;
+    const detected = existing ? { ending: tab.lineEnding, mixed: tab.mixedLineEndings }
+      : item.diskState === "missing" ? { ending, mixed: false } : detectLineEndings(item.diskText);
+    const active = tab.id === options.activeTabId.value, assessment = assessDocumentSize(text);
+    Object.assign(tab, {
+      text, largeDocument: assessment, originalText: diskText,
+      ...(assessment.tier === "normal" ? { largeWarningDismissed: false } : {}),
+      lineEnding: detected.ending, mixedLineEndings: detected.mixed, saveError: null, saveErrorDetail: null,
+      externalState: diskState === "missing" ? "deleted" : diskState === "changed" ? "modified" : "none",
+      revision: tab.revision + 1, restored: mode === "review",
+      savePhase: mode === "review" ? "paused" : detected.mixed ? "mixed" : "editing",
+      recoveryId: item.id, ...(active ? {} : { snapshot: null }),
+    });
+    if (active) options.replaceActiveEditorDocument(text);
   }
 
-  async function applyRecoveryItem(
-    item: RecoveryItem,
-    mode: "review" | "restore",
-  ): Promise<TabModel | null> {
+  async function applyRecoveryItem(item: RecoveryItem, mode: "review" | "restore"): Promise<TabModel | null> {
     if (!item.restorable) return null;
-    let existing: DocumentTabModel | undefined;
-    let tabOptions: { generation?: number } | undefined;
+    let existing: DocumentTabModel | undefined, tabOpts: { generation?: number } | undefined;
     if (item.kind === "workspace") {
-      const current = options.workspace.value;
-      if (current === null || current.root !== item.root) return null;
-      existing = options.findOpenTabForWorkspacePath(current.root, item.path);
-      tabOptions = { generation: current.generation };
+      const cur = options.workspace.value;
+      if (!cur || cur.root !== item.root) return null;
+      existing = options.findOpenTabForWorkspacePath(cur.root, item.path);
+      tabOpts = { generation: cur.generation };
     } else {
-      try {
-        await api.restoreRecoverySingleFile(item.id);
-      } catch {
-        return null;
-      }
-      existing = options.tabs.value.find(
-        (tab): tab is DocumentTabModel =>
-          isDocumentTab(tab) &&
-          tab.kind === "single" &&
-          sameFilePath(tab.path, item.path),
-      );
+      try { await api.restoreRecoverySingleFile(item.id); } catch { return null; }
+      existing = options.tabs.value.find((t): t is DocumentTabModel => isDocumentTab(t) && t.kind === "single" && sameFilePath(t.path, item.path));
     }
-    if (existing !== undefined) {
-      if (isDirty(existing) && existing.recoveryId === null) return null;
-      setRecoveredContent(existing, item, mode, true);
-      await options.activateTab(existing.id, false);
-      return existing;
-    }
-    const tab = options.makeMarkdownTab(
-      item.kind === "workspace" ? "workspace" : "single",
-      item.path,
-      item.name,
-      item.text,
-      tabOptions,
-    );
-    setRecoveredContent(tab, item, mode, false);
-    options.insertTab(tab);
+    if (existing !== undefined && isDirty(existing) && existing.recoveryId === null) return null;
+    const tab = existing ?? options.makeMarkdownTab(item.kind === "workspace" ? "workspace" : "single", item.path, item.name, item.text, tabOpts);
+    setRecoveredContent(tab, item, mode, existing !== undefined);
+    if (!existing) options.insertTab(tab);
     await options.activateTab(tab.id, false);
     return tab;
   }
 
   async function finishRecovery(mode: "review" | "restore") {
     const state = recoveryDialog.value;
-    if (state === null || recoveryApplying) {
-      return;
-    }
-    recoveryApplying = true;
-    const generation = recoveryGeneration();
-    const autosave: number[] = [];
-    const skipped: string[] = [];
+    if (state === null || applying) return;
+    applying = true;
+    const gen = recoveryGeneration(), autosave: number[] = [], skipped: string[] = [];
     try {
       let listing: RecoveryListing;
-      try {
-        listing = await api.listRecovery(generation);
-      } catch (error) {
-        options.showNotice(`无法确认恢复内容：${errorText(error)}`, "danger");
-        return;
+      try { listing = await api.listRecovery(gen); }
+      catch (error) { options.showNotice(`无法确认恢复内容：${errorText(error)}`, "danger"); return; }
+      if (recoveryGeneration() !== gen) return;
+      const latest = new Map(listing.items.map((i) => [i.id, i]));
+      for (const orig of state.raw) {
+        const item = latest.get(orig.id), tab = item ? await applyRecoveryItem(item, mode) : null;
+        if (!item || !tab) skipped.push((item ?? orig).name);
+        else if (mode === "restore" && item.diskState === "same") autosave.push(tab.id);
       }
-      if (recoveryGeneration() !== generation) {
-        return;
-      }
-      const latest = new Map(listing.items.map((item) => [item.id, item]));
-      for (const original of state.raw) {
-        const item = latest.get(original.id);
-        if (item === undefined) {
-          skipped.push(original.name);
-          continue;
-        }
-        const tab = await applyRecoveryItem(item, mode);
-        if (tab === null) {
-          skipped.push(item.name);
-          continue;
-        }
-        if (mode === "restore" && item.diskState === "same") {
-          autosave.push(tab.id);
-        }
-      }
-    } finally {
-      recoveryApplying = false;
-    }
+    } finally { applying = false; }
     closeRecoveryDialog();
     for (const id of autosave) {
       const tab = options.findTab(id);
-      if (
-        tab !== null &&
-        isDocumentTab(tab) &&
-        isDirty(tab) &&
-        !tab.restored
-      ) {
-        options.scheduleAutosave(id);
-      }
+      if (tab !== null && isDocumentTab(tab) && isDirty(tab) && !tab.restored) options.scheduleAutosave(id);
     }
-    if (skipped.length > 0) {
-      options.showNotice(`有 ${skipped.length} 个文件无法恢复`, "danger");
-    }
+    if (skipped.length > 0) options.showNotice(`有 ${skipped.length} 个文件无法恢复`, "danger");
     await nextTick();
     options.focusEditor();
   }
 
-  async function latestRecoveryItem(
-    id: string,
-    generation: number,
-  ): Promise<RecoveryItem | null> {
-    const listing = await api.listRecovery(generation);
-    return listing.items.find((item) => item.id === id) ?? null;
-  }
-
-  function applyRecoveryDiskChange(tab: TabModel, item: RecoveryItem) {
-    if (!isDocumentTab(tab)) return;
-    options.clearTabSaveTimers(tab.id);
-    recoveryTicker.stop(tab.id);
-    const missing = item.diskState === "missing";
-    const detected = missing
-      ? { ending: tab.lineEnding, mixed: false }
-      : detectLineEndings(item.diskText);
-    tab.originalText = missing ? "" : normalizeLineEndings(item.diskText);
-    tab.lineEnding = detected.ending;
-    tab.mixedLineEndings = detected.mixed;
-    tab.externalState = missing ? "deleted" : "modified";
-    tab.restored = false;
-    tab.revision += 1;
-    tab.savePhase = detected.mixed ? "mixed" : "editing";
-  }
-
   async function keepRestoredContent() {
     const tab = options.currentMarkdown.value;
-    if (tab === null) {
-      return;
-    }
-    const revision = tab.revision;
-    const recoveryId = tab.recoveryId;
+    if (tab === null) return;
+    const { revision, recoveryId } = tab;
     if (recoveryId !== null) {
-      const generation = recoveryGeneration();
       let item: RecoveryItem | null;
-      try {
-        item = await latestRecoveryItem(recoveryId, generation);
-      } catch (error) {
-        options.showNotice(`无法确认磁盘状态：${errorText(error)}`, "danger");
-        return;
-      }
-      const current = options.findTab(tab.id);
-      if (
-        current === null ||
-        !isDocumentTab(current) ||
-        current.recoveryId !== recoveryId
-      ) {
-        return;
-      }
-      if (current.revision !== revision || current.externalState !== "none") {
-        current.restored = false;
-        return;
-      }
-      if (
-        item !== null &&
-        (!item.restorable ||
-          item.diskState === "missing" ||
-          normalizeLineEndings(item.diskText) !== current.originalText)
-      ) {
-        applyRecoveryDiskChange(current, item);
+      try { item = (await api.listRecovery(recoveryGeneration())).items.find((i) => i.id === recoveryId) ?? null; }
+      catch (error) { options.showNotice(`无法确认磁盘状态：${errorText(error)}`, "danger"); return; }
+      const cur = options.findTab(tab.id);
+      if (cur === null || !isDocumentTab(cur) || cur.recoveryId !== recoveryId) return;
+      if (cur.revision !== revision || cur.externalState !== "none") { cur.restored = false; return; }
+      if (item !== null && (!item.restorable || item.diskState === "missing" || normalizeLineEndings(item.diskText) !== cur.originalText)) {
+        options.clearTabSaveTimers(cur.id);
+        ticker.stop(cur.id);
+        const missing = item.diskState === "missing";
+        const detected = missing ? { ending: cur.lineEnding, mixed: false } : detectLineEndings(item.diskText);
+        Object.assign(cur, {
+          originalText: missing ? "" : normalizeLineEndings(item.diskText),
+          lineEnding: detected.ending, mixedLineEndings: detected.mixed,
+          externalState: missing ? "deleted" : "modified", restored: false,
+          revision: cur.revision + 1, savePhase: detected.mixed ? "mixed" : "editing",
+        });
         return;
       }
     }
     tab.restored = false;
-    if (tab.savePhase === "paused") {
-      tab.savePhase = tab.saveError === null ? "editing" : "failed";
-    }
+    if (tab.savePhase === "paused") tab.savePhase = tab.saveError === null ? "editing" : "failed";
     void options.saveTab(tab.id, true, revision);
   }
 
   return {
-    recoveryDialog,
-    recoveryChecking,
-    needsRecoveryCopy,
-    waitForRecoveryOperations,
-    waitForDialogClosed,
-    tabInRecoveryDialog,
-    startRecoveryTimer,
-    stopAllRecoveryTimers,
-    forgetRecoveryForTab,
-    pruneClosedTabRecovery,
-    writeRecoveryCopy,
-    writeAllRecoveryCopies,
-    resumeRecoveryCopies,
-    resumeRecoveryCopiesAfterPending,
-    maybeShowRecoveryDialog,
-    discardRecoveryCopies,
-    finishRecovery,
-    keepRestoredContent,
+    recoveryDialog, recoveryChecking, needsRecoveryCopy, waitForRecoveryOperations,
+    waitForDialogClosed, tabInRecoveryDialog, startRecoveryTimer: (id: number) => ticker.start(id),
+    stopAllRecoveryTimers: () => ticker.stopAll(), forgetRecoveryForTab, pruneClosedTabRecovery,
+    writeRecoveryCopy, writeAllRecoveryCopies, resumeRecoveryCopies, resumeRecoveryCopiesAfterPending,
+    maybeShowRecoveryDialog, discardRecoveryCopies, finishRecovery, keepRestoredContent,
   };
 }

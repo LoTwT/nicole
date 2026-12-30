@@ -1,3 +1,4 @@
+import { forceParsing, syntaxTreeAvailable } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { createApp, defineComponent, h, nextTick, ref } from "vue";
 import { afterEach, beforeAll, beforeEach, vi } from "vitest";
@@ -261,6 +262,15 @@ export async function settle() {
   for (let index = 0; index < 20; index++) {
     await Promise.resolve();
     await nextTick();
+  }
+  const element = appState.host?.querySelector<HTMLElement>(".cm-editor");
+  const view = element ? EditorView.findFromDOM(element) : null;
+  if (view) {
+    const vpTo = Math.min(3000, view.state.doc.length);
+    if (!syntaxTreeAvailable(view.state, vpTo)) {
+      forceParsing(view, vpTo, 500);
+      await nextTick();
+    }
   }
 }
 
@@ -1028,6 +1038,7 @@ export function setupAppTestHarness(options?: { preloadLazy?: boolean }) {
         import("./components/Outline.vue"),
         import("./components/WorkspaceSearch.vue"),
         import("./app/frontmatter"),
+        import("./app/link-references"),
         import("./components/FrontmatterDialog.vue"),
         import("./components/TableDialog.vue"),
         import("./components/UnusedImagesDialog.vue"),

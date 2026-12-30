@@ -5,214 +5,86 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = join(root, "THIRD-PARTY-LICENSES.md");
-
-const extraPackages = ["@ayingott/theme", "tailwindcss", "vite"];
-
 const targets = ["darwin/arm64", "darwin/amd64", "windows/amd64", "linux/amd64"];
+const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const normalizeText = (t) => t.replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").trim();
 
-function run(command, args, options = {}) {
-  const result = spawnSync(command, args, {
-    cwd: root,
-    encoding: "utf8",
-    env: { ...process.env, ...options.env },
-  });
-  if (result.status !== 0) {
-    process.stderr.write(result.stdout ?? "");
-    process.stderr.write(result.stderr ?? "");
-    throw new Error(`${command} ${args.join(" ")} failed with ${result.status}`);
+function run(command, args, env) {
+  const res = spawnSync(command, args, { cwd: root, encoding: "utf8", env: { ...process.env, ...env } });
+  if (res.status !== 0) {
+    process.stderr.write((res.stdout ?? "") + (res.stderr ?? ""));
+    throw new Error(`${command} ${args.join(" ")} failed with ${res.status}`);
   }
-  return result.stdout;
+  return res.stdout;
 }
 
-function normalizeText(text) {
-  return text
-    .replace(/\r\n/g, "\n")
-    .replace(/[ \t]+$/gm, "")
-    .trim();
-}
-
-function compare(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function licenseIdentifier(pkg) {
-  return typeof pkg.license === "string" && pkg.license.trim()
-    ? pkg.license.trim()
-    : "unknown";
-}
-
-function packageLicense(name) {
-  const dir = join(root, "node_modules", name);
-  const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-  const file = readdirSync(dir)
-    .filter((entry) => /^(license|licence|copying)/i.test(entry))
-    .sort(compare)[0];
-  if (!file) {
-    throw new Error(`${name} has no license file`);
-  }
-  return {
-    name,
-    version: pkg.version ?? "0.0.0",
-    identifier: licenseIdentifier(pkg),
-    text: normalizeText(readFileSync(join(dir, file), "utf8")),
-  };
-}
-
-function frontendEntries() {
-  const entries = JSON.parse(
-    readFileSync(join(root, "dist", ".vite", "licenses.json"), "utf8"),
-  );
-  const seen = new Set(entries.map((entry) => `${entry.name}@${entry.version}`));
-  for (const name of extraPackages) {
-    const entry = packageLicense(name);
-    const key = `${entry.name}@${entry.version}`;
-    if (!seen.has(key)) {
-      entries.push(entry);
-      seen.add(key);
-    }
-  }
-  entries.sort((a, b) => compare(a.name, b.name) || compare(a.version, b.version));
-  return entries;
-}
-
-function goModules() {
-  const modules = new Map();
-  for (const target of targets) {
-    const [goos, goarch] = target.split("/");
-    const stdout = run(
-      "go",
-      [
-        "list",
-        "-deps",
-        "-f",
-        "{{with .Module}}{{if .Version}}{{.Path}}@{{.Version}}{{end}}{{end}}",
-        ".",
-      ],
-      { env: { CGO_ENABLED: "0", GOOS: goos, GOARCH: goarch } },
-    );
-    for (const key of stdout.split("\n").map((line) => line.trim()).filter(Boolean)) {
-      if (!modules.has(key)) {
-        modules.set(key, new Set());
-      }
-      modules.get(key).add(target);
-    }
-  }
-
-  const dirs = new Map();
-  for (const line of run("go", [
-    "list",
-    "-m",
-    "-f",
-    "{{.Path}}@{{.Version}}\t{{.Dir}}",
-    "all",
-  ]).split("\n")) {
-    const [key, dir] = line.replace(/\r$/, "").split("\t");
-    if (key && dir) {
-      dirs.set(key, dir);
-    }
-  }
-
-  return [...modules.keys()].sort(compare).map((key) => {
-    const dir = dirs.get(key);
-    if (!dir) {
-      throw new Error(`no module directory for ${key}`);
-    }
-    const files = readdirSync(dir)
-      .filter((entry) => /^(license|licence|copying|notice|patents)(\..*)?$/i.test(entry))
-      .sort(compare);
-    if (files.length === 0) {
-      throw new Error(`${key} has no license file`);
-    }
-    return {
-      key,
-      targets: [...modules.get(key)].sort(compare),
-      files: files.map((file) => ({
-        name: file,
-        text: normalizeText(readFileSync(join(dir, file), "utf8")),
-      })),
-    };
-  });
-}
-
-function goStandardLibrary() {
-  const goroot = run("go", ["env", "GOROOT"]).trim();
-  const version = run("go", ["env", "GOVERSION"]).trim();
-  const files = readdirSync(goroot)
-    .filter((entry) => /^(license|patents)(\..*)?$/i.test(entry))
-    .sort(compare);
-  return {
-    version,
-    files: files.map((file) => ({
-      name: file,
-      text: normalizeText(readFileSync(join(goroot, file), "utf8")),
-    })),
-  };
-}
+const readDirTexts = (dir, pattern) =>
+  readdirSync(dir).filter((e) => pattern.test(e)).sort(compare).map((name) => ({ name, text: normalizeText(readFileSync(join(dir, name), "utf8")) }));
 
 let skipBuild = false;
 for (const arg of process.argv.slice(2)) {
-  if (arg === "--skip-build") {
-    skipBuild = true;
-  } else {
+  if (arg === "--skip-build") skipBuild = true;
+  else {
     process.stderr.write(`ERROR: unknown argument: ${arg}\n`);
     process.exit(1);
   }
 }
 
 const licenseManifest = join(root, "dist", ".vite", "licenses.json");
-if (!skipBuild) {
-  run("bun", ["run", "vite", "build"]);
-} else if (!existsSync(licenseManifest)) {
-  process.stderr.write(
-    `ERROR: ${licenseManifest} not found; run vite build first or omit --skip-build\n`,
-  );
+if (!skipBuild) run("bun", ["run", "vite", "build"]);
+else if (!existsSync(licenseManifest)) {
+  process.stderr.write(`ERROR: ${licenseManifest} not found; run vite build first or omit --skip-build\n`);
   process.exit(1);
 }
 
-const frontend = frontendEntries();
-const modules = goModules();
-const stdlib = goStandardLibrary();
+const entries = JSON.parse(readFileSync(licenseManifest, "utf8"));
+const seen = new Set(entries.map((e) => `${e.name}@${e.version}`));
+for (const name of ["@ayingott/theme", "tailwindcss", "vite"]) {
+  const dir = join(root, "node_modules", name);
+  const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  const file = readDirTexts(dir, /^(license|licence|copying)/i)[0];
+  if (!file) throw new Error(`${name} has no license file`);
+  const identifier = typeof pkg.license === "string" && pkg.license.trim() ? pkg.license.trim() : "unknown";
+  const entry = { name, version: pkg.version ?? "0.0.0", identifier, text: file.text };
+  if (!seen.has(`${entry.name}@${entry.version}`)) {
+    entries.push(entry);
+    seen.add(`${entry.name}@${entry.version}`);
+  }
+}
+entries.sort((a, b) => compare(a.name, b.name) || compare(a.version, b.version));
+
+const moduleTargets = new Map();
+for (const target of targets) {
+  const [GOOS, GOARCH] = target.split("/");
+  const out = run("go", ["list", "-deps", "-f", "{{with .Module}}{{if .Version}}{{.Path}}@{{.Version}}{{end}}{{end}}", "."], { CGO_ENABLED: "0", GOOS, GOARCH });
+  for (const key of out.split("\n").map((l) => l.trim()).filter(Boolean)) {
+    if (!moduleTargets.has(key)) moduleTargets.set(key, new Set());
+    moduleTargets.get(key).add(target);
+  }
+}
+const dirs = new Map(run("go", ["list", "-m", "-f", "{{.Path}}@{{.Version}}\t{{.Dir}}", "all"]).split("\n").map((l) => l.replace(/\r$/, "").split("\t")).filter(([k, d]) => k && d));
 
 const lines = [
-  "# Third-Party License Texts",
-  "",
-  "<!-- Generated by `bun run licenses` from the built frontend bundle and the Go modules linked into the release targets. Do not edit by hand. Lucide and Feather attribution stays in THIRD-PARTY-NOTICES.md. -->",
-  "",
-  "This file ships with Nicole. It records the licenses of third-party code that",
-  "is included in the frontend bundle and the Go binary.",
-  "",
-  "## Frontend bundle",
-  "",
+  "# Third-Party License Texts\n\n<!-- Generated by `bun run licenses` from the built frontend bundle and the Go modules linked into the release targets. Do not edit by hand. Lucide and Feather attribution stays in THIRD-PARTY-NOTICES.md. -->\n\nThis file ships with Nicole. It records the licenses of third-party code that\nis included in the frontend bundle and the Go binary.\n\n## Frontend bundle\n",
 ];
-
-for (const entry of frontend) {
-  lines.push(
-    `### ${entry.name} - ${entry.version} (${entry.identifier ?? "unknown"})`,
-    "",
-  );
-  if (entry.text) {
-    lines.push("```text", entry.text, "```", "");
-  }
+for (const entry of entries) {
+  lines.push(`### ${entry.name} - ${entry.version} (${entry.identifier ?? "unknown"})`, "");
+  if (entry.text) lines.push("```text", entry.text, "```", "");
 }
 
 lines.push("## Go binary", "");
-
-for (const module of modules) {
-  lines.push(`### ${module.key}`, "", `Targets: ${module.targets.join(", ")}.`, "");
-  for (const file of module.files) {
-    lines.push(`#### ${file.name}`, "", "```text", file.text, "```", "");
-  }
+const pushGoSection = (heading, targetList, files) => {
+  lines.push(`### ${heading}`, "", `Targets: ${targetList.join(", ")}.`, "");
+  for (const f of files) lines.push(`#### ${f.name}`, "", "```text", f.text, "```", "");
+};
+for (const key of [...moduleTargets.keys()].sort(compare)) {
+  const dir = dirs.get(key);
+  if (!dir) throw new Error(`no module directory for ${key}`);
+  const files = readDirTexts(dir, /^(license|licence|copying|notice|patents)(\..*)?$/i);
+  if (!files.length) throw new Error(`${key} has no license file`);
+  pushGoSection(key, [...moduleTargets.get(key)].sort(compare), files);
 }
-
-lines.push(
-  `### Go standard library - ${stdlib.version}`,
-  "",
-  `Targets: ${targets.join(", ")}.`,
-  "",
-);
-for (const file of stdlib.files) {
-  lines.push(`#### ${file.name}`, "", "```text", file.text, "```", "");
-}
+pushGoSection(`Go standard library - ${run("go", ["env", "GOVERSION"]).trim()}`, targets, readDirTexts(run("go", ["env", "GOROOT"]).trim(), /^(license|patents)(\..*)?$/i));
 
 writeFileSync(output, `${lines.join("\n").trim()}\n`);
 process.stdout.write(`Wrote ${output}\n`);

@@ -22,46 +22,39 @@ type OpenedFiles struct {
 }
 
 func NewOpenedFiles() *OpenedFiles {
-	return newOpenedFiles(firstAppWindow, func(win *mygo.Window, signal bool) error {
-		return appOpenFile.Emit(win, signal)
-	})
+	return newOpenedFiles(func() *mygo.Window {
+		if wins := mygo.Windows(); len(wins) > 0 {
+			return wins[0]
+		}
+		return nil
+	}, func(win *mygo.Window, signal bool) error { return appOpenFile.Emit(win, signal) })
 }
 
 func newOpenedFiles(window func() *mygo.Window, emit func(*mygo.Window, bool) error) *OpenedFiles {
 	return &OpenedFiles{window: window, emit: emit}
 }
 
-func firstAppWindow() *mygo.Window {
-	windows := mygo.Windows()
-	if len(windows) == 0 {
-		return nil
-	}
-	return windows[0]
-}
-
 func (s *OpenedFiles) addWithOffer(path, offerID string) {
 	if path == "" || offerID == "" {
 		return
 	}
-	if absolute, err := filepath.Abs(path); err == nil {
-		path = absolute
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
 	}
-	path = filepath.Clean(path)
-	if !filepath.IsAbs(path) {
+	if path = filepath.Clean(path); !filepath.IsAbs(path) {
 		return
 	}
-
+	canonical := evalClean(path)
 	s.mu.Lock()
-	for index, pending := range s.pending {
-		if pending.Path == path {
-			s.pending[index].OfferID = offerID
+	for i, p := range s.pending {
+		if p.Path == path || evalClean(p.Path) == canonical {
+			s.pending[i] = PendingOpenedFile{Path: path, OfferID: offerID}
 			s.mu.Unlock()
 			return
 		}
 	}
 	s.pending = append(s.pending, PendingOpenedFile{Path: path, OfferID: offerID})
 	s.mu.Unlock()
-
 	if win := s.window(); win != nil {
 		_ = s.emit(win, true)
 	}
@@ -70,10 +63,7 @@ func (s *OpenedFiles) addWithOffer(path, offerID string) {
 func (s *OpenedFiles) TakePendingOpenedFilesWithOffers() []PendingOpenedFile {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	pending := s.pending
+	out := append([]PendingOpenedFile{}, s.pending...)
 	s.pending = nil
-	if pending == nil {
-		return []PendingOpenedFile{}
-	}
-	return append([]PendingOpenedFile(nil), pending...)
+	return out
 }

@@ -13,78 +13,32 @@ export interface LargeDocumentAssessment {
   readonly maxLineLength: number;
 }
 
+const reasonFor = (bytes: boolean, line: boolean): LargeDocumentReason => (bytes && line ? "both" : bytes ? "bytes" : "long-line");
+
 export function assessDocumentSize(text: string): LargeDocumentAssessment {
-  let utf8Bytes = 0;
-  let maxLineLength = 0;
-  let currentLineLength = 0;
-  const length = text.length;
-
-  for (let i = 0; i < length; i++) {
+  let utf8Bytes = 0, maxLineLength = 0, curLen = 0;
+  for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
-    if (code === 10) {
+    if (code === 10 || code === 13) {
       utf8Bytes += 1;
-      if (currentLineLength > maxLineLength) maxLineLength = currentLineLength;
-      currentLineLength = 0;
+      if (curLen > maxLineLength) maxLineLength = curLen;
+      curLen = 0;
+      if (code === 13 && text.charCodeAt(i + 1) === 10) { utf8Bytes += 1; i += 1; }
       continue;
     }
-    if (code === 13) {
-      utf8Bytes += 1;
-      if (currentLineLength > maxLineLength) maxLineLength = currentLineLength;
-      currentLineLength = 0;
-      if (i + 1 < length && text.charCodeAt(i + 1) === 10) {
-        utf8Bytes += 1;
-        i += 1;
-      }
-      continue;
-    }
-    currentLineLength += 1;
-    if (code <= 0x7f) {
-      utf8Bytes += 1;
-    } else if (code <= 0x7ff) {
-      utf8Bytes += 2;
-    } else if (
-      code >= 0xd800 &&
-      code <= 0xdbff &&
-      i + 1 < length &&
-      text.charCodeAt(i + 1) >= 0xdc00 &&
-      text.charCodeAt(i + 1) <= 0xdfff
-    ) {
-      utf8Bytes += 4;
-      currentLineLength += 1;
-      i += 1;
-    } else {
-      utf8Bytes += 3;
-    }
+    curLen += 1;
+    if (code <= 0x7f) utf8Bytes += 1;
+    else if (code <= 0x7ff) utf8Bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff) {
+      utf8Bytes += 4; curLen += 1; i += 1;
+    } else utf8Bytes += 3;
   }
+  if (curLen > maxLineLength) maxLineLength = curLen;
 
-  if (currentLineLength > maxLineLength) maxLineLength = currentLineLength;
-
-  const forceBytes = utf8Bytes > LARGE_DOCUMENT_FORCE_SOURCE_BYTES;
-  const forceLine = maxLineLength > LARGE_DOCUMENT_FORCE_SOURCE_LINE_CHARS;
-  if (forceBytes || forceLine) {
-    return {
-      tier: "force-source",
-      reason: forceBytes && forceLine ? "both" : forceBytes ? "bytes" : "long-line",
-      utf8Bytes,
-      maxLineLength,
-    };
-  }
-
-  const warnBytes = utf8Bytes > LARGE_DOCUMENT_WARN_BYTES;
-  const warnLine = maxLineLength > LARGE_DOCUMENT_WARN_LINE_CHARS;
-  if (warnBytes || warnLine) {
-    return {
-      tier: "warn",
-      reason: warnBytes && warnLine ? "both" : warnBytes ? "bytes" : "long-line",
-      utf8Bytes,
-      maxLineLength,
-    };
-  }
-
-  return {
-    tier: "normal",
-    reason: null,
-    utf8Bytes,
-    maxLineLength,
-  };
+  const forceB = utf8Bytes > LARGE_DOCUMENT_FORCE_SOURCE_BYTES, forceL = maxLineLength > LARGE_DOCUMENT_FORCE_SOURCE_LINE_CHARS;
+  if (forceB || forceL) return { tier: "force-source", reason: reasonFor(forceB, forceL), utf8Bytes, maxLineLength };
+  const warnB = utf8Bytes > LARGE_DOCUMENT_WARN_BYTES, warnL = maxLineLength > LARGE_DOCUMENT_WARN_LINE_CHARS;
+  return warnB || warnL
+    ? { tier: "warn", reason: reasonFor(warnB, warnL), utf8Bytes, maxLineLength }
+    : { tier: "normal", reason: null, utf8Bytes, maxLineLength };
 }

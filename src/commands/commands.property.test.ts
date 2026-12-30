@@ -1,6 +1,9 @@
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 
 import type { AppPlatform } from "../app/platform";
+import { createCommandKeymap } from "../editor/keymap";
 import { forAll } from "../test-property";
 import { appCommands } from "./app";
 import {
@@ -12,7 +15,11 @@ import {
   validatedKeybindings,
 } from "./keybinding-settings";
 import { matchesRetiredAppShortcut } from "./keybinding";
-import { commandRegistry } from "./registry";
+import {
+  commandRegistry,
+  formatKeyBinding,
+  nativeAccelerator,
+} from "./registry";
 import { normalizeSearchText, textMatchRank, type PinyinMatcher } from "./search";
 import { shortcutSections } from "./shortcuts";
 
@@ -195,5 +202,99 @@ describe("commands and keybinding historical-bug properties", () => {
         oracleRank(label, query, base),
       );
     });
+  });
+
+  it("platform-specific q/h/m reservation, glyph-free nativeAccelerator Meta->Super distinction, and Mod-Space keymap execution hold (#113)", () => {
+    const unbindFindReplace = { "edit.find-replace": "" };
+    for (const letter of ["q", "h", "m"]) {
+      expect(
+        validateKeybinding("format.bold", `Mod-${letter}`, unbindFindReplace, commandRegistry, "macos"),
+      ).not.toBeNull();
+      expect(
+        validateKeybinding("format.bold", `Mod-${letter}`, unbindFindReplace, commandRegistry, "windows"),
+      ).toBeNull();
+      expect(
+        validateKeybinding("format.bold", `Mod-${letter}`, unbindFindReplace, commandRegistry, "linux"),
+      ).toBeNull();
+    }
+
+    const platforms: readonly AppPlatform[] = ["macos", "windows", "linux"];
+    const chords = [
+      "Mod-z",
+      "Mod-Shift-z",
+      "Mod-Alt-v",
+      "Ctrl-z",
+      "Meta-z",
+      "Ctrl-Meta-s",
+      "Alt-Shift-/",
+      "Mod-Space",
+    ];
+    try {
+      forAll(120, 0x113a, (rng) => {
+        const platform = rng.pick(platforms);
+        const chord = rng.pick(chords);
+        setCommandKeybindings({ "edit.undo": chord });
+        const undoCmd = commandRegistry.find((c) => c.id === "edit.undo")!;
+        const acc = nativeAccelerator(undoCmd, platform);
+        expect(acc).not.toBeNull();
+        expect(/[⌘⌥⌃⇧]/.test(acc!)).toBe(false);
+      });
+    } finally {
+      setCommandKeybindings({});
+    }
+
+    setCommandKeybindings({ "edit.undo": "Meta-z" });
+    try {
+      const undoCmd = commandRegistry.find((c) => c.id === "edit.undo")!;
+      expect(nativeAccelerator(undoCmd, "windows")).toBe("Super+z");
+      expect(nativeAccelerator(undoCmd, "linux")).toBe("Super+z");
+      expect(formatKeyBinding({ key: "Meta-z" }, "windows")).toBe("Win+Z");
+      expect(formatKeyBinding({ key: "Meta-z" }, "linux")).toBe("Super+Z");
+    } finally {
+      setCommandKeybindings({});
+    }
+
+    let fired = 0;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc: "hello",
+        extensions: [
+          createCommandKeymap(
+            [
+              {
+                id: "test.mod-space",
+                label: "Test Space",
+                group: "inline",
+                scope: "editor",
+                keys: [{ key: "Mod-Space" }],
+                run: () => {
+                  fired += 1;
+                  return true;
+                },
+              },
+            ],
+            "linux",
+          ),
+        ],
+      }),
+    });
+    try {
+      view.contentDOM.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: " ",
+          code: "Space",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(fired).toBe(1);
+    } finally {
+      view.destroy();
+      host.remove();
+    }
   });
 });
