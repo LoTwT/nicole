@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	settingsFileName, defaultSidebarWidth, minSidebarWidth, maxSidebarWidth, maxRecentFolders = "settings.json", 252, 200, 400, 10
+	settingsFileName, defaultSidebarWidth, minSidebarWidth, maxSidebarWidth, maxRecentFolders = "settings.json", 240, 200, 400, 10
 	themeSystem, themeLight, themeDark, themeBackground                                       = "system", "light", "dark", "background"
 	codeThemeDefault, codeThemeVitesse, codeThemeGitHub, codeThemeOne                         = "default", "vitesse", "github", "one"
 	codeThemeCatppuccin, codeThemeRosePine, codeThemeTokyoNight, codeThemeMonochrome          = "catppuccin", "rose-pine", "tokyo-night", "monochrome"

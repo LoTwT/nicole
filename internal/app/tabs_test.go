@@ -2,12 +2,9 @@ package app
 
 import (
 	"encoding/json"
-	"errors"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -15,126 +12,60 @@ func newTestTabs(t *testing.T) (*WorkspaceTabs, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	root := filepath.Join(dir, "notes")
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	store := newTabsStoreIn(filepath.Join(dir, tabsFileName))
-	service := NewWorkspaceTabs(store)
-	service.useCurrentRoot(func() string { return root })
-	return service, root, filepath.Join(dir, tabsFileName)
+	mustMkdirAll(t, root)
+	filePath := filepath.Join(dir, tabsFileName)
+	svc := NewWorkspaceTabs(newTabsStoreIn(filePath))
+	svc.useCurrentRoot(func() string { return root })
+	return svc, root, filePath
 }
 
 func jsonEqual(left, right []byte) bool {
-	var leftValue, rightValue any
-	if err := json.Unmarshal(left, &leftValue); err != nil {
+	var l, r any
+	if json.Unmarshal(left, &l) != nil || json.Unmarshal(right, &r) != nil {
 		return false
 	}
-	if err := json.Unmarshal(right, &rightValue); err != nil {
-		return false
-	}
-	return reflect.DeepEqual(leftValue, rightValue)
+	return reflect.DeepEqual(l, r)
 }
 
-func TestTabsRoundTrip(t *testing.T) {
-	service, root, filePath := newTestTabs(t)
+func TestTabsRoundTripAndEmptyDeletion(t *testing.T) {
+	svc, root, filePath := newTestTabs(t)
 	selection := json.RawMessage(`{"ranges":[{"anchor":3,"head":7}],"main":0}`)
 	tabs := []StoredTab{
-		{
-			Kind:            tabKindMarkdown,
-			Path:            "essay/README.md",
-			Selection:       selection,
-			ScrollTopLine:   12,
-			ScrollTopOffset: 6.5,
-		},
+		{Kind: tabKindMarkdown, Path: "essay/README.md", Selection: selection, ScrollTopLine: 12, ScrollTopOffset: 6.5},
 		{Kind: tabKindPreview, Path: "assets/cover.png", Size: 2048},
 	}
-	if err := service.Save(root, tabs, "assets/cover.png", []string{"essay/README.md"}); err != nil {
-		t.Fatal(err)
-	}
+	requireNoErr(t, svc.Save(root, tabs, "assets/cover.png", []string{"essay/README.md"}))
 
-	got, err := service.Get(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Active != "assets/cover.png" {
-		t.Errorf("Active = %q, want the preview tab", got.Active)
-	}
-	if len(got.Tabs) != 2 {
-		t.Fatalf("len(Tabs) = %d, want 2", len(got.Tabs))
-	}
-	if !jsonEqual(got.Tabs[0].Selection, selection) {
-		t.Errorf("Selection = %s, want %s", got.Tabs[0].Selection, selection)
-	}
-	if got.Tabs[0].ScrollTopLine != 12 || got.Tabs[0].ScrollTopOffset != 6.5 {
-		t.Errorf("scroll state = %d/%v, want 12/6.5", got.Tabs[0].ScrollTopLine, got.Tabs[0].ScrollTopOffset)
-	}
-	if got.Tabs[1].Size != 2048 {
-		t.Errorf("preview size = %d, want 2048", got.Tabs[1].Size)
-	}
-	if !reflect.DeepEqual(got.RecentFiles, []string{"essay/README.md"}) {
-		t.Errorf("RecentFiles = %v, want the saved path", got.RecentFiles)
-	}
+	got := must2(svc.Get(root))(t)
+	requireEqual(t, got.Active, "assets/cover.png")
+	requireEqual(t, len(got.Tabs), 2)
+	requireTrue(t, jsonEqual(got.Tabs[0].Selection, selection), "Selection = %s", got.Tabs[0].Selection)
+	requireTrue(t, got.Tabs[0].ScrollTopLine == 12 && got.Tabs[0].ScrollTopOffset == 6.5 && got.Tabs[1].Size == 2048, "tabs = %+v", got.Tabs)
+	requireDeepEqual(t, got.RecentFiles, []string{"essay/README.md"})
 
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(data) == 0 || data[len(data)-1] != '\n' {
-		t.Errorf("tabs file does not end with a newline: %q", data)
-	}
+	data := mustReadFile(t, filePath)
+	requireTrue(t, len(data) > 0 && data[len(data)-1] == '\n', "missing newline")
 	var stored map[string]any
-	if err := json.Unmarshal(data, &stored); err != nil {
-		t.Fatalf("tabs file is not valid JSON: %v", err)
-	}
+	requireNoErr(t, json.Unmarshal(data, &stored))
+
+	requireNoErr(t, svc.Save(root, nil, "", nil))
+	cleared := must2(svc.Get(root))(t)
+	requireTrue(t, len(cleared.Tabs) == 0 && cleared.Active == "" && !strings.Contains(mustReadText(t, filePath), root), "cleared = %+v", cleared)
 }
 
-func TestTabsRejectsOtherRoots(t *testing.T) {
-	service, root, _ := newTestTabs(t)
+func TestTabsRootGuardsAndSanitization(t *testing.T) {
+	svc, root, filePath := newTestTabs(t)
 	other := filepath.Join(filepath.Dir(root), "other")
 
-	if _, err := service.Get(other); !errors.Is(err, errTabsRootNotCurrent) {
-		t.Errorf("Get(other) = %v, want errTabsRootNotCurrent", err)
-	}
-	if err := service.Save(other, nil, "", nil); !errors.Is(err, errTabsRootNotCurrent) {
-		t.Errorf("Save(other) = %v, want errTabsRootNotCurrent", err)
-	}
-	if _, err := service.Get("relative"); !errors.Is(err, errInvalidTabsRootPath) {
-		t.Errorf("Get(relative) = %v, want errInvalidTabsRootPath", err)
-	}
+	_, err := svc.Get(other)
+	requireErrIs(t, err, errTabsRootNotCurrent)
+	requireErrIs(t, svc.Save(other, nil, "", nil), errTabsRootNotCurrent)
+	_, err = svc.Get("relative")
+	requireErrIs(t, err, errInvalidTabsRootPath)
+	_, err = NewWorkspaceTabs(newTabsStoreIn(filepath.Join(t.TempDir(), tabsFileName))).Get(root)
+	requireErrIs(t, err, errTabsRootNotCurrent)
 
-	withoutCurrent := NewWorkspaceTabs(newTabsStoreIn(filepath.Join(t.TempDir(), tabsFileName)))
-	if _, err := withoutCurrent.Get(root); !errors.Is(err, errTabsRootNotCurrent) {
-		t.Errorf("Get without current root = %v, want errTabsRootNotCurrent", err)
-	}
-}
-
-func TestTabsEmptyLayoutDeletesRecord(t *testing.T) {
-	service, root, filePath := newTestTabs(t)
-	if err := service.Save(root, []StoredTab{{Kind: tabKindMarkdown, Path: "a.md"}}, "a.md", nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.Save(root, nil, "", nil); err != nil {
-		t.Fatal(err)
-	}
-	got, err := service.Get(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Tabs) != 0 || got.Active != "" {
-		t.Errorf("after empty save, layout = %+v, want empty", got)
-	}
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(data), root) {
-		t.Errorf("empty save kept the root in tabs.json: %s", data)
-	}
-}
-
-func TestTabsSanitizesLayout(t *testing.T) {
-	service, root, _ := newTestTabs(t)
-	input := []StoredTab{
+	requireNoErr(t, svc.Save(root, []StoredTab{
 		{Kind: "unknown", Path: "x.md"},
 		{Kind: tabKindMarkdown, Path: "../outside.md"},
 		{Kind: tabKindMarkdown, Path: "/absolute.md"},
@@ -144,157 +75,48 @@ func TestTabsSanitizesLayout(t *testing.T) {
 		{Kind: tabKindMarkdown, Path: "a.md", Selection: json.RawMessage(`{not json`)},
 		{Kind: tabKindMarkdown, Path: "a.md"},
 		{Kind: tabKindPreview, Path: "cover.png", Size: -2, ScrollTopLine: -9},
+	}, "missing.md", nil))
+	got := must2(svc.Get(root))(t)
+	requireTrue(t, got.Active == "" && len(got.Tabs) == 2 && got.Tabs[0].Path == "a.md" && got.Tabs[0].Selection == nil &&
+		got.Tabs[1].Path == "cover.png" && got.Tabs[1].Size == 0 && got.Tabs[1].ScrollTopLine == 0, "got = %+v", got)
+
+	recent := []string{"a.md", "../outside.md", "/absolute.md", `dir\file.md`, "dir/./file.md", "a.md"}
+	for i := range maxRecentFiles + 3 {
+		recent = append(recent, "note-"+string(rune('a'+i))+".md")
 	}
-	if err := service.Save(root, input, "missing.md", nil); err != nil {
-		t.Fatal(err)
+	requireNoErr(t, svc.Save(root, nil, "", recent))
+	recGot := must2(svc.Get(root))(t)
+	requireTrue(t, len(recGot.Tabs) == 0 && len(recGot.RecentFiles) == maxRecentFiles &&
+		recGot.RecentFiles[0] == "a.md" && recGot.RecentFiles[1] == "note-a.md", "recGot = %+v", recGot)
+	for _, p := range recGot.RecentFiles {
+		requireTrue(t, validStoredTabPath(p), "invalid recent path %q", p)
 	}
-	got, err := service.Get(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Active != "" {
-		t.Errorf("Active = %q, want empty for an unknown active path", got.Active)
-	}
-	if len(got.Tabs) != 2 {
-		t.Fatalf("len(Tabs) = %d, want 2: %+v", len(got.Tabs), got.Tabs)
-	}
-	if got.Tabs[0].Path != "a.md" || got.Tabs[1].Path != "cover.png" {
-		t.Errorf("kept tabs = %+v", got.Tabs)
-	}
-	if got.Tabs[0].Selection != nil {
-		t.Errorf("invalid JSON selection was kept: %+v", got.Tabs[0])
-	}
-	if got.Tabs[1].Size != 0 || got.Tabs[1].ScrollTopLine != 0 {
-		t.Errorf("negative preview values were kept: %+v", got.Tabs[1])
-	}
+	requireTrue(t, strings.Contains(mustReadText(t, filePath), "recentFiles"), "missing recentFiles key")
+
+	bigSel := json.RawMessage(`"` + strings.Repeat("x", maxSelectionBytes) + `"`)
+	requireNoErr(t, svc.Save(root, []StoredTab{{Kind: tabKindMarkdown, Path: "big.md", Selection: bigSel}}, "big.md", nil))
+	requireTrue(t, must2(svc.Get(root))(t).Tabs[0].Selection == nil, "oversized selection kept")
 }
 
-func TestTabsSanitizesRecentFiles(t *testing.T) {
-	service, root, filePath := newTestTabs(t)
-	recent := []string{
-		"a.md",
-		"../outside.md",
-		"/absolute.md",
-		`dir\file.md`,
-		"dir/./file.md",
-		"a.md",
-	}
-	for index := 0; index < maxRecentFiles+3; index++ {
-		recent = append(recent, "note-"+string(rune('a'+index))+".md")
-	}
-	if err := service.Save(root, nil, "", recent); err != nil {
-		t.Fatal(err)
-	}
-	got, err := service.Get(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Tabs) != 0 {
-		t.Errorf("Tabs = %v, want none", got.Tabs)
-	}
-	if len(got.RecentFiles) != maxRecentFiles {
-		t.Fatalf("len(RecentFiles) = %d, want %d", len(got.RecentFiles), maxRecentFiles)
-	}
-	if got.RecentFiles[0] != "a.md" || got.RecentFiles[1] != "note-a.md" {
-		t.Errorf("RecentFiles = %v, want the valid paths in input order", got.RecentFiles)
-	}
-	for _, path := range got.RecentFiles {
-		if !validStoredTabPath(path) {
-			t.Errorf("invalid recent path survived: %q", path)
-		}
-	}
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "recentFiles") {
-		t.Errorf("tabs.json does not contain recentFiles: %s", data)
-	}
-}
+func TestTabsCorruptBackupNullAndConcurrentSaves(t *testing.T) {
+	svc, root, filePath := newTestTabs(t)
+	mustWriteText(t, filePath, "{broken")
+	got := must2(svc.Get(root))(t)
+	requireEqual(t, len(got.Tabs), 0)
+	backups := mustGlob(t, filePath+".corrupt-*")
+	requireEqual(t, len(backups), 1)
+	requireFileText(t, backups[0], "{broken")
+	requireNoErr(t, svc.Save(root, []StoredTab{{Kind: tabKindMarkdown, Path: "a.md"}}, "a.md", nil))
 
-func TestTabsDropsOversizedSnapshots(t *testing.T) {
-	service, root, _ := newTestTabs(t)
-	bigSelection := json.RawMessage(`"` + strings.Repeat("x", maxSelectionBytes) + `"`)
-	if err := service.Save(root, []StoredTab{{
-		Kind:      tabKindMarkdown,
-		Path:      "big.md",
-		Selection: bigSelection,
-	}}, "big.md", nil); err != nil {
-		t.Fatal(err)
-	}
-	got, err := service.Get(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Tabs[0].Selection != nil {
-		t.Errorf("oversized selection was kept")
-	}
-}
+	rootKey := must2(json.Marshal(root))(t)
+	mustWriteText(t, filePath, `{"roots":{`+string(rootKey)+`:{"tabs":null,"active":"a.md","recentFiles":["a.md"]}}}`+"\n")
+	nullGot := must2(svc.Get(root))(t)
+	requireTrue(t, nullGot.Tabs != nil && len(nullGot.Tabs) == 0, "Tabs = %#v", nullGot.Tabs)
+	requireDeepEqual(t, nullGot.RecentFiles, []string{"a.md"})
 
-func TestTabsBacksUpCorruptFile(t *testing.T) {
-	service, root, filePath := newTestTabs(t)
-	if err := os.WriteFile(filePath, []byte("{broken"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err := service.Get(root)
-	if err != nil {
-		t.Fatalf("Get on corrupt file: %v", err)
-	}
-	if len(got.Tabs) != 0 {
-		t.Errorf("corrupt read returned tabs: %+v", got.Tabs)
-	}
-	matches, err := filepath.Glob(filePath + ".corrupt-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(matches) != 1 {
-		t.Fatalf("corrupt backups = %v, want one", matches)
-	}
-	if data, err := os.ReadFile(matches[0]); err != nil || string(data) != "{broken" {
-		t.Errorf("backup content = %q, %v", data, err)
-	}
-	if err := service.Save(root, []StoredTab{{Kind: tabKindMarkdown, Path: "a.md"}}, "a.md", nil); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestTabsConcurrentSaves(t *testing.T) {
-	service, root, _ := newTestTabs(t)
-	var group sync.WaitGroup
-	for index := 0; index < 20; index++ {
-		group.Add(1)
-		go func(index int) {
-			defer group.Done()
-			path := "note-" + string(rune('a'+index)) + ".md"
-			if err := service.Save(root, []StoredTab{{Kind: tabKindMarkdown, Path: path}}, path, nil); err != nil {
-				t.Errorf("Save(%d): %v", index, err)
-			}
-		}(index)
-	}
-	group.Wait()
-	if _, err := service.Get(root); err != nil {
-		t.Fatalf("Get after concurrent saves: %v", err)
-	}
-}
-
-func TestTabsNullTabsReadAsEmpty(t *testing.T) {
-	service, root, filePath := newTestTabs(t)
-	rootKey, err := json.Marshal(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data := `{"roots":{` + string(rootKey) + `:{"tabs":null,"active":"a.md","recentFiles":["a.md"]}}}` + "\n"
-	if err := os.WriteFile(filePath, []byte(data), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err := service.Get(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Tabs == nil || len(got.Tabs) != 0 {
-		t.Errorf("Tabs = %#v, want a non-nil empty slice", got.Tabs)
-	}
-	if !reflect.DeepEqual(got.RecentFiles, []string{"a.md"}) {
-		t.Errorf("RecentFiles = %v, want the stored path", got.RecentFiles)
-	}
+	mustRunConcurrent(t, 20, func(i int) error {
+		p := "note-" + string(rune('a'+i)) + ".md"
+		return svc.Save(root, []StoredTab{{Kind: tabKindMarkdown, Path: p}}, p, nil)
+	})
+	must2(svc.Get(root))(t)
 }

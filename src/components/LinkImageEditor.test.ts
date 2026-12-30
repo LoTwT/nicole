@@ -1,5 +1,5 @@
-import { createApp, h, nextTick } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { h, nextTick } from "vue";
+import { describe, expect, it, vi } from "vitest";
 
 import LinkImageEditor from "./LinkImageEditor.vue";
 import type {
@@ -7,14 +7,14 @@ import type {
   LinkImageFieldValues,
   PopoverAnchor,
 } from "../editor/link-editor";
-
-let app: ReturnType<typeof createApp> | null = null;
-
-afterEach(() => {
-  app?.unmount();
-  app = null;
-  document.body.innerHTML = "";
-});
+import {
+  clickButton,
+  dispatchComposition,
+  findButton,
+  mountComponent,
+  pressKey,
+  setInputValue,
+} from "./test-helpers";
 
 function session(
   overrides: Partial<LinkImageEditorSession> = {},
@@ -55,29 +55,22 @@ function mount(
     onReveal?: (path: string) => void;
   } = {},
 ) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  app = createApp({
-    render: () =>
-      h(LinkImageEditor, {
-        session: editSession,
-        initialFields: options.initialFields ?? editSession.fields,
-        platform: "macos",
-        isRevealablePath: options.isRevealablePath ?? (() => false),
-        onComplete: options.onComplete,
-        onCancel: options.onCancel,
-        onRemove: options.onRemove,
-        onReveal: options.onReveal,
-      }),
-  });
-  app.mount(host);
-  return host;
+  return mountComponent(() =>
+    h(LinkImageEditor, {
+      session: editSession,
+      initialFields: options.initialFields ?? editSession.fields,
+      platform: "macos",
+      isRevealablePath: options.isRevealablePath ?? (() => false),
+      onComplete: options.onComplete,
+      onCancel: options.onCancel,
+      onRemove: options.onRemove,
+      onReveal: options.onReveal,
+    }),
+  );
 }
 
 function dialog(): HTMLElement {
-  const element = document.querySelector<HTMLElement>(
-    "[data-link-image-editor]",
-  );
+  const element = document.querySelector<HTMLElement>("[data-link-image-editor]");
   if (!element) throw new Error("link image dialog not found");
   return element;
 }
@@ -120,7 +113,7 @@ describe("LinkImageEditor", () => {
 
   it("constrains the dialog to the editor host and follows host layout changes", async () => {
     const listeners = new Set<() => void>();
-    let host: PopoverAnchor = { left: 252, right: 980, top: 60, bottom: 700 };
+    let hostBounds: PopoverAnchor = { left: 252, right: 980, top: 60, bottom: 700 };
     let anchor: PopoverAnchor = { left: 950, right: 960, top: 100, bottom: 120 };
     mount(
       session({
@@ -129,7 +122,7 @@ describe("LinkImageEditor", () => {
           return () => listeners.delete(listener);
         },
         anchor: () => anchor,
-        hostBounds: () => host,
+        hostBounds: () => hostBounds,
       }),
     );
     await nextTick();
@@ -137,7 +130,7 @@ describe("LinkImageEditor", () => {
     expect(dialog().style.maxWidth).toBe("712px");
     expect(dialog().style.maxHeight).toBe("624px");
 
-    host = { left: 100, right: 500, top: 60, bottom: 300 };
+    hostBounds = { left: 100, right: 500, top: 60, bottom: 300 };
     anchor = { left: 450, right: 460, top: 120, bottom: 140 };
     for (const listener of listeners) listener();
     await nextTick();
@@ -155,14 +148,10 @@ describe("LinkImageEditor", () => {
     await nextTick();
     expect(dialog().style.maxWidth).toBe("184px");
     expect(dialog().style.maxHeight).toBe("84px");
-    expect(
-      dialog().querySelector("[data-link-image-fields]")?.className,
-    ).toContain("overflow-y-auto");
-    expect(
-      [...dialog().querySelectorAll("button")].some(
-        (button) => button.textContent?.trim() === "完成",
-      ),
-    ).toBe(true);
+    expect(dialog().querySelector("[data-link-image-fields]")?.className).toContain(
+      "overflow-y-auto",
+    );
+    expect(findButton(dialog(), "完成")).toBeTruthy();
   });
 
   it("does not draw over other areas when the host is unavailable", async () => {
@@ -172,17 +161,11 @@ describe("LinkImageEditor", () => {
   });
 
   it("removes window and scroll listeners when unmounted", async () => {
-    const anchor = vi.fn(() => ({
-      left: 100,
-      right: 160,
-      top: 100,
-      bottom: 120,
-    }));
-    mount(session({ anchor }));
+    const anchor = vi.fn(() => ({ left: 100, right: 160, top: 100, bottom: 120 }));
+    const { unmount } = mount(session({ anchor }));
     await nextTick();
     const calls = anchor.mock.calls.length;
-    app?.unmount();
-    app = null;
+    unmount();
     window.dispatchEvent(new Event("resize"));
     document.dispatchEvent(new Event("scroll"));
     expect(anchor).toHaveBeenCalledTimes(calls);
@@ -192,8 +175,6 @@ describe("LinkImageEditor", () => {
     mount(session({ preserveEditorFocus: false }));
     await nextTick();
     expect(document.activeElement).toBe(input("文本"));
-    app?.unmount();
-    app = null;
 
     mount(session({ preserveEditorFocus: true }));
     await nextTick();
@@ -208,29 +189,13 @@ describe("LinkImageEditor", () => {
       onCancel: cancel,
     });
     await nextTick();
-    input("文本").value = "新文字";
-    input("文本").dispatchEvent(new Event("input", { bubbles: true }));
-    input("链接").value = "new-url";
-    input("链接").dispatchEvent(new Event("input", { bubbles: true }));
+    setInputValue(input("文本"), "新文字");
+    setInputValue(input("链接"), "new-url");
 
-    input("文本").dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    expect(complete).toHaveBeenCalledWith([
-      { text: "新文字", url: "new-url" },
-    ]);
+    pressKey(input("文本"), "Enter");
+    expect(complete).toHaveBeenCalledWith([{ text: "新文字", url: "new-url" }]);
 
-    input("文本").dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressKey(input("文本"), "Escape");
     expect(cancel).toHaveBeenCalledOnce();
   });
 
@@ -248,11 +213,7 @@ describe("LinkImageEditor", () => {
         initialText: "甲",
         initialUrl: "",
       }),
-      {
-        initialFields: fields,
-        onComplete: complete,
-        onCancel: vi.fn(),
-      },
+      { initialFields: fields, onComplete: complete, onCancel: vi.fn() },
     );
     await nextTick();
     expect(dialog().dataset.batch).toBe("");
@@ -260,30 +221,15 @@ describe("LinkImageEditor", () => {
     expect(input("文本 2").value).toBe("乙");
     expect(input("链接 1")).not.toBeNull();
     expect(input("链接 2")).not.toBeNull();
-    const fieldArea = dialog().querySelector<HTMLElement>(
-      "[data-link-image-fields]",
-    )!;
+    const fieldArea = dialog().querySelector<HTMLElement>("[data-link-image-fields]")!;
     expect(fieldArea.className).toContain("overflow-y-auto");
-    const done = [...dialog().querySelectorAll("button")].find(
-      (item) => item.textContent?.trim() === "完成",
-    )!;
-    expect(fieldArea.contains(done)).toBe(false);
+    expect(fieldArea.contains(findButton(dialog(), "完成"))).toBe(false);
 
-    input("文本 1").value = "甲一";
-    input("文本 1").dispatchEvent(new Event("input", { bubbles: true }));
-    input("链接 1").value = "a";
-    input("链接 1").dispatchEvent(new Event("input", { bubbles: true }));
-    input("文本 2").value = "乙二";
-    input("文本 2").dispatchEvent(new Event("input", { bubbles: true }));
-    input("链接 2").value = "b";
-    input("链接 2").dispatchEvent(new Event("input", { bubbles: true }));
-    input("文本 2").dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    setInputValue(input("文本 1"), "甲一");
+    setInputValue(input("链接 1"), "a");
+    setInputValue(input("文本 2"), "乙二");
+    setInputValue(input("链接 2"), "b");
+    pressKey(input("文本 2"), "Enter");
     expect(complete).toHaveBeenCalledWith([
       { text: "甲一", url: "a" },
       { text: "乙二", url: "b" },
@@ -298,45 +244,22 @@ describe("LinkImageEditor", () => {
       onCancel: cancel,
     });
     await nextTick();
-    input("文本").dispatchEvent(new Event("compositionstart"));
-    input("文本").dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    input("文本").dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    dispatchComposition(input("文本"), "compositionstart");
+    pressKey(input("文本"), "Enter");
+    pressKey(input("文本"), "Escape");
     expect(complete).not.toHaveBeenCalled();
     expect(cancel).not.toHaveBeenCalled();
 
-    input("文本").dispatchEvent(new Event("compositionend"));
-    input("文本").dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    dispatchComposition(input("文本"), "compositionend");
+    pressKey(input("文本"), "Enter");
     expect(complete).toHaveBeenCalledOnce();
   });
 
   it("offers link removal only for an existing link", async () => {
     const remove = vi.fn();
     mount(session(), { onRemove: remove });
-    const button = [...dialog().querySelectorAll("button")].find(
-      (item) => item.textContent?.trim() === "移除链接",
-    )!;
-    button.click();
+    clickButton(dialog(), "移除链接");
     expect(remove).toHaveBeenCalledOnce();
-    app?.unmount();
-    app = null;
 
     mount(session({ kind: "image", canRemove: false }));
     expect(
@@ -364,15 +287,12 @@ describe("LinkImageEditor", () => {
       },
     );
     await nextTick();
-    const button = [...dialog().querySelectorAll("button")].find(
-      (item) => item.textContent?.trim() === "在 Finder 中显示",
-    )!;
+    const button = findButton(dialog(), "在 Finder 中显示");
     expect(button.disabled).toBe(false);
     button.click();
     expect(reveal).toHaveBeenCalledWith("assets/a.png");
 
-    input("路径").value = "https://example.com/a.png";
-    input("路径").dispatchEvent(new Event("input", { bubbles: true }));
+    setInputValue(input("路径"), "https://example.com/a.png");
     await nextTick();
     expect(button.disabled).toBe(true);
     button.click();

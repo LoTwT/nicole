@@ -10,106 +10,67 @@ import {
 
 function createButton(attrs: Record<string, string> = {}): HTMLButtonElement {
   const btn = document.createElement("button");
-  for (const [key, value] of Object.entries(attrs)) {
-    btn.setAttribute(key, value);
-  }
+  for (const [key, value] of Object.entries(attrs)) btn.setAttribute(key, value);
   document.body.append(btn);
   return btn;
-}
-
-function createHarness(options: {
-  hasWorkspace?: boolean;
-  isWide?: boolean;
-  isMarkdownOpen?: boolean;
-  outlineWide?: boolean;
-} = {}) {
-  const hasWorkspace = ref(options.hasWorkspace ?? true);
-  const isWide = ref(options.isWide ?? true);
-  const isMarkdownOpen = ref(options.isMarkdownOpen ?? true);
-  const outlineWide = ref(options.outlineWide ?? false);
-  const outlineVisible = ref(false);
-  const paletteOpen = ref(false);
-  const slashOpen = ref(false);
-  let recoveryDialogOpen = false;
-  let recoveryChecking = false;
-  let documentDialogOpen = false;
-
-  const setOutlineVisiblePreference = vi.fn((v: boolean) => {
-    outlineVisible.value = v;
-  });
-  const closeLinkImageEditor = vi.fn();
-  const closeSlashMenu = vi.fn();
-  const closeModeMenu = vi.fn();
-  const closeFormatToolbarMenus = vi.fn();
-  const closeFind = vi.fn();
-  const closeCommandPalette = vi.fn(() => {
-    paletteOpen.value = false;
-  });
-  const focusOutlineActiveHeading = vi.fn();
-  const focusSearchInput = vi.fn();
-  const focusSearchButton = vi.fn();
-
-  const controller = usePopoversAndFocus({
-    hasWorkspace: computed(() => hasWorkspace.value),
-    isWide: computed(() => isWide.value),
-    isMarkdownOpen: computed(() => isMarkdownOpen.value),
-    outlineWide: computed(() => outlineWide.value),
-    outlineVisible,
-    isPaletteOpen: computed(() => paletteOpen.value),
-    isSlashOpen: computed(() => slashOpen.value),
-    isRecoveryDialogOpen: () => recoveryDialogOpen,
-    isRecoveryChecking: () => recoveryChecking,
-    isDocumentDialogOpen: () => documentDialogOpen,
-    setOutlineVisiblePreference,
-    closeLinkImageEditor,
-    closeSlashMenu,
-    closeModeMenu,
-    closeFormatToolbarMenus,
-    closeFind,
-    closeCommandPalette,
-    focusOutlineActiveHeading,
-    focusSearchInput,
-    focusSearchButton,
-  });
-
-  return {
-    controller,
-    hasWorkspace,
-    isWide,
-    isMarkdownOpen,
-    outlineWide,
-    outlineVisible,
-    paletteOpen,
-    slashOpen,
-    setRecoveryDialogOpen: (v: boolean) => {
-      recoveryDialogOpen = v;
-    },
-    setRecoveryChecking: (v: boolean) => {
-      recoveryChecking = v;
-    },
-    setDocumentDialogOpen: (v: boolean) => {
-      documentDialogOpen = v;
-    },
-    setOutlineVisiblePreference,
-    closeLinkImageEditor,
-    closeSlashMenu,
-    closeModeMenu,
-    closeFormatToolbarMenus,
-    closeFind,
-    closeCommandPalette,
-    focusOutlineActiveHeading,
-    focusSearchInput,
-    focusSearchButton,
-  };
 }
 
 describe("usePopoversAndFocus", () => {
   const controllers: PopoversAndFocusController[] = [];
 
+  function createHarness(
+    options: {
+      hasWorkspace?: boolean;
+      isWide?: boolean;
+      isMarkdownOpen?: boolean;
+      outlineWide?: boolean;
+    } = {},
+  ) {
+    const hasWorkspace = ref(options.hasWorkspace ?? true);
+    const isWide = ref(options.isWide ?? true);
+    const isMarkdownOpen = ref(options.isMarkdownOpen ?? true);
+    const outlineWide = ref(options.outlineWide ?? false);
+    const outlineVisible = ref(false);
+    const paletteOpen = ref(false);
+    const slashOpen = ref(false);
+    const modals = { recoveryOpen: false, recoveryChecking: false, documentOpen: false };
+
+    const spies = {
+      setOutlineVisiblePreference: vi.fn((v: boolean) => { outlineVisible.value = v; }),
+      closeLinkImageEditor: vi.fn(),
+      closeSlashMenu: vi.fn(),
+      closeModeMenu: vi.fn(),
+      closeFormatToolbarMenus: vi.fn(),
+      closeFind: vi.fn(),
+      closeCommandPalette: vi.fn(() => { paletteOpen.value = false; }),
+      focusOutlineActiveHeading: vi.fn(),
+      focusSearchInput: vi.fn(),
+      focusSearchButton: vi.fn(),
+    };
+
+    const controller = usePopoversAndFocus({
+      hasWorkspace: computed(() => hasWorkspace.value),
+      isWide: computed(() => isWide.value),
+      isMarkdownOpen: computed(() => isMarkdownOpen.value),
+      outlineWide: computed(() => outlineWide.value),
+      outlineVisible,
+      isPaletteOpen: computed(() => paletteOpen.value),
+      isSlashOpen: computed(() => slashOpen.value),
+      isRecoveryDialogOpen: () => modals.recoveryOpen,
+      isRecoveryChecking: () => modals.recoveryChecking,
+      isDocumentDialogOpen: () => modals.documentOpen,
+      ...spies,
+    });
+    controllers.push(controller);
+
+    return {
+      controller, hasWorkspace, isWide, isMarkdownOpen, outlineWide,
+      outlineVisible, paletteOpen, slashOpen, modals, ...spies,
+    };
+  }
+
   afterEach(() => {
-    for (const c of controllers.splice(0)) {
-      c.dispose();
-    }
+    for (const c of controllers.splice(0)) c.dispose();
     document.body.replaceChildren();
     vi.useRealTimers();
   });
@@ -146,7 +107,6 @@ describe("usePopoversAndFocus", () => {
 
   it("enforces mutual popover exclusion with exact close semantics per surface", () => {
     const h = createHarness();
-    controllers.push(h.controller);
 
     h.controller.handleModeMenuWillOpen();
     expect(h.closeLinkImageEditor).toHaveBeenCalledWith({ restoreFocus: false });
@@ -175,7 +135,6 @@ describe("usePopoversAndFocus", () => {
 
   it("unifies modal predicates and dialog lifecycle while closing transient popovers", async () => {
     const h = createHarness();
-    controllers.push(h.controller);
 
     expect(h.controller.isAppModalOpen()).toBe(false);
     expect(h.controller.isAnyModalBlocking()).toBe(false);
@@ -193,15 +152,13 @@ describe("usePopoversAndFocus", () => {
     await expect(answer).resolves.toBe("ok");
     expect(h.controller.isAppModalOpen()).toBe(false);
 
-    h.setRecoveryDialogOpen(true);
+    h.modals.recoveryOpen = true;
     expect(h.controller.isAppModalOpen()).toBe(true);
-    h.setRecoveryDialogOpen(false);
+    h.modals.recoveryOpen = false;
 
-    h.setRecoveryChecking(true);
+    h.modals.recoveryChecking = true;
     expect(h.controller.isAnyModalBlocking()).toBe(false);
-    expect(
-      h.controller.isAnyModalBlocking({ includeRecoveryChecking: true }),
-    ).toBe(true);
+    expect(h.controller.isAnyModalBlocking({ includeRecoveryChecking: true })).toBe(true);
   });
 
   it("handles floating outline open/close focus restoration and outside pointer dismissal", async () => {
@@ -209,7 +166,6 @@ describe("usePopoversAndFocus", () => {
     const opener = createButton();
     const toggleBtn = createButton({ "data-outline-toggle": "" });
     const h = createHarness({ outlineWide: false });
-    controllers.push(h.controller);
     h.controller.mount();
 
     opener.focus();
@@ -242,7 +198,6 @@ describe("usePopoversAndFocus", () => {
     const statusSettings = createButton({ "data-settings-button": "status" });
     const editorBtn = createButton();
     const h = createHarness({ isWide: false });
-    controllers.push(h.controller);
 
     editorBtn.focus();
     h.controller.overlaySidebar.value = true;
@@ -269,13 +224,12 @@ describe("usePopoversAndFocus", () => {
   it("gates workspace search opening on modal state and restores opener on close", async () => {
     const opener = createButton();
     const h = createHarness({ isWide: true });
-    controllers.push(h.controller);
 
-    h.setRecoveryDialogOpen(true);
+    h.modals.recoveryOpen = true;
     h.controller.openWorkspaceSearch();
     expect(h.controller.searchOpen.value).toBe(false);
 
-    h.setRecoveryDialogOpen(false);
+    h.modals.recoveryOpen = false;
     opener.focus();
     h.controller.openWorkspaceSearch();
     expect(h.controller.searchOpen.value).toBe(true);
@@ -293,7 +247,6 @@ describe("usePopoversAndFocus", () => {
   it("leaves focus untouched when dismissing a stale overlaySidebar flag after widening", async () => {
     const opener = createButton();
     const h = createHarness({ isWide: false });
-    controllers.push(h.controller);
 
     opener.focus();
     h.controller.toggleSidebar();

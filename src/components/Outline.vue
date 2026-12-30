@@ -25,9 +25,18 @@ const panel = ref<HTMLElement | null>(null);
 const scrollContainer = ref<HTMLElement | null>(null);
 const panelScrolled = ref(false);
 
-const minLevel = computed(() => Math.min(3, ...headings.value.map((h) => h.level)));
+const minLevel = computed(() => {
+  let min = 3;
+  for (const h of headings.value) if (h.level < min) min = h.level;
+  return min;
+});
 const headingDepth = (level: number) => Math.max(0, level - minLevel.value);
-const maxDepth = computed(() => Math.max(0, ...headings.value.map((h) => headingDepth(h.level))));
+const maxDepth = computed(() => {
+  const base = minLevel.value;
+  let max = 0;
+  for (const h of headings.value) if (h.level - base > max) max = h.level - base;
+  return max;
+});
 const handlePanelScroll = () => { panelScrolled.value = (scrollContainer.value?.scrollTop ?? 0) > 0; };
 
 function startsNewSection(index: number): boolean {

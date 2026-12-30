@@ -375,7 +375,6 @@ func newRecoveryStoreIn(dir string) *recoveryStore {
 	return &recoveryStore{dir: dir, maxFile: maxRecoveryFileBytes, maxTotal: 64 << 20}
 }
 func (s *recoveryStore) filePath(id string) string { return filepath.Join(s.dir, id+".json") }
-func (s *recoveryStore) pruneCorruptLocked()       { pruneCorruptBackups(s.dir, "") }
 func (s *recoveryStore) get(id string) (storedRecovery, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -1,62 +1,71 @@
-import { readFrontmatter } from "./app/frontmatter";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
 import {
   appSetupState,
   appState,
   button,
   buttons,
   clickEditorAt,
+  closeTabNamed,
   deferred,
   dialog,
   dialogButton,
+  dispatchAppCommand,
+  dispatchEditCommand,
+  dispatchKey,
   editorView,
   entry,
   findInput,
+  mockDirectoryTree,
   mocks,
   mountApp,
   openFile,
   openFolder,
   openPath,
   openSettingsFromShortcut,
-  paletteOptions,
   pressAppShortcut,
   pressMod,
+  renameViaTree,
   replaceEditorText,
+  runAppCommand,
+  runEditCommand,
+  runPaletteCommand,
+  setInputValue,
   settle,
   setupAppTestHarness,
   setupWorkspace,
+  tabElements,
   tabNamed,
   type TestOpenedEntry,
-  typePalette,
+  treeRow,
 } from "./test-app-harness";
+import { readFrontmatter } from "./app/frontmatter";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 setupAppTestHarness();
+
+const previewEntry = (
+  name: string,
+  path: string,
+  previewKind: string,
+  openPolicy = "direct",
+  size = 20,
+) => ({
+  ...entry(name, path, { isMarkdown: false, size }),
+  previewKind,
+  openPolicy,
+});
 
 describe("non-markdown and file previews", () => {
   it("opens a non-Markdown file as a placeholder with system actions", async () => {
     await mountApp();
-    appState.tree = [
-      entry("manual.pdf", "assets/manual.pdf", {
-        isMarkdown: false,
-        size: 2048,
-      }),
-    ];
-    mocks.listDirectory.mockImplementation(async (path: string) => ({
-      path,
-      entries: path === "." ? [entry("assets", "assets", { isDir: true })] : appState.tree,
-    }));
-    await openFolder();
-    appState.host
-      .querySelector<HTMLElement>('[data-tree-path="assets"]')!
-      .click();
-    await settle();
-    appState.host
-      .querySelector<HTMLElement>('[data-tree-path="assets/manual.pdf"]')!
-      .click();
-    await vi.waitFor(() => {
-      expect(appState.host.textContent).toContain("无法预览此类型的文件");
+    mockDirectoryTree({
+      ".": [entry("assets", "assets", { isDir: true })],
+      assets: [entry("manual.pdf", "assets/manual.pdf", { isMarkdown: false, size: 2048 })],
     });
+    await openFolder();
+    treeRow("assets").click();
+    await settle();
+    treeRow("assets/manual.pdf").click();
+    await vi.waitFor(() => expect(appState.host.textContent).toContain("无法预览此类型的文件"));
     await settle();
 
     expect(appState.host.textContent).toContain("manual.pdf · 2.0 KB");
@@ -66,10 +75,7 @@ describe("non-markdown and file previews", () => {
 
     button("用默认应用打开").click();
     await settle();
-    expect(mocks.openWithDefaultApp).toHaveBeenCalledWith(
-      "assets/manual.pdf",
-      1,
-    );
+    expect(mocks.openWithDefaultApp).toHaveBeenCalledWith("assets/manual.pdf", 1);
     buttons("显示")[0]!.click();
     await settle();
     expect(mocks.revealEntry).toHaveBeenCalledWith("assets/manual.pdf", 1);
@@ -77,87 +83,40 @@ describe("non-markdown and file previews", () => {
 
   it("previews text and csv files, honors blocked openPolicy, routes workspace links, and promotes .txt renamed to .md", async () => {
     await mountApp();
-    let txtContent = "const answer = 42;\n";
+    const txtContent = "const answer = 42;\n";
+    mockDirectoryTree({
+      ".": [
+        entry("notes", "notes", { isDir: true }),
+        entry("src", "src", { isDir: true }),
+        entry("data", "data", { isDir: true }),
+        entry("docs", "docs", { isDir: true }),
+      ],
+      notes: [
+        entry("doc.md", "notes/doc.md"),
+        previewEntry("draft.txt", "notes/draft.txt", "text", "direct", 12),
+      ],
+      src: [
+        previewEntry("app.ts", "src/app.ts", "text", "confirm", 20),
+        previewEntry("cli.js", "src/cli.js", "text", "blocked", 20),
+      ],
+      data: [previewEntry("stats.csv", "data/stats.csv", "table", "direct", 30)],
+      docs: [previewEntry("manual.pdf", "docs/manual.pdf", "none", "direct", 1024)],
+    });
     mocks.readFile.mockImplementation(async (path: string) => {
       if (path === "notes/doc.md") {
         return "[代码](../src/app.ts) [表格](../data/stats.csv) [手册](../docs/manual.pdf#page=2) [缺失](../docs/missing.pdf) [隐藏](../.vscode/tasks.json)\n";
       }
-      if (path === "notes/draft.md") {
-        return "# Upgraded\n";
-      }
+      if (path === "notes/draft.md") return "# Upgraded\n";
       return appState.openFileText;
-    });
-    mocks.listDirectory.mockImplementation(async (path: string) => {
-      if (path === ".") {
-        return {
-          path,
-          entries: [
-            entry("notes", "notes", { isDir: true }),
-            entry("src", "src", { isDir: true }),
-            entry("data", "data", { isDir: true }),
-            entry("docs", "docs", { isDir: true }),
-          ],
-        };
-      }
-      if (path === "notes") {
-        return {
-          path,
-          entries: [
-            entry("doc.md", "notes/doc.md"),
-            {
-              ...entry("draft.txt", "notes/draft.txt", { isMarkdown: false, size: 12 }),
-              previewKind: "text",
-              openPolicy: "direct",
-            },
-          ],
-        };
-      }
-      if (path === "src") {
-        return {
-          path,
-          entries: [
-            {
-              ...entry("app.ts", "src/app.ts", { isMarkdown: false, size: 20 }),
-              previewKind: "text",
-              openPolicy: "confirm",
-            },
-            {
-              ...entry("cli.js", "src/cli.js", { isMarkdown: false, size: 20 }),
-              previewKind: "text",
-              openPolicy: "blocked",
-            },
-          ],
-        };
-      }
-      if (path === "data") {
-        return {
-          path,
-          entries: [
-            {
-              ...entry("stats.csv", "data/stats.csv", { isMarkdown: false, size: 30 }),
-              previewKind: "table",
-              openPolicy: "direct",
-            },
-          ],
-        };
-      }
-      if (path === "docs") {
-        return {
-          path,
-          entries: [
-            {
-              ...entry("manual.pdf", "docs/manual.pdf", { isMarkdown: false, size: 1024 }),
-              previewKind: "none",
-              openPolicy: "direct",
-            },
-          ],
-        };
-      }
-      return { path, entries: [] };
     });
     mocks.readPreviewText.mockImplementation(async (path: string) => {
       if (path === "src/app.ts") {
-        return { status: "ok", size: txtContent.length, openPolicy: "confirm", content: txtContent };
+        return {
+          status: "ok",
+          size: txtContent.length,
+          openPolicy: "confirm",
+          content: txtContent,
+        };
       }
       if (path === "src/cli.js") {
         return { status: "ok", size: 16, openPolicy: "blocked", content: "console.log(1);\n" };
@@ -172,20 +131,20 @@ describe("non-markdown and file previews", () => {
     });
 
     await openFolder();
-    appState.host.querySelector<HTMLElement>('[data-tree-path="src"]')!.click();
+    treeRow("src").click();
     await settle();
-    appState.host.querySelector<HTMLElement>('[data-tree-path="src/cli.js"]')!.click();
-    await vi.waitFor(() => {
-      expect(appState.host.querySelector("[data-text-preview-code]")).not.toBeNull();
-    });
+    treeRow("src/cli.js").click();
+    await vi.waitFor(() =>
+      expect(appState.host.querySelector("[data-text-preview-code]")).not.toBeNull(),
+    );
     await settle();
     expect(
       appState.host.querySelector("[data-preview-open-default]")?.getAttribute("aria-disabled"),
     ).toBe("true");
 
-    appState.host.querySelector<HTMLElement>('[data-tree-path="notes"]')!.click();
+    treeRow("notes").click();
     await settle();
-    appState.host.querySelector<HTMLElement>('[data-tree-path="notes/doc.md"]')!.click();
+    treeRow("notes/doc.md").click();
     await settle();
 
     const clickLink = (text: string) => {
@@ -195,54 +154,51 @@ describe("non-markdown and file previews", () => {
     };
 
     clickLink("表格");
-    await vi.waitFor(() => {
-      expect(appState.host.querySelector("[data-table-preview-grid]")).not.toBeNull();
-    });
+    await vi.waitFor(() =>
+      expect(appState.host.querySelector("[data-table-preview-grid]")).not.toBeNull(),
+    );
     expect(appState.host.textContent).toContain("2 行 × 2 列");
 
-    tabNamed("doc.md")!.click();
+    tabNamed("doc.md").click();
     await settle();
     clickLink("手册");
-    await vi.waitFor(() => {
-      expect(appState.host.querySelector("[data-non-markdown-placeholder]")).not.toBeNull();
-    });
+    await vi.waitFor(() =>
+      expect(appState.host.querySelector("[data-non-markdown-placeholder]")).not.toBeNull(),
+    );
     expect(appState.host.textContent).toContain("manual.pdf");
 
-    tabNamed("doc.md")!.click();
+    tabNamed("doc.md").click();
     await settle();
-    const tabsBeforeMissing = appState.host.querySelectorAll('[role="tab"]').length;
+    const tabsBeforeMissing = tabElements().length;
     clickLink("缺失");
     await settle();
-    expect(appState.host.querySelectorAll('[role="tab"]').length).toBe(tabsBeforeMissing);
+    expect(tabElements()).toHaveLength(tabsBeforeMissing);
     expect(appState.host.querySelector("footer")?.textContent).toContain("文件不存在");
 
     clickLink("隐藏");
     await settle();
-    expect(appState.host.querySelectorAll('[role="tab"]').length).toBe(tabsBeforeMissing);
-    expect(appState.host.querySelector("footer")?.textContent).toContain("只支持工作区可见目录内的文件链接");
+    expect(tabElements()).toHaveLength(tabsBeforeMissing);
+    expect(appState.host.querySelector("footer")?.textContent).toContain(
+      "只支持工作区可见目录内的文件链接",
+    );
 
-    appState.host.querySelector<HTMLElement>('[data-tree-path="notes/draft.txt"]')!.click();
-    await vi.waitFor(() => {
-      expect(appState.host.querySelector("[data-text-preview-plain]")).not.toBeNull();
-    });
+    treeRow("notes/draft.txt").click();
+    await vi.waitFor(() =>
+      expect(appState.host.querySelector("[data-text-preview-plain]")).not.toBeNull(),
+    );
     appState.watchEvents?.([
       { op: "rename", oldPath: "notes/draft.txt", path: "notes/draft.md", isDir: false },
     ]);
-    await vi.waitFor(() => {
-      expect(appState.host.querySelector(".cm-editor")).not.toBeNull();
-    });
+    await vi.waitFor(() => expect(appState.host.querySelector(".cm-editor")).not.toBeNull());
     expect(editorView().state.doc.toString()).toBe("# Upgraded\n");
 
-    mocks.readFile.mockImplementation(async (path: string) => {
-      if (path === "notes/doc.md") {
-        return "# Overwritten By Txt\n";
-      }
-      return appState.openFileText;
-    });
-    appState.host.querySelector<HTMLElement>('[data-tree-path="src/cli.js"]')!.click();
-    await vi.waitFor(() => {
-      expect(appState.host.querySelector("[data-text-preview-code]")).not.toBeNull();
-    });
+    mocks.readFile.mockImplementation(async (path: string) =>
+      path === "notes/doc.md" ? "# Overwritten By Txt\n" : appState.openFileText,
+    );
+    treeRow("src/cli.js").click();
+    await vi.waitFor(() =>
+      expect(appState.host.querySelector("[data-text-preview-code]")).not.toBeNull(),
+    );
     appState.watchEvents?.([
       { op: "rename", oldPath: "src/cli.js", path: "notes/doc.md", isDir: false },
     ]);
@@ -250,10 +206,7 @@ describe("non-markdown and file previews", () => {
       expect(appState.host.querySelector(".cm-editor")).not.toBeNull();
       expect(editorView().state.doc.toString()).toBe("# Overwritten By Txt\n");
     });
-    const docTabs = [...appState.host.querySelectorAll('[role="tab"]')].filter((el) =>
-      el.textContent?.includes("doc.md"),
-    );
-    expect(docTabs).toHaveLength(1);
+    expect(tabElements().filter((el) => el.textContent?.includes("doc.md"))).toHaveLength(1);
   });
 
   it("previews visible workspace images in-app, tracks external changes, and keeps hidden/node_modules images on placeholder", async () => {
@@ -273,33 +226,20 @@ describe("non-markdown and file previews", () => {
       if (path === "assets") {
         return {
           path,
-          entries: [
-            entry("cover.png", "assets/cover.png", {
-              isMarkdown: false,
-              size: assetSize,
-            }),
-          ],
+          entries: [entry("cover.png", "assets/cover.png", { isMarkdown: false, size: assetSize })],
         };
       }
       if (path === ".nicole") {
         return {
           path,
-          entries: [
-            entry("hidden.png", ".nicole/hidden.png", {
-              isMarkdown: false,
-              size: 512,
-            }),
-          ],
+          entries: [entry("hidden.png", ".nicole/hidden.png", { isMarkdown: false, size: 512 })],
         };
       }
       if (path === "node_modules") {
         return {
           path,
           entries: [
-            entry("logo.png", "node_modules/logo.png", {
-              isMarkdown: false,
-              size: 512,
-            }),
+            entry("logo.png", "node_modules/logo.png", { isMarkdown: false, size: 512 }),
           ],
         };
       }
@@ -307,40 +247,20 @@ describe("non-markdown and file previews", () => {
     });
     await openFolder();
 
-    appState.host.querySelector<HTMLElement>('[data-tree-path="assets"]')!.click();
+    treeRow("assets").click();
     await settle();
-    appState.host
-      .querySelector<HTMLElement>('[data-tree-path="assets/cover.png"]')!
-      .click();
-    await vi.waitFor(() => {
-      expect(
-        appState.host.querySelector<HTMLImageElement>("[data-image-preview] img"),
-      ).not.toBeNull();
-    });
+    treeRow("assets/cover.png").click();
+    const previewImg = () => appState.host.querySelector<HTMLImageElement>("[data-image-preview] img");
+    await vi.waitFor(() => expect(previewImg()).not.toBeNull());
     await settle();
 
-    const img = appState.host.querySelector<HTMLImageElement>(
-      "[data-image-preview] img",
-    );
-    expect(img).not.toBeNull();
-    expect(img?.getAttribute("src")).toBe(
-      "nicole-image://localhost/1/assets/cover.png",
-    );
-    expect(mocks.beginOpeningGuard).toHaveBeenCalledWith(
-      "workspace",
-      "/notes",
-      "assets/cover.png",
-    );
-    expect(document.activeElement).toBe(
-      appState.host.querySelector("[data-image-preview-canvas]"),
-    );
+    expect(previewImg()?.getAttribute("src")).toBe("nicole-image://localhost/1/assets/cover.png");
+    expect(mocks.beginOpeningGuard).toHaveBeenCalledWith("workspace", "/notes", "assets/cover.png");
+    expect(document.activeElement).toBe(appState.host.querySelector("[data-image-preview-canvas]"));
 
     button("用默认应用打开").click();
     await settle();
-    expect(mocks.openWithDefaultApp).toHaveBeenCalledWith(
-      "assets/cover.png",
-      1,
-    );
+    expect(mocks.openWithDefaultApp).toHaveBeenCalledWith("assets/cover.png", 1);
     buttons("显示")[0]!.click();
     await settle();
     expect(mocks.revealEntry).toHaveBeenCalledWith("assets/cover.png", 1);
@@ -350,51 +270,32 @@ describe("non-markdown and file previews", () => {
       { op: "rename", oldPath: "assets/tmp.png", path: "assets/cover.png", isDir: false },
     ]);
     await settle();
-    expect(
-      appState.host
-        .querySelector<HTMLImageElement>("[data-image-preview] img")
-        ?.getAttribute("src"),
-    ).toBe("nicole-image://localhost/1/assets/cover.png?v=1");
-    expect(
-      appState.host.querySelector("[data-image-size]")?.textContent?.trim(),
-    ).toBe("4.0 KB");
+    expect(previewImg()?.getAttribute("src")).toBe(
+      "nicole-image://localhost/1/assets/cover.png?v=1",
+    );
+    expect(appState.host.querySelector("[data-image-size]")?.textContent?.trim()).toBe("4.0 KB");
 
-    appState.watchEvents?.([
-      { op: "remove", path: "assets/cover.png", isDir: false },
-    ]);
+    appState.watchEvents?.([{ op: "remove", path: "assets/cover.png", isDir: false }]);
     await settle();
     expect(appState.host.querySelector("[data-image-missing]")).not.toBeNull();
 
-    appState.host.querySelector<HTMLElement>('[data-tree-path=".nicole"]')!.click();
-    await settle();
-    appState.host
-      .querySelector<HTMLElement>('[data-tree-path=".nicole/hidden.png"]')!
-      .click();
-    await settle();
-    expect(appState.host.textContent).toContain("无法预览此类型的文件");
-    expect(appState.host.querySelector("[data-image-preview]")).toBeNull();
+    for (const [dir, file] of [
+      [".nicole", ".nicole/hidden.png"],
+      ["node_modules", "node_modules/logo.png"],
+    ] as const) {
+      treeRow(dir).click();
+      await settle();
+      treeRow(file).click();
+      await settle();
+      expect(appState.host.textContent).toContain("无法预览此类型的文件");
+      expect(appState.host.querySelector("[data-image-preview]")).toBeNull();
+    }
 
-    appState.host.querySelector<HTMLElement>('[data-tree-path="node_modules"]')!.click();
+    tabNamed("cover.png").click();
     await settle();
-    appState.host
-      .querySelector<HTMLElement>('[data-tree-path="node_modules/logo.png"]')!
-      .click();
-    await settle();
-    expect(appState.host.textContent).toContain("无法预览此类型的文件");
-    expect(appState.host.querySelector("[data-image-preview]")).toBeNull();
-
-    tabNamed("cover.png")!.click();
-    await settle();
-    appState.host
-      .querySelector<HTMLButtonElement>('button[aria-label="关闭 cover.png"]')!
-      .click();
-    await settle();
+    await closeTabNamed("cover.png");
     expect(dialog()).toBeNull();
-    expect(
-      [...appState.host.querySelectorAll('[role="tab"]')].some((el) =>
-        el.textContent?.includes("cover.png"),
-      ),
-    ).toBe(false);
+    expect(tabElements().some((el) => el.textContent?.includes("cover.png"))).toBe(false);
   });
 
   it("handles pure external rename, 32 MiB overwrite gating, active tab merge, and dir restore for image previews", async () => {
@@ -404,130 +305,73 @@ describe("non-markdown and file previews", () => {
     let subPresent = true;
     let hasTmp = true;
     mocks.listDirectory.mockImplementation(async (path: string) => {
-      if (path === ".") {
-        return {
-          path,
-          entries: [entry("assets", "assets", { isDir: true })],
-        };
-      }
+      if (path === ".") return { path, entries: [entry("assets", "assets", { isDir: true })] };
       if (path === "assets") {
         const entries = [
-          entry(coverName, `assets/${coverName}`, {
-            isMarkdown: false,
-            size: coverSize,
-          }),
+          entry(coverName, `assets/${coverName}`, { isMarkdown: false, size: coverSize }),
         ];
-        if (hasTmp) {
-          entries.push(
-            entry("tmp.png", "assets/tmp.png", {
-              isMarkdown: false,
-              size: 1024,
-            }),
-          );
-        }
-        if (subPresent) {
-          entries.push(entry("sub", "assets/sub", { isDir: true }));
-        }
+        if (hasTmp) entries.push(entry("tmp.png", "assets/tmp.png", { isMarkdown: false, size: 1024 }));
+        if (subPresent) entries.push(entry("sub", "assets/sub", { isDir: true }));
         return { path, entries };
       }
       if (path === "assets/sub") {
         return {
           path,
           entries: subPresent
-            ? [
-                entry("pic.png", "assets/sub/pic.png", {
-                  isMarkdown: false,
-                  size: 1024,
-                }),
-              ]
+            ? [entry("pic.png", "assets/sub/pic.png", { isMarkdown: false, size: 1024 })]
             : [],
         };
       }
       return { path, entries: [] };
     });
     await openFolder();
-    appState.host.querySelector<HTMLElement>('[data-tree-path="assets"]')!.click();
+    treeRow("assets").click();
     await settle();
-    appState.host
-      .querySelector<HTMLElement>('[data-tree-path="assets/cover.png"]')!
-      .click();
-    await vi.waitFor(() => {
-      expect(appState.host.querySelector("[data-image-preview] img")).not.toBeNull();
-    });
+    treeRow("assets/cover.png").click();
+    const previewImg = () => appState.host.querySelector<HTMLImageElement>("[data-image-preview] img");
+    await vi.waitFor(() => expect(previewImg()).not.toBeNull());
     await settle();
 
     coverName = "hero.png";
     appState.watchEvents?.([
-      {
-        op: "rename",
-        oldPath: "assets/cover.png",
-        path: "assets/hero.png",
-        isDir: false,
-      },
+      { op: "rename", oldPath: "assets/cover.png", path: "assets/hero.png", isDir: false },
     ]);
     await settle();
-    expect(
-      appState.host
-        .querySelector<HTMLImageElement>("[data-image-preview] img")
-        ?.getAttribute("src"),
-    ).toBe("nicole-image://localhost/1/assets/hero.png");
+    expect(previewImg()?.getAttribute("src")).toBe("nicole-image://localhost/1/assets/hero.png");
 
     coverSize = 40 * 1024 * 1024;
-    appState.watchEvents?.([
-      { op: "write", path: "assets/hero.png", isDir: false },
-    ]);
+    appState.watchEvents?.([{ op: "write", path: "assets/hero.png", isDir: false }]);
     await settle();
     expect(appState.host.querySelector("[data-image-large-deferred]")).not.toBeNull();
-    expect(appState.host.querySelector("[data-image-preview] img")).toBeNull();
+    expect(previewImg()).toBeNull();
 
     coverSize = 1024;
-    appState.watchEvents?.([
-      { op: "write", path: "assets/hero.png", isDir: false },
-    ]);
+    appState.watchEvents?.([{ op: "write", path: "assets/hero.png", isDir: false }]);
     await settle();
     expect(appState.host.querySelector("[data-image-large-deferred]")).toBeNull();
-    expect(
-      appState.host
-        .querySelector<HTMLImageElement>("[data-image-preview] img")
-        ?.getAttribute("src"),
-    ).toBe("nicole-image://localhost/1/assets/hero.png?v=2");
-
-    appState.host
-      .querySelector<HTMLElement>('[data-tree-path="assets/tmp.png"]')!
-      .click();
-    await settle();
-    expect(document.activeElement).toBe(
-      appState.host.querySelector("[data-image-preview-canvas]"),
+    expect(previewImg()?.getAttribute("src")).toBe(
+      "nicole-image://localhost/1/assets/hero.png?v=2",
     );
+
+    treeRow("assets/tmp.png").click();
+    await settle();
+    expect(document.activeElement).toBe(appState.host.querySelector("[data-image-preview-canvas]"));
 
     mocks.completeOpeningGuard.mockClear();
     mocks.beginOpeningGuard.mockClear();
     hasTmp = false;
     appState.watchEvents?.([
-      {
-        op: "rename",
-        oldPath: "assets/tmp.png",
-        path: "assets/hero.png",
-        isDir: false,
-      },
+      { op: "rename", oldPath: "assets/tmp.png", path: "assets/hero.png", isDir: false },
     ]);
     await settle();
     expect(mocks.completeOpeningGuard).toHaveBeenCalled();
-    expect(mocks.beginOpeningGuard).toHaveBeenCalledWith(
-      "workspace",
-      "/notes",
-      "assets/hero.png",
-    );
-    expect(document.activeElement).toBe(
-      appState.host.querySelector("[data-image-preview-canvas]"),
-    );
-    expect(appState.host.querySelectorAll('[role="tab"]')).toHaveLength(1);
+    expect(mocks.beginOpeningGuard).toHaveBeenCalledWith("workspace", "/notes", "assets/hero.png");
+    expect(document.activeElement).toBe(appState.host.querySelector("[data-image-preview-canvas]"));
+    expect(tabElements()).toHaveLength(1);
 
-    appState.host.querySelector<HTMLElement>('[data-tree-path="assets/sub"]')!.click();
+    treeRow("assets/sub").click();
     await settle();
-    appState.host
-      .querySelector<HTMLElement>('[data-tree-path="assets/sub/pic.png"]')!
-      .click();
+    treeRow("assets/sub/pic.png").click();
     await settle();
 
     subPresent = false;
@@ -537,20 +381,13 @@ describe("non-markdown and file previews", () => {
 
     subPresent = true;
     appState.watchEvents?.([
-      {
-        op: "rename",
-        oldPath: "assets/backup_sub",
-        path: "assets/sub",
-        isDir: true,
-      },
+      { op: "rename", oldPath: "assets/backup_sub", path: "assets/sub", isDir: true },
     ]);
     await settle();
     expect(appState.host.querySelector("[data-image-missing]")).toBeNull();
-    expect(
-      appState.host
-        .querySelector<HTMLImageElement>("[data-image-preview] img")
-        ?.getAttribute("src"),
-    ).toBe("nicole-image://localhost/1/assets/sub/pic.png?v=1");
+    expect(previewImg()?.getAttribute("src")).toBe(
+      "nicole-image://localhost/1/assets/sub/pic.png?v=1",
+    );
   });
 });
 
@@ -561,21 +398,20 @@ describe("writing feature completion", () => {
     const source = "---\ntitle: 原文\nextra: [a, b]\n---\n\n正文\n";
     await setupWorkspace({ "a.md": source });
     await openPath("/notes/a.md");
-    const run = () => window.dispatchEvent(new CustomEvent("nicole:run-command", { detail: "document.frontmatter" }));
-    run();
-    await settle();
-    const value = document.querySelector<HTMLTextAreaElement>('[aria-label="字段 1 值"]')!;
-    value.value = "新标题";
-    value.dispatchEvent(new Event("input", { bubbles: true }));
+    await runAppCommand("document.frontmatter");
+    setInputValue(document.querySelector<HTMLTextAreaElement>('[aria-label="字段 1 值"]')!, "新标题");
     expect(editorView().state.doc.toString()).toBe(source);
     dialogButton("应用修改").click();
     await settle();
-    expect(readFrontmatter(editorView().state.doc.toString()).fields.find((field) => field.key === "title")?.value).toBe("新标题");
+    expect(
+      readFrontmatter(editorView().state.doc.toString()).fields.find(
+        (field) => field.key === "title",
+      )?.value,
+    ).toBe("新标题");
     expect(editorView().state.doc.toString()).toContain("extra: [a, b]");
-    window.dispatchEvent(new CustomEvent("nicole:edit-command", { detail: "undo" }));
+    dispatchEditCommand("undo");
     expect(editorView().state.doc.toString()).toBe(source);
-    run();
-    await settle();
+    await runAppCommand("document.frontmatter");
     replaceEditorText("外部替换\n");
     await settle();
     expect(document.querySelector("[data-frontmatter-dialog]")).toBeNull();
@@ -585,12 +421,17 @@ describe("writing feature completion", () => {
   it("exports only the captured current document and cancels an obsolete result", async () => {
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
-    window.dispatchEvent(new CustomEvent("nicole:run-command", { detail: "document.export-html" }));
-    await vi.waitFor(() => expect(mocks.saveHTMLExport).toHaveBeenCalledWith("export-token", "<html><body>导出</body></html>"));
+    dispatchAppCommand("document.export-html");
+    await vi.waitFor(() =>
+      expect(mocks.saveHTMLExport).toHaveBeenCalledWith(
+        "export-token",
+        "<html><body>导出</body></html>",
+      ),
+    );
     await settle();
     const pending = deferred<{ html: string; plainText: string; warnings: string[] }>();
     mocks.prepareDocumentExport.mockImplementationOnce(() => pending.promise);
-    window.dispatchEvent(new CustomEvent("nicole:run-command", { detail: "document.export-pdf" }));
+    dispatchAppCommand("document.export-pdf");
     await vi.waitFor(() => expect(mocks.prepareDocumentExport).toHaveBeenCalledTimes(2));
     replaceEditorText("# Changed\n");
     await settle();
@@ -610,7 +451,7 @@ describe("writing feature completion", () => {
     ) => {
       const before = mocks.prepareDocumentExport.mock.calls.length;
       const sinkBefore = sink.mock.calls.length;
-      window.dispatchEvent(new CustomEvent("nicole:run-command", { detail: command }));
+      dispatchAppCommand(command);
       await vi.waitFor(() => expect(sink).toHaveBeenCalledTimes(sinkBefore + 1));
       await settle();
       expect(mocks.prepareDocumentExport).toHaveBeenCalledTimes(before + 1);
@@ -624,7 +465,9 @@ describe("writing feature completion", () => {
     expect((await runExport("document.export-pdf", mocks.savePDFExport)).style.cjkTypography).toBe(true);
 
     await openSettingsFromShortcut();
-    const toggle = appState.host.querySelector<HTMLInputElement>("[data-writing-settings] input[data-cjk-typography]")!;
+    const toggle = appState.host.querySelector<HTMLInputElement>(
+      "[data-writing-settings] input[data-cjk-typography]",
+    )!;
     expect(toggle.checked).toBe(true);
     toggle.checked = false;
     toggle.dispatchEvent(new Event("change"));
@@ -638,10 +481,12 @@ describe("writing feature completion", () => {
   });
 
   it("updates references in dirty background tabs while preserving their edits and history", async () => {
-    const files = { "a.md": "# A\n", "b.md": "[A](a.md)\n" };
-    await setupWorkspace(files);
+    await setupWorkspace({ "a.md": "# A\n", "b.md": "[A](a.md)\n" });
     await openPath("/notes/b.md");
-    editorView().dispatch({ changes: { from: editorView().state.doc.length, insert: "未保存\n" }, userEvent: "input.type" });
+    editorView().dispatch({
+      changes: { from: editorView().state.doc.length, insert: "未保存\n" },
+      userEvent: "input.type",
+    });
     await openPath("/notes/a.md");
     const task = appSetupState().renameWithDocumentReferences("a.md", "renamed.md", false);
     await settle();
@@ -650,14 +495,16 @@ describe("writing feature completion", () => {
     dialogButton("重命名并更新").click();
     await task;
     await settle();
-    expect(mocks.renameEntryWithReferences).toHaveBeenCalledWith(expect.objectContaining({ updates: [{ path: "b.md", content: "[A](renamed.md)\n" }] }));
+    expect(mocks.renameEntryWithReferences).toHaveBeenCalledWith(
+      expect.objectContaining({ updates: [{ path: "b.md", content: "[A](renamed.md)\n" }] }),
+    );
     const model = appSetupState().tabs.find((tab: { path: string }) => tab.path === "b.md");
     expect(model.text).toBe("[A](renamed.md)\n未保存\n");
     expect(model.originalText).toBe("[A](renamed.md)\n");
     expect(editorView().state.readOnly).toBe(false);
     tabNamed("b.md").click();
     await settle();
-    window.dispatchEvent(new CustomEvent("nicole:edit-command", { detail: "undo" }));
+    dispatchEditCommand("undo");
     expect(editorView().state.doc.toString()).toBe("[A](a.md)\n未保存\n");
   });
 
@@ -681,7 +528,10 @@ describe("writing feature completion", () => {
       await settle();
       expect(editorView().state.doc.toString()).toBe("# A\n");
       expect(editorView().state.readOnly).toBe(true);
-      expect(mocks.dismissOfferedFile).not.toHaveBeenCalledWith("/notes/b.md", "held-reference-offer");
+      expect(mocks.dismissOfferedFile).not.toHaveBeenCalledWith(
+        "/notes/b.md",
+        "held-reference-offer",
+      );
     } finally {
       renamed.resolve({ path: "renamed.md", updatedFiles: ["b.md"] });
       await task;
@@ -755,8 +605,9 @@ describe("writing feature completion", () => {
     vi.useFakeTimers();
     replaceEditorText("[A](a.md)\n本地未保存\n");
     files["b.md"] = "外部新内容\n";
-    await expect(appSetupState().renameWithDocumentReferences("a.md", "renamed.md", false))
-      .rejects.toThrow("请先处理");
+    await expect(
+      appSetupState().renameWithDocumentReferences("a.md", "renamed.md", false),
+    ).rejects.toThrow("请先处理");
     await settle();
     const model = appSetupState().tabs.find((tab: { path: string }) => tab.path === "b.md");
     expect(model.text).toBe("[A](a.md)\n本地未保存\n");
@@ -771,53 +622,29 @@ describe("writing feature completion", () => {
 describe("renames", () => {
   beforeEach(mountApp);
 
-  it("keeps a folder rename from looking like an external deletion", async () => {
+  async function mountNestedNotesWorkspace() {
     mocks.listFiles.mockResolvedValue(["notes/a.md", "root.md"]);
-    appState.tree = [
-      entry("notes", "notes", { isDir: true }),
-      entry("root.md", "root.md"),
-    ];
     appState.openFileText = "# A\n";
-    mocks.listDirectory.mockImplementation(async (path: string) => {
-      if (path === ".") return { path: ".", entries: appState.tree };
-      if (path === "notes") {
-        return { path: "notes", entries: [entry("a.md", "notes/a.md")] };
-      }
-      return { path, entries: [] };
+    mockDirectoryTree({
+      ".": [entry("notes", "notes", { isDir: true }), entry("root.md", "root.md")],
+      notes: [entry("a.md", "notes/a.md")],
     });
     await openFolder();
-    appState.host.querySelector<HTMLElement>('[data-tree-path="notes"]')!.click();
+    treeRow("notes").click();
     await settle();
-    appState.host.querySelector<HTMLElement>('[data-tree-path="notes/a.md"]')!.click();
+    treeRow("notes/a.md").click();
     await settle();
+  }
+
+  it("keeps a folder rename from looking like an external deletion", async () => {
+    await mountNestedNotesWorkspace();
     expect(editorView().state.doc.toString()).toBe("# A\n");
 
     const rename = deferred<string>();
     mocks.renameEntry.mockReturnValue(rename.promise);
-    mocks.popupNativeMenu.mockResolvedValue("rename");
-    appState.host
-      .querySelector<HTMLElement>('[data-tree-path="notes"]')!
-      .dispatchEvent(
-        new MouseEvent("contextmenu", {
-          bubbles: true,
-          cancelable: true,
-          clientX: 20,
-          clientY: 30,
-        }),
-      );
-    await settle();
-    const input = appState.host.querySelector<HTMLInputElement>('input[aria-label="重命名"]');
-    if (!input) throw new Error("rename input not found");
-    input.value = "notes2";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    );
-    await settle();
+    await renameViaTree("notes", "notes2");
 
-    appState.watchEvents?.([
-      { op: "rename", oldPath: "notes", path: "notes2", isDir: true },
-    ]);
+    appState.watchEvents?.([{ op: "rename", oldPath: "notes", path: "notes2", isDir: true }]);
     await settle();
     expect(appState.host.textContent).not.toContain("已在磁盘上被删除或移走");
 
@@ -828,6 +655,7 @@ describe("renames", () => {
       "notes/notes2/a.md",
     );
   });
+
   it("prunes deleted and non-markdown renamed files from recent files", async () => {
     vi.useFakeTimers();
     await setupWorkspace({
@@ -836,97 +664,36 @@ describe("renames", () => {
       "notes/c.md": "# C\n",
       "notes-old/a.md": "# Old A\n",
     });
-    await openPath("/notes/a.md");
-    await openPath("/notes/b.md");
-    await openPath("/notes/notes/c.md");
-    await openPath("/notes/notes-old/a.md");
-    await vi.advanceTimersByTimeAsync(500);
-    await settle();
-    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
-      "notes-old/a.md",
-      "notes/c.md",
-      "b.md",
-      "a.md",
-    ]);
+    for (const path of ["a.md", "b.md", "notes/c.md", "notes-old/a.md"]) {
+      await openPath(`/notes/${path}`);
+    }
+    const advanceSave = async () => {
+      await vi.advanceTimersByTimeAsync(500);
+      await settle();
+      return mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3];
+    };
+    expect(await advanceSave()).toEqual(["notes-old/a.md", "notes/c.md", "b.md", "a.md"]);
 
     appState.watchEvents?.([{ op: "remove", path: "notes", isDir: true }]);
     await settle();
-    await vi.advanceTimersByTimeAsync(500);
-    await settle();
-    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
-      "notes-old/a.md",
-      "b.md",
-      "a.md",
-    ]);
+    expect(await advanceSave()).toEqual(["notes-old/a.md", "b.md", "a.md"]);
 
-    appState.watchEvents?.([
-      { op: "rename", oldPath: "a.md", path: "a.txt", isDir: false },
-    ]);
+    appState.watchEvents?.([{ op: "rename", oldPath: "a.md", path: "a.txt", isDir: false }]);
     await settle();
-    await vi.advanceTimersByTimeAsync(500);
-    await settle();
-    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
-      "notes-old/a.md",
-      "b.md",
-    ]);
+    expect(await advanceSave()).toEqual(["notes-old/a.md", "b.md"]);
 
-    appState.watchEvents?.([
-      { op: "rename", oldPath: "b.md", path: "d.md", isDir: false },
-    ]);
+    appState.watchEvents?.([{ op: "rename", oldPath: "b.md", path: "d.md", isDir: false }]);
     await settle();
-    await vi.advanceTimersByTimeAsync(500);
-    await settle();
-    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
-      "notes-old/a.md",
-      "d.md",
-    ]);
+    expect(await advanceSave()).toEqual(["notes-old/a.md", "d.md"]);
   });
 
   it("clears the expected rename when RenameEntry fails", async () => {
-    mocks.listFiles.mockResolvedValue(["notes/a.md", "root.md"]);
-    appState.tree = [
-      entry("notes", "notes", { isDir: true }),
-      entry("root.md", "root.md"),
-    ];
-    appState.openFileText = "# A\n";
-    mocks.listDirectory.mockImplementation(async (path: string) => {
-      if (path === ".") return { path: ".", entries: appState.tree };
-      if (path === "notes") {
-        return { path: "notes", entries: [entry("a.md", "notes/a.md")] };
-      }
-      return { path, entries: [] };
-    });
-    await openFolder();
-    appState.host.querySelector<HTMLElement>('[data-tree-path="notes"]')!.click();
-    await settle();
-    appState.host.querySelector<HTMLElement>('[data-tree-path="notes/a.md"]')!.click();
-    await settle();
+    await mountNestedNotesWorkspace();
 
     mocks.renameEntry.mockRejectedValue(new Error("exists"));
-    mocks.popupNativeMenu.mockResolvedValue("rename");
-    appState.host
-      .querySelector<HTMLElement>('[data-tree-path="notes"]')!
-      .dispatchEvent(
-        new MouseEvent("contextmenu", {
-          bubbles: true,
-          cancelable: true,
-          clientX: 20,
-          clientY: 30,
-        }),
-      );
-    await settle();
-    const input = appState.host.querySelector<HTMLInputElement>('input[aria-label="重命名"]');
-    if (!input) throw new Error("rename input not found");
-    input.value = "notes2";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    );
-    await settle();
+    await renameViaTree("notes", "notes2");
 
-    appState.watchEvents?.([
-      { op: "rename", oldPath: "notes", path: "notes2", isDir: true },
-    ]);
+    appState.watchEvents?.([{ op: "rename", oldPath: "notes", path: "notes2", isDir: true }]);
     await settle();
     expect(appState.host.textContent).not.toContain("此文件已在磁盘上被删除或移走");
     expect(appState.host.querySelector('[role="tab"]')?.getAttribute("title")).toBe(
@@ -972,11 +739,7 @@ describe("paste-plain and unused images cleanup", () => {
     editorView().dispatch({ selection: { anchor: 6 } });
     mocks.readClipboardText.mockResolvedValueOnce("**raw**");
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:edit-command", { detail: "paste-plain" }),
-    );
-    await settle();
-
+    await runEditCommand("paste-plain");
     expect(editorView().state.doc.toString()).toBe("hello **raw**");
   });
 
@@ -1000,32 +763,15 @@ describe("paste-plain and unused images cleanup", () => {
       failed: [],
     });
 
-    pressAppShortcut("p", true);
-    await settle();
-    typePalette("清理未引用图片");
-    await settle();
-    const option = paletteOptions().find((item) =>
-      item.textContent?.includes("清理未引用图片"),
-    );
-    expect(option).toBeDefined();
-    option!.click();
-    await settle();
-
+    await runPaletteCommand("清理未引用图片");
     expect(mocks.scanUnusedImages).toHaveBeenCalledTimes(1);
-    const confirm = document.body.querySelector<HTMLButtonElement>(
-      "[data-unused-images-confirm]",
-    )!;
+    const confirm = document.body.querySelector<HTMLButtonElement>("[data-unused-images-confirm]")!;
     expect(confirm).not.toBeNull();
     confirm.click();
     await settle();
 
-    expect(mocks.trashUnusedImages).toHaveBeenCalledWith(
-      ["assets/orphan.png"],
-      expect.any(Number),
-    );
-    expect(appState.host.querySelector("footer")?.textContent).toContain(
-      "已将 1 张未引用图片",
-    );
+    expect(mocks.trashUnusedImages).toHaveBeenCalledWith(["assets/orphan.png"], expect.any(Number));
+    expect(appState.host.querySelector("footer")?.textContent).toContain("已将 1 张未引用图片");
   });
 
   it("collects overrides from dirty, externally deleted or modified workspace tabs and in-root single tabs without losing coexisting edits", async () => {
@@ -1041,9 +787,7 @@ describe("paste-plain and unused images cleanup", () => {
     await settle();
 
     await openPath("/notes/deleted.md");
-    appState.watchEvents?.([
-      { op: "remove", path: "deleted.md", isDir: false },
-    ]);
+    appState.watchEvents?.([{ op: "remove", path: "deleted.md", isDir: false }]);
     await settle();
 
     await openPath("/notes/modified.md");
@@ -1059,57 +803,60 @@ describe("paste-plain and unused images cleanup", () => {
     expect(modifiedTab).toBeDefined();
     modifiedTab.externalState = "modified";
 
+    const makeSingle = (
+      id: number,
+      path: string,
+      name: string,
+      text: string,
+      originalText: string,
+      externalState = "none",
+    ) => ({
+      ...modifiedTab,
+      id,
+      kind: "single",
+      path,
+      name,
+      text,
+      originalText,
+      externalState,
+    });
     state.tabs.push(
-      {
-        ...modifiedTab,
-        id: 9001,
-        kind: "single",
-        path: "/notes//sub/./single-only.md",
-        name: "single-only.md",
-        text: "![](../assets/from-single-only.png)\n",
-        originalText: "# Clean\n",
-        externalState: "none",
-      },
-      {
-        ...modifiedTab,
-        id: 9002,
-        kind: "single",
-        path: "/notes/sub/shared.md",
-        name: "shared.md",
-        text: "![](../assets/from-single-shared.png)\n",
-        originalText: "![](assets/from-disk.png)\n",
-        externalState: "none",
-      },
-      {
-        ...modifiedTab,
-        id: 9003,
-        kind: "single",
-        path: "/notes/sub/ext-single.md",
-        name: "ext-single.md",
-        text: "![](../assets/from-ext-single.png)\n",
-        originalText: "![](../assets/from-ext-single.png)\n",
-        externalState: "deleted",
-      },
-      {
-        ...modifiedTab,
-        id: 9004,
-        kind: "single",
-        path: "/notes-other/outside.md",
-        name: "outside.md",
-        text: "![](assets/from-outside.png)\n",
-        originalText: "",
-        externalState: "none",
-      },
-      {
-        ...modifiedTab,
-        id: 9005,
-        kind: "single",
-        path: "/notes/clean-single.md",
-        name: "clean-single.md",
-        text: "![](assets/clean.png)\n",
-        originalText: "![](assets/clean.png)\n",
-        externalState: "none",
-      },
+      makeSingle(
+        9001,
+        "/notes//sub/./single-only.md",
+        "single-only.md",
+        "![](../assets/from-single-only.png)\n",
+        "# Clean\n",
+      ),
+      makeSingle(
+        9002,
+        "/notes/sub/shared.md",
+        "shared.md",
+        "![](../assets/from-single-shared.png)\n",
+        "![](assets/from-disk.png)\n",
+      ),
+      makeSingle(
+        9003,
+        "/notes/sub/ext-single.md",
+        "ext-single.md",
+        "![](../assets/from-ext-single.png)\n",
+        "![](../assets/from-ext-single.png)\n",
+        "deleted",
+      ),
+      makeSingle(
+        9004,
+        "/notes-other/outside.md",
+        "outside.md",
+        "![](assets/from-outside.png)\n",
+        "",
+      ),
+      makeSingle(
+        9005,
+        "/notes/clean-single.md",
+        "clean-single.md",
+        "![](assets/clean.png)\n",
+        "![](assets/clean.png)\n",
+      ),
     );
 
     mocks.scanUnusedImages.mockResolvedValueOnce({
@@ -1118,12 +865,7 @@ describe("paste-plain and unused images cleanup", () => {
       scannedMarkdown: 6,
     });
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "workspace.cleanup-unused-images",
-      }),
-    );
-    await settle();
+    await runAppCommand("workspace.cleanup-unused-images");
 
     expect(mocks.scanUnusedImages).toHaveBeenCalledTimes(1);
     expect(mocks.scanUnusedImages).toHaveBeenCalledWith(1, {
@@ -1142,12 +884,7 @@ describe("paste-plain and unused images cleanup", () => {
     await setupWorkspace({ "a.md": "正文\n" });
     mocks.scanUnusedImages.mockResolvedValueOnce({
       unused: [
-        {
-          path: "assets/ok.png",
-          name: "ok.png",
-          size: 512,
-          modifiedAt: "2026-12-01T00:00:00Z",
-        },
+        { path: "assets/ok.png", name: "ok.png", size: 512, modifiedAt: "2026-12-01T00:00:00Z" },
         {
           path: "assets/locked.png",
           name: "locked.png",
@@ -1163,29 +900,19 @@ describe("paste-plain and unused images cleanup", () => {
       failed: [{ path: "assets/locked.png", reason: "permission denied" }],
     });
 
-    pressAppShortcut("p", true);
-    await settle();
-    typePalette("清理未引用图片");
-    await settle();
-    paletteOptions()
-      .find((item) => item.textContent?.includes("清理未引用图片"))!
-      .click();
+    await runPaletteCommand("清理未引用图片");
+    document.body.querySelector<HTMLButtonElement>("[data-unused-images-confirm]")!.click();
     await settle();
 
-    document.body
-      .querySelector<HTMLButtonElement>("[data-unused-images-confirm]")!
-      .click();
-    await settle();
-
-    const errorBanner = document.body.querySelector("[data-unused-images-error]");
-    expect(errorBanner?.textContent).toContain("assets/locked.png");
-    const remaining = document.body.querySelectorAll(
-      '[data-unused-images-list] input[type="checkbox"]',
+    expect(document.body.querySelector("[data-unused-images-error]")?.textContent).toContain(
+      "assets/locked.png",
     );
-    expect(remaining).toHaveLength(1);
     expect(
-      document.body.querySelector("[data-unused-images-list]")?.textContent,
-    ).toContain("assets/locked.png");
+      document.body.querySelectorAll('[data-unused-images-list] input[type="checkbox"]'),
+    ).toHaveLength(1);
+    expect(document.body.querySelector("[data-unused-images-list]")?.textContent).toContain(
+      "assets/locked.png",
+    );
   });
 
   it("blocks paste-plain on a focused task checkbox and pastes plain text into regular inputs", async () => {
@@ -1195,21 +922,14 @@ describe("paste-plain and unused images cleanup", () => {
     editorView().dispatch({ selection: { anchor: 15 } });
     await settle();
 
-    const checkbox = editorView().dom.querySelector<HTMLInputElement>(
-      'input[type="checkbox"]',
-    )!;
+    const checkbox = editorView().dom.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     expect(checkbox).not.toBeNull();
     checkbox.focus();
     mocks.readClipboardText.mockClear();
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:edit-command", { detail: "paste-plain" }),
-    );
-    await settle();
+    await runEditCommand("paste-plain");
     expect(mocks.readClipboardText).not.toHaveBeenCalled();
-    expect(editorView().state.doc.toString()).toBe(
-      "- [ ] todo\n\nsecond line\n",
-    );
+    expect(editorView().state.doc.toString()).toBe("- [ ] todo\n\nsecond line\n");
 
     editorView().focus();
     pressMod("f", "KeyF", "macos");
@@ -1220,10 +940,7 @@ describe("paste-plain and unused images cleanup", () => {
     search.setSelectionRange(1, 1);
     mocks.readClipboardText.mockResolvedValueOnce("X");
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:edit-command", { detail: "paste-plain" }),
-    );
-    await settle();
+    await runEditCommand("paste-plain");
     expect(search.value).toBe("aXb");
   });
 
@@ -1233,27 +950,15 @@ describe("paste-plain and unused images cleanup", () => {
     await openSettingsFromShortcut();
     mocks.setPastePlainAccelerator.mockClear();
 
-    const button = appState.host.querySelector<HTMLButtonElement>(
-      '[data-shortcut-command="edit.paste-plain"]',
-    )!;
-    button.click();
+    appState.host
+      .querySelector<HTMLButtonElement>('[data-shortcut-command="edit.paste-plain"]')!
+      .click();
     await settle();
     expect(mocks.setPastePlainAccelerator).toHaveBeenCalledWith("");
 
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "v",
-        code: "KeyV",
-        metaKey: true,
-        altKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    dispatchKey(window, "v", { code: "KeyV", metaKey: true, altKey: true });
     await settle();
-    expect(mocks.setPastePlainAccelerator.mock.calls.at(-1)?.[0]).toBe(
-      "Alt+Cmd+v",
-    );
+    expect(mocks.setPastePlainAccelerator.mock.calls.at(-1)?.[0]).toBe("Alt+Cmd+v");
   });
 
   it("blocks native undo, redo, and paste-plain from mutating CodeMirror while Frontmatter, Table, or App modals are open", async () => {
@@ -1264,77 +969,51 @@ describe("paste-plain and unused images cleanup", () => {
 
     const view = editorView();
     view.focus();
+    view.dispatch({ changes: { from: 0, insert: "" }, selection: { anchor: initial.length } });
     view.dispatch({
-      changes: { from: 0, insert: "" },
-      selection: { anchor: initial.length },
+      changes: { from: view.state.doc.length, insert: "!\n" },
+      userEvent: "input.type",
     });
-    type appendFn = () => void;
-    const appendBang: appendFn = () => {
-      view.dispatch({
-        changes: { from: view.state.doc.length, insert: "!\n" },
-        userEvent: "input.type",
-      });
-    };
-    appendBang();
     const editedDoc = view.state.doc.toString();
     mocks.readClipboardText.mockResolvedValue("CLIPBOARD");
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", { detail: "document.frontmatter" }),
-    );
-    await settle();
-    expect(document.querySelector("[data-frontmatter-dialog]")).not.toBeNull();
-    document.body.focus();
-    for (const detail of ["undo", "redo", "paste-plain"] as const) {
-      window.dispatchEvent(new CustomEvent("nicole:edit-command", { detail }));
-    }
-    await settle();
-    expect(view.state.doc.toString()).toBe(editedDoc);
-    dialogButton("取消").click();
-    await settle();
+    const assertModalBlocksNativeEdits = async (focusBody = true) => {
+      if (focusBody) document.body.focus();
+      for (const detail of ["undo", "redo", "paste-plain"] as const) {
+        dispatchEditCommand(detail);
+      }
+      await settle();
+      expect(view.state.doc.toString()).toBe(editedDoc);
+      dialogButton("取消").click();
+      await settle();
+    };
 
-    const editTableBtn = [
-      ...appState.host.querySelectorAll<HTMLButtonElement>(".cm-nicole-table button"),
-    ].find((btn) => btn.textContent === "编辑表格")!;
-    editTableBtn.click();
+    await runAppCommand("document.frontmatter");
+    expect(document.querySelector("[data-frontmatter-dialog]")).not.toBeNull();
+    await assertModalBlocksNativeEdits();
+
+    [...appState.host.querySelectorAll<HTMLButtonElement>(".cm-nicole-table button")]
+      .find((btn) => btn.textContent === "编辑表格")!
+      .click();
     await settle();
     expect(document.querySelector("[data-nicole-table-dialog]")).not.toBeNull();
-    document.body.focus();
-    for (const detail of ["undo", "redo", "paste-plain"] as const) {
-      window.dispatchEvent(new CustomEvent("nicole:edit-command", { detail }));
-    }
-    await settle();
-    expect(view.state.doc.toString()).toBe(editedDoc);
-    dialogButton("取消").click();
-    await settle();
+    await assertModalBlocksNativeEdits();
 
-    appState.pendingFiles = ["/outside/modal-check.md"];
-    appState.openHandler?.();
-    await settle();
+    await openPath("/outside/modal-check.md");
     expect(dialog()?.textContent).toContain("这个文件不在已打开的文件夹中");
-    for (const detail of ["undo", "redo", "paste-plain"] as const) {
-      window.dispatchEvent(new CustomEvent("nicole:edit-command", { detail }));
-    }
-    await settle();
-    expect(view.state.doc.toString()).toBe(editedDoc);
-    dialogButton("取消").click();
-    await settle();
+    await assertModalBlocksNativeEdits(false);
   });
 
   it("settles late-resolving opening guard tokens when a preview tab emits settled before beginOpeningGuard resolves", async () => {
     await mountApp();
-    appState.tree = [
-      entry("manual.pdf", "manual.pdf", { isMarkdown: false, size: 1024 }),
-    ];
+    appState.tree = [entry("manual.pdf", "manual.pdf", { isMarkdown: false, size: 1024 })];
     await openFolder();
 
     const slowBegin = deferred<number>();
     mocks.beginOpeningGuard.mockReturnValueOnce(slowBegin.promise);
     mocks.completeOpeningGuard.mockClear();
 
-    appState.host
-      .querySelector<HTMLElement>('[data-tree-path="manual.pdf"]')!
-      .click();
+    treeRow("manual.pdf").click();
     await settle();
     expect(appState.host.textContent).toContain("无法预览此类型的文件");
     expect(mocks.completeOpeningGuard).not.toHaveBeenCalled();
@@ -1344,4 +1023,71 @@ describe("paste-plain and unused images cleanup", () => {
     expect(mocks.completeOpeningGuard).toHaveBeenCalledWith(314);
   });
 
+  it("resolves images with literal entity sequences identically across editor, table cells, comparison preview, and HTML export", async () => {
+    const pngBytes = Uint8Array.from([
+      137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+      0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 10,
+      73, 68, 65, 84, 120, 156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180,
+      0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ]);
+    const expectedLocalUrl = "nicole-image://localhost/1/assets/a%26amp%3Bb.png";
+    const expectedRemoteUrl = "https://example.com/chart.png?label=A&amp;B";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === expectedLocalUrl) {
+        return new Response(pngBytes, { status: 200, headers: { "Content-Type": "image/png" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    try {
+      await mountApp();
+      const md = [
+        "Intro paragraph",
+        "",
+        "![body](assets/a\\&amp;b.png)",
+        "",
+        "| Col |",
+        "| --- |",
+        "| ![cell](assets/a\\&amp;b.png) |",
+        "",
+        "![remote](https://example.com/chart.png?label=A&amp;amp;B)",
+        "",
+      ].join("\n");
+      await setupWorkspace({ "a.md": md });
+      await openPath("/notes/a.md");
+      editorView().dispatch({ selection: { anchor: 0 } });
+      await settle();
+
+      await vi.waitFor(() => {
+        expect(appState.host.querySelector<HTMLImageElement>(".cm-nicole-table img")).not.toBeNull();
+      });
+      const editorImg = appState.host.querySelector<HTMLImageElement>("img.cm-nicole-image[alt='body']")!;
+      const tableImg = appState.host.querySelector<HTMLImageElement>(".cm-nicole-table img[alt='cell']")!;
+      expect(editorImg.getAttribute("src")).toBe(expectedLocalUrl);
+      expect(tableImg.getAttribute("src")).toBe(expectedLocalUrl);
+
+      await runAppCommand("nav.toggle-comparison");
+      await settle();
+      await vi.waitFor(() => {
+        expect(appState.host.querySelectorAll(".nicole-reading-preview img").length).toBeGreaterThanOrEqual(3);
+      });
+      const previewSrcs = [...appState.host.querySelectorAll<HTMLImageElement>(".nicole-reading-preview img")].map(
+        (img) => img.getAttribute("src"),
+      );
+      expect(previewSrcs).toEqual([expectedLocalUrl, expectedLocalUrl, expectedRemoteUrl]);
+
+      const { prepareDocumentExport: realPrepareDocumentExport } =
+        await vi.importActual<typeof import("./app/document-export")>("./app/document-export");
+      mocks.prepareDocumentExport.mockImplementationOnce(realPrepareDocumentExport);
+      mocks.saveHTMLExport.mockClear();
+      dispatchAppCommand("document.export-html");
+      await vi.waitFor(() => expect(mocks.saveHTMLExport).toHaveBeenCalledTimes(1));
+      const exportedHtml = mocks.saveHTMLExport.mock.calls[0]?.[1] as string;
+      expect(exportedHtml.match(/<img src="data:image\/png;base64,/g)).toHaveLength(2);
+      expect(fetchSpy.mock.calls.map(([u]) => String(u))).toEqual([expectedLocalUrl]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

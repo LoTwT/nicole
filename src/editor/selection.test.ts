@@ -1,38 +1,9 @@
 // @ts-expect-error
 import { readFileSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { createEditor, type EditorHandle } from "./index";
-
-let parent: HTMLElement;
-let editor: EditorHandle;
-
-function specificity(selector: string): [number, number, number] {
-  const ids = (selector.match(/#[^.#\s>+~:[\],]+/g) ?? []).length;
-  const classes =
-    (selector.match(/\.[^.#\s>+~:[\],]+/g) ?? []).length +
-    (selector.match(/\[[^\]]+\]/g) ?? []).length +
-    (selector.match(/:(?!:)[\w-]+/g) ?? []).length;
-  const types = (
-    selector
-      .replace(/#[^.#\s>+~:[\],]+/g, " ")
-      .replace(/\.[^.#\s>+~:[\],]+/g, " ")
-      .replace(/\[[^\]]+\]/g, " ")
-      .replace(/::?[\w-]+(?:\([^)]*\))?/g, " ")
-      .match(/[a-zA-Z][\w-]*/g) ?? []
-  ).length;
-  return [ids, classes, types];
-}
-
-function compare(
-  a: [number, number, number],
-  b: [number, number, number],
-): number {
-  for (let index = 0; index < 3; index++) {
-    if (a[index] !== b[index]) return a[index]! - b[index]!;
-  }
-  return 0;
-}
+import type { EditorHandle } from "./index";
+import { compareSpecificity, cssSpecificity, mountEditor } from "./test-helpers";
 
 interface Candidate {
   value: string;
@@ -53,7 +24,7 @@ function rulesFor(target: Element, pseudoClass = false): MatchedRule[] {
     for (const rule of Array.from(sheet.cssRules)) {
       if (!("selectorText" in rule)) continue;
       const cssRule = rule as CSSStyleRule;
-      const style = cssRule.style;
+      const { style } = cssRule;
       for (const selector of cssRule.selectorText.split(",")) {
         const trimmed = selector.trim();
         if (
@@ -66,8 +37,7 @@ function rulesFor(target: Element, pseudoClass = false): MatchedRule[] {
           continue;
         }
         const value =
-          style.getPropertyValue("background-color") ||
-          style.getPropertyValue("background");
+          style.getPropertyValue("background-color") || style.getPropertyValue("background");
         if (!value) continue;
         matches.push({
           value,
@@ -82,32 +52,27 @@ function rulesFor(target: Element, pseudoClass = false): MatchedRule[] {
   return matches;
 }
 
-function selectionCandidates(focused: boolean): Candidate[] {
+function selectionCandidates(editor: EditorHandle, focused: boolean): Candidate[] {
   const host = document.createElement("div");
   host.className = `${editor.view.dom.className}${focused ? " cm-focused" : ""}`;
   host.innerHTML =
-    '<div class="cm-scroller">' +
-    '<div class="cm-selectionLayer"><div class="cm-selectionBackground"></div></div>' +
-    "</div>";
+    '<div class="cm-scroller"><div class="cm-selectionLayer"><div class="cm-selectionBackground"></div></div></div>';
   document.body.append(host);
   try {
     const target = host.querySelector<HTMLElement>(".cm-selectionBackground")!;
     return rulesFor(target).map((rule) => ({
       ...rule,
-      specificity: specificity(rule.selector),
+      specificity: cssSpecificity(rule.selector),
     }));
   } finally {
     host.remove();
   }
 }
 
-function winningCandidate(focused: boolean): Candidate {
+function winningCandidate(editor: EditorHandle, focused: boolean): Candidate {
   let winner: Candidate | null = null;
-  for (const candidate of selectionCandidates(focused)) {
-    if (
-      winner === null ||
-      compare(candidate.specificity, winner.specificity) >= 0
-    ) {
+  for (const candidate of selectionCandidates(editor, focused)) {
+    if (winner === null || compareSpecificity(candidate.specificity, winner.specificity) >= 0) {
       winner = candidate;
     }
   }
@@ -115,54 +80,37 @@ function winningCandidate(focused: boolean): Candidate {
   return winner;
 }
 
-beforeEach(() => {
-  document.body.innerHTML = '<div id="host"></div>';
-  parent = document.querySelector<HTMLElement>("#host")!;
-  parent.style.height = "600px";
-});
-
-afterEach(() => {
-  editor?.destroy();
-  document.documentElement.classList.remove("dark");
-});
+function mountInTheme(theme: "light" | "dark") {
+  if (theme === "dark") document.documentElement.classList.add("dark");
+  return mountEditor({ doc: "选中的文字\n", mode: "live" });
+}
 
 describe("editor selection color", () => {
   for (const theme of ["light", "dark"] as const) {
     it(`outranks CodeMirror's focused base rule in ${theme}`, () => {
-      if (theme === "dark") document.documentElement.classList.add("dark");
-      editor = createEditor({ parent, doc: "选中的文字\n", mode: "live" });
-
-      const focused = selectionCandidates(true);
-      const base = focused.find((candidate) =>
-        candidate.value.startsWith("rgb(215, 212, 240"),
-      );
+      const editor = mountInTheme(theme);
+      const focused = selectionCandidates(editor, true);
+      const base = focused.find((candidate) => candidate.value.startsWith("rgb(215, 212, 240"));
       expect(base).toBeDefined();
-      const winner = winningCandidate(true);
+      const winner = winningCandidate(editor, true);
       expect(winner.value).toBe("var(--nicole-selection)");
       expect(winner.important).toBe(false);
     });
 
     it(`outranks the unfocused base rule in ${theme}`, () => {
-      if (theme === "dark") document.documentElement.classList.add("dark");
-      editor = createEditor({ parent, doc: "选中的文字\n", mode: "live" });
-
-      const winner = winningCandidate(false);
+      const editor = mountInTheme(theme);
+      const winner = winningCandidate(editor, false);
       expect(winner.value).toBe("var(--nicole-selection)");
       expect(winner.important).toBe(false);
     });
 
     it(`keeps the native ::selection fallback in ${theme}`, () => {
-      if (theme === "dark") document.documentElement.classList.add("dark");
-      editor = createEditor({ parent, doc: "选中的文字\n", mode: "live" });
-
+      const editor = mountInTheme(theme);
       const target = editor.view.contentDOM.querySelector(".cm-line")!;
       const native = rulesFor(target, true).filter(
-        (rule) =>
-          rule.value === "var(--nicole-selection)" && !rule.important,
+        (rule) => rule.value === "var(--nicole-selection)" && !rule.important,
       );
-      expect(
-        native.some((rule) => /^\S+ ::selection$/.test(rule.selector.trim())),
-      ).toBe(true);
+      expect(native.some((rule) => /^\S+ ::selection$/.test(rule.selector.trim()))).toBe(true);
     });
   }
 });
@@ -185,12 +133,7 @@ describe("selection variables", () => {
   function mediaIsActive(conditions: string[]): boolean {
     return conditions.every((condition) => {
       const query = condition.trim().toLowerCase();
-      return (
-        query === "" ||
-        query === "all" ||
-        query === "screen" ||
-        query.includes("screen")
-      );
+      return query === "" || query === "all" || query === "screen" || query.includes("screen");
     });
   }
 
@@ -212,15 +155,14 @@ describe("selection variables", () => {
             const value = cssRule.style.getPropertyValue("--nicole-selection");
             if (matchingSelectors.length > 0 && value) {
               matchingSelectors.sort((a, b) =>
-                compare(specificity(a), specificity(b)),
+                compareSpecificity(cssSpecificity(a), cssSpecificity(b)),
               );
+              const best = matchingSelectors.at(-1)!;
               rules.push({
                 value,
-                selector: matchingSelectors.at(-1)!,
-                specificity: specificity(matchingSelectors.at(-1)!),
-                important:
-                  cssRule.style.getPropertyPriority("--nicole-selection") ===
-                  "important",
+                selector: best,
+                specificity: cssSpecificity(best),
+                important: cssRule.style.getPropertyPriority("--nicole-selection") === "important",
                 order: order++,
               });
             }
@@ -250,7 +192,7 @@ describe("selection variables", () => {
         winner === null ||
         (rule.important !== winner.important
           ? rule.important
-          : compare(rule.specificity, winner.specificity) >= 0)
+          : compareSpecificity(rule.specificity, winner.specificity) >= 0)
       ) {
         winner = rule;
       }
@@ -259,23 +201,17 @@ describe("selection variables", () => {
     return winner;
   }
 
-  function normalized(value: string) {
-    return value.replace(/\s+/g, "");
-  }
+  const normalized = (value: string) => value.replace(/\s+/g, "");
 
   it("uses lavender-200 on Paper and lavender-900 on Ink through the cascade", () => {
     document.documentElement.classList.remove("dark");
     const light = winningSelectionRule();
-    expect(normalized(light.value)).toBe(
-      "var(--reading-selection,var(--color-lavender-200))",
-    );
+    expect(normalized(light.value)).toBe("var(--reading-selection,var(--color-lavender-200))");
     expect(light.important).toBe(false);
 
     document.documentElement.classList.add("dark");
     const dark = winningSelectionRule();
-    expect(normalized(dark.value)).toBe(
-      "var(--reading-selection,var(--color-lavender-900))",
-    );
+    expect(normalized(dark.value)).toBe("var(--reading-selection,var(--color-lavender-900))");
     expect(dark.important).toBe(false);
 
     expect(themeColors).toMatch(/--color-lavender-200:\s*#ded4ff;/);

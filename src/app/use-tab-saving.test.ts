@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 
+import { deferred, makeDocTab as baseMakeDocTab } from "../test-fixtures";
 import type { DocumentTabModel, TabModel } from "./tabs";
 import {
   AUTOSAVE_DELAY_MS,
@@ -10,125 +11,92 @@ import {
   type TabSavingBackend,
 } from "./use-tab-saving";
 
-function deferred<T = void>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-function makeDocTab(
-  overrides: Partial<DocumentTabModel> = {},
-): DocumentTabModel {
-  return {
+const makeDocTab = (overrides: Partial<DocumentTabModel> = {}) =>
+  baseMakeDocTab({
     id: 1,
-    kind: "workspace",
     path: "notes/a.md",
-    name: "a.md",
     text: "edited",
     originalText: "disk",
-    lineEnding: "\n",
-    mixedLineEndings: false,
     savePhase: "editing",
-    saveError: null,
-    saveErrorDetail: null,
-    externalState: "none",
     revision: 1,
-    generation: 1,
-    restored: false,
-    recoveryId: null,
-    snapshot: null,
     ...overrides,
-  };
-}
-
-function createHarness(options: {
-  tabs?: TabModel[];
-  activeTabId?: number | null;
-  editorView?: CompositionEditorView | null;
-  backend?: Partial<TabSavingBackend>;
-  blockedByReferenceRename?: boolean;
-  frozenTabIds?: Set<number>;
-} = {}) {
-  const tabs = ref<TabModel[]>(options.tabs ?? []);
-  const activeTabId = ref<number | null>(options.activeTabId ?? 1);
-  const editorComposing = ref(false);
-  let editorView: CompositionEditorView | null =
-    options.editorView === undefined
-      ? { compositionStarted: false, composing: false, hasFocus: true }
-      : options.editorView;
-  let blockedByReferenceRename = options.blockedByReferenceRename ?? false;
-  const frozenTabIds = options.frozenTabIds ?? new Set<number>();
-
-  const backend: TabSavingBackend = {
-    writeFile: vi.fn().mockResolvedValue(undefined),
-    writeSingleFile: vi.fn().mockResolvedValue(undefined),
-    ...options.backend,
-  };
-  const markExternalState = vi.fn(
-    (tab: TabModel, next: "none" | "modified" | "deleted") => {
-      if (tab.kind !== "settings") {
-        tab.externalState = next;
-        tab.revision += 1;
-      }
-    },
-  );
-  const writeRecoveryCopy = vi.fn();
-  const startRecoveryTimer = vi.fn();
-  const forgetRecoveryForTab = vi.fn();
-  const onActiveCompositionEnd = vi.fn();
-  const onFlushAuxiliary = vi.fn();
-  const onBeforeExitSave = vi.fn();
-  const onAfterExitSave = vi.fn();
-
-  const controller = useTabSaving({
-    backend,
-    tabs,
-    activeTabId,
-    editorComposing,
-    findTab: (id) =>
-      id === null ? null : (tabs.value.find((tab) => tab.id === id) ?? null),
-    getEditorView: () => editorView,
-    isBlockedByReferenceRename: () => blockedByReferenceRename,
-    isTabFrozenByRecovery: (tab) => frozenTabIds.has(tab.id),
-    markExternalState,
-    writeRecoveryCopy,
-    startRecoveryTimer,
-    forgetRecoveryForTab,
-    onActiveCompositionEnd,
-    onFlushAuxiliary,
-    onBeforeExitSave,
-    onAfterExitSave,
   });
 
-  return {
-    controller,
-    tabs,
-    activeTabId,
-    editorComposing,
-    backend,
-    markExternalState,
-    writeRecoveryCopy,
-    startRecoveryTimer,
-    forgetRecoveryForTab,
-    onActiveCompositionEnd,
-    onFlushAuxiliary,
-    onBeforeExitSave,
-    onAfterExitSave,
-    setEditorView: (next: CompositionEditorView | null) => {
-      editorView = next;
-    },
-    setBlockedByReferenceRename: (blocked: boolean) => {
-      blockedByReferenceRename = blocked;
-    },
-  };
-}
-
 describe("useTabSaving", () => {
+  const controllers: Array<ReturnType<typeof useTabSaving>> = [];
+
+  function createHarness(
+    options: {
+      tabs?: TabModel[];
+      activeTabId?: number | null;
+      editorView?: CompositionEditorView | null;
+      backend?: Partial<TabSavingBackend>;
+      blockedByReferenceRename?: boolean;
+      frozenTabIds?: Set<number>;
+    } = {},
+  ) {
+    const tabs = ref<TabModel[]>(options.tabs ?? []);
+    const activeTabId = ref<number | null>(options.activeTabId ?? 1);
+    const editorComposing = ref(false);
+    let editorView: CompositionEditorView | null =
+      options.editorView === undefined
+        ? { compositionStarted: false, composing: false, hasFocus: true }
+        : options.editorView;
+    let blockedByReferenceRename = options.blockedByReferenceRename ?? false;
+    const frozenTabIds = options.frozenTabIds ?? new Set<number>();
+
+    const backend: TabSavingBackend = {
+      writeFile: vi.fn().mockResolvedValue(undefined),
+      writeSingleFile: vi.fn().mockResolvedValue(undefined),
+      ...options.backend,
+    };
+    const spies = {
+      markExternalState: vi.fn((tab: TabModel, next: "none" | "modified" | "deleted") => {
+        if (tab.kind !== "settings") {
+          tab.externalState = next;
+          tab.revision += 1;
+        }
+      }),
+      writeRecoveryCopy: vi.fn(),
+      startRecoveryTimer: vi.fn(),
+      forgetRecoveryForTab: vi.fn(),
+      onActiveCompositionEnd: vi.fn(),
+      onFlushAuxiliary: vi.fn(),
+      onBeforeExitSave: vi.fn(),
+      onAfterExitSave: vi.fn(),
+    };
+
+    const controller = useTabSaving({
+      backend,
+      tabs,
+      activeTabId,
+      editorComposing,
+      findTab: (id) => (id === null ? null : (tabs.value.find((tab) => tab.id === id) ?? null)),
+      getEditorView: () => editorView,
+      isBlockedByReferenceRename: () => blockedByReferenceRename,
+      isTabFrozenByRecovery: (tab) => frozenTabIds.has(tab.id),
+      ...spies,
+    });
+    controllers.push(controller);
+
+    return {
+      controller,
+      tabs,
+      activeTabId,
+      editorComposing,
+      backend,
+      ...spies,
+      setEditorView: (next: CompositionEditorView | null) => {
+        editorView = next;
+      },
+      setBlockedByReferenceRename: (blocked: boolean) => {
+        blockedByReferenceRename = blocked;
+      },
+    };
+  }
+
   afterEach(() => {
+    for (const c of controllers.splice(0)) c.dispose();
     vi.useRealTimers();
   });
 
@@ -142,10 +110,7 @@ describe("useTabSaving", () => {
       .mockReturnValueOnce(secondWrite.promise);
     const tab1 = makeDocTab({ id: 1, path: "a.md", text: "one", lineEnding: "\r\n" });
     const tab2 = makeDocTab({ id: 2, path: "b.md", text: "two" });
-    const h = createHarness({
-      tabs: [tab1, tab2],
-      backend: { writeFile },
-    });
+    const h = createHarness({ tabs: [tab1, tab2], backend: { writeFile } });
 
     const p1 = h.controller.saveTab(1);
     const p2 = h.controller.saveTab(2);
@@ -173,7 +138,6 @@ describe("useTabSaving", () => {
     secondWrite.resolve();
     await expect(p2).resolves.toBe(true);
     expect(tab2.savePhase).toBe("saved");
-    h.controller.dispose();
   });
 
   it("defers autosave during IME composition and resumes after composition end or real key", async () => {
@@ -202,7 +166,6 @@ describe("useTabSaving", () => {
     vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
     await h.controller.waitForSaveQueue();
     expect(h.backend.writeFile).toHaveBeenCalledTimes(1);
-    h.controller.dispose();
   });
 
   it("reschedules autosave on composition end and clears recovery when text returns to baseline", () => {
@@ -217,16 +180,13 @@ describe("useTabSaving", () => {
     expect(h.onActiveCompositionEnd).toHaveBeenCalledTimes(1);
     expect(h.forgetRecoveryForTab).toHaveBeenCalledWith(tab);
     expect(tab.savePhase).toBe("saved");
-    h.controller.dispose();
   });
 
   it("stops forced save on revision mismatch and records save errors with recovery copy", async () => {
     const tab = makeDocTab({ id: 1, revision: 5, text: "local", originalText: "disk" });
     const h = createHarness({
       tabs: [tab],
-      backend: {
-        writeFile: vi.fn().mockRejectedValue(new Error("permission denied")),
-      },
+      backend: { writeFile: vi.fn().mockRejectedValue(new Error("permission denied")) },
     });
 
     await expect(h.controller.saveTab(1, true, 4)).resolves.toBe(false);
@@ -236,13 +196,11 @@ describe("useTabSaving", () => {
     expect(h.writeRecoveryCopy).toHaveBeenCalledWith(1);
 
     tab.externalState = "none";
-    const currentRev = tab.revision;
-    await expect(h.controller.saveTab(1, true, currentRev)).resolves.toBe(false);
+    await expect(h.controller.saveTab(1, true, tab.revision)).resolves.toBe(false);
     expect(tab.savePhase).toBe("failed");
     expect(tab.saveError).not.toBeNull();
     expect(tab.saveErrorDetail).toBe("permission denied");
     expect(h.writeRecoveryCopy).toHaveBeenCalledTimes(2);
-    h.controller.dispose();
   });
 
   it("re-writes to the new path when a rename lands while a write is in flight", async () => {
@@ -266,16 +224,12 @@ describe("useTabSaving", () => {
     expect(writeFile).toHaveBeenLastCalledWith("new.md", "content", 1);
     expect(tab.originalText).toBe("content");
     expect(tab.savePhase).toBe("saved");
-    h.controller.dispose();
   });
 
   it("respects reference-rename and recovery-dialog freeze gates and saves single files", async () => {
     const wsTab = makeDocTab({ id: 1, kind: "workspace", path: "a.md", text: "x" });
     const singleTab = makeDocTab({ id: 2, kind: "single", path: "/tmp/s.md", text: "y" });
-    const h = createHarness({
-      tabs: [wsTab, singleTab],
-      frozenTabIds: new Set([1]),
-    });
+    const h = createHarness({ tabs: [wsTab, singleTab], frozenTabIds: new Set([1]) });
 
     await expect(h.controller.saveTab(1)).resolves.toBe(false);
     await expect(h.controller.saveTab(2)).resolves.toBe(true);
@@ -283,7 +237,6 @@ describe("useTabSaving", () => {
 
     h.setBlockedByReferenceRename(true);
     await expect(h.controller.saveTab(2)).resolves.toBe(false);
-    h.controller.dispose();
   });
 
   it("flushes on beforeunload, pagehide, and hidden visibilitychange and cleans up timers on dispose", async () => {

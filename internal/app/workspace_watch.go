@@ -127,14 +127,6 @@ func openVerifiedRootFile(rootFS *os.Root, relOS string) (*os.File, fs.FileInfo,
 	return file, statInfo, nil
 }
 
-func (s *selfWrites) suppress(root string, event mygo.FileEvent) bool {
-	var rootFS *os.Root
-	ok := s.suppressWithRoot(root, &rootFS, event)
-	if rootFS != nil {
-		_ = rootFS.Close()
-	}
-	return ok
-}
 func (s *selfWrites) suppressWithRoot(root string, cachedRoot **os.Root, event mygo.FileEvent) bool {
 	if s == nil || event.IsDir || (event.Op != mygo.FileWrite && event.Op != mygo.FileCreate) {
 		return false

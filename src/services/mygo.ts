@@ -321,20 +321,20 @@ export const Workspace = {
   createFile: bind<[string, string, number], string>("Workspace.CreateFile", (dir: string, name: string, generation: number) => [dir, name, generation]),
   createFolder: bind<[string, string, number], string>("Workspace.CreateFolder", (dir: string, name: string, generation: number) => [dir, name, generation]),
   finishClose: bind<[number, boolean], void>("Workspace.FinishClose", (token: number, saved: boolean) => [token, saved]),
-  inspectTreeFile: bind<[string, number], PreviewFileInfo>("Workspace.InspectTreeFile", (rel: string, generation: number) => [rel, generation]),
-  inspectVisibleFile: bind<[string, number], PreviewFileInfo>("Workspace.InspectVisibleFile", (rel: string, generation: number) => [rel, generation]),
+  inspectTreeFile: bind<[string, number], PreviewFileInfo>("Workspace.InspectTreeFile", (rel: string, gen: number) => [rel, gen]),
+  inspectVisibleFile: bind<[string, number], PreviewFileInfo>("Workspace.InspectVisibleFile", (rel: string, gen: number) => [rel, gen]),
   listDirectory: bind<[string], DirectoryListing>("Workspace.ListDirectory", (rel: string) => [rel]),
   listFiles: bind<[], string[]>("Workspace.ListFiles", () => []),
   listSnippets: bind<[number], WorkspaceSnippets>("Workspace.ListSnippets", (generation: number) => [generation]),
   openDroppedFolder: bind<[string], WorkspaceFolder>("Workspace.OpenDroppedFolder", (token: string) => [token]),
-  openFolder: bind<[string], WorkspaceFolder>("Workspace.OpenFolder", (path: string) => [path]),
+  openFolder: bind<[string], WorkspaceFolder>("Workspace.OpenFolder", (p: string) => [p]),
   openWithDefaultApp: bind<[string, number], void>("Workspace.OpenWithDefaultApp", (rel: string, generation: number) => [rel, generation]),
   pickFolder: bind<[], FolderPick>("Workspace.PickFolder", () => []),
   readFile: bind<[string], string>("Workspace.ReadFile", (rel: string) => [rel]),
   readPreviewText: bind<[string, number], PreviewTextResult>("Workspace.ReadPreviewText", (rel: string, generation: number) => [rel, generation]),
-  readReferenceSnapshot: bind<[number], WorkspaceReferenceSnapshot>("Workspace.ReadReferenceSnapshot", (generation: number) => [generation]),
+  readReferenceSnapshot: bind<[number], WorkspaceReferenceSnapshot>("Workspace.ReadReferenceSnapshot", (gen: number) => [gen]),
   renameEntry: bind<[string, string, number], string>("Workspace.RenameEntry", (rel: string, name: string, generation: number) => [rel, name, generation]),
-  renameEntryWithReferences: bind<[WorkspaceReferenceRenameRequest], WorkspaceReferenceRenameResult>("Workspace.RenameEntryWithReferences", (request: WorkspaceReferenceRenameRequest) => [request]),
+  renameEntryWithReferences: bind<[WorkspaceReferenceRenameRequest], WorkspaceReferenceRenameResult>("Workspace.RenameEntryWithReferences", (req: WorkspaceReferenceRenameRequest) => [req]),
   revealEntry: bind<[string, number], void>("Workspace.RevealEntry", (rel: string, generation: number) => [rel, generation]),
   revealImage: bind<[string, number], void>("Workspace.RevealImage", (rel: string, generation: number) => [rel, generation]),
   search: bind<[SearchRequest, Channel<SearchPart>], void>("Workspace.Search", (request: SearchRequest, parts: Channel<SearchPart>) => [request, parts]),
@@ -354,22 +354,22 @@ export const Assets = {
 export const Settings = {
   clearBackgroundImage: bind<[], BackgroundSettings>("Settings.ClearBackgroundImage", () => []),
   get: bind<[], AppSettings>("Settings.Get", () => []),
-  migrateLegacyTheme: bind<[string], AppSettings>("Settings.MigrateLegacyTheme", (legacy: string) => [legacy]),
+  migrateLegacyTheme: bind<[string], AppSettings>("Settings.MigrateLegacyTheme", (l: string) => [l]),
   pickBackgroundImage: bind<[], BackgroundPickResult>("Settings.PickBackgroundImage", () => []),
   removeRecentFolder: bind<[string], void>("Settings.RemoveRecentFolder", (folder: string) => [folder]),
   setBackground: bind<[number, string, string], void>("Settings.SetBackground", (opacity: number, fit: string, position: string) => [opacity, fit, position]),
   setCodeTheme: bind<[string], void>("Settings.SetCodeTheme", (theme: string) => [theme]),
   setEditorMode: bind<[string], void>("Settings.SetEditorMode", (mode: string) => [mode]),
   setExpandedFolders: bind<[string, string[]], void>("Settings.SetExpandedFolders", (root: string, folders: string[]) => [root, folders]),
-  setFonts: bind<[string, string, string], void>("Settings.SetFonts", (uiFont: string, readingFont: string, codeFont: string) => [uiFont, readingFont, codeFont]),
-  setFormatToolbarVisible: bind<[boolean], void>("Settings.SetFormatToolbarVisible", (visible: boolean) => [visible]),
-  setHideMarkdownExtension: bind<[boolean], void>("Settings.SetHideMarkdownExtension", (hidden: boolean) => [hidden]),
-  setOutlineVisible: bind<[boolean], void>("Settings.SetOutlineVisible", (visible: boolean) => [visible]),
-  setShowAllFiles: bind<[boolean], void>("Settings.SetShowAllFiles", (visible: boolean) => [visible]),
-  setSidebarWidth: bind<[number], void>("Settings.SetSidebarWidth", (width: number) => [width]),
+  setFonts: bind<[string, string, string], void>("Settings.SetFonts", (ui: string, reading: string, code: string) => [ui, reading, code]),
+  setFormatToolbarVisible: bind<[boolean], void>("Settings.SetFormatToolbarVisible", (v: boolean) => [v]),
+  setHideMarkdownExtension: bind<[boolean], void>("Settings.SetHideMarkdownExtension", (v: boolean) => [v]),
+  setOutlineVisible: bind<[boolean], void>("Settings.SetOutlineVisible", (v: boolean) => [v]),
+  setShowAllFiles: bind<[boolean], void>("Settings.SetShowAllFiles", (v: boolean) => [v]),
+  setSidebarWidth: bind<[number], void>("Settings.SetSidebarWidth", (w: number) => [w]),
   setSlashEnabled: bind<[string, boolean], void>("Settings.SetSlashEnabled", (mode: string, enabled: boolean) => [mode, enabled]),
   setTheme: bind<[string], void>("Settings.SetTheme", (theme: string) => [theme]),
-  setWritingPreferences: bind<[WritingPreferences], void>("Settings.SetWritingPreferences", (value: WritingPreferences) => [value]),
+  setWritingPreferences: bind<[WritingPreferences], void>("Settings.SetWritingPreferences", (v: WritingPreferences) => [v]),
 } as const;
 
 export const WorkspaceTabs = {
@@ -387,7 +387,7 @@ export const SingleFileService = {
 } as const;
 
 export const Recovery = {
-  delete: bind<[string, number], void>("Recovery.Delete", (id: string, generation: number) => [id, generation]),
+  delete: bind<[string, number], void>("Recovery.Delete", (id: string, gen: number) => [id, gen]),
   discard: bind<[string[], number], void>("Recovery.Discard", (ids: string[], generation: number) => [ids, generation]),
   list: bind<[number], RecoveryListing>("Recovery.List", (generation: number) => [generation]),
   restoreSingleFile: bind<[string], SingleFile>("Recovery.RestoreSingleFile", (id: string) => [id]),
@@ -407,8 +407,8 @@ export const OpenedFiles = {
 export const NativeMenu = {
   popupNativeMenu: bind<[NativeMenuRequest], string>("NativeMenu.PopupNativeMenu", (request: NativeMenuRequest) => [request]),
   setEditAccelerators: bind<[string, string], void>("NativeMenu.SetEditAccelerators", (undo: string, redo: string) => [undo, redo]),
-  setPastePlainAccelerator: bind<[string], void>("NativeMenu.SetPastePlainAccelerator", (accelerator: string) => [accelerator]),
-  setSettingsAccelerator: bind<[string], void>("NativeMenu.SetSettingsAccelerator", (accelerator: string) => [accelerator]),
+  setPastePlainAccelerator: bind<[string], void>("NativeMenu.SetPastePlainAccelerator", (acc: string) => [acc]),
+  setSettingsAccelerator: bind<[string], void>("NativeMenu.SetSettingsAccelerator", (acc: string) => [acc]),
 } as const;
 
 // ---- Events ----

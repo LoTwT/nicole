@@ -5,56 +5,27 @@ package app
 import (
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
-	"time"
 )
 
 func TestOpenSearchFileDoesNotBlockOnFIFO(t *testing.T) {
 	dir := t.TempDir()
 	fifo := filepath.Join(dir, "pipe")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	makeFIFO(t, fifo)
+	root := must2(os.OpenRoot(dir))(t)
 	defer root.Close()
 
-	type result struct {
-		regular bool
-		err     error
-	}
-	done := make(chan result, 1)
-	go func() {
+	regular := runWithFIFOTimeout(t, fifo, func() (bool, error) {
 		file, err := openSearchFile(root, "pipe")
 		if err != nil {
-			done <- result{err: err}
-			return
+			return false, err
 		}
 		defer file.Close()
 		info, err := file.Stat()
 		if err != nil {
-			done <- result{err: err}
-			return
+			return false, err
 		}
-		done <- result{regular: info.Mode().IsRegular()}
-	}()
-
-	select {
-	case got := <-done:
-		if got.err != nil {
-			t.Fatalf("openSearchFile(pipe): %v", got.err)
-		}
-		if got.regular {
-			t.Fatal("openSearchFile reported a FIFO as a regular file")
-		}
-	case <-time.After(2 * time.Second):
-
-		if writer, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
-			_ = writer.Close()
-		}
-		t.Fatal("openSearchFile blocked on a FIFO")
-	}
+		return info.Mode().IsRegular(), nil
+	})
+	requireTrue(t, !regular, "openSearchFile reported FIFO as regular file")
 }

@@ -9,6 +9,7 @@ import { MarkdownParser, parseCode } from "@lezer/markdown";
 
 import type { AppPlatform } from "../app/platform";
 import { commandRegistry } from "../commands/registry";
+import { decodeLinkDestination } from "../image-url";
 import { attachCheckboxFocusGuard, isTaskCheckboxFocused, type CheckboxFocusGuard } from "./checkbox-focus";
 import { codeBlockBackground, codeBlockPlugin, collectCodeBlocks, selectionLayerClip } from "./code-block";
 import { composingDecorationPlugin, isViewComposing } from "./composition-state";
@@ -311,7 +312,7 @@ function buildDecorations(view: EditorView, reveal: boolean, resolveImage: Image
           case "Image": {
             if (isSensitiveTouched(node.from, node.to)) return false;
             const url = node.node.getChild("URL");
-            const src = url ? resolveImage(state.doc.sliceString(url.from, url.to)) : null;
+            const src = url ? resolveImage(decodeLinkDestination(state.doc.sliceString(url.from, url.to))) : null;
             if (!src || state.doc.lineAt(node.from).number !== state.doc.lineAt(node.to).number) return false;
             const [open, close] = node.node.getChildren("LinkMark");
             add(node.from, node.to, Decoration.replace({ widget: new ImageWidget(src, open && close ? state.doc.sliceString(open.to, close.from) : "") }));

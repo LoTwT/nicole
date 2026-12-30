@@ -92,12 +92,14 @@ func scanReferenceSnapshot(root *os.Root, expected map[string]string) ([]Workspa
 	if expected != nil && len(files) != len(expected) {
 		return nil, fmt.Errorf("工作区文件清单已变化，请重新重命名")
 	}
+	dirCache := newVerifiedDirCache(root)
+	defer dirCache.close()
 	docs, totalBytes := make([]WorkspaceReferenceDocument, 0, len(files)), 0
 	for _, file := range files {
 		if _, exists := expected[file]; expected != nil && !exists {
 			return nil, fmt.Errorf("文件 %s 已被外部修改，重命名已取消", file)
 		}
-		data, err := readRegularFile(root, file, maxReferenceFileBytes, nil)
+		data, err := readRegularFileCached(dirCache, file, maxReferenceFileBytes, nil)
 		if err != nil {
 			return nil, fmt.Errorf("无法检查引用文件 %s：%w", file, err)
 		}

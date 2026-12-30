@@ -1,92 +1,42 @@
 package app
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestOpeningGuardLifecycleAndTokenOrdering(t *testing.T) {
-	dir := t.TempDir()
-	guard := newOpeningGuard(filepath.Join(dir, openingGuardFileName))
+func TestOpeningGuardLifecycleValidationAndCorruption(t *testing.T) {
+	p := filepath.Join(t.TempDir(), openingGuardFileName)
+	guard := newOpeningGuard(p)
+	requireTrue(t, must2(guard.TakeInterrupted())(t) == nil, "initial non-nil")
 
-	got, err := guard.TakeInterrupted()
-	if err != nil || got != nil {
-		t.Fatalf("initial TakeInterrupted() = (%+v, %v), want (nil, nil)", got, err)
-	}
+	t1 := must2(guard.Begin("workspace", "/notes", "chapter.md"))(t)
+	requireTrue(t, t1 > 0, "t1 = %d", t1)
+	requireNoErr(t, guard.Complete(t1))
+	requireTrue(t, must2(guard.TakeInterrupted())(t) == nil, "after Complete non-nil")
 
-	t1, err := guard.Begin("workspace", "/notes", "chapter.md")
-	if err != nil || t1 <= 0 {
-		t.Fatalf("Begin() = (%d, %v)", t1, err)
-	}
-	if err := guard.Complete(t1); err != nil {
-		t.Fatalf("Complete() = %v", err)
-	}
-	got, err = guard.TakeInterrupted()
-	if err != nil || got != nil {
-		t.Fatalf("after Complete TakeInterrupted() = (%+v, %v), want (nil, nil)", got, err)
-	}
+	t2 := must2(guard.Begin("workspace", "/notes", "first.md"))(t)
+	_ = must2(guard.Begin("workspace", "/notes", "huge.md"))(t)
+	requireNoErr(t, guard.Complete(t2))
+	got := must2(guard.TakeInterrupted())(t)
+	requireTrue(t, got != nil && got.Kind == "workspace" && got.Root == "/notes" && got.Path == "huge.md", "got = %+v", got)
+	requireTrue(t, must2(guard.TakeInterrupted())(t) == nil, "second TakeInterrupted non-nil")
 
-	t2, err := guard.Begin("workspace", "/notes", "first.md")
-	if err != nil {
-		t.Fatalf("Begin(first) = %v", err)
-	}
-	t3, err := guard.Begin("workspace", "/notes", "huge.md")
-	if err != nil {
-		t.Fatalf("Begin(huge) = %v", err)
-	}
-	if err := guard.Complete(t2); err != nil {
-		t.Fatalf("Complete(stale) = %v", err)
-	}
-	got, err = guard.TakeInterrupted()
-	if err != nil {
-		t.Fatalf("TakeInterrupted() = %v", err)
-	}
-	if got == nil || got.Kind != "workspace" || got.Root != "/notes" || got.Path != "huge.md" {
-		t.Fatalf("TakeInterrupted() = %+v, want workspace /notes huge.md", got)
+	must2(guard.Begin("workspace", "/notes", "clean.md"))(t)
+	requireNoErr(t, guard.Complete(0))
+	requireTrue(t, must2(guard.TakeInterrupted())(t) == nil, "after Complete(0) non-nil")
+
+	for _, tc := range []struct{ kind, path string }{
+		{"single", "a.md"},
+		{"workspace", "  "},
+		{"workspace", strings.Repeat("a", maxOpeningFieldBytes+1)},
+	} {
+		_, err := guard.Begin(tc.kind, "/notes", tc.path)
+		requireErr(t, err)
 	}
 
-	second, err := guard.TakeInterrupted()
-	if err != nil || second != nil {
-		t.Fatalf("second TakeInterrupted() = (%+v, %v), want (nil, nil)", second, err)
-	}
-
-	if _, err := guard.Begin("workspace", "/notes", "clean.md"); err != nil {
-		t.Fatal(err)
-	}
-	if err := guard.Complete(0); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := guard.TakeInterrupted(); err != nil || got != nil {
-		t.Fatalf("after Complete(0) TakeInterrupted() = (%+v, %v), want (nil, nil)", got, err)
-	}
-	_ = t3
-}
-
-func TestOpeningGuardRejectsInvalidInputsAndConsumesCorruptFile(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, openingGuardFileName)
-	guard := newOpeningGuard(path)
-
-	if _, err := guard.Begin("single", "/notes", "a.md"); err == nil {
-		t.Error("Begin accepted non-workspace kind")
-	}
-	if _, err := guard.Begin("workspace", "/notes", "  "); err == nil {
-		t.Error("Begin accepted empty path")
-	}
-	if _, err := guard.Begin("workspace", "/notes", strings.Repeat("a", maxOpeningFieldBytes+1)); err == nil {
-		t.Error("Begin accepted oversized path")
-	}
-
-	if err := os.WriteFile(path, []byte("{corrupt"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	got, err := guard.TakeInterrupted()
-	if err != nil || got != nil {
-		t.Fatalf("TakeInterrupted(corrupt) = (%+v, %v), want (nil, nil)", got, err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("corrupt marker was not removed: %v", err)
-	}
+	mustWriteText(t, p, "{corrupt")
+	requireTrue(t, must2(guard.TakeInterrupted())(t) == nil, "corrupt non-nil")
+	requireNotExist(t, p)
 }

@@ -24,7 +24,10 @@ interface PaletteItem {
 
 const MODE_ANNOUNCEMENT_DELAY_MS = 50;
 const RENDER_WINDOW = 120;
-const ESTIMATED_ROW_HEIGHT = 34;
+const SINGLE_ROW_HEIGHT = 32;
+const DETAIL_ROW_HEIGHT = 44;
+const SCROLL_OVERSCAN = 20;
+const LIST_PADDING = 4;
 const MODE_META = {
   command: { label: "命令面板，输入命令名称", placeholder: "搜索命令" },
   file: { label: "命令面板，输入文件名", placeholder: "搜索文件" },
@@ -59,12 +62,30 @@ const filteredFiles = computed(() => filterPaletteFiles(files.value, inputValue.
 const filteredHeadings = computed(() => filterPaletteHeadings(props.headings, inputValue.value, matcher.value));
 const totalCount = computed(() => mode.value === "command" ? filteredCommands.value.length : mode.value === "file" ? filteredFiles.value.length : filteredHeadings.value.length);
 
+const fileRowOffsets = computed(() => {
+  const list = filteredFiles.value, out = new Int32Array(list.length + 1);
+  for (let i = 0; i < list.length; i++) out[i + 1] = out[i]! + (list[i]!.includes("/") ? DETAIL_ROW_HEIGHT : SINGLE_ROW_HEIGHT);
+  return out;
+});
+const rowOffset = (index: number): number =>
+  mode.value === "file" ? fileRowOffsets.value[Math.max(0, Math.min(index, filteredFiles.value.length))] ?? 0 : index * SINGLE_ROW_HEIGHT;
+function indexAtScrollTop(scrollTop: number): number {
+  const total = totalCount.value;
+  if (!total) return 0;
+  if (mode.value !== "file") return Math.max(0, Math.min(Math.floor(scrollTop / SINGLE_ROW_HEIGHT), total - 1));
+  const offsets = fileRowOffsets.value;
+  let low = 0, high = total;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (offsets[mid + 1]! <= scrollTop) low = mid + 1;
+    else high = mid;
+  }
+  return Math.min(low, total - 1);
+}
+
 const effectiveWindowStart = computed(() => {
   const total = totalCount.value;
-  if (total <= RENDER_WINDOW) return 0;
-  const maxStart = total - RENDER_WINDOW, sel = selectedIndex.value;
-  const start = Math.max(0, Math.min(windowStart.value, maxStart));
-  return Math.max(0, Math.min(sel < start ? sel : sel >= start + RENDER_WINDOW ? sel - RENDER_WINDOW + 1 : start, maxStart));
+  return total <= RENDER_WINDOW ? 0 : Math.max(0, Math.min(windowStart.value, total - RENDER_WINDOW));
 });
 
 function itemAt(index: number): PaletteItem {
@@ -85,9 +106,12 @@ const visibleEntries = computed(() => {
   const count = Math.max(0, Math.min(totalCount.value, start + RENDER_WINDOW) - start);
   return Array.from({ length: count }, (_, offset) => ({ index: start + offset, item: itemAt(start + offset) }));
 });
-const topSpacerHeight = computed(() => effectiveWindowStart.value * ESTIMATED_ROW_HEIGHT);
-const bottomSpacerHeight = computed(() => Math.max(0, (totalCount.value - effectiveWindowStart.value - visibleEntries.value.length) * ESTIMATED_ROW_HEIGHT));
-const activeDescendant = computed(() => (totalCount.value === 0 ? undefined : `command-palette-option-${instanceId}-${selectedIndex.value}`));
+const topSpacerHeight = computed(() => rowOffset(effectiveWindowStart.value));
+const bottomSpacerHeight = computed(() => Math.max(0, rowOffset(totalCount.value) - rowOffset(effectiveWindowStart.value + visibleEntries.value.length)));
+const activeDescendant = computed(() => {
+  const total = totalCount.value, sel = selectedIndex.value, start = effectiveWindowStart.value;
+  return total === 0 || sel < start || sel >= start + visibleEntries.value.length ? undefined : `command-palette-option-${instanceId}-${sel}`;
+});
 
 const emptyMessage = computed(() => {
   if (mode.value === "file" && !props.workspaceOpen) return "先打开一个文件夹";
@@ -129,10 +153,18 @@ function keepPanelFocus(event: MouseEvent) {
 
 defineExpose({ switchMode });
 
+function ensureWindowCovers(index: number, total = totalCount.value) {
+  if (total <= RENDER_WINDOW) { windowStart.value = 0; return; }
+  const start = effectiveWindowStart.value;
+  if (index < start) windowStart.value = Math.max(0, index);
+  else if (index >= start + RENDER_WINDOW) windowStart.value = Math.min(total - RENDER_WINDOW, index - RENDER_WINDOW + 1);
+}
+
 function handleListScroll() {
   const el = listbox.value, total = totalCount.value;
   if (!el || total <= RENDER_WINDOW) return;
-  const nextStart = Math.max(0, Math.min(Math.floor(el.scrollTop / ESTIMATED_ROW_HEIGHT) - 20, total - RENDER_WINDOW));
+  const first = indexAtScrollTop(Math.max(0, el.scrollTop - LIST_PADDING));
+  const nextStart = Math.max(0, Math.min(first - SCROLL_OVERSCAN, total - RENDER_WINDOW));
   if (nextStart !== windowStart.value) windowStart.value = nextStart;
 }
 
@@ -141,11 +173,17 @@ function moveSelection(delta: number) {
   if (!total) return;
   const next = (selectedIndex.value + delta + total) % total;
   selectedIndex.value = next;
-  if (total > RENDER_WINDOW) {
-    if (next < windowStart.value) windowStart.value = next;
-    else if (next >= windowStart.value + RENDER_WINDOW) windowStart.value = next - RENDER_WINDOW + 1;
-  }
-  void nextTick(() => panel.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" }));
+  ensureWindowCovers(next, total);
+  void nextTick(() => {
+    const el = listbox.value;
+    if (el && el.clientHeight > 0) {
+      const top = LIST_PADDING + rowOffset(next), bottom = LIST_PADDING + rowOffset(next + 1);
+      if (top < el.scrollTop) el.scrollTop = Math.max(0, top - LIST_PADDING);
+      else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom + LIST_PADDING - el.clientHeight;
+    } else {
+      panel.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+    }
+  });
 }
 
 function execute(index = selectedIndex.value) {
@@ -188,9 +226,9 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => { clearModeAnnouncement(); if (previousFocus?.isConnected) previousFocus.focus(); });
 
-const resetWindow = () => { selectedIndex.value = 0; windowStart.value = 0; };
+const resetWindow = () => { selectedIndex.value = 0; windowStart.value = 0; if (listbox.value) listbox.value.scrollTop = 0; };
 watch(inputValue, (_val, prev) => { resetWindow(); if (!composing.value) adoptLeadingPrefix(prev); });
-watch(totalCount, (len) => { if (!len) resetWindow(); else if (selectedIndex.value >= len) selectedIndex.value = len - 1; });
+watch(totalCount, (len) => { if (!len) resetWindow(); else if (selectedIndex.value >= len) { selectedIndex.value = len - 1; ensureWindowCovers(len - 1, len); } });
 watch(mode, (next) => { resetWindow(); emit("mode-change", next); });
 </script>
 
@@ -215,9 +253,10 @@ watch(mode, (next) => { resetWindow(); emit("mode-change", next); });
           <div v-if="topSpacerHeight > 0" aria-hidden="true" :style="{ height: `${topSpacerHeight}px` }" />
           <button
             v-for="{ item, index } in visibleEntries" :id="`command-palette-option-${instanceId}-${index}`" :key="item.key"
-            type="button" role="option" tabindex="-1" :aria-selected="index === selectedIndex" :aria-label="item.shortcut ? `${item.label} ${item.shortcut}` : item.label"
-            class="flex min-h-8 w-full items-center gap-2 rounded-[var(--radius-control)] px-2 py-1 text-left"
-            :class="index === selectedIndex ? 'bg-[var(--nicole-selected-row)]' : 'hover:bg-[var(--surface-subtle)]'"
+            type="button" role="option" tabindex="-1" :aria-selected="index === selectedIndex"
+            :aria-setsize="totalCount" :aria-posinset="index + 1" :aria-label="item.shortcut ? `${item.label} ${item.shortcut}` : item.label"
+            class="flex w-full shrink-0 items-center gap-2 rounded-[var(--radius-control)] px-2 py-1 text-left"
+            :class="[item.detail ? 'h-11' : 'h-8', index === selectedIndex ? 'bg-[var(--nicole-selected-row)]' : 'hover:bg-[var(--surface-subtle)]']"
             :style="{ paddingLeft: `${8 + (item.kind === 'heading' ? (item.level - 1) * 12 : 0)}px` }"
             @pointerenter="selectedIndex = index" @click="execute(index)"
           >

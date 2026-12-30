@@ -1,32 +1,45 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
 import {
   appState,
   button,
-  defaultSettings,
+  closeTabNamed,
   deferred,
   dialog,
   dialogButton,
+  dispatchComposingKey,
+  dispatchKey,
   editorView,
+  endComposition,
   entry,
   folder,
   linkImageDialog,
+  linkImageInput,
+  mockDirectoryTree,
   mocks,
   mountApp,
+  mountWithRecovery,
   openFile,
   openPath,
+  pressAppShortcut,
   pressMod,
+  recoveryItem,
   replaceEditorText,
+  runAppCommand,
+  setInputValue,
   settle,
   setupAppTestHarness,
   setupWorkspace,
   sidebarButton,
+  startComposition,
   tabElements,
   tabNamed,
+  treeRow,
   typeLinkImageField,
 } from "./test-app-harness";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 setupAppTestHarness();
+
+const footerText = () => appState.host.querySelector("footer")?.textContent;
 
 describe("saving and status", () => {
   beforeEach(mountApp);
@@ -39,19 +52,19 @@ describe("saving and status", () => {
 
     replaceEditorText("# Edited\n");
     await settle();
-    expect(appState.host.querySelector("footer")?.textContent).toContain("编辑中");
+    expect(footerText()).toContain("编辑中");
     await vi.advanceTimersByTimeAsync(999);
     expect(mocks.writeFile).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# Edited\n", 1);
     await vi.advanceTimersByTimeAsync(299);
-    expect(appState.host.querySelector("footer")?.textContent).not.toContain("保存中");
+    expect(footerText()).not.toContain("保存中");
     await vi.advanceTimersByTimeAsync(1);
-    expect(appState.host.querySelector("footer")?.textContent).toContain("保存中");
+    expect(footerText()).toContain("保存中");
 
     write.resolve();
     await settle();
-    expect(appState.host.querySelector("footer")?.textContent).toContain("已保存");
+    expect(footerText()).toContain("已保存");
   });
 
   it("shows the save failure banner, tab dot and retries", async () => {
@@ -68,14 +81,13 @@ describe("saving and status", () => {
       appState.host.querySelector('[role="status"] span[title]')?.getAttribute("title"),
     ).toContain("permission denied");
     expect(appState.host.textContent).toContain("重试");
-    const tab = appState.host.querySelector('[role="tab"]');
-    expect(tab?.querySelector('[role="img"]')).not.toBeNull();
+    expect(appState.host.querySelector('[role="tab"]')?.querySelector('[role="img"]')).not.toBeNull();
 
     mocks.writeFile.mockResolvedValue(undefined);
     button("重试").click();
     await settle();
     expect(appState.host.textContent).not.toContain("没有权限保存这个文件");
-    expect(appState.host.querySelector("footer")?.textContent).toContain("已保存");
+    expect(footerText()).toContain("已保存");
   });
 
   it("does not autosave a mixed line-ending file", async () => {
@@ -92,44 +104,30 @@ describe("saving and status", () => {
     await openFile("crlf.md", "a\r\nb\r\n");
     replaceEditorText("a\r\nb\r\nc\r\n");
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mocks.writeFile).toHaveBeenCalledWith(
-      "crlf.md",
-      "a\r\nb\r\nc\r\n",
-      1,
-    );
+    expect(mocks.writeFile).toHaveBeenCalledWith("crlf.md", "a\r\nb\r\nc\r\n", 1);
   });
 });
 
 describe("autosave during IME composition", () => {
-  function startComposition() {
-    const view = editorView();
-    view.focus();
-    view.contentDOM.dispatchEvent(
-      new CompositionEvent("compositionstart", { bubbles: true }),
-    );
-    return view;
-  }
-
-  function endComposition() {
-    editorView().contentDOM.dispatchEvent(
-      new CompositionEvent("compositionend", { bubbles: true }),
-    );
-  }
-
-  it("holds a due save while composing and restarts the delay after it ends", async () => {
+  async function mountComposingFile(text = "# 拼\n") {
     await mountApp();
     vi.useFakeTimers();
     await openFile();
-    startComposition();
-    replaceEditorText("# 光X标\n");
+    const view = startComposition();
+    replaceEditorText(text);
+    return view;
+  }
+
+  it("holds a due save while composing and restarts the delay after it ends", async () => {
+    await mountComposingFile("# 光X标\n");
     await settle();
-    expect(appState.host.querySelector("footer")?.textContent).toContain("编辑中");
+    expect(footerText()).toContain("编辑中");
 
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(4500);
     expect(mocks.writeFile).not.toHaveBeenCalled();
-    expect(appState.host.querySelector("footer")?.textContent).toContain("编辑中");
+    expect(footerText()).toContain("编辑中");
 
     endComposition();
     await settle();
@@ -138,7 +136,7 @@ describe("autosave during IME composition", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# 光X标\n", 1);
     await settle();
-    expect(appState.host.querySelector("footer")?.textContent).toContain("已保存");
+    expect(footerText()).toContain("已保存");
   });
 
   it("does not save when a cancelled composition restores the disk text", async () => {
@@ -156,16 +154,13 @@ describe("autosave during IME composition", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
-    view.dispatch({
-      changes: { from: at, to: at + 1 },
-      userEvent: "input.type.compose",
-    });
+    view.dispatch({ changes: { from: at, to: at + 1 }, userEvent: "input.type.compose" });
     await settle();
     endComposition();
     await settle();
     await vi.advanceTimersByTimeAsync(3000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
-    expect(appState.host.querySelector("footer")?.textContent).toContain("已保存");
+    expect(footerText()).toContain("已保存");
   });
 
   it("only holds the composing tab, not another tab's autosave", async () => {
@@ -216,11 +211,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("resumes saving after the editor loses focus without compositionend", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    const view = startComposition();
-    replaceEditorText("# 拼\n");
+    const view = await mountComposingFile();
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
@@ -231,28 +222,17 @@ describe("autosave during IME composition", () => {
   });
 
   it("saves the composing text when the tab closes", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    startComposition();
-    replaceEditorText("# 拼\n");
+    await mountComposingFile();
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
-    tabNamed("a.md")
-      .querySelector<HTMLButtonElement>('button[aria-label^="关闭"]')!
-      .click();
-    await settle();
+    await closeTabNamed("a.md");
     expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# 拼\n", 1);
     expect(tabElements()).toHaveLength(0);
   });
 
   it("saves the composing text when switching folders", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    startComposition();
-    replaceEditorText("# 拼\n");
+    await mountComposingFile();
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
@@ -271,11 +251,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("saves the composing text when the page hides", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    startComposition();
-    replaceEditorText("# 拼\n");
+    await mountComposingFile();
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
@@ -285,11 +261,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("saves the composing text when the window close is requested", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    startComposition();
-    replaceEditorText("# 拼\n");
+    await mountComposingFile();
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
@@ -300,25 +272,14 @@ describe("autosave during IME composition", () => {
   });
 
   it("keeps writing recovery copies with the composing text", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    startComposition();
-    replaceEditorText("# 拼\n");
+    await mountComposingFile();
     await vi.advanceTimersByTimeAsync(2000);
-    expect(mocks.saveRecovery).toHaveBeenCalledWith(
-      expect.objectContaining({ text: "# 拼\n" }),
-      1,
-    );
+    expect(mocks.saveRecovery).toHaveBeenCalledWith(expect.objectContaining({ text: "# 拼\n" }), 1);
     expect(mocks.writeFile).not.toHaveBeenCalled();
   });
 
   it("keeps external-modification pausing in effect across a composition", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    startComposition();
-    replaceEditorText("# 拼\n");
+    await mountComposingFile();
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
     await settle();
     expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
@@ -333,20 +294,8 @@ describe("autosave during IME composition", () => {
   });
 
   it("leaves the global shortcut behavior during composition unchanged", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    startComposition();
-    replaceEditorText("# 拼\n");
-
-    const save = new KeyboardEvent("keydown", {
-      key: "s",
-      metaKey: true,
-      isComposing: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    window.dispatchEvent(save);
+    await mountComposingFile();
+    dispatchComposingKey(window, "s", { metaKey: true, isComposing: true });
     await settle();
     expect(mocks.writeFile).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1000);
@@ -386,7 +335,7 @@ describe("autosave during IME composition", () => {
 
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
     expect(mocks.writeFile).not.toHaveBeenCalledWith("a.md", "# 已上屏 pin\n", 1);
-    expect(appState.host.querySelector("footer")?.textContent).toContain("编辑中");
+    expect(footerText()).toContain("编辑中");
 
     endComposition();
     await settle();
@@ -396,15 +345,9 @@ describe("autosave during IME composition", () => {
     expect(mocks.writeFile).toHaveBeenCalledTimes(2);
   });
 
-  it("rechecks composition when an autosave was queued behind another tab", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
-    await openPath("/notes/a.md");
-    await openPath("/notes/b.md");
+  async function queueAutosaveBehindOtherTab() {
     const slow = deferred<void>();
     mocks.writeFile.mockImplementationOnce(() => slow.promise);
-
     replaceEditorText("# B2\n");
     tabNamed("a.md").click();
     await settle();
@@ -413,6 +356,17 @@ describe("autosave during IME composition", () => {
     await vi.advanceTimersByTimeAsync(400);
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(600);
+    return slow;
+  }
+
+  it("rechecks composition when an autosave was queued behind another tab", async () => {
+    await mountApp();
+    vi.useFakeTimers();
+    await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
+    await openPath("/notes/a.md");
+    await openPath("/notes/b.md");
+    const slow = await queueAutosaveBehindOtherTab();
+
     startComposition();
     replaceEditorText("# A2 pin\n");
     await settle();
@@ -432,42 +386,25 @@ describe("autosave during IME composition", () => {
   });
 
   it("treats a plain key as the end of a stale composition", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    const view = startComposition();
-    replaceEditorText("# 拼\n");
+    const view = await mountComposingFile();
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
     for (const key of ["Shift", "Meta", "Alt", "Control", "CapsLock"]) {
-      view.contentDOM.dispatchEvent(
-        new KeyboardEvent("keydown", { key, bubbles: true }),
-      );
+      dispatchKey(view.contentDOM, key);
     }
-    const composingKey = new KeyboardEvent("keydown", {
-      key: "a",
-      bubbles: true,
-    });
-    Object.defineProperty(composingKey, "keyCode", { value: 229 });
-    view.contentDOM.dispatchEvent(composingKey);
+    dispatchComposingKey(view.contentDOM, "a", { keyCode: 229 });
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
-    view.contentDOM.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "a", bubbles: true }),
-    );
+    dispatchKey(view.contentDOM, "a");
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
     expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# 拼\n", 1);
   });
 
   it("resumes after refocus with a key and starts a new composition fresh", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    const view = startComposition();
-    replaceEditorText("# 拼\n");
+    const view = await mountComposingFile();
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
@@ -481,20 +418,12 @@ describe("autosave during IME composition", () => {
     await settle();
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
-    view.contentDOM.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "a", bubbles: true }),
-    );
+    dispatchKey(view.contentDOM, "a");
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
-    expect(mocks.writeFile).toHaveBeenCalledWith(
-      "a.md",
-      "# 拼 再输入\n",
-      1,
-    );
+    expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# 拼 再输入\n", 1);
 
-    view.contentDOM.dispatchEvent(
-      new CompositionEvent("compositionstart", { bubbles: true }),
-    );
+    startComposition(view.contentDOM);
     replaceEditorText("# 拼 再输入 pin\n");
     await settle();
     await vi.advanceTimersByTimeAsync(3000);
@@ -502,11 +431,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("waits for a real pause across back-to-back compositions", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    startComposition();
-    replaceEditorText("# 一\n");
+    await mountComposingFile("# 一\n");
     for (let step = 0; step < 6; step++) {
       await vi.advanceTimersByTimeAsync(600);
       endComposition();
@@ -527,11 +452,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("keeps refreshing recovery copies during a long composition", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    startComposition();
-    replaceEditorText("# 拼1\n");
+    await mountComposingFile("# 拼1\n");
     await vi.advanceTimersByTimeAsync(2000);
     replaceEditorText("# 拼2\n");
     await vi.advanceTimersByTimeAsync(5000);
@@ -553,17 +474,17 @@ describe("autosave during IME composition", () => {
     replaceEditorText("# A changed\n");
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
-    expect(appState.host.querySelector("footer")?.textContent).toContain("保存失败");
+    expect(footerText()).toContain("保存失败");
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
 
     startComposition();
     endComposition();
     await settle();
-    expect(appState.host.querySelector("footer")?.textContent).toContain("保存失败");
+    expect(footerText()).toContain("保存失败");
     await vi.advanceTimersByTimeAsync(3000);
     await settle();
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
-    expect(appState.host.querySelector("footer")?.textContent).toContain("保存失败");
+    expect(footerText()).toContain("保存失败");
 
     await openPath("/notes/mixed.md");
     replaceEditorText("a\r\nb\nc\r\nd\r\n");
@@ -578,11 +499,7 @@ describe("autosave during IME composition", () => {
   });
 
   it("treats window blur as the end of a composition", async () => {
-    await mountApp();
-    vi.useFakeTimers();
-    await openFile();
-    startComposition();
-    replaceEditorText("# 拼\n");
+    await mountComposingFile();
     await vi.advanceTimersByTimeAsync(1000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
@@ -599,17 +516,7 @@ describe("autosave during IME composition", () => {
     await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n" });
     await openPath("/notes/a.md");
     await openPath("/notes/b.md");
-    const slow = deferred<void>();
-    mocks.writeFile.mockImplementationOnce(() => slow.promise);
-
-    replaceEditorText("# B2\n");
-    tabNamed("a.md").click();
-    await settle();
-    await vi.advanceTimersByTimeAsync(600);
-    replaceEditorText("# A2\n");
-    await vi.advanceTimersByTimeAsync(400);
-    expect(mocks.writeFile).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(600);
+    const slow = await queueAutosaveBehindOtherTab();
 
     startComposition();
     slow.resolve();
@@ -618,7 +525,7 @@ describe("autosave during IME composition", () => {
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(3000);
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
-    expect(appState.host.querySelector("footer")?.textContent).toContain("编辑中");
+    expect(footerText()).toContain("编辑中");
 
     endComposition();
     await settle();
@@ -626,7 +533,7 @@ describe("autosave during IME composition", () => {
     await settle();
     expect(mocks.writeFile).toHaveBeenLastCalledWith("a.md", "# A2\n", 1);
     expect(mocks.writeFile).toHaveBeenCalledTimes(2);
-    expect(appState.host.querySelector("footer")?.textContent).toContain("已保存");
+    expect(footerText()).toContain("已保存");
   });
 
   it("keeps a failed save failed when a queued autosave is blocked", async () => {
@@ -639,7 +546,7 @@ describe("autosave during IME composition", () => {
     replaceEditorText("# A1\n");
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
-    expect(appState.host.querySelector("footer")?.textContent).toContain("保存失败");
+    expect(footerText()).toContain("保存失败");
 
     tabNamed("b.md").click();
     await settle();
@@ -657,54 +564,22 @@ describe("autosave during IME composition", () => {
     await settle();
 
     expect(mocks.writeFile).toHaveBeenCalledTimes(2);
-    expect(appState.host.querySelector("footer")?.textContent).toContain("保存失败");
+    expect(footerText()).toContain("保存失败");
   });
 
   it("keeps a restored paused tab paused after a composition ends", async () => {
     vi.useFakeTimers();
-    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
-    mocks.openFolder.mockResolvedValue(folder("/notes"));
-    mocks.listRecovery.mockResolvedValue({
-      items: [
-        {
-          id: "0123456789abcdef",
-          kind: "workspace",
-          root: "/notes",
-          path: "a.md",
-          name: "a.md",
-          savedAt: new Date().toISOString(),
-          lineEnding: "\n",
-          text: "# A\nmore\n",
-          diskText: "# A\n",
-          diskState: "same",
-          restorable: true,
-        },
-      ],
-      otherFolders: 0,
-    });
-    await mountApp();
-    await vi.waitFor(
-      () => {
-        expect(dialogButton("逐个查看")).toBeTruthy();
-      },
-      { timeout: 4000 },
-    );
+    await mountWithRecovery([recoveryItem()]);
+    await vi.waitFor(() => expect(dialogButton("逐个查看")).toBeTruthy(), { timeout: 4000 });
     dialogButton("逐个查看").click();
-    await vi.waitFor(
-      () => {
-        expect(appState.host.querySelector("footer")?.textContent).toContain(
-          "已暂停自动保存",
-        );
-      },
-      { timeout: 4000 },
-    );
+    await vi.waitFor(() => expect(footerText()).toContain("已暂停自动保存"), { timeout: 4000 });
 
     startComposition();
     endComposition();
     await settle();
-    expect(appState.host.querySelector("footer")?.textContent).toContain("已暂停自动保存");
+    expect(footerText()).toContain("已暂停自动保存");
     await vi.advanceTimersByTimeAsync(3000);
-    expect(appState.host.querySelector("footer")?.textContent).toContain("已暂停自动保存");
+    expect(footerText()).toContain("已暂停自动保存");
     expect(mocks.writeFile).not.toHaveBeenCalled();
   }, 15000);
 
@@ -716,13 +591,8 @@ describe("autosave during IME composition", () => {
     const view = startComposition();
     replaceEditorText("# A 拼\n");
     await settle();
-    view.contentDOM.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "a", bubbles: true }),
-    );
-    tabNamed("a.md")
-      .querySelector<HTMLButtonElement>('button[aria-label^="关闭"]')!
-      .click();
-    await settle();
+    dispatchKey(view.contentDOM, "a");
+    await closeTabNamed("a.md");
 
     await openPath("/notes/b.md");
     startComposition();
@@ -736,13 +606,10 @@ describe("autosave during IME composition", () => {
     await mountApp();
     vi.useFakeTimers();
     await openFile();
-    const view = editorView();
-    view.focus();
+    const view = startComposition();
 
     const update = (data: string) => {
-      view.contentDOM.dispatchEvent(
-        new CompositionEvent("compositionupdate", { data, bubbles: true }),
-      );
+      view.contentDOM.dispatchEvent(new CompositionEvent("compositionupdate", { data, bubbles: true }));
       view.contentDOM.dispatchEvent(
         new InputEvent("input", {
           bubbles: true,
@@ -752,48 +619,29 @@ describe("autosave during IME composition", () => {
         }),
       );
     };
-    const press = (
-      key: string,
-      keyCode: number,
-      composing: boolean,
-      metaKey = false,
-    ) => {
-      const event = new KeyboardEvent("keydown", {
-        key,
-        metaKey,
-        isComposing: composing,
-        bubbles: true,
-        cancelable: true,
-      });
-      Object.defineProperty(event, "keyCode", { value: keyCode });
-      view.contentDOM.dispatchEvent(event);
-    };
+    const press = (key: string, composing: boolean, metaKey = false) =>
+      dispatchComposingKey(view.contentDOM, key, { isComposing: composing, keyCode: 229, metaKey });
 
-    view.contentDOM.dispatchEvent(
-      new CompositionEvent("compositionstart", { bubbles: true }),
-    );
     update("n");
     replaceEditorText("# A n\n");
-    press("n", 229, true);
+    press("n", true);
     await settle();
 
     await vi.advanceTimersByTimeAsync(500);
     update("nihao");
     replaceEditorText("# A nihao\n");
-    press("o", 229, true);
-    press("s", 229, true, true);
-    press("Home", 229, true);
-    press("F5", 229, true);
+    press("o", true);
+    press("s", true, true);
+    press("Home", true);
+    press("F5", true);
     await settle();
     await vi.advanceTimersByTimeAsync(1500);
     await settle();
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
     replaceEditorText("# A 你好\n");
-    view.contentDOM.dispatchEvent(
-      new CompositionEvent("compositionend", { data: "你好", bubbles: true }),
-    );
-    press(" ", 229, false);
+    endComposition(view.contentDOM, "你好");
+    press(" ", false);
     await settle();
     await vi.advanceTimersByTimeAsync(999);
     expect(mocks.writeFile).not.toHaveBeenCalled();
@@ -810,16 +658,37 @@ describe("autosave during IME composition", () => {
 describe("external changes", () => {
   beforeEach(mountApp);
 
+  async function beginInFlightWrite(text = "# Mine\n") {
+    vi.useFakeTimers();
+    await openFile();
+    const write = deferred<void>();
+    mocks.writeFile.mockImplementation(() => write.promise);
+    replaceEditorText(text);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.writeFile).toHaveBeenCalledTimes(1);
+    return write;
+  }
+
+  async function beginResaveAfterRemoval() {
+    vi.useFakeTimers();
+    await openFile();
+    appState.watchEvents?.([{ op: "remove", path: "a.md", isDir: false }]);
+    await settle();
+    expect(appState.host.textContent).toContain("此文件已在磁盘上被删除或移走");
+
+    const write = deferred<void>();
+    mocks.writeFile.mockImplementation(() => write.promise);
+    button("重新保存").click();
+    await settle();
+    expect(mocks.writeFile).toHaveBeenCalledTimes(1);
+    return write;
+  }
+
   it("reloads an unedited file and ignores image create events for the document", async () => {
-    mocks.listDirectory.mockImplementation(async (path: string) => ({
-      path,
-      entries:
-        path === "."
-          ? [entry("a.md", "a.md")]
-          : path === "assets"
-            ? [entry("cover.png", "assets/cover.png", { isMarkdown: false })]
-            : [],
-    }));
+    mockDirectoryTree({
+      ".": [entry("a.md", "a.md")],
+      assets: [entry("cover.png", "assets/cover.png", { isMarkdown: false })],
+    });
     await openFile();
     const initialReads = mocks.readFile.mock.calls.length;
 
@@ -834,20 +703,11 @@ describe("external changes", () => {
     await settle();
     expect(mocks.readFile).toHaveBeenCalledTimes(initialReads + 1);
     expect(editorView().state.doc.toString()).toBe(appState.openFileText);
-    expect(appState.host.querySelector("footer")?.textContent).toContain(
-      "已载入磁盘上的新内容",
-    );
+    expect(footerText()).toContain("已载入磁盘上的新内容");
   });
 
   it("keeps an external change that arrives during a write", async () => {
-    vi.useFakeTimers();
-    await openFile();
-    const write = deferred<void>();
-    mocks.writeFile.mockImplementation(() => write.promise);
-
-    replaceEditorText("# Mine\n");
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(mocks.writeFile).toHaveBeenCalledTimes(1);
+    const write = await beginInFlightWrite();
 
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
     await settle();
@@ -893,22 +753,13 @@ describe("external changes", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "s", metaKey: true, bubbles: true }),
-    );
+    pressAppShortcut("s");
     await settle();
     expect(mocks.writeFile).not.toHaveBeenCalled();
   });
 
   it("does not write queued edits after a write-time external change", async () => {
-    vi.useFakeTimers();
-    await openFile();
-    const write = deferred<void>();
-    mocks.writeFile.mockImplementation(() => write.promise);
-
-    replaceEditorText("# First\n");
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(mocks.writeFile).toHaveBeenCalledTimes(1);
+    const write = await beginInFlightWrite("# First\n");
 
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
     await settle();
@@ -924,14 +775,7 @@ describe("external changes", () => {
   });
 
   it("does not recreate a file removed during a write", async () => {
-    vi.useFakeTimers();
-    await openFile();
-    const write = deferred<void>();
-    mocks.writeFile.mockImplementation(() => write.promise);
-
-    replaceEditorText("# First\n");
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(mocks.writeFile).toHaveBeenCalledTimes(1);
+    const write = await beginInFlightWrite("# First\n");
 
     appState.watchEvents?.([{ op: "remove", path: "a.md", isDir: false }]);
     await settle();
@@ -947,17 +791,7 @@ describe("external changes", () => {
   });
 
   it("stops a forced save after a newer external event", async () => {
-    vi.useFakeTimers();
-    await openFile();
-    appState.watchEvents?.([{ op: "remove", path: "a.md", isDir: false }]);
-    await settle();
-    expect(appState.host.textContent).toContain("此文件已在磁盘上被删除或移走");
-
-    const write = deferred<void>();
-    mocks.writeFile.mockImplementation(() => write.promise);
-    button("重新保存").click();
-    await settle();
-    expect(mocks.writeFile).toHaveBeenCalledTimes(1);
+    const write = await beginResaveAfterRemoval();
 
     replaceEditorText("# Typed during forced save\n");
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
@@ -970,13 +804,7 @@ describe("external changes", () => {
   });
 
   it("uses the revision from when keep-mine was clicked", async () => {
-    vi.useFakeTimers();
-    await openFile();
-    const write = deferred<void>();
-    mocks.writeFile.mockImplementation(() => write.promise);
-
-    replaceEditorText("# Mine\n");
-    await vi.advanceTimersByTimeAsync(1000);
+    const write = await beginInFlightWrite();
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
     await settle();
     button("保留我的版本").click();
@@ -989,23 +817,11 @@ describe("external changes", () => {
 
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
     expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
-    expect(appState.host.querySelector("footer")?.textContent).toContain(
-      "已暂停自动保存",
-    );
+    expect(footerText()).toContain("已暂停自动保存");
   });
 
   it("does not accept a forced resave that raced an external rebuild", async () => {
-    vi.useFakeTimers();
-    await openFile();
-    appState.watchEvents?.([{ op: "remove", path: "a.md", isDir: false }]);
-    await settle();
-    expect(appState.host.textContent).toContain("此文件已在磁盘上被删除或移走");
-
-    const write = deferred<void>();
-    mocks.writeFile.mockImplementation(() => write.promise);
-    button("重新保存").click();
-    await settle();
-    expect(mocks.writeFile).toHaveBeenCalledTimes(1);
+    const write = await beginResaveAfterRemoval();
 
     appState.watchEvents?.([{ op: "create", path: "a.md", isDir: false }]);
     await settle();
@@ -1014,13 +830,9 @@ describe("external changes", () => {
 
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
     expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
-    expect(appState.host.querySelector("footer")?.textContent).toContain(
-      "已暂停自动保存",
-    );
+    expect(footerText()).toContain("已暂停自动保存");
 
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true }),
-    );
+    pressAppShortcut("w");
     await settle();
     expect(dialog()?.textContent).toContain("关闭");
   });
@@ -1028,13 +840,14 @@ describe("external changes", () => {
   it("maps the selection through an external insertion", async () => {
     await openFile("a.md", "one\ntwo\nthree\n");
     const view = editorView();
-    const target = view.state.doc.toString().indexOf("three") + 2;
-    view.dispatch({ selection: { anchor: target } });
+    view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf("three") + 2 } });
 
     mocks.readFile.mockResolvedValue("zero\none\ntwo\nthree\n");
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
     await settle();
-    expect(view.state.sliceDoc(view.state.selection.main.from - 2, view.state.selection.main.from)).toBe("th");
+    expect(view.state.sliceDoc(view.state.selection.main.from - 2, view.state.selection.main.from)).toBe(
+      "th",
+    );
   });
 
   it("pauses autosave and offers both versions when local edits exist", async () => {
@@ -1068,24 +881,31 @@ describe("external changes", () => {
     await settle();
     expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# A\n", 1);
     expect(appState.host.textContent).not.toContain("此文件已在磁盘上被删除或移走");
-    expect(appState.host.querySelector('[data-tree-path="a.md"]')).not.toBeNull();
+    expect(treeRow("a.md")).not.toBeNull();
   });
 
   it("protects open TableDialog, FrontmatterDialog, and dirty LinkImageEditor drafts against silent external replacement", async () => {
-    const initial = "---\ntitle: 原文\n---\n\n[链接](https://example.com)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    const initial =
+      "---\ntitle: 原文\n---\n\n[链接](https://example.com)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
     await openFile("a.md", initial);
     mocks.readFile.mockResolvedValue("# Disk Overwrite\n");
 
-    const editTableBtn = [
-      ...appState.host.querySelectorAll<HTMLButtonElement>(".cm-nicole-table button"),
-    ].find((btn) => btn.textContent === "编辑表格")!;
-    editTableBtn.click();
+    const reloadBaseline = async () => {
+      dialogButton("取消").click();
+      await settle();
+      mocks.readFile.mockResolvedValueOnce(initial);
+      button("载入磁盘版本").click();
+      await settle();
+    };
+
+    [...appState.host.querySelectorAll<HTMLButtonElement>(".cm-nicole-table button")]
+      .find((btn) => btn.textContent === "编辑表格")!
+      .click();
     await settle();
     const tableCell = document.querySelector<HTMLInputElement>(
       '[data-nicole-table-dialog] input[data-table-row="1"][data-table-column="0"]',
     )!;
-    tableCell.value = "表格草稿";
-    tableCell.dispatchEvent(new Event("input", { bubbles: true }));
+    setInputValue(tableCell, "表格草稿");
 
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
     await settle();
@@ -1094,22 +914,14 @@ describe("external changes", () => {
     expect(editorView().state.doc.toString()).toBe(initial);
     expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
 
-    dialogButton("取消").click();
-    await settle();
-    mocks.readFile.mockResolvedValueOnce(initial);
-    button("载入磁盘版本").click();
-    await settle();
+    await reloadBaseline();
     expect(appState.host.textContent).not.toContain("此文件已在 Nicole 之外被修改");
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", { detail: "document.frontmatter" }),
-    );
-    await settle();
+    await runAppCommand("document.frontmatter");
     const fmValue = document.querySelector<HTMLTextAreaElement>(
       '[data-frontmatter-dialog] [aria-label="字段 1 值"]',
     )!;
-    fmValue.value = "Frontmatter 草稿";
-    fmValue.dispatchEvent(new Event("input", { bubbles: true }));
+    setInputValue(fmValue, "Frontmatter 草稿");
 
     mocks.readFile.mockResolvedValue("# Disk Overwrite 2\n");
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
@@ -1119,15 +931,10 @@ describe("external changes", () => {
     expect(editorView().state.doc.toString()).toBe(initial);
     expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
 
-    dialogButton("取消").click();
-    await settle();
-    mocks.readFile.mockResolvedValueOnce(initial);
-    button("载入磁盘版本").click();
-    await settle();
+    await reloadBaseline();
 
-    const linkPos = initial.indexOf("链接");
     editorView().focus();
-    editorView().dispatch({ selection: { anchor: linkPos } });
+    editorView().dispatch({ selection: { anchor: initial.indexOf("链接") } });
     pressMod("k", "KeyK", "macos");
     await settle();
     expect(linkImageDialog()).not.toBeNull();
@@ -1138,9 +945,7 @@ describe("external changes", () => {
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
     await settle();
     expect(linkImageDialog()).not.toBeNull();
-    expect(
-      linkImageDialog()?.querySelector<HTMLInputElement>('input[aria-label="文本"]')?.value,
-    ).toBe("未提交链接草稿");
+    expect(linkImageInput("文本").value).toBe("未提交链接草稿");
     expect(editorView().state.doc.toString()).toBe(initial);
     expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
   });
@@ -1150,10 +955,14 @@ describe("external changes", () => {
     const reloaded = "# 标题（磁盘更新）\n\n[链接](https://example.com)\n";
     await openFile("a.md", initial);
 
-    editorView().focus();
-    editorView().dispatch({ selection: { anchor: initial.indexOf("链接") } });
-    pressMod("k", "KeyK", "macos");
-    await settle();
+    const openLinkEditor = async (doc: string) => {
+      editorView().focus();
+      editorView().dispatch({ selection: { anchor: doc.indexOf("链接") } });
+      pressMod("k", "KeyK", "macos");
+      await settle();
+    };
+
+    await openLinkEditor(initial);
     expect(linkImageDialog()).not.toBeNull();
 
     mocks.readFile.mockResolvedValueOnce(reloaded);
@@ -1163,31 +972,17 @@ describe("external changes", () => {
     expect(editorView().state.doc.toString()).toBe(reloaded);
     expect(appState.host.textContent).not.toContain("此文件已在 Nicole 之外被修改");
 
-    editorView().focus();
-    editorView().dispatch({ selection: { anchor: reloaded.indexOf("链接") } });
-    pressMod("k", "KeyK", "macos");
-    await settle();
-    const textInput = linkImageDialog()?.querySelector<HTMLInputElement>(
-      'input[aria-label="文本"]',
-    )!;
-    expect(textInput).not.toBeNull();
-
-    textInput.dispatchEvent(
-      new CompositionEvent("compositionstart", { bubbles: true }),
-    );
+    await openLinkEditor(reloaded);
+    const textInput = linkImageInput("文本");
+    startComposition(textInput);
     textInput.value = "zhongwen";
-    textInput.dispatchEvent(
-      new InputEvent("input", { bubbles: true, isComposing: true }),
-    );
+    textInput.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
 
     mocks.readFile.mockResolvedValueOnce("# Disk Overwrite During IME\n");
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
     await settle();
     expect(linkImageDialog()).not.toBeNull();
-    expect(
-      linkImageDialog()?.querySelector<HTMLInputElement>('input[aria-label="文本"]')
-        ?.value,
-    ).toBe("zhongwen");
+    expect(linkImageInput("文本").value).toBe("zhongwen");
     expect(editorView().state.doc.toString()).toBe(reloaded);
     expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
   });

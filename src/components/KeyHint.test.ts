@@ -1,25 +1,11 @@
-import { createApp, defineComponent, h } from "vue";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import KeyHint from "./KeyHint.vue";
-
-let app: ReturnType<typeof createApp> | null = null;
-
-afterEach(() => {
-  app?.unmount();
-  app = null;
-  document.body.innerHTML = "";
-});
+import { mountComponent } from "./test-helpers";
 
 function mount(shortcut: string, tone?: "muted" | "secondary") {
-  document.body.innerHTML = '<div id="app"></div>';
-  app = createApp(
-    defineComponent({
-      render: () => h(KeyHint, { shortcut, tone }),
-    }),
-  );
-  app.mount("#app");
-  return document.querySelector<HTMLElement>("#app > span")!;
+  const { host } = mountComponent(KeyHint, { shortcut, tone });
+  return host.querySelector<HTMLElement>("span")!;
 }
 
 describe("KeyHint", () => {
@@ -27,13 +13,12 @@ describe("KeyHint", () => {
     const hint = mount("⇧⌘F");
     expect(hint.textContent?.trim()).toBe("⇧⌘F");
     expect(hint.querySelectorAll("kbd")).toHaveLength(0);
-    expect(hint.className).toContain("font-sans");
-    expect(hint.className).toContain("text-[11px]");
-    expect(hint.className).toContain("text-[var(--text-muted)]");
-    expect(hint.className).toContain("text-right");
-    expect(hint.className).not.toContain("border");
-    expect(hint.className).not.toContain("bg-[");
-    expect(hint.className).not.toContain("shadow-[");
+    for (const cls of ["font-sans", "text-[11px]", "text-[var(--text-muted)]", "text-right"]) {
+      expect(hint.className).toContain(cls);
+    }
+    for (const cls of ["border", "bg-[", "shadow-["]) {
+      expect(hint.className).not.toContain(cls);
+    }
   });
 
   it("keeps the platform shortcut text as one string", () => {

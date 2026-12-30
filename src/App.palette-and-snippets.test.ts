@@ -1,4 +1,53 @@
-import type { WorkspaceSnippets } from "./services/backend";
+import {
+  appSetupState,
+  appState,
+  closePalette,
+  deferred,
+  dialog,
+  dialogButton,
+  dispatchComposingKey,
+  EditorView,
+  editorView,
+  endComposition,
+  folder,
+  headingMocks,
+  mocks,
+  mountApp,
+  openConfirmedSingleFile,
+  openFile,
+  openFolder,
+  openPath,
+  outlineToggle,
+  paletteAnnouncement,
+  paletteInput,
+  paletteOffers,
+  paletteOptions,
+  pressAppShortcut,
+  pressEnter,
+  pressEscape,
+  pressMod,
+  pressPaletteShortcut,
+  queryPaletteInput,
+  replaceEditorText,
+  runAppCommand,
+  settle,
+  settlePaletteAnnouncement,
+  setupAppTestHarness,
+  setupWorkspace,
+  sidebarButton,
+  slashMenuElement,
+  slashOption,
+  startComposition,
+  tabElements,
+  tabNamed,
+  treeRow,
+  triggerFolderSwitch,
+  typeIntoEditor,
+  typePalette,
+  typeSlashAtEnd,
+  withViewportWidth,
+} from "./test-app-harness";
+import type { StoredTab, WorkspaceSnippets } from "./services/backend";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const slashMocks = vi.hoisted(() => ({ destroy: vi.fn() }));
@@ -7,9 +56,7 @@ vi.mock("./editor/slash", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./editor/slash")>();
   return {
     ...actual,
-    createSlashMenu: (
-      options: Parameters<typeof actual.createSlashMenu>[0],
-    ) => {
+    createSlashMenu: (options: Parameters<typeof actual.createSlashMenu>[0]) => {
       const controller = actual.createSlashMenu(options);
       return {
         ...controller,
@@ -22,71 +69,25 @@ vi.mock("./editor/slash", async (importOriginal) => {
   };
 });
 
-const headingMocks = vi.hoisted(() => ({
-  extract: vi.fn(),
-  pending: vi.fn<() => Promise<void> | null>(() => null),
-  actualExtract: null as
-    | null
-    | typeof import("./editor/headings").extractHeadingsWithStatus,
-  actualPending: null as
-    | null
-    | typeof import("./editor/headings").pendingHeadingScanner,
-}));
+setupAppTestHarness();
 
-vi.mock("./editor/headings", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./editor/headings")>();
-  headingMocks.actualExtract = actual.extractHeadingsWithStatus;
-  headingMocks.actualPending = actual.pendingHeadingScanner;
-  headingMocks.extract.mockImplementation(actual.extractHeadingsWithStatus);
-  headingMocks.pending.mockImplementation(actual.pendingHeadingScanner);
-  return {
-    ...actual,
-    extractHeadingsWithStatus: (
-      ...args: Parameters<typeof actual.extractHeadingsWithStatus>
-    ) => headingMocks.extract(...args),
-    pendingHeadingScanner: () => headingMocks.pending(),
-  };
+const snippet = (label: string, body: string, id = `snippet:${label}.md`) => ({
+  id,
+  label,
+  body,
 });
 
-import {
-  appSetupState,
-  appState,
-  closePalette,
-  deferred,
-  dialog,
-  dialogButton,
-  EditorView,
-  editorView,
-  folder,
-  mocks,
-  mountApp,
-  openFile,
-  openFolder,
-  openPath,
-  paletteAnnouncement,
-  paletteInput,
-  paletteOffers,
-  paletteOptions,
-  pressAppShortcut,
-  pressMod,
-  pressPaletteShortcut,
-  replaceEditorText,
-  settle,
-  settlePaletteAnnouncement,
-  setupAppTestHarness,
-  setupWorkspace,
-  sidebarButton,
-  slashMenuElement,
-  slashOption,
-  tabElements,
-  tabNamed,
-  treeRow,
-  typeIntoEditor,
-  typePalette,
-  typeSlashAtEnd,
-} from "./test-app-harness";
+const snippetsPayload = (
+  snippets: ReturnType<typeof snippet>[],
+  warnings: string[] = [],
+): WorkspaceSnippets => ({ snippets, warnings });
 
-setupAppTestHarness();
+async function openSlashQuery(query: string) {
+  typeSlashAtEnd();
+  await settle();
+  typeIntoEditor(query);
+  await settle();
+}
 
 describe("command palette", () => {
   beforeEach(mountApp);
@@ -102,39 +103,19 @@ describe("command palette", () => {
     pressPaletteShortcut("P");
     await settle();
     expect(paletteInput().value).toBe("");
-    expect(paletteOptions().some((item) => item.textContent?.includes("加粗"))).toBe(
-      true,
-    );
-    expect(paletteOptions().some((item) => item.textContent?.includes("设置"))).toBe(
-      true,
-    );
-    expect(
-      paletteOptions().some((item) => item.textContent?.includes("全文搜索")),
-    ).toBe(true);
-    expect(
-      paletteOptions().some((item) => item.textContent?.includes("重命名")),
-    ).toBe(false);
+    expect(paletteOffers("加粗")).toBe(true);
+    expect(paletteOffers("设置")).toBe(true);
+    expect(paletteOffers("全文搜索")).toBe(true);
+    expect(paletteOffers("重命名")).toBe(false);
 
     typePalette("jiacu");
-    await vi.waitFor(() =>
-      expect(paletteOptions()[0]?.textContent ?? "").toContain("加粗"),
-    );
+    await vi.waitFor(() => expect(paletteOptions()[0]?.textContent ?? "").toContain("加粗"));
     editorView().dispatch({ selection: { anchor: 0 } });
-    paletteInput().dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressEnter(paletteInput());
     await settle();
 
-    expect(editorView().state.doc.toString()).toBe(
-      "Alpha **selection** here\n",
-    );
-    expect(localStorage.getItem("nicole:commands:recent")).toContain(
-      "format.bold",
-    );
+    expect(editorView().state.doc.toString()).toBe("Alpha **selection** here\n");
+    expect(localStorage.getItem("nicole:commands:recent")).toContain("format.bold");
 
     pressPaletteShortcut("P");
     await settle();
@@ -142,26 +123,13 @@ describe("command palette", () => {
   });
 
   it("does not offer editor commands without a Markdown tab", async () => {
-    await settle();
-    expect(
-      appState.host.querySelector('button[aria-label^="显示或隐藏大纲"]'),
-    ).toBeNull();
+    expect(outlineToggle()).toBeNull();
     pressPaletteShortcut("P");
     await settle();
-    expect(paletteOptions().some((item) => item.textContent?.includes("打开文件夹"))).toBe(
-      true,
-    );
-    expect(paletteOptions().some((item) => item.textContent?.includes("加粗"))).toBe(
-      false,
-    );
-    expect(
-      paletteOptions().some((item) => item.textContent?.includes("关闭标签页")),
-    ).toBe(false);
-    expect(
-      paletteOptions().some((item) =>
-        item.textContent?.includes("重新打开关闭的标签页"),
-      ),
-    ).toBe(false);
+    expect(paletteOffers("打开文件夹")).toBe(true);
+    expect(paletteOffers("加粗")).toBe(false);
+    expect(paletteOffers("关闭标签页")).toBe(false);
+    expect(paletteOffers("重新打开关闭的标签页")).toBe(false);
   });
 
   it("offers save and tab commands only when they can act", async () => {
@@ -196,7 +164,6 @@ describe("command palette", () => {
   });
 
   it("lists workspace commands only with an open workspace", async () => {
-    await settle();
     pressPaletteShortcut("P");
     await settle();
     for (const label of [
@@ -250,21 +217,20 @@ describe("command palette", () => {
   });
 
   it("keeps save for a single-file Markdown tab without a workspace", async () => {
-    await settle();
-    appState.pendingFiles = ["/tmp/single.md"];
-    appState.openHandler?.();
-    await settle();
-    dialogButton("只打开这个文件").click();
-    await settle();
+    await openConfirmedSingleFile();
 
     pressPaletteShortcut("P");
     await settle();
     expect(paletteOffers("立即保存")).toBe(true);
-    expect(paletteOffers("新建文件")).toBe(false);
-    expect(paletteOffers("显示或隐藏侧栏")).toBe(false);
-    expect(paletteOffers("下一个标签页")).toBe(false);
-    expect(paletteOffers("上一个标签页")).toBe(false);
-    expect(paletteOffers("重新打开关闭的标签页")).toBe(false);
+    for (const label of [
+      "新建文件",
+      "显示或隐藏侧栏",
+      "下一个标签页",
+      "上一个标签页",
+      "重新打开关闭的标签页",
+    ]) {
+      expect(paletteOffers(label), label).toBe(false);
+    }
     await closePalette();
 
     pressAppShortcut("w");
@@ -276,38 +242,27 @@ describe("command palette", () => {
 
   it("lists markdown files with recent ones first and reuses an open tab", async () => {
     vi.useFakeTimers();
-    await setupWorkspace({
-      "a.md": "# A\n",
-      "b.md": "# B\n",
-      "notes/c.md": "# C\n",
-    });
+    await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n", "notes/c.md": "# C\n" });
     await openPath("/notes/b.md");
     await openPath("/notes/a.md");
     tabNamed("b.md");
     await settle();
 
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "p",
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressAppShortcut("p");
     await settle();
     expect(paletteInput().value).toBe("");
     expect(mocks.listFiles).toHaveBeenCalled();
-    const labels = paletteOptions().map((item) =>
-      item.querySelector(".truncate")?.textContent,
-    );
-    expect(labels).toEqual(["a.md", "b.md", "c.md"]);
+    expect(paletteOptions().map((item) => item.querySelector(".truncate")?.textContent)).toEqual([
+      "a.md",
+      "b.md",
+      "c.md",
+    ]);
 
-    const bOption = paletteOptions().find((item) =>
-      item.textContent?.includes("b.md"),
-    );
-    bOption!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    paletteOptions()
+      .find((item) => item.textContent?.includes("b.md"))!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await settle();
-    expect(tabElements().length).toBe(2);
+    expect(tabElements()).toHaveLength(2);
     expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
 
     await vi.advanceTimersByTimeAsync(500);
@@ -321,30 +276,17 @@ describe("command palette", () => {
     vi.useFakeTimers();
     const stored = new Map<
       string,
-      {
-        tabs: import("./services/backend").StoredTab[];
-        active: string;
-        recentFiles?: string[];
-      }
+      { tabs: StoredTab[]; active: string; recentFiles?: string[] }
     >();
     mocks.getWorkspaceTabs.mockImplementation(
       async (root: string) => stored.get(root) ?? { tabs: [], active: "" },
     );
     mocks.saveWorkspaceTabs.mockImplementation(
-      async (
-        root: string,
-        tabs: import("./services/backend").StoredTab[],
-        active: string,
-        recentFiles: string[],
-      ) => {
+      async (root: string, tabs: StoredTab[], active: string, recentFiles: string[]) => {
         stored.set(root, { tabs, active, recentFiles });
       },
     );
-    await setupWorkspace({
-      "a.md": "# A\n",
-      "b.md": "# B\n",
-      "c.md": "# C\n",
-    });
+    await setupWorkspace({ "a.md": "# A\n", "b.md": "# B\n", "c.md": "# C\n" });
     mocks.openFolder.mockImplementation(async (path: string) =>
       folder(path, path === "/notes" ? 1 : 2),
     );
@@ -352,10 +294,7 @@ describe("command palette", () => {
     await openPath("/notes/b.md");
     await vi.advanceTimersByTimeAsync(500);
     await settle();
-    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual([
-      "b.md",
-      "a.md",
-    ]);
+    expect(mocks.saveWorkspaceTabs.mock.calls.at(-1)?.[3]).toEqual(["b.md", "a.md"]);
 
     mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
     sidebarButton("切换文件夹").click();
@@ -370,10 +309,11 @@ describe("command palette", () => {
 
     pressAppShortcut("p");
     await settle();
-    const labels = paletteOptions().map((item) =>
-      item.querySelector(".truncate")?.textContent,
-    );
-    expect(labels).toEqual(["b.md", "a.md", "c.md"]);
+    expect(paletteOptions().map((item) => item.querySelector(".truncate")?.textContent)).toEqual([
+      "b.md",
+      "a.md",
+      "c.md",
+    ]);
   });
 
   it("lists headings by level and jumps to the selected line", async () => {
@@ -390,25 +330,15 @@ describe("command palette", () => {
       expect.stringContaining("Two"),
       expect.stringContaining("Three"),
     ]);
-    expect(paletteOptions()[1]?.getAttribute("style")).toContain(
-      "padding-left: 20px",
-    );
+    expect(paletteOptions()[1]?.getAttribute("style")).toContain("padding-left: 20px");
 
-    paletteOptions()[1]!.dispatchEvent(
-      new MouseEvent("click", { bubbles: true }),
-    );
+    paletteOptions()[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await settle();
     expect(editorView().state.selection.main.head).toBe(text.indexOf("## Two"));
-    expect(scroll).toHaveBeenCalledWith(text.indexOf("## Two"), {
-      y: "start",
-    });
+    expect(scroll).toHaveBeenCalledWith(text.indexOf("## Two"), { y: "start" });
     const scrollEffect = scroll.mock.results[0]?.value;
-    expect(
-      dispatch.mock.calls.some(([spec]) => spec?.effects === scrollEffect),
-    ).toBe(true);
-    expect(
-      editorView().dom.contains(document.activeElement),
-    ).toBe(true);
+    expect(dispatch.mock.calls.some(([spec]) => spec?.effects === scrollEffect)).toBe(true);
+    expect(editorView().dom.contains(document.activeElement)).toBe(true);
   });
 
   it("extracts headings on the first heading mode and caches them", async () => {
@@ -442,18 +372,10 @@ describe("command palette", () => {
     await settle();
     expect(paletteInput()).not.toBeNull();
 
-    mocks.readFile.mockResolvedValue(
-      "Intro paragraph\n\n# One\n\n## Two\n",
-    );
+    mocks.readFile.mockResolvedValue("Intro paragraph\n\n# One\n\n## Two\n");
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
     await settle();
-    await vi.waitFor(() => {
-      expect(
-        document.querySelector(
-          '[role="combobox"][aria-label^="命令面板"]',
-        ),
-      ).toBeNull();
-    });
+    await vi.waitFor(() => expect(queryPaletteInput()).toBeNull());
   });
 
   it("does not jump to a heading position after an external change", async () => {
@@ -461,9 +383,7 @@ describe("command palette", () => {
     await openFile("a.md", text);
     pressPaletteShortcut("O");
     await settle();
-    const two = paletteOptions().find((item) =>
-      item.textContent?.includes("Two"),
-    );
+    const two = paletteOptions().find((item) => item.textContent?.includes("Two"));
     if (!two) throw new Error("heading option not found");
 
     const updated = `Intro paragraph\n\n${text}`;
@@ -478,16 +398,13 @@ describe("command palette", () => {
 
   it("does not run an editor command against stale selection positions", async () => {
     await openFile("a.md", "abc def\n");
-    const view = editorView();
-    view.dispatch({ selection: { anchor: 4, head: 7 } });
+    editorView().dispatch({ selection: { anchor: 4, head: 7 } });
     await settle();
 
     pressPaletteShortcut("P");
     await settle();
     typePalette("jiacu");
-    await vi.waitFor(() => {
-      expect(paletteOptions()[0]?.textContent ?? "").toContain("加粗");
-    });
+    await vi.waitFor(() => expect(paletteOptions()[0]?.textContent ?? "").toContain("加粗"));
     const bold = paletteOptions()[0]!;
 
     const updated = "XXXX abc def\n";
@@ -506,9 +423,7 @@ describe("command palette", () => {
     });
     pressPaletteShortcut("O");
     await settle();
-    expect(document.body.textContent).toContain(
-      "文档较大，部分标题尚未解析",
-    );
+    expect(document.body.textContent).toContain("文档较大，部分标题尚未解析");
   });
 
   it("closes the palette on external change racing with pending heading scanner hydration", async () => {
@@ -519,32 +434,17 @@ describe("command palette", () => {
       headings: [{ level: 1, text: "Old", position: 0, line: 1 }],
       complete: false,
     });
-    try {
-      pressPaletteShortcut("O");
-      await settle();
-      expect(
-        document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
-      ).not.toBeNull();
 
-      const view = editorView();
-      headingMocks.pending.mockReturnValue(null);
-      pendingLoad.resolve();
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: "# New\n\n## Fresh\n" },
-      });
-      await settle();
+    pressPaletteShortcut("O");
+    await settle();
+    expect(queryPaletteInput()).not.toBeNull();
 
-      expect(
-        document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
-      ).toBeNull();
-    } finally {
-      if (headingMocks.actualExtract) {
-        headingMocks.extract.mockImplementation(headingMocks.actualExtract);
-      }
-      if (headingMocks.actualPending) {
-        headingMocks.pending.mockImplementation(headingMocks.actualPending);
-      }
-    }
+    headingMocks.pending.mockReturnValue(null);
+    pendingLoad.resolve();
+    replaceEditorText("# New\n\n## Fresh\n");
+    await settle();
+
+    expect(queryPaletteInput()).toBeNull();
   });
 
   it("retries heading extraction on mode switch after a failed scanner load", async () => {
@@ -555,32 +455,24 @@ describe("command palette", () => {
       headings: [{ level: 1, text: "Alpha", position: 0, line: 1 }],
       complete: false,
     });
-    try {
-      pressPaletteShortcut("O");
-      await settle();
-      expect(document.body.textContent).toContain("文档较大，部分标题尚未解析");
 
-      headingMocks.pending.mockReturnValue(null);
-      failedLoad.reject(new Error("chunk failed"));
-      await settle();
+    pressPaletteShortcut("O");
+    await settle();
+    expect(document.body.textContent).toContain("文档较大，部分标题尚未解析");
 
-      pressAppShortcut("P", true);
-      await settle();
-      pressAppShortcut("O", true);
-      await settle();
-      expect(paletteOptions().map((item) => item.textContent)).toEqual([
-        expect.stringContaining("Alpha"),
-        expect.stringContaining("Beta"),
-      ]);
-      expect(document.body.textContent).not.toContain("文档较大，部分标题尚未解析");
-    } finally {
-      if (headingMocks.actualExtract) {
-        headingMocks.extract.mockImplementation(headingMocks.actualExtract);
-      }
-      if (headingMocks.actualPending) {
-        headingMocks.pending.mockImplementation(headingMocks.actualPending);
-      }
-    }
+    headingMocks.pending.mockReturnValue(null);
+    failedLoad.reject(new Error("chunk failed"));
+    await settle();
+
+    pressAppShortcut("P", true);
+    await settle();
+    pressAppShortcut("O", true);
+    await settle();
+    expect(paletteOptions().map((item) => item.textContent)).toEqual([
+      expect.stringContaining("Alpha"),
+      expect.stringContaining("Beta"),
+    ]);
+    expect(document.body.textContent).not.toContain("文档较大，部分标题尚未解析");
   });
 
   it("switches modes with shortcuts while keeping the query", async () => {
@@ -650,15 +542,13 @@ describe("command palette", () => {
 
     pressAppShortcut("w");
     await settle();
-    expect(tabElements().length).toBe(1);
+    expect(tabElements()).toHaveLength(1);
     expect(paletteInput()).not.toBeNull();
   });
 
   it("does not open the palette while a modal dialog is showing", async () => {
     await openFile();
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
-    sidebarButton("切换文件夹").click();
-    await settle();
+    await triggerFolderSwitch("/second");
     expect(dialog()).not.toBeNull();
 
     pressAppShortcut("p");
@@ -667,9 +557,7 @@ describe("command palette", () => {
     await settle();
 
     expect(dialog()).not.toBeNull();
-    expect(
-      document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
-    ).toBeNull();
+    expect(queryPaletteInput()).toBeNull();
   });
 
   it("closes popovers when opened and consumes Escape itself", async () => {
@@ -683,27 +571,15 @@ describe("command palette", () => {
     expect(slashMenuElement()).toBeNull();
     expect(paletteInput()).not.toBeNull();
 
-    paletteInput().dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressEscape(paletteInput());
     await settle();
-    expect(
-      document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
-    ).toBeNull();
+    expect(queryPaletteInput()).toBeNull();
     expect(editorView().state.doc.toString()).toBe("# A\n/");
   });
 
   it("closes the compact mode menu before opening the palette", async () => {
-    const originalWidth = window.innerWidth;
-    try {
-      await openFile();
-      window.innerWidth = 700;
-      window.dispatchEvent(new Event("resize"));
-      await settle();
+    await openFile();
+    await withViewportWidth(700, async () => {
       const modeButton = appState.host.querySelector<HTMLButtonElement>(
         'button[aria-haspopup="menu"]',
       );
@@ -716,13 +592,8 @@ describe("command palette", () => {
       await settle();
       expect(appState.host.querySelector('[role="menu"]')).toBeNull();
       expect(paletteInput()).not.toBeNull();
-    } finally {
-      window.innerWidth = originalWidth;
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-    }
+    });
   });
-
 });
 
 describe("slash menu with tabs", () => {
@@ -801,14 +672,7 @@ describe("slash menu with tabs", () => {
     await settle();
     expect(slashMenuElement()).not.toBeNull();
 
-    editorView().contentDOM.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        code: "Escape",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressEscape(editorView().contentDOM);
     await settle();
     expect(slashMenuElement()).toBeNull();
 
@@ -827,16 +691,9 @@ describe("workspace user templates", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 10, 9, 12, 0));
     await openFile("a.md", "");
-    mocks.listSnippets.mockResolvedValue({
-      snippets: [
-        {
-          id: "snippet:letter.md",
-          label: "letter",
-          body: "{{date}}\n{{cursor}}x",
-        },
-      ],
-      warnings: [],
-    });
+    mocks.listSnippets.mockResolvedValue(
+      snippetsPayload([snippet("letter", "{{date}}\n{{cursor}}x")]),
+    );
     expect(mocks.listSnippets).not.toHaveBeenCalled();
 
     typeSlashAtEnd();
@@ -855,11 +712,7 @@ describe("workspace user templates", () => {
 
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
-    expect(mocks.writeFile).toHaveBeenCalledWith(
-      "a.md",
-      "2026-11-09\nx",
-      1,
-    );
+    expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "2026-11-09\nx", 1);
 
     pressMod("z", "KeyZ", "macos");
     await settle();
@@ -874,21 +727,12 @@ describe("workspace user templates", () => {
     const snapshot = deferred<WorkspaceSnippets>();
     mocks.listSnippets.mockReturnValue(snapshot.promise);
 
-    typeSlashAtEnd();
-    await settle();
-    typeIntoEditor("letter");
-    await settle();
-
+    await openSlashQuery("letter");
     expect(slashMenuElement()).not.toBeNull();
     expect(slashMenuElement()?.textContent).toContain("正在读取用户模板");
     expect(slashOption("letter")).toBeUndefined();
 
-    snapshot.resolve({
-      snippets: [
-        { id: "snippet:letter.md", label: "letter", body: "Hi{{cursor}}!" },
-      ],
-      warnings: [],
-    });
+    snapshot.resolve(snippetsPayload([snippet("letter", "Hi{{cursor}}!")]));
     await settle();
 
     expect(slashMenuElement()?.textContent).not.toContain("正在读取用户模板");
@@ -906,13 +750,10 @@ describe("workspace user templates", () => {
     const snapshot = deferred<WorkspaceSnippets>();
     mocks.listSnippets.mockReturnValue(snapshot.promise);
 
-    typeSlashAtEnd();
-    await settle();
-    typeIntoEditor("zzz");
-    await settle();
+    await openSlashQuery("zzz");
     expect(slashMenuElement()?.textContent).toContain("正在读取用户模板");
 
-    snapshot.resolve({ snippets: [], warnings: [] });
+    snapshot.resolve(snippetsPayload([]));
     await settle();
 
     expect(slashMenuElement()).toBeNull();
@@ -924,33 +765,16 @@ describe("workspace user templates", () => {
     const snapshot = deferred<WorkspaceSnippets>();
     mocks.listSnippets.mockReturnValue(snapshot.promise);
 
-    typeSlashAtEnd();
-    await settle();
-    typeIntoEditor("letter");
-    await settle();
+    await openSlashQuery("letter");
     expect(slashOption("letter")).toBeUndefined();
 
-    editorView().contentDOM.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        code: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressEnter(editorView().contentDOM);
     await settle();
-
     expect(slashMenuElement()).toBeNull();
     expect(editorView().state.doc.toString()).toBe("/letter\n");
 
-    snapshot.resolve({
-      snippets: [
-        { id: "snippet:letter.md", label: "letter", body: "Hi" },
-      ],
-      warnings: [],
-    });
+    snapshot.resolve(snippetsPayload([snippet("letter", "Hi")]));
     await settle();
-
     expect(slashMenuElement()).toBeNull();
     expect(editorView().state.doc.toString()).toBe("/letter\n");
   });
@@ -963,18 +787,11 @@ describe("workspace user templates", () => {
     typeSlashAtEnd();
     await settle();
     const content = editorView().contentDOM;
-    content.dispatchEvent(
-      new CompositionEvent("compositionstart", { bubbles: true }),
-    );
+    startComposition(content);
     typeIntoEditor("letter", true);
     await settle();
 
-    snapshot.resolve({
-      snippets: [
-        { id: "snippet:letters.md", label: "letters", body: "Hi" },
-      ],
-      warnings: [],
-    });
+    snapshot.resolve(snippetsPayload([snippet("letters", "Hi")]));
     await settle();
     expect(slashOption("letters")).toBeUndefined();
 
@@ -982,9 +799,7 @@ describe("workspace user templates", () => {
     await settle();
     expect(slashOption("letters")).toBeUndefined();
 
-    content.dispatchEvent(
-      new CompositionEvent("compositionend", { bubbles: true }),
-    );
+    endComposition(content);
     await settle();
     expect(slashOption("letters")).not.toBeUndefined();
   });
@@ -994,27 +809,18 @@ describe("workspace user templates", () => {
     const snapshot = deferred<WorkspaceSnippets>();
     mocks.listSnippets.mockReturnValue(snapshot.promise);
 
-    typeSlashAtEnd();
-    await settle();
-    typeIntoEditor("letter");
-    await settle();
-    editorView().contentDOM.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        code: "Escape",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    await openSlashQuery("letter");
+    pressEscape(editorView().contentDOM);
     await settle();
     expect(slashMenuElement()).toBeNull();
 
-    snapshot.resolve({
-      snippets: [{ id: "snippet:letter.md", label: "letter", body: "Hi" }],
-      warnings: ["用户模板“late-slash.md”超过 64 KiB，已跳过"],
-    });
+    snapshot.resolve(
+      snippetsPayload(
+        [snippet("letter", "Hi")],
+        ["用户模板“late-slash.md”超过 64 KiB，已跳过"],
+      ),
+    );
     await settle();
-
     expect(slashMenuElement()).toBeNull();
     expect(appState.host.textContent).not.toContain("late-slash.md");
   });
@@ -1032,12 +838,13 @@ describe("workspace user templates", () => {
     await closePalette();
     expect(dialog()).toBeNull();
 
-    snapshot.resolve({
-      snippets: [{ id: "snippet:letter.md", label: "letter", body: "Hi" }],
-      warnings: ["用户模板“late-palette.md”超过 64 KiB，已跳过"],
-    });
+    snapshot.resolve(
+      snippetsPayload(
+        [snippet("letter", "Hi")],
+        ["用户模板“late-palette.md”超过 64 KiB，已跳过"],
+      ),
+    );
     await settle();
-
     expect(dialog()).toBeNull();
     expect(appState.host.textContent).not.toContain("late-palette.md");
   });
@@ -1052,14 +859,7 @@ describe("workspace user templates", () => {
 
     typeSlashAtEnd();
     await settle();
-    editorView().contentDOM.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        code: "Escape",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressEscape(editorView().contentDOM);
     await settle();
     typeIntoEditor(" ");
     typeSlashAtEnd();
@@ -1067,24 +867,19 @@ describe("workspace user templates", () => {
     await settle();
     expect(slashMenuElement()?.textContent).toContain("正在读取用户模板");
 
-    oldSnapshot.resolve({
-      snippets: [{ id: "snippet:letter.md", label: "letter", body: "old" }],
-      warnings: ["用户模板“old-menu.md”超过 64 KiB，已跳过"],
-    });
+    oldSnapshot.resolve(
+      snippetsPayload([snippet("letter", "old")], ["用户模板“old-menu.md”超过 64 KiB，已跳过"]),
+    );
     await settle();
     expect(slashOption("letter")).toBeUndefined();
     expect(appState.host.textContent).not.toContain("old-menu.md");
 
-    newSnapshot.resolve({
-      snippets: [{ id: "snippet:letter.md", label: "letter", body: "fresh" }],
-      warnings: [],
-    });
+    newSnapshot.resolve(snippetsPayload([snippet("letter", "fresh")]));
     await settle();
     const option = slashOption("letter");
     expect(option).not.toBeUndefined();
     option!.click();
     await settle();
-
     expect(editorView().state.doc.toString()).toBe("/ fresh");
   });
 
@@ -1097,50 +892,30 @@ describe("workspace user templates", () => {
       .mockReturnValueOnce(oldSnapshot.promise)
       .mockReturnValueOnce(newSnapshot.promise);
 
-    typeSlashAtEnd();
-    await settle();
-    typeIntoEditor("same");
-    await settle();
+    await openSlashQuery("same");
     expect(slashMenuElement()?.textContent).toContain("正在读取用户模板");
 
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
-    mocks.openFolder.mockResolvedValue(folder("/second", 2));
-    sidebarButton("切换文件夹").click();
-    await settle();
-    dialogButton("切换").click();
-    await settle();
+    await triggerFolderSwitch("/second", "切换");
     expect(mocks.openFolder).toHaveBeenLastCalledWith("/second");
 
-    const row = appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]');
-    expect(row).not.toBeNull();
-    row!.click();
+    treeRow("a.md").click();
     await settle();
-    typeSlashAtEnd();
-    await settle();
-    typeIntoEditor("same");
-    await settle();
+    await openSlashQuery("same");
     expect(mocks.listSnippets).toHaveBeenCalledTimes(2);
     expect(mocks.listSnippets).toHaveBeenLastCalledWith(2);
     expect(slashMenuElement()?.textContent).toContain("正在读取用户模板");
 
-    oldSnapshot.resolve({
-      snippets: [{ id: "snippet:same.md", label: "same", body: "old-root" }],
-      warnings: [],
-    });
+    oldSnapshot.resolve(snippetsPayload([snippet("same", "old-root")]));
     await settle();
     expect(slashOption("same")).toBeUndefined();
     expect(editorView().state.doc.toString()).toBe("# A\n/same");
 
-    newSnapshot.resolve({
-      snippets: [{ id: "snippet:same.md", label: "same", body: "new-root" }],
-      warnings: [],
-    });
+    newSnapshot.resolve(snippetsPayload([snippet("same", "new-root")]));
     await settle();
     const option = slashOption("same");
     expect(option).not.toBeUndefined();
     option!.click();
     await settle();
-
     expect(editorView().state.doc.toString()).toBe("# A\nnew-root");
   });
 
@@ -1150,50 +925,27 @@ describe("workspace user templates", () => {
     const oldSnapshot = deferred<WorkspaceSnippets>();
     mocks.listSnippets.mockReturnValueOnce(oldSnapshot.promise);
 
-    typeSlashAtEnd();
-    await settle();
-    typeIntoEditor("same");
-    await settle();
+    await openSlashQuery("same");
     expect(slashMenuElement()?.textContent).toContain("正在读取用户模板");
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await runAppCommand("app.close-workspace");
     expect(mocks.closeWorkspace).toHaveBeenCalledOnce();
     expect(slashMenuElement()).toBeNull();
     expect(appSetupState().paletteMenuCommands).toHaveLength(0);
 
-    oldSnapshot.resolve({
-      snippets: [{ id: "snippet:same.md", label: "same", body: "old-root" }],
-      warnings: [],
-    });
+    oldSnapshot.resolve(snippetsPayload([snippet("same", "old-root")]));
     await settle();
     expect(slashMenuElement()).toBeNull();
 
     await openFile("a.md", "# A\n");
-    typeSlashAtEnd();
-    await settle();
-    typeIntoEditor("same");
-    await settle();
+    await openSlashQuery("same");
     expect(mocks.listSnippets).toHaveBeenCalledTimes(2);
     expect(slashOption("same")).toBeUndefined();
   });
 
   it("runs a template from the command palette against the pre-open selection", async () => {
     await openFile("a.md", "start\n");
-    mocks.listSnippets.mockResolvedValue({
-      snippets: [
-        {
-          id: "snippet:frame.md",
-          label: "frame",
-          body: "《{{cursor}}》",
-        },
-      ],
-      warnings: [],
-    });
+    mocks.listSnippets.mockResolvedValue(snippetsPayload([snippet("frame", "《{{cursor}}》")]));
     const view = editorView();
     view.focus();
     view.dispatch({ selection: { anchor: 0, head: 5 } });
@@ -1208,20 +960,12 @@ describe("workspace user templates", () => {
     await vi.waitFor(() => expect(paletteOffers("frame")).toBe(true));
 
     editorView().dispatch({ selection: { anchor: 0 } });
-    paletteInput().dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressEnter(paletteInput());
     await settle();
 
     expect(editorView().state.doc.toString()).toBe("《》\n");
     expect(editorView().state.selection.main.head).toBe(1);
-    expect(localStorage.getItem("nicole:commands:recent")).toContain(
-      "snippet:frame.md",
-    );
+    expect(localStorage.getItem("nicole:commands:recent")).toContain("snippet:frame.md");
     expect(appSetupState().paletteMenuCommands).toHaveLength(0);
     expect(appSetupState().workspaceSnippetCommands).toHaveLength(0);
   });
@@ -1229,10 +973,7 @@ describe("workspace user templates", () => {
   it("releases the rendered palette snapshot on close and root switch", async () => {
     await setupWorkspace({ "a.md": "# A\n" });
     await openPath("/notes/a.md");
-    mocks.listSnippets.mockResolvedValue({
-      snippets: [{ id: "snippet:letter.md", label: "letter", body: "body" }],
-      warnings: [],
-    });
+    mocks.listSnippets.mockResolvedValue(snippetsPayload([snippet("letter", "body")]));
 
     pressPaletteShortcut("P");
     await settle();
@@ -1256,13 +997,7 @@ describe("workspace user templates", () => {
     expect(paletteOffers("letter")).toBe(true);
     await closePalette();
 
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
-    mocks.openFolder.mockResolvedValue(folder("/second", 2));
-    sidebarButton("切换文件夹").click();
-    await settle();
-    dialogButton("切换").click();
-    await settle();
-
+    await triggerFolderSwitch("/second", "切换");
     expect(appSetupState().paletteMenuCommands).toHaveLength(0);
     expect(appSetupState().workspaceSnippetCommands).toHaveLength(0);
   });
@@ -1275,24 +1010,17 @@ describe("workspace user templates", () => {
     mocks.listSnippets
       .mockReturnValueOnce(oldSnapshot.promise)
       .mockReturnValueOnce(freshSnapshot.promise)
-      .mockResolvedValue({ snippets: [], warnings: [] });
+      .mockResolvedValue(snippetsPayload([]));
 
     pressPaletteShortcut("P");
     await settle();
     expect(mocks.listSnippets).toHaveBeenCalledWith(1);
     await closePalette();
 
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
-    mocks.openFolder.mockResolvedValue(folder("/second", 2));
-    sidebarButton("切换文件夹").click();
-    await settle();
-    dialogButton("切换").click();
-    await settle();
+    await triggerFolderSwitch("/second", "切换");
     expect(mocks.openFolder).toHaveBeenLastCalledWith("/second");
 
-    const row = appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]');
-    expect(row).not.toBeNull();
-    row!.click();
+    treeRow("a.md").click();
     await settle();
 
     pressPaletteShortcut("P");
@@ -1300,17 +1028,11 @@ describe("workspace user templates", () => {
     expect(mocks.listSnippets).toHaveBeenCalledTimes(2);
     expect(mocks.listSnippets).toHaveBeenLastCalledWith(2);
 
-    oldSnapshot.resolve({
-      snippets: [{ id: "snippet:old.md", label: "旧模板", body: "old" }],
-      warnings: [],
-    });
+    oldSnapshot.resolve(snippetsPayload([snippet("旧模板", "old", "snippet:old.md")]));
     await settle();
     expect(paletteOffers("旧模板")).toBe(false);
 
-    freshSnapshot.resolve({
-      snippets: [{ id: "snippet:fresh.md", label: "新模板", body: "fresh" }],
-      warnings: [],
-    });
+    freshSnapshot.resolve(snippetsPayload([snippet("新模板", "fresh", "snippet:fresh.md")]));
     await settle();
     expect(paletteOffers("新模板")).toBe(true);
 
@@ -1322,10 +1044,9 @@ describe("workspace user templates", () => {
 
   it("shows warnings and keeps built-in slash commands", async () => {
     await openFile("a.md", "");
-    mocks.listSnippets.mockResolvedValue({
-      snippets: [],
-      warnings: ["用户模板“bad.md”超过 64 KiB，已跳过"],
-    });
+    mocks.listSnippets.mockResolvedValue(
+      snippetsPayload([], ["用户模板“bad.md”超过 64 KiB，已跳过"]),
+    );
 
     typeSlashAtEnd();
     await settle();
@@ -1337,16 +1058,8 @@ describe("workspace user templates", () => {
 
   it("uses a template in a single-file tab while the root is open", async () => {
     await setupWorkspace({});
-    await openPath("/tmp/single.md");
-    dialogButton("只打开这个文件").click();
-    await settle();
-
-    mocks.listSnippets.mockResolvedValue({
-      snippets: [
-        { id: "snippet:sign.md", label: "sign", body: "-- {{cursor}}" },
-      ],
-      warnings: [],
-    });
+    await openConfirmedSingleFile();
+    mocks.listSnippets.mockResolvedValue(snippetsPayload([snippet("sign", "-- {{cursor}}")]));
 
     typeSlashAtEnd();
     await settle();
@@ -1373,38 +1086,21 @@ describe("workspace user templates", () => {
     typePalette("letter");
     await settle();
     expect(dialog()?.textContent).toContain("正在读取用户模板");
-    input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    startComposition(input);
 
-    snapshot.resolve({
-      snippets: [{ id: "snippet:letter.md", label: "letter", body: "X" }],
-      warnings: [],
-    });
+    snapshot.resolve(snippetsPayload([snippet("letter", "X")]));
     await settle();
 
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe("letter");
-    input.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        isComposing: true,
-        keyCode: 229,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    dispatchComposingKey(input, "Enter", { isComposing: true, keyCode: 229 });
     await settle();
     expect(editorView().state.doc.toString()).toBe("");
     expect(paletteOffers("letter")).toBe(true);
 
-    input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    endComposition(input);
     await settle();
-    input.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressEnter(input);
     await settle();
     expect(editorView().state.doc.toString()).toBe("X");
   });

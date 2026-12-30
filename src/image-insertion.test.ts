@@ -1,28 +1,35 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EditorHandle, InsertionTicket } from "./editor";
-import { createEditor } from "./editor";
+import { createDropEvent, mountEditor } from "./editor/test-helpers";
 import { createImageInsertion } from "./image-insertion";
 import { importImages, pasteImage } from "./services/backend";
 
-vi.mock("./services/backend", () => ({
-  pasteImage: vi.fn(),
-  importImages: vi.fn(),
-}));
+vi.mock("./services/backend", () => ({ pasteImage: vi.fn(), importImages: vi.fn() }));
 
 const ticket: InsertionTicket = { id: 7 };
 
-function fakeEditor() {
-  const editor = {
+const fakeEditor = () =>
+  ({
     containsPoint: vi.fn(() => true),
     createInsertionTicket: vi.fn(() => ticket),
     insertImages: vi.fn(),
-  } as unknown as EditorHandle;
-  return editor;
-}
+  }) as unknown as EditorHandle;
 
 async function settle() {
   for (let index = 0; index < 5; index++) await Promise.resolve();
+}
+
+function makeInsertion(
+  editor: EditorHandle | (() => EditorHandle | null),
+  overrides: Partial<Parameters<typeof createImageInsertion>[0]> = {},
+) {
+  return createImageInsertion({
+    getEditor: typeof editor === "function" ? editor : () => editor,
+    getFile: () => "note.md",
+    getGeneration: () => 3,
+    ...overrides,
+  });
 }
 
 beforeEach(() => {
@@ -33,54 +40,34 @@ beforeEach(() => {
 describe("createImageInsertion", () => {
   it("pastes through Go and inserts the returned Markdown", async () => {
     const editor = fakeEditor();
-    vi.mocked(pasteImage).mockResolvedValue([
-      { path: "assets/a.png", markdown: "![](assets/a.png)" },
-    ]);
-    const insertion = createImageInsertion({
-      getEditor: () => editor,
-      getFile: () => "note.md",
-      getGeneration: () => 3,
-    });
+    vi.mocked(pasteImage).mockResolvedValue([{ path: "assets/a.png", markdown: "![](assets/a.png)" }]);
+    const insertion = makeInsertion(editor);
 
     insertion.handlePaste(ticket);
     await settle();
 
     expect(pasteImage).toHaveBeenCalledWith("note.md", 3);
-    expect(editor.insertImages).toHaveBeenCalledWith(ticket, [
-      "![](assets/a.png)",
-    ]);
+    expect(editor.insertImages).toHaveBeenCalledWith(ticket, ["![](assets/a.png)"]);
   });
 
   it("imports a native drop at the event coordinates", async () => {
     const editor = fakeEditor();
-    vi.mocked(importImages).mockResolvedValue([
-      { path: "assets/photo.png", markdown: "![](assets/photo.png)" },
-    ]);
-    const insertion = createImageInsertion({
-      getEditor: () => editor,
-      getFile: () => "note.md",
-      getGeneration: () => 3,
-    });
+    vi.mocked(importImages).mockResolvedValue([{ path: "assets/photo.png", markdown: "![](assets/photo.png)" }]);
+    const insertion = makeInsertion(editor);
 
     insertion.handleDrop({ token: "token-1", x: 120, y: 240 });
     await settle();
 
     expect(editor.createInsertionTicket).toHaveBeenCalledWith(120, 240);
     expect(importImages).toHaveBeenCalledWith("note.md", 3, "token-1");
-    expect(editor.insertImages).toHaveBeenCalledWith(ticket, [
-      "![](assets/photo.png)",
-    ]);
+    expect(editor.insertImages).toHaveBeenCalledWith(ticket, ["![](assets/photo.png)"]);
   });
 
   it("does not import a native drop outside the editor", async () => {
     const editor = fakeEditor();
     vi.mocked(editor.containsPoint).mockReturnValue(false);
     vi.mocked(importImages).mockResolvedValue([]);
-    const insertion = createImageInsertion({
-      getEditor: () => editor,
-      getFile: () => "note.md",
-      getGeneration: () => 3,
-    });
+    const insertion = makeInsertion(editor);
 
     insertion.handleDrop({ token: "token-1", x: 900, y: 320 });
     await settle();
@@ -92,29 +79,14 @@ describe("createImageInsertion", () => {
   });
 
   it("does not import a native drop outside the editor after a no-path DOM drop", async () => {
-    document.body.innerHTML = '<div id="host"></div>';
-    const parent = document.querySelector<HTMLElement>("#host")!;
-    const editor = createEditor({ parent, doc: "hello" });
+    const editor = mountEditor({ doc: "hello" });
     vi.mocked(importImages).mockResolvedValue([]);
-    const insertion = createImageInsertion({
-      getEditor: () => editor,
-      getFile: () => "note.md",
-      getGeneration: () => 3,
-    });
-    const outside = document.createElement("div");
-    document.body.appendChild(outside);
-    const elementFromPoint = vi
-      .spyOn(document, "elementFromPoint")
-      .mockReturnValue(outside);
+    const insertion = makeInsertion(editor);
+    const outside = document.body.appendChild(document.createElement("div"));
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(outside);
 
     try {
-      const event = new Event("drop", { bubbles: true, cancelable: true });
-      Object.defineProperty(event, "dataTransfer", {
-        value: {
-          files: [new File(["image"], "photo.png", { type: "image/png" })],
-          types: ["Files"],
-        },
-      });
+      const event = createDropEvent(["Files"]);
       editor.view.contentDOM.dispatchEvent(event);
       expect(event.defaultPrevented).toBe(true);
 
@@ -124,37 +96,23 @@ describe("createImageInsertion", () => {
       expect(importImages).not.toHaveBeenCalled();
       expect(editor.view.state.doc.toString()).toBe("hello");
     } finally {
-      elementFromPoint.mockRestore();
-      editor.destroy();
+      outside.remove();
     }
   });
 
   it("does not insert when the editor rejected the drop position", async () => {
     const editor = fakeEditor();
     vi.mocked(editor.createInsertionTicket).mockReturnValue(null);
-    const insertion = createImageInsertion({
-      getEditor: () => editor,
-      getFile: () => "note.md",
-      getGeneration: () => 3,
-    });
-
-    insertion.handleDrop({ token: "token-1", x: 1, y: 2 });
+    makeInsertion(editor).handleDrop({ token: "token-1", x: 1, y: 2 });
     await settle();
-
     expect(importImages).not.toHaveBeenCalled();
   });
 
   it("does not insert images after the file changed", async () => {
     const editor = fakeEditor();
     let file = "one.md";
-    vi.mocked(pasteImage).mockResolvedValue([
-      { path: "assets/a.png", markdown: "![](assets/a.png)" },
-    ]);
-    const insertion = createImageInsertion({
-      getEditor: () => editor,
-      getFile: () => file,
-      getGeneration: () => 3,
-    });
+    vi.mocked(pasteImage).mockResolvedValue([{ path: "assets/a.png", markdown: "![](assets/a.png)" }]);
+    const insertion = makeInsertion(editor, { getFile: () => file });
 
     insertion.handlePaste(ticket);
     file = "two.md";
@@ -167,14 +125,7 @@ describe("createImageInsertion", () => {
     const editor = fakeEditor();
     const onError = vi.fn();
     vi.mocked(importImages).mockRejectedValue(new Error("unknown token"));
-    const insertion = createImageInsertion({
-      getEditor: () => editor,
-      getFile: () => "note.md",
-      getGeneration: () => 3,
-      onError,
-    });
-
-    insertion.handleDrop({ token: "bad", x: 1, y: 2 });
+    makeInsertion(editor, { onError }).handleDrop({ token: "bad", x: 1, y: 2 });
     await settle();
 
     expect(editor.insertImages).toHaveBeenCalledWith(ticket, []);
@@ -186,17 +137,8 @@ describe("createImageInsertion", () => {
     const secondEditor = fakeEditor();
     let currentEditor: EditorHandle | null = firstEditor;
     let resolvePaste!: (value: { path: string; markdown: string }[]) => void;
-    vi.mocked(pasteImage).mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolvePaste = resolve;
-        }),
-    );
-    const insertion = createImageInsertion({
-      getEditor: () => currentEditor,
-      getFile: () => "note.md",
-      getGeneration: () => 3,
-    });
+    vi.mocked(pasteImage).mockImplementation(() => new Promise((resolve) => { resolvePaste = resolve; }));
+    const insertion = makeInsertion(() => currentEditor);
 
     insertion.handlePaste(ticket);
     currentEditor = secondEditor;
@@ -216,14 +158,8 @@ describe("createImageInsertion", () => {
       let currentGeneration = 3;
       const onError = vi.fn();
       let rejectRequest!: (reason?: unknown) => void;
-      vi.mocked(pasteImage).mockImplementationOnce(
-        () =>
-          new Promise((_, reject) => {
-            rejectRequest = reject;
-          }),
-      );
-      const insertion = createImageInsertion({
-        getEditor: () => currentEditor,
+      vi.mocked(pasteImage).mockImplementationOnce(() => new Promise((_, reject) => { rejectRequest = reject; }));
+      const insertion = makeInsertion(() => currentEditor, {
         getFile: () => currentFile,
         getGeneration: () => currentGeneration,
         onError,

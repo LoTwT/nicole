@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,7 +11,7 @@ import (
 	"github.com/egoist/mygo"
 )
 
-func TestConfigureUserDataPathIsolatesLogsAndCache(t *testing.T) {
+func TestConfigureUserDataPathAndOverrides(t *testing.T) {
 	originalDir := os.Getenv(userDataDirEnv)
 	t.Cleanup(func() {
 		if originalDir != "" {
@@ -24,193 +23,94 @@ func TestConfigureUserDataPathIsolatesLogsAndCache(t *testing.T) {
 
 	dir := filepath.Join(t.TempDir(), "isolated-data")
 	t.Setenv(userDataDirEnv, dir)
-	if err := configureUserDataPath(); err != nil {
-		t.Fatal(err)
-	}
+	requireNoErr(t, configureUserDataPath())
 
-	checks := []struct {
-		name string
+	for _, tc := range []struct {
 		kind mygo.PathName
 		want string
 	}{
-		{"PathUserData", mygo.PathUserData, dir},
-		{"PathLogs", mygo.PathLogs, filepath.Join(dir, "logs")},
-		{"PathCache", mygo.PathCache, filepath.Join(dir, "cache")},
+		{mygo.PathUserData, dir},
+		{mygo.PathLogs, filepath.Join(dir, "logs")},
+		{mygo.PathCache, filepath.Join(dir, "cache")},
+	} {
+		requireEqual(t, must2(mygo.App.Path(tc.kind))(t), tc.want)
 	}
-	for _, check := range checks {
-		got, err := mygo.App.Path(check.kind)
-		if err != nil {
-			t.Fatalf("App.Path(%s) error = %v", check.name, err)
-		}
-		if got != check.want {
-			t.Errorf("App.Path(%s) = %q, want %q", check.name, got, check.want)
-		}
-	}
-}
 
-func TestUserDataDirUsesOverride(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "user-data")
-	t.Setenv(userDataDirEnv, dir)
+	override := filepath.Join(t.TempDir(), "user-data")
+	t.Setenv(userDataDirEnv, override)
+	got := must2(userDataDir())(t)
+	requireEqual(t, got, override)
+	requireTrue(t, requireExists(t, got).IsDir(), "override not created")
 
-	got, err := userDataDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != dir {
-		t.Errorf("userDataDir() = %q, want %q", got, dir)
-	}
-	if info, err := os.Stat(got); err != nil || !info.IsDir() {
-		t.Fatalf("userDataDir() did not create the override: %v", err)
-	}
-}
+	captureThemeSource(t)
+	store := newSettingsStoreIn(filepath.Join(got, settingsFileName))
+	svc := NewSettings(store)
+	requireNoErr(t, svc.SetTheme(themeDark))
+	requireEqual(t, must2(svc.Get())(t).Theme, themeDark)
+	requireExists(t, filepath.Join(override, settingsFileName))
 
-func TestUserDataDirRejectsRelativeOverride(t *testing.T) {
 	t.Setenv(userDataDirEnv, "relative/data")
-	if _, err := userDataDir(); err == nil {
-		t.Fatal("userDataDir() accepted a relative override")
-	}
+	_, err := userDataDir()
+	requireErr(t, err)
 }
 
 func TestUserDataDirIsIsolatedDuringTests(t *testing.T) {
-	dir, err := userDataDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dir == "" || !filepath.IsAbs(dir) {
-		t.Fatalf("userDataDir() = %q, want an absolute test directory", dir)
-	}
+	dir := must2(userDataDir())(t)
+	requireTrue(t, dir != "" && filepath.IsAbs(dir), "dir = %q", dir)
 	config, err := os.UserConfigDir()
 	if err != nil {
 		t.Skipf("no user config directory: %v", err)
 	}
 	real := filepath.Join(config, "Nicole")
-	if dir == real || strings.HasPrefix(dir, real+string(filepath.Separator)) {
-		t.Fatalf("tests are using the real Nicole data directory: %q", dir)
-	}
+	requireTrue(t, dir != real && !strings.HasPrefix(dir, real+string(filepath.Separator)), "using real Nicole dir: %q", dir)
 }
 
-func newSettingsStore() (*settingsStore, error) {
-	dir, err := userDataDir()
-	if err != nil {
-		return nil, err
-	}
-	return newSettingsStoreIn(filepath.Join(dir, settingsFileName)), nil
-}
+func TestStartupStoresRespectGenerateModeAndOverrides(t *testing.T) {
+	t.Run("avoidsUserDataWhileGenerating", func(t *testing.T) {
+		t.Setenv("MYGO_GENERATE", filepath.Join(t.TempDir(), "bindings.ts"))
+		config, err := os.UserConfigDir()
+		if err != nil {
+			t.Skipf("no user config directory: %v", err)
+		}
+		real := filepath.Join(config, "Nicole")
+		genDir := filepath.Join(os.TempDir(), "nicole-generate")
 
-func TestSettingsStoreUsesUserDataOverride(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "user-data")
-	t.Setenv(userDataDirEnv, dir)
+		store := must2(startupSettingsStore())(t)
+		requireTrue(t, store.filePath != "" && filepath.Dir(store.filePath) == genDir && !strings.HasPrefix(store.filePath, real+string(filepath.Separator)), "path = %q", store.filePath)
+		requireNotExist(t, store.filePath)
+		requireEqual(t, must2(store.get())(t).Theme, themeSystem)
 
-	captureThemeSource(t)
-	store, err := newSettingsStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings := NewSettings(store)
-	if err := settings.SetTheme(themeDark); err != nil {
-		t.Fatal(err)
-	}
-	got, err := settings.Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Theme != themeDark {
-		t.Errorf("theme = %q, want %q", got.Theme, themeDark)
-	}
-	if _, err := os.Stat(filepath.Join(dir, settingsFileName)); err != nil {
-		t.Fatalf("settings file was not written under the override: %v", err)
-	}
-}
+		state := must2(startupWindowStateStore())(t)
+		requireEqual(t, filepath.Dir(state.filePath), genDir)
+		requireNotExist(t, state.filePath)
+	})
 
-func TestStartupStoresAvoidUserDataWhileGenerating(t *testing.T) {
-	t.Setenv("MYGO_GENERATE", filepath.Join(t.TempDir(), "bindings.ts"))
-	config, err := os.UserConfigDir()
-	if err != nil {
-		t.Skipf("no user config directory: %v", err)
-	}
-	real := filepath.Join(config, "Nicole")
-
-	store, err := startupSettingsStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if store.filePath == "" || filepath.Dir(store.filePath) != filepath.Join(os.TempDir(), "nicole-generate") {
-		t.Errorf("generate settings path = %q", store.filePath)
-	}
-	if _, err := os.Stat(store.filePath); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("generate settings path was created: %v", err)
-	}
-	if strings.HasPrefix(store.filePath, real+string(filepath.Separator)) {
-		t.Errorf("generate settings path points at real user data: %q", store.filePath)
-	}
-	if settings, err := store.get(); err != nil || settings.Theme != themeSystem {
-		t.Errorf("generate settings = %+v, %v", settings, err)
-	}
-
-	state, err := startupWindowStateStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if filepath.Dir(state.filePath) != filepath.Join(os.TempDir(), "nicole-generate") {
-		t.Errorf("generate window state path = %q", state.filePath)
-	}
-	if _, err := os.Stat(state.filePath); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("generate window state path was created: %v", err)
-	}
-}
-
-func TestStartupStoresUseOverrideOutsideGenerating(t *testing.T) {
-	t.Setenv("MYGO_GENERATE", "")
-	dir := filepath.Join(t.TempDir(), "user-data")
-	t.Setenv(userDataDirEnv, dir)
-	captureThemeSource(t)
-	store, err := startupSettingsStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if filepath.Dir(store.filePath) != dir {
-		t.Errorf("settings path = %q, want under %q", store.filePath, dir)
-	}
-	state, err := startupWindowStateStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if filepath.Dir(state.filePath) != dir {
-		t.Errorf("window state path = %q, want under %q", state.filePath, dir)
-	}
+	t.Run("usesOverrideOutsideGenerating", func(t *testing.T) {
+		t.Setenv("MYGO_GENERATE", "")
+		dir := filepath.Join(t.TempDir(), "user-data")
+		t.Setenv(userDataDirEnv, dir)
+		captureThemeSource(t)
+		requireEqual(t, filepath.Dir(must2(startupSettingsStore())(t).filePath), dir)
+		requireEqual(t, filepath.Dir(must2(startupWindowStateStore())(t).filePath), dir)
+	})
 }
 
 func TestReadJSONFileWithBackupPrunesPerFilePrefix(t *testing.T) {
 	dir := t.TempDir()
 	settingsPath := filepath.Join(dir, settingsFileName)
 	tabsBackup := filepath.Join(dir, tabsFileName+corruptBackupMarker+"20250101T000000.000000000Z")
-	if err := os.WriteFile(tabsBackup, []byte("keep"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteText(t, tabsBackup, "keep")
+
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := 0; i < maxCorruptBackups+3; i++ {
+	for i := range maxCorruptBackups + 3 {
 		at := base.Add(time.Duration(i) * time.Minute)
-		name := fmt.Sprintf("%s%s%s", settingsFileName, corruptBackupMarker, at.Format(corruptBackupTimeLayout))
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		mustWriteText(t, filepath.Join(dir, fmt.Sprintf("%s%s%s", settingsFileName, corruptBackupMarker, at.Format(corruptBackupTimeLayout))), "old")
 	}
-	if err := os.WriteFile(settingsPath, []byte("{corrupt"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteText(t, settingsPath, "{corrupt")
 
 	_, ok, err := readJSONFileWithBackup[map[string]any]("settings", settingsPath)
-	if err != nil || ok {
-		t.Fatalf("readJSONFileWithBackup(corrupt) = (ok=%v, err=%v), want (false, nil)", ok, err)
-	}
-	matches, err := filepath.Glob(settingsPath + corruptBackupMarker + "*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(matches) != maxCorruptBackups {
-		t.Errorf("settings corrupt backups = %d, want %d", len(matches), maxCorruptBackups)
-	}
-	if _, err := os.Stat(tabsBackup); err != nil {
-		t.Errorf("sibling tabs corrupt backup was removed: %v", err)
-	}
+	requireNoErr(t, err)
+	requireTrue(t, !ok, "want ok=false")
+	requireEqual(t, len(mustGlob(t, settingsPath+corruptBackupMarker+"*")), maxCorruptBackups)
+	requireExists(t, tabsBackup)
 }

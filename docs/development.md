@@ -219,10 +219,10 @@ GOTOOLCHAIN=auto go test -race ./...
 
 测试按环境与层次划分：
 
-- `vitest.config.ts` 拆分为 `unit`（`node`，不启动 `jsdom`）和 `dom`（`jsdom` + `src/test-setup.ts`）两个 project；零 DOM 依赖的纯逻辑、解析器与静态契约单测归入 `unit`，以减少环境启动开销并防止纯模块意外引入浏览器全局耦合。
-- Composable 状态机单测放在 `src/app/use-*.test.ts`；应用外壳集成测试按域拆分为 `src/App.*.test.ts`（12 个文件），统一复用 `src/test-app-harness.ts`（固定 `navigator.platform = "MacIntel"`、在加载 `@codemirror/view` 前完成平台设置并导出 `EditorView`、预加载异步组件，以及向 `src/app/lazy-views-cold.test.ts` 提供 `preloadLazy: false` 冷加载模式）。`src/App.*.test.ts` 只验证跨组件接线、焦点/Esc 仲裁、单 `EditorView` 生命周期与 IPC 代际隔离，单文件建议保持在 `1,800` 行以内。
-- Go 后端测试位于 `internal/app/*_test.go`，由 `internal/app/app_test.go` 的 `TestMain` 自动将 `NICOLE_USER_DATA_DIR` 指向临时目录并在结束后清理（见[数据隔离](#数据隔离)）。
-- 涉及 Lezer 语法树的解析器单测在断言同步装饰或补全前应调用 `ensureSyntaxTree` 预热，避免并发冷启动 JIT 时间片导致的解析截断抖动。
+- `vitest.config.ts` 拆分为 `unit`（`node`，不启动 `jsdom`）和 `dom`（`jsdom` + `src/test-setup.ts`）两个 project；零 DOM 依赖的纯逻辑、解析器与静态契约单测归入 `unit`（仅可引用零运行时副作用的 `src/test-fixtures.ts` 与 `src/test-property.ts`，不得引入 DOM/Vue 夹具），以减少环境启动开销并防止纯模块意外引入浏览器全局耦合。
+- Composable 状态机单测放在 `src/app/use-*.test.ts`；编辑器纯 TS 单测复用 `src/editor/test-helpers.ts`，界面组件单测复用 `src/components/test-helpers.ts`；应用外壳集成测试按域拆分为 `src/App.*.test.ts`（12 个文件），统一将 `src/test-app-harness.ts` 作为首条值导入（固定 `navigator.platform = "MacIntel"`、在加载任何 `@codemirror/*` 模块前完成平台设置并导出 `EditorView`、预加载异步分块，以及向 `src/app/lazy-views-cold.test.ts` 提供 `preloadLazy: false` 冷加载模式）。`src/App.*.test.ts` 只验证跨组件接线、焦点/Esc 仲裁、单 `EditorView` 生命周期与 IPC 代际隔离，单文件建议保持在 `1,800` 行以内。
+- Go 后端测试位于 `internal/app/*_test.go`，共用 `internal/app/helpers_test.go`（与 Unix 专用的 `helpers_unix_test.go`）中的断言、工作区/设置/恢复夹具与真实路径临时目录辅助，并由 `internal/app/app_test.go` 的 `TestMain` 自动将 `NICOLE_USER_DATA_DIR` 指向临时目录并在结束后清理（见[数据隔离](#数据隔离)）。
+- 涉及 Lezer 语法树的解析器单测在断言同步装饰或补全前应调用 `ensureSyntaxTree`（对已挂载 `EditorView` 需同步刷新 `LanguageState.tree` 时调用 `forceParsing`）预热，避免并发冷启动 JIT 时间片导致的解析截断抖动。
 
 编写与维护测试的工程约束：快捷键测试按测试声明的应用平台发送修饰键（macOS 只按 ⌘，Windows/Linux 只按 Ctrl，不读取运行测试的宿主平台），涉及 CodeMirror `Mod` 的测试须在模块加载前固定 `navigator.platform`；Vitest 默认关闭 CSS 转换（含 `?raw` 导入），样式与文档契约测试通过 `node:fs` 读取仓库文件并在无 `@types/node` 的浏览器 TS 配置下保留 `@ts-expect-error`；`vi.waitFor` 每次轮询会推进 fake timers（可能顺带触发防抖或编辑器队列计时器）；jsdom 不执行浏览器默认的 `mousedown` 聚焦/失焦和布局计算，涉及焦点时序与滚动锚点的用例需显式模拟，`placeNativeCaret` 在 Vitest 中仅用 spy 断言 `Selection.collapse` 的节点和偏移，真实 WKWebView 原生选区副作用由发布前手测确认。
 

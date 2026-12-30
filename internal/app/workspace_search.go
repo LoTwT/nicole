@@ -10,14 +10,19 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"regexp"
+	"runtime"
+	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 )
 
-const searchMaxFileBytes, searchSnippetLimit, searchCheckInterval = 8 << 20, 400, 4096
+const searchMaxFileBytes, searchSnippetLimit, searchCheckInterval, searchMatchLimit = 8 << 20, 400, 4096, 1000
 
 type SearchRequest struct {
 	Generation    int    `json:"generation"`
@@ -126,35 +131,102 @@ func (m *searchMatcher) findAll(text string, limit int) (out [][2]int) {
 	return out
 }
 
+func runParallel(n int, stop func() bool, fn func(index int) bool) {
+	if n <= 0 {
+		return
+	}
+	workers := min(max(runtime.GOMAXPROCS(0), 1), n)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for stop == nil || !stop() {
+				i := int(next.Add(1) - 1)
+				if i >= n || !fn(i) {
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
 func searchRootMatched(root *os.Root, matcher *searchMatcher, emit func(SearchPart) error, stop func() bool) error {
 	paths, stopped, err := walkMarkdownFiles(root, false, stop)
 	if err != nil || stopped || stop() {
 		return err
 	}
+	type fileOutcome struct {
+		parts     []SearchPart
+		found     int
+		truncated bool
+		err       error
+	}
+	dirCache := newVerifiedDirCache(root)
+	defer dirCache.close()
 	total, files, truncated := 0, 0, false
-	for _, name := range paths {
+	for start := 0; start < len(paths) && !truncated; start += 64 {
 		if stop() {
 			return nil
 		}
-		data, err := readRegularFile(root, name, searchMaxFileBytes, stop)
-		if errors.Is(err, errSearchSkip) || errors.Is(err, fs.ErrNotExist) || (err == nil && !matcher.mayMatchBytes(data)) {
-			continue
-		}
-		var found int
-		if err == nil {
-			found, truncated, err = searchFile(name, normalizeNewlines(string(data)), matcher, 1000-total, emit, stop)
-		}
-		if errors.Is(err, errSearchStopped) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if found > 0 {
-			files, total = files+1, total+found
-		}
-		if truncated {
-			break
+		batch, rem := paths[start:min(start+64, len(paths))], searchMatchLimit-total
+		outcomes := make([]fileOutcome, len(batch))
+		runParallel(len(batch), stop, func(i int) bool {
+			data, readErr := readRegularFileCached(dirCache, batch[i], searchMaxFileBytes, stop)
+			if errors.Is(readErr, errSearchSkip) || errors.Is(readErr, fs.ErrNotExist) {
+				return true
+			}
+			if readErr != nil {
+				outcomes[i].err = readErr
+				return false
+			}
+			if !matcher.mayMatchBytes(data) {
+				return true
+			}
+			var parts []SearchPart
+			found, fileTrunc, sErr := searchFile(batch[i], normalizeNewlines(string(data)), matcher, rem, func(p SearchPart) error {
+				parts = append(parts, p)
+				return nil
+			}, stop)
+			outcomes[i] = fileOutcome{parts: parts, found: found, truncated: fileTrunc, err: sErr}
+			return sErr == nil
+		})
+		for _, out := range outcomes {
+			if stop() || errors.Is(out.err, errSearchStopped) {
+				return nil
+			}
+			if out.err != nil {
+				return out.err
+			}
+			if out.found == 0 && !out.truncated {
+				continue
+			}
+			avail := searchMatchLimit - total
+			if avail <= 0 {
+				truncated = true
+				break
+			}
+			parts, found, fileTrunc := out.parts, out.found, out.truncated
+			if found > avail {
+				parts, found, fileTrunc = trimSearchParts(parts, avail), avail, true
+			}
+			for _, part := range parts {
+				if stop() {
+					return nil
+				}
+				if err := emit(part); err != nil {
+					return err
+				}
+			}
+			if found > 0 {
+				files, total = files+1, total+found
+			}
+			if fileTrunc {
+				truncated = true
+				break
+			}
 		}
 	}
 	if stop() {
@@ -276,6 +348,91 @@ func readVerifiedRegularLeaf(current *os.Root, name string, maxBytes int64, stop
 	}
 	return buf, opened, nil
 }
+
+type verifiedDirEntry struct {
+	once sync.Once
+	dir  *os.Root
+	err  error
+}
+type verifiedDirCache struct {
+	root  *os.Root
+	limit int
+	mu    sync.Mutex
+	dirs  map[string]*verifiedDirEntry
+}
+
+func newVerifiedDirCache(root *os.Root) *verifiedDirCache {
+	return &verifiedDirCache{root: root, limit: 512, dirs: make(map[string]*verifiedDirEntry)}
+}
+func (c *verifiedDirCache) openDir(dirPath string, stop func() bool) (*os.Root, func(), error) {
+	if dirPath == "" || dirPath == "." {
+		return c.root, nil, nil
+	}
+	if stop != nil && stop() {
+		return nil, nil, errSearchStopped
+	}
+	c.mu.Lock()
+	entry, ok := c.dirs[dirPath]
+	overflow := !ok && len(c.dirs) >= c.limit
+	if !ok && !overflow {
+		entry = &verifiedDirEntry{}
+		c.dirs[dirPath] = entry
+	}
+	c.mu.Unlock()
+	if overflow {
+		parent, relParent, err := c.openDir(path.Dir(dirPath), stop)
+		if err != nil {
+			return nil, nil, err
+		}
+		dir, err := openVerifiedDir(parent, path.Base(dirPath))
+		if err != nil {
+			if relParent != nil {
+				relParent()
+			}
+			return nil, nil, err
+		}
+		return dir, func() {
+			_ = dir.Close()
+			if relParent != nil {
+				relParent()
+			}
+		}, nil
+	}
+	entry.once.Do(func() {
+		parent, relParent, err := c.openDir(path.Dir(dirPath), nil)
+		if err != nil {
+			entry.err = err
+			return
+		}
+		entry.dir, entry.err = openVerifiedDir(parent, path.Base(dirPath))
+		if relParent != nil {
+			relParent()
+		}
+	})
+	return entry.dir, nil, entry.err
+}
+func (c *verifiedDirCache) close() {
+	c.mu.Lock()
+	keys := make([]string, 0, len(c.dirs))
+	for k := range c.dirs {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
+	for _, k := range keys {
+		if d := c.dirs[k].dir; d != nil {
+			_ = d.Close()
+		}
+	}
+	c.dirs = nil
+	c.mu.Unlock()
+}
+
+func mapSkipReadErr(data []byte, err error) ([]byte, error) {
+	if errors.Is(err, errVerifiedNotDir) || errors.Is(err, errVerifiedDirChanged) || errors.Is(err, errVerifiedNotRegular) || errors.Is(err, errVerifiedFileChanged) {
+		return nil, errSearchSkip
+	}
+	return data, err
+}
 func readVerifiedRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool) ([]byte, fs.FileInfo, error) {
 	parent, name, cleanup, err := openVerifiedAncestors(root, rel, stop)
 	if err != nil {
@@ -289,10 +446,21 @@ func readRegularFile(root *os.Root, rel string, maxBytes int64, stop func() bool
 		return nil, errSearchSkip
 	}
 	data, _, err := readVerifiedRegularFile(root, rel, maxBytes, stop)
-	if errors.Is(err, errVerifiedNotDir) || errors.Is(err, errVerifiedDirChanged) || errors.Is(err, errVerifiedNotRegular) || errors.Is(err, errVerifiedFileChanged) {
+	return mapSkipReadErr(data, err)
+}
+func readRegularFileCached(cache *verifiedDirCache, rel string, maxBytes int64, stop func() bool) ([]byte, error) {
+	if validateWorkspaceFile(rel) != nil {
 		return nil, errSearchSkip
 	}
-	return data, err
+	parent, release, err := cache.openDir(path.Dir(rel), stop)
+	if release != nil {
+		defer release()
+	}
+	var data []byte
+	if err == nil {
+		data, _, err = readVerifiedRegularLeaf(parent, path.Base(rel), maxBytes, stop)
+	}
+	return mapSkipReadErr(data, err)
 }
 
 func runeUTF16Length(r rune) int {
@@ -452,16 +620,6 @@ func snippetWindow(line string, firstStart int, stop func() bool) (string, int, 
 		actualEnd = unit
 	}
 	return line[startByte:endByte], actualStart, actualEnd, startByte > 0, endByte < len(line), nil
-}
-func utf16LengthChecked(text string, stop func() bool) (int, error) {
-	units, seen := 0, 0
-	for _, r := range text {
-		if seen%searchCheckInterval == 0 && stop() {
-			return 0, errSearchStopped
-		}
-		seen, units = seen+1, units+runeUTF16Length(r)
-	}
-	return units, nil
 }
 func searchSignature(text string, stop func() bool) (string, error) {
 	const off, prime = uint64(14695981039346656037), uint64(1099511628211)

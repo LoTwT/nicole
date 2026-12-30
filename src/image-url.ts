@@ -95,8 +95,8 @@ export function formatMarkdownDestination(value: string, options: { explicitEmpt
   return isBare ? value : `<${escapeAngleDestination(value)}>`;
 }
 
-function resolveImageSource(src: string, docPath: string | null): { kind: "remote"; url: string } | { kind: "local"; path: string } | null {
-  const trimmed = decodeLinkDestination(src);
+function resolveImageSource(src: string, docPath: string | null, decoded = false): { kind: "remote"; url: string } | { kind: "local"; path: string } | null {
+  const trimmed = decoded ? src : decodeLinkDestination(src);
   if (!trimmed) return null;
   const scheme = ABSOLUTE_URL.exec(trimmed)?.[1]?.toLowerCase();
   if (scheme !== undefined) {
@@ -116,8 +116,13 @@ export function workspaceImageUrl(workspacePath: string, generation: number): st
 
 export const isWorkspacePreviewableImage = (workspacePath: string): boolean => workspaceImageUrl(workspacePath, 1) !== null;
 
-export function resolveImageUrl(src: string, docPath: string | null, generation: number): string | null {
-  const s = resolveImageSource(src, docPath);
+export function resolveImageUrl(
+  src: string,
+  docPath: string | null,
+  generation: number,
+  options?: { readonly decoded?: boolean },
+): string | null {
+  const s = resolveImageSource(src, docPath, options?.decoded === true);
   return !s ? null : s.kind === "remote" ? s.url : workspaceImageUrl(s.path, generation);
 }
 

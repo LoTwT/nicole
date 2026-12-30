@@ -48,7 +48,7 @@ def run_measure_py(app_path: Path, user_data: str | None = None, wait: int = 10)
 
 def write_workspace_ud(ud: str, ws: str, tabs: list[str], active: str, extra_settings: dict | None = None) -> None:
     ws = os.path.realpath(ws)
-    settings = {"theme": "light", "editorMode": "live", "outlineVisible": False, "formatToolbarVisible": False, "showAllFiles": True, "hideMarkdownExtension": False, "sidebarWidth": 252, "recentFolders": [ws], "expandedFolders": {}, **(extra_settings or {})}
+    settings = {"theme": "light", "editorMode": "live", "outlineVisible": False, "formatToolbarVisible": False, "showAllFiles": True, "hideMarkdownExtension": False, "sidebarWidth": 240, "recentFolders": [ws], "expandedFolders": {}, **(extra_settings or {})}
     Path(ud, "settings.json").write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
     Path(ud, "tabs.json").write_text(json.dumps({"roots": {ws: {"tabs": [{"kind": "markdown", "path": p} for p in tabs], "active": active, "recentFiles": tabs[:10]}}}, ensure_ascii=False, indent=2), encoding="utf-8")
 

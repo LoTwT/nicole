@@ -159,8 +159,10 @@ func (a *Assets) ScanUnusedImages(generation int, unsavedOverrides map[string]st
 				return report, nil
 			}
 		}
+		dirCache := newVerifiedDirCache(rootFS)
+		defer dirCache.close()
 		for _, f := range mdFiles {
-			if d, e := readRegularFile(rootFS, f, maxUnusedScanFileBytes, nil); !checkDoc(f, " ", string(d), e) {
+			if d, e := readRegularFileCached(dirCache, f, maxUnusedScanFileBytes, nil); !checkDoc(f, " ", string(d), e) {
 				return report, nil
 			}
 		}

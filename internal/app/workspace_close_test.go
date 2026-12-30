@@ -2,7 +2,6 @@ package app
 
 import (
 	"errors"
-	"reflect"
 	"testing"
 	"time"
 
@@ -21,177 +20,96 @@ type closeRecorder struct {
 	after         func()
 }
 
-func instrumentClose(workspace *Workspace) *closeRecorder {
-	recorder := &closeRecorder{}
-	workspace.close.emit = func(_ *mygo.Window, token int) error {
-		if recorder.emitErr != nil {
-			return recorder.emitErr
+func newInstrumentedCloseWorkspace() (*Workspace, *closeRecorder) {
+	ws := NewWorkspace()
+	rec := &closeRecorder{}
+	ws.close.emit = func(_ *mygo.Window, token int) error {
+		if rec.emitErr != nil {
+			return rec.emitErr
 		}
-		recorder.emitted = append(recorder.emitted, token)
+		rec.emitted = append(rec.emitted, token)
 		return nil
 	}
-	workspace.close.destroy = func(*mygo.Window) {
-		recorder.destroyed++
+	ws.close.destroy = func(*mygo.Window) { rec.destroyed++ }
+	ws.close.confirm = func(_ *mygo.Window) (bool, error) {
+		rec.confirmCalls++
+		return rec.confirmResult, rec.confirmErr
 	}
-	workspace.close.confirm = func(_ *mygo.Window) (bool, error) {
-		recorder.confirmCalls++
-		return recorder.confirmResult, recorder.confirmErr
+	ws.close.after = func(delay time.Duration, cb func()) {
+		rec.afterCalls++
+		rec.afterDelay = delay
+		rec.after = cb
 	}
-	workspace.close.after = func(delay time.Duration, callback func()) {
-		recorder.afterCalls++
-		recorder.afterDelay = delay
-		recorder.after = callback
-	}
-	return recorder
+	return ws, rec
 }
 
-func fireCloseTimeout(t *testing.T, recorder *closeRecorder) {
+func fireCloseTimeout(t *testing.T, rec *closeRecorder) {
 	t.Helper()
-	if recorder.after == nil {
-		t.Fatal("close request did not schedule a timeout")
-	}
-	recorder.after()
+	requireTrue(t, rec.after != nil, "close request did not schedule timeout")
+	rec.after()
 }
 
-func TestCloseWaitsForSaveThenCloses(t *testing.T) {
-	workspace := NewWorkspace()
-	recorder := instrumentClose(workspace)
+func TestWorkspaceCloseHandshake(t *testing.T) {
+	t.Run("waitsForSaveThenClosesAndIgnoresWrongTokenOrStaleTimeout", func(t *testing.T) {
+		ws, rec := newInstrumentedCloseWorkspace()
+		requireTrue(t, ws.requestClose(nil), "requestClose = false")
+		requireDeepEqual(t, rec.emitted, []int{1})
+		requireTrue(t, rec.afterDelay == closeSaveTimeout && rec.after != nil, "afterDelay = %v", rec.afterDelay)
 
-	if !workspace.requestClose(nil) {
-		t.Fatal("requestClose() = false, want true to prevent the close")
-	}
-	if want := []int{1}; !reflect.DeepEqual(recorder.emitted, want) {
-		t.Fatalf("emitted tokens = %v, want %v", recorder.emitted, want)
-	}
-	if recorder.afterDelay != closeSaveTimeout || recorder.after == nil {
-		t.Fatalf("timeout delay = %v, callback set = %t; want %v and true", recorder.afterDelay, recorder.after != nil, closeSaveTimeout)
-	}
+		ws.finishClose(nil, 99, true)
+		requireEqual(t, rec.destroyed, 0)
+		ws.finishClose(nil, 1, true)
+		requireTrue(t, rec.destroyed == 1 && rec.confirmCalls == 0, "rec = %+v", rec)
+		fireCloseTimeout(t, rec)
+		requireEqual(t, rec.destroyed, 1)
+	})
 
-	workspace.finishClose(nil, 99, true)
-	if recorder.destroyed != 0 {
-		t.Fatalf("destroyed = %d after a wrong token, want 0", recorder.destroyed)
-	}
-	workspace.finishClose(nil, 1, true)
-	if recorder.destroyed != 1 {
-		t.Fatalf("destroyed = %d after a successful save, want 1", recorder.destroyed)
-	}
-	if recorder.confirmCalls != 0 {
-		t.Errorf("confirm calls = %d after a successful save, want 0", recorder.confirmCalls)
-	}
-	fireCloseTimeout(t, recorder)
-	if recorder.destroyed != 1 {
-		t.Errorf("destroyed = %d after the stale timeout, want 1", recorder.destroyed)
-	}
-}
+	t.Run("saveFailureConfirmedDestroys", func(t *testing.T) {
+		ws, rec := newInstrumentedCloseWorkspace()
+		rec.confirmResult = true
+		ws.requestClose(nil)
+		ws.finishClose(nil, 1, false)
+		requireTrue(t, rec.confirmCalls == 1 && rec.destroyed == 1, "rec = %+v", rec)
+		fireCloseTimeout(t, rec)
+		requireEqual(t, rec.destroyed, 1)
+	})
 
-func TestCloseSaveFailureAsksBeforeClosing(t *testing.T) {
-	workspace := NewWorkspace()
-	recorder := instrumentClose(workspace)
-	recorder.confirmResult = true
+	t.Run("saveFailureCancelledReallowsCloseWithNewToken", func(t *testing.T) {
+		ws, rec := newInstrumentedCloseWorkspace()
+		rec.confirmResult = false
+		ws.requestClose(nil)
+		ws.finishClose(nil, 1, false)
+		requireTrue(t, rec.confirmCalls == 1 && rec.destroyed == 0, "rec = %+v", rec)
+		fireCloseTimeout(t, rec)
+		requireEqual(t, rec.destroyed, 0)
 
-	workspace.requestClose(nil)
-	workspace.finishClose(nil, 1, false)
+		requireTrue(t, ws.requestClose(nil), "retry requestClose = false")
+		requireTrue(t, len(rec.emitted) == 2 && rec.emitted[0] == 1 && rec.emitted[1] != 1, "emitted = %v", rec.emitted)
+	})
 
-	if recorder.confirmCalls != 1 {
-		t.Fatalf("confirm calls = %d, want 1", recorder.confirmCalls)
-	}
-	if recorder.destroyed != 1 {
-		t.Fatalf("destroyed = %d after choosing to close, want 1", recorder.destroyed)
-	}
-	fireCloseTimeout(t, recorder)
-	if recorder.destroyed != 1 {
-		t.Errorf("destroyed = %d after the stale timeout, want 1", recorder.destroyed)
-	}
-}
+	t.Run("timeoutDestroysAndLateAnswerIgnored", func(t *testing.T) {
+		ws, rec := newInstrumentedCloseWorkspace()
+		ws.requestClose(nil)
+		fireCloseTimeout(t, rec)
+		requireEqual(t, rec.destroyed, 1)
+		ws.finishClose(nil, 1, true)
+		requireTrue(t, rec.destroyed == 1 && rec.confirmCalls == 0, "rec = %+v", rec)
+	})
 
-func TestCloseSaveFailureCanBeCancelled(t *testing.T) {
-	workspace := NewWorkspace()
-	recorder := instrumentClose(workspace)
-	recorder.confirmResult = false
+	t.Run("repeatedRequestsEmitOneEventAndErrorsDoNotTrap", func(t *testing.T) {
+		ws, rec := newInstrumentedCloseWorkspace()
+		requireTrue(t, ws.requestClose(nil) && ws.requestClose(nil), "requestClose failed")
+		requireDeepEqual(t, rec.emitted, []int{1})
+		requireEqual(t, rec.afterCalls, 1)
 
-	workspace.requestClose(nil)
-	workspace.finishClose(nil, 1, false)
+		failWS, failRec := newInstrumentedCloseWorkspace()
+		failRec.emitErr = errors.New("page is gone")
+		requireTrue(t, !failWS.requestClose(nil) && failRec.afterCalls == 0 && failRec.destroyed == 0, "failRec = %+v", failRec)
 
-	if recorder.confirmCalls != 1 {
-		t.Fatalf("confirm calls = %d, want 1", recorder.confirmCalls)
-	}
-	if recorder.destroyed != 0 {
-		t.Fatalf("destroyed = %d after cancel, want 0", recorder.destroyed)
-	}
-	fireCloseTimeout(t, recorder)
-	if recorder.destroyed != 0 {
-		t.Errorf("destroyed = %d after the stale timeout, want 0", recorder.destroyed)
-	}
-
-	if !workspace.requestClose(nil) {
-		t.Fatal("requestClose() after cancel = false, want true")
-	}
-	if len(recorder.emitted) != 2 || recorder.emitted[0] != 1 || recorder.emitted[1] == 1 {
-		t.Errorf("emitted tokens after cancel = %v, want a new token after 1", recorder.emitted)
-	}
-}
-
-func TestCloseTimeoutDestroysAndLateAnswerIsIgnored(t *testing.T) {
-	workspace := NewWorkspace()
-	recorder := instrumentClose(workspace)
-
-	workspace.requestClose(nil)
-	fireCloseTimeout(t, recorder)
-	if recorder.destroyed != 1 {
-		t.Fatalf("destroyed = %d after the timeout, want 1", recorder.destroyed)
-	}
-	workspace.finishClose(nil, 1, true)
-	if recorder.destroyed != 1 {
-		t.Errorf("destroyed = %d after a late answer, want 1", recorder.destroyed)
-	}
-	if recorder.confirmCalls != 0 {
-		t.Errorf("confirm calls = %d after the timeout, want 0", recorder.confirmCalls)
-	}
-}
-
-func TestRepeatedCloseRequestsEmitOneEvent(t *testing.T) {
-	workspace := NewWorkspace()
-	recorder := instrumentClose(workspace)
-
-	if !workspace.requestClose(nil) || !workspace.requestClose(nil) {
-		t.Fatal("requestClose() did not keep the window open during the handshake")
-	}
-	if want := []int{1}; !reflect.DeepEqual(recorder.emitted, want) {
-		t.Errorf("emitted tokens = %v, want %v", recorder.emitted, want)
-	}
-	if recorder.afterCalls != 1 {
-		t.Errorf("timeout callbacks = %d, want 1", recorder.afterCalls)
-	}
-}
-
-func TestCloseEmitFailureDoesNotTrapWindow(t *testing.T) {
-	workspace := NewWorkspace()
-	recorder := instrumentClose(workspace)
-	recorder.emitErr = errors.New("page is gone")
-
-	if workspace.requestClose(nil) {
-		t.Fatal("requestClose() = true when the event could not be sent, want false")
-	}
-	if recorder.afterCalls != 0 {
-		t.Errorf("timeout callbacks = %d after an emit failure, want 0", recorder.afterCalls)
-	}
-	if recorder.destroyed != 0 {
-		t.Errorf("destroyed = %d after an emit failure, want 0", recorder.destroyed)
-	}
-}
-
-func TestCloseConfirmErrorLeavesWindowOpen(t *testing.T) {
-	workspace := NewWorkspace()
-	recorder := instrumentClose(workspace)
-	recorder.confirmErr = errors.New("dialog unavailable")
-
-	workspace.requestClose(nil)
-	workspace.finishClose(nil, 1, false)
-
-	if recorder.destroyed != 0 {
-		t.Errorf("destroyed = %d after a dialog error, want 0", recorder.destroyed)
-	}
-	if !workspace.requestClose(nil) {
-		t.Error("requestClose() after a dialog error = false, want a new attempt")
-	}
+		errWS, errRec := newInstrumentedCloseWorkspace()
+		errRec.confirmErr = errors.New("dialog unavailable")
+		errWS.requestClose(nil)
+		errWS.finishClose(nil, 1, false)
+		requireTrue(t, errRec.destroyed == 0 && errWS.requestClose(nil), "errRec = %+v", errRec)
+	})
 }

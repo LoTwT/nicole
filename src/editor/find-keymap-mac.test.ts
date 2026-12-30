@@ -1,97 +1,43 @@
-import {
-  getSearchQuery,
-  searchPanelOpen,
-} from "@codemirror/search";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import { createEditor, type EditorHandle } from "./index";
-import { until } from "./test-helpers";
+import { describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
-  Object.defineProperty(navigator, "platform", {
-    value: "MacIntel",
-    configurable: true,
-  });
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
 });
 
-let parent: HTMLElement;
-let editor: EditorHandle | null = null;
+import { getSearchQuery, searchPanelOpen } from "@codemirror/search";
+import type { EditorView } from "@codemirror/view";
+import { mountEditor, pressKey, setCaret, setSelection, until } from "./test-helpers";
 
-function press(
+const pressMeta = (
+  view: EditorView,
   key: string,
   options: { altKey?: boolean; shiftKey?: boolean; keyCode?: number } = {},
-) {
-  const event = new KeyboardEvent("keydown", {
-    key,
-    code: `Key${key.toUpperCase()}`,
-    metaKey: true,
-    bubbles: true,
-    cancelable: true,
-    ...options,
-  });
-  if (options.keyCode !== undefined) {
-    Object.defineProperty(event, "keyCode", { value: options.keyCode });
-  }
-  editor!.view.contentDOM.dispatchEvent(event);
-  return event;
-}
-
-beforeEach(() => {
-  document.body.innerHTML = '<div id="host"></div>';
-  parent = document.querySelector<HTMLElement>("#host")!;
-  parent.style.height = "600px";
-});
-
-afterEach(() => {
-  editor?.destroy();
-  editor = null;
-});
+) => pressKey(view, key, { metaKey: true, ...options });
 
 describe("find shortcuts on macOS", () => {
   it("opens Nicole's panel from the registry without a CodeMirror panel", () => {
-    editor = createEditor({ parent, doc: "one two", mode: "live" });
-    const instance = editor;
+    const instance = mountEditor({ doc: "one two", mode: "live" });
 
-    const find = press("f");
-    expect(find.defaultPrevented).toBe(true);
-    expect(instance.search.snapshot()).toMatchObject({
-      open: true,
-      replaceVisible: false,
-    });
+    expect(pressMeta(instance.view, "f").defaultPrevented).toBe(true);
+    expect(instance.search.snapshot()).toMatchObject({ open: true, replaceVisible: false });
     expect(instance.view.dom.querySelector(".cm-panel input")).toBeNull();
 
-    const replace = press("f", { altKey: true });
-    expect(replace.defaultPrevented).toBe(true);
+    expect(pressMeta(instance.view, "f", { altKey: true }).defaultPrevented).toBe(true);
     expect(instance.search.snapshot().replaceVisible).toBe(true);
   });
 
   it("ignores F3 on macOS without opening a hidden panel or changing an invalid query", () => {
-    editor = createEditor({ parent, doc: "foo", mode: "live" });
-    const instance = editor;
-    instance.view.dispatch({ selection: { anchor: 0, head: 3 } });
+    const instance = mountEditor({ doc: "foo", mode: "live" });
+    setSelection(instance.view, 0, 3);
     instance.search.open(true);
     instance.search.setRegexp(true);
     instance.search.setQuery("(");
     instance.search.setReplacement("x");
-    expect(instance.search.snapshot()).toMatchObject({
-      error: "invalid-regexp",
-      query: "(",
-    });
+    expect(instance.search.snapshot()).toMatchObject({ error: "invalid-regexp", query: "(" });
 
-    const f3 = new KeyboardEvent("keydown", {
-      key: "F3",
-      code: "F3",
-      bubbles: true,
-      cancelable: true,
-    });
-    instance.view.contentDOM.dispatchEvent(f3);
-
-    expect(f3.defaultPrevented).toBe(false);
+    expect(pressKey(instance.view, "F3").defaultPrevented).toBe(false);
     expect(instance.search.snapshot()).toMatchObject({
-      error: "invalid-regexp",
-      query: "(",
-      current: 0,
-      total: 0,
+      error: "invalid-regexp", query: "(", current: 0, total: 0,
     });
     expect(getSearchQuery(instance.view.state).search).toBe("(");
     expect(getSearchQuery(instance.view.state).valid).toBe(false);
@@ -101,32 +47,17 @@ describe("find shortcuts on macOS", () => {
   });
 
   it("forwards Alt-Mod-F from a task box and restores the box on close", async () => {
-    editor = createEditor({
-      parent,
-      doc: "- [ ] 待办\n\n正文\n",
-      mode: "live",
-    });
-    const instance = editor;
-    instance.view.dispatch({
-      selection: { anchor: instance.view.state.doc.length },
-    });
+    const instance = mountEditor({ doc: "- [ ] 待办\n\n正文\n", mode: "live" });
+    setCaret(instance.view, instance.view.state.doc.length);
     await until(
-      () =>
-        instance.view.contentDOM.querySelector(".cm-nicole-checkbox-input") !==
-        null,
+      () => instance.view.contentDOM.querySelector(".cm-nicole-checkbox-input") !== null,
       "the task checkbox",
     );
-    const checkbox = instance.view.contentDOM.querySelector<HTMLInputElement>(
-      ".cm-nicole-checkbox-input",
-    )!;
+    const checkbox = instance.view.contentDOM.querySelector<HTMLInputElement>(".cm-nicole-checkbox-input")!;
     checkbox.focus();
 
-    const replace = press("f", { altKey: true });
-    expect(replace.defaultPrevented).toBe(true);
-    expect(instance.search.snapshot()).toMatchObject({
-      open: true,
-      replaceVisible: true,
-    });
+    expect(pressMeta(instance.view, "f", { altKey: true }).defaultPrevented).toBe(true);
+    expect(instance.search.snapshot()).toMatchObject({ open: true, replaceVisible: true });
     expect(document.activeElement).toBe(instance.view.contentDOM);
 
     instance.search.close();
@@ -134,19 +65,16 @@ describe("find shortcuts on macOS", () => {
   });
 
   it("keeps Mod-g and Shift-Mod-g navigation", () => {
-    editor = createEditor({ parent, doc: "o o o", mode: "live" });
-    const instance = editor;
+    const instance = mountEditor({ doc: "o o o", mode: "live" });
     instance.search.open(false);
     instance.search.setQuery("o");
     expect(instance.search.snapshot().current).toBe(0);
 
-    const next = press("g");
-    expect(next.defaultPrevented).toBe(true);
+    expect(pressMeta(instance.view, "g").defaultPrevented).toBe(true);
     expect(instance.search.snapshot().current).toBe(1);
     const nextFrom = instance.view.state.selection.main.from;
 
-    const previous = press("G", { shiftKey: true, keyCode: 71 });
-    expect(previous.defaultPrevented).toBe(true);
+    expect(pressMeta(instance.view, "G", { shiftKey: true, keyCode: 71 }).defaultPrevented).toBe(true);
     expect(instance.view.state.selection.main.from).not.toBe(nextFrom);
     expect(instance.search.snapshot().current).toBe(3);
   });

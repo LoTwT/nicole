@@ -50,7 +50,7 @@ import { readRecentCommandIds, rememberRecentCommandId } from "./commands/search
 import { createSnippetCommands } from "./commands/snippets";
 import type { CommandContext, CommandDefinition } from "./commands/types";
 import AppDialog from "./components/AppDialog.vue";
-import AppSidebar from "./components/AppSidebar.vue";
+import AppSidebar, { DEFAULT_SIDEBAR_WIDTH, clampSidebarWidth } from "./components/AppSidebar.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import type { ComparisonDocument } from "./components/ComparisonPane.vue";
 import EmptyState from "./components/EmptyState.vue";
@@ -139,7 +139,7 @@ const exportJob = shallowRef<{ controller: AbortController; token: string; curre
 const referenceRenamePhase = ref<"preparing" | "confirming" | "writing" | null>(null);
 const referenceRenameEvents: WorkspaceFileEvent[] = [];
 const linkCompletionFiles = shallowRef<readonly string[]>([]);
-const sidebarWidth = ref(252), recentFolders = ref<string[]>([]), missingRecent = ref<string[]>([]);
+const sidebarWidth = ref(DEFAULT_SIDEBAR_WIDTH), recentFolders = ref<string[]>([]), missingRecent = ref<string[]>([]);
 const missingLastFolder = ref<string | null>(null), workspaceClosed = ref(false), dropActive = ref(false);
 const expandedByRoot = ref<Record<string, string[]>>({}), recentFilesByRoot = ref<Record<string, string[]>>({});
 const paletteSession = shallowRef<PaletteSession | null>(null), viewportWidth = ref(window.innerWidth);
@@ -200,7 +200,7 @@ const clearLargeDocumentTimer = () => { if (largeDocumentTimer !== null) { clear
 
 const settings = useSettingsStore({
   onStartupSettings(loaded) {
-    sidebarWidth.value = Math.min(400, Math.max(200, loaded.sidebarWidth || 252));
+    sidebarWidth.value = clampSidebarWidth(loaded.sidebarWidth || DEFAULT_SIDEBAR_WIDTH);
     recentFolders.value = [...loaded.recentFolders].slice(0, 10);
     expandedByRoot.value = { ...loaded.expandedFolders };
     workspaceClosed.value = loaded.workspaceClosed === true;
@@ -554,7 +554,7 @@ async function exportCurrentDocument(format: "html" | "pdf" | "rich") {
     const pref = writingPreference.value;
     const prepared = await prepareDocumentExport({
       source: doc.toString(), title, signal: controller.signal, isCurrent: current, expandCallouts: format !== "html",
-      resolveImage: (src) => (tab.kind === "workspace" ? resolveImageUrl(src, path, generation) : null),
+      resolveImage: (src) => (tab.kind === "workspace" ? resolveImageUrl(src, path, generation, { decoded: true }) : null),
       style: {
         ...captureExportReadingStyle(view.contentDOM), ...pref,
         cjkTypography: format !== "rich" && pref.cjkTypography,
@@ -858,7 +858,7 @@ async function mountActive(focus = true, navigationIntent?: number, preAcquiredG
         getFiles: () => linkCompletionFiles.value,
         getIdentity: () => `${workspace.value?.root}:${workspace.value?.generation}:${tab.id}:${tab.path}`,
       },
-      resolveImage: (src) => (tab.kind === "workspace" ? resolveImageUrl(src, tab.path, tab.generation) : null),
+      resolveImage: (src) => (tab.kind === "workspace" ? resolveImageUrl(src, tab.path, tab.generation, { decoded: true }) : null),
       onPasteImage: (ticket) => imageInsertion.handlePaste(ticket),
       onChange: (text) => {
         const cur = findTab(tab.id);
@@ -2464,7 +2464,7 @@ defineExpose({ chooseFolder, closeWorkspace, openWorkspaceFile, openSingleFile, 
       :search-auto-focus="canAutoFocusWorkspaceSearch" :show-all-files="showAllFiles" :hide-markdown-extension="effectiveHideMarkdownExtension"
       @motion-done="clearSidebarMotion" @hide-sidebar="toggleSidebar" @open-folder="chooseFolder" @toggle-theme="toggleTheme"
       @search-all="requestWorkspaceSearch" @close-search="closeWorkspaceSearch" @open-search-result="openSearchResult"
-      @width-change="sidebarWidth = $event" @width-commit="commitSidebarWidth" @reset-width="commitSidebarWidth(252)"
+      @width-change="sidebarWidth = $event" @width-commit="commitSidebarWidth" @reset-width="commitSidebarWidth(DEFAULT_SIDEBAR_WIDTH)"
       @open-entry="(e) => { if (!e.isDir) void (e.isMarkdown ? openWorkspaceFile(e.path, e.name) : openPreviewEntry(e)); }"
       @entry-created="(p, isDir) => { if (!isDir) void openWorkspaceFile(p, absoluteBaseName(p)); }"
       @entry-renaming="(oldPath, newPath) => { recentSelfRename = { oldPath, newPath, at: Date.now() }; }"
@@ -2545,7 +2545,7 @@ defineExpose({ chooseFolder, closeWorkspace, openWorkspaceFile, openSingleFile, 
         <ComparisonPane v-if="comparisonDisplayed && comparisonDocument"
           :class="{ 'motion-enter-fade': comparisonEntering }" :data-entering="comparisonEntering ? '' : undefined"
           :documents="comparisonDocuments" :selected-id="comparisonDocument.id"
-          :resolve-image="(src, id) => { const t = findTab(id); return t?.kind === 'workspace' ? resolveImageUrl(src, t.path, t.generation) : null; }"
+          :resolve-image="(src, id) => { const t = findTab(id); return t?.kind === 'workspace' ? resolveImageUrl(src, t.path, t.generation, { decoded: true }) : null; }"
           :editor-view="activeEditorView" :active-document-id="currentMarkdown?.id" :cjk-typography="writingPreference.cjkTypography"
           @animationend.self="comparisonEntering = false" @select="comparisonTabId = $event"
           @close="() => { comparisonOpen = false; comparisonNavigationSequence += 1; void nextTick(() => topBar?.focusComparisonToggle()); }"

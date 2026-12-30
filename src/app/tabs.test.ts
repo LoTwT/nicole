@@ -3,6 +3,7 @@ import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
 import type { EditorRestoreState } from "../editor";
+import { makeDocTab } from "../test-fixtures";
 import {
   distinguishingSuffixes,
   insertionIndex,
@@ -12,33 +13,7 @@ import {
   tabBadge,
   tabCloseProblems,
   tabTooltip,
-  type DocumentTabModel,
 } from "./tabs";
-
-let nextId = 1;
-
-function model(overrides: Partial<DocumentTabModel> = {}): DocumentTabModel {
-  return {
-    id: nextId++,
-    kind: "workspace",
-    path: "a.md",
-    name: "a.md",
-    text: "text",
-    originalText: "text",
-    lineEnding: "\n",
-    mixedLineEndings: false,
-    savePhase: "saved",
-    saveError: null,
-    saveErrorDetail: null,
-    externalState: "none",
-    revision: 0,
-    generation: 1,
-    restored: false,
-    recoveryId: null,
-    snapshot: null,
-    ...overrides,
-  };
-}
 
 function snapshot(overrides: Partial<EditorRestoreState> = {}): EditorRestoreState {
   return {
@@ -75,101 +50,79 @@ function applyUndoOnRestored(doc: string, restored: EditorRestoreState): string[
     { extensions: [history(), EditorState.allowMultipleSelections.of(true)] },
     { history: historyField },
   );
-  const steps: string[] = [];
-  while (
-    undo({
-      state: current,
-      dispatch(tr) {
-        current = tr.state;
-      },
-    })
-  ) {
-    steps.push(current.doc.toString());
-  }
-  const redone: string[] = [];
-  while (
-    redo({
-      state: current,
-      dispatch(tr) {
-        current = tr.state;
-      },
-    })
-  ) {
-    redone.push(current.doc.toString());
-  }
-  return [...steps, ...redone];
+  const drain = (cmd: typeof undo) => {
+    const docs: string[] = [];
+    while (
+      cmd({
+        state: current,
+        dispatch(tr) {
+          current = tr.state;
+        },
+      })
+    ) {
+      docs.push(current.doc.toString());
+    }
+    return docs;
+  };
+  return [...drain(undo), ...drain(redo)];
 }
 
 describe("tab presentation", () => {
   it("adds a parent-folder suffix only for duplicated names across POSIX and Windows separators", () => {
-    const essay = model({ path: "随笔/README.md", name: "README.md" });
-    const travel = model({ path: "旅行\\README.md", name: "README.md" });
-    const unique = model({ path: "notes.md", name: "notes.md" });
-    const suffixes = distinguishingSuffixes(
-      [essay, travel, unique],
-      "写作",
-    );
+    const essay = makeDocTab({ path: "随笔/README.md", name: "README.md" });
+    const travel = makeDocTab({ path: "旅行\\README.md", name: "README.md" });
+    const unique = makeDocTab({ path: "notes.md", name: "notes.md" });
+    const suffixes = distinguishingSuffixes([essay, travel, unique], "写作");
     expect(suffixes.get(essay.id)).toBe("随笔");
     expect(suffixes.get(travel.id)).toBe("旅行");
     expect(suffixes.has(unique.id)).toBe(false);
   });
 
   it("uses the folder name for same-named POSIX and Windows single files", () => {
-    const workspace = model({ path: "README.md", name: "README.md" });
-    const posixSingle = model({
+    const workspace = makeDocTab({ path: "README.md", name: "README.md" });
+    const posixSingle = makeDocTab({
       kind: "single",
       path: "/Users/me/blog/README.md",
       name: "README.md",
     });
-    const winSingle = model({
+    const winSingle = makeDocTab({
       kind: "single",
       path: "C:\\Users\\alice\\journal\\README.md",
       name: "README.md",
     });
-    const suffixes = distinguishingSuffixes(
-      [workspace, posixSingle, winSingle],
-      "写作",
-    );
+    const suffixes = distinguishingSuffixes([workspace, posixSingle, winSingle], "写作");
     expect(suffixes.get(workspace.id)).toBe("写作");
     expect(suffixes.get(posixSingle.id)).toBe("blog");
     expect(suffixes.get(winSingle.id)).toBe("journal");
   });
 
   it("builds the full path tooltip", () => {
-    expect(tabTooltip(model({ path: "a/b.md" }), "notes")).toBe(
-      "notes/a/b.md",
+    expect(tabTooltip(makeDocTab({ path: "a/b.md" }), "notes")).toBe("notes/a/b.md");
+    expect(tabTooltip(makeDocTab({ kind: "single", path: "/tmp/a.md" }), "notes")).toBe(
+      "/tmp/a.md",
     );
-    expect(
-      tabTooltip(
-        model({ kind: "single", path: "/tmp/a.md" }),
-        "notes",
-      ),
-    ).toBe("/tmp/a.md");
   });
 
   it("marks only states the user has to resolve", () => {
-    expect(tabBadge(model({ savePhase: "editing" }))).toBeNull();
-    expect(tabBadge(model({ savePhase: "saving" }))).toBeNull();
-    expect(tabBadge(model({ mixedLineEndings: true }))).toEqual({
+    expect(tabBadge(makeDocTab({ savePhase: "editing" }))).toBeNull();
+    expect(tabBadge(makeDocTab({ savePhase: "saving" }))).toBeNull();
+    expect(tabBadge(makeDocTab({ mixedLineEndings: true }))).toEqual({
       tone: "warning",
       label: "换行风格混合",
     });
-    expect(
-      tabBadge(model({ saveError: "失败", savePhase: "failed" })),
-    ).toEqual({ tone: "danger", label: "保存失败" });
+    expect(tabBadge(makeDocTab({ saveError: "失败", savePhase: "failed" }))).toEqual({
+      tone: "danger",
+      label: "保存失败",
+    });
     expect(
       tabBadge(
-        model({
-          externalState: "deleted",
-          saveError: "失败",
-          mixedLineEndings: true,
-        }),
+        makeDocTab({ externalState: "deleted", saveError: "失败", mixedLineEndings: true }),
       ),
     ).toEqual({ tone: "danger", label: "文件已在磁盘上被删除或移走" });
   });
 
   it("lists every reason a tab cannot be discarded silently", () => {
-    const tab = model({
+    const tab = makeDocTab({
       name: "draft.md",
       text: "new",
       originalText: "old",
@@ -182,12 +135,12 @@ describe("tab presentation", () => {
       "draft.md：保存失败",
       "draft.md：换行风格混合",
     ]);
-    expect(tabCloseProblems(model())).toEqual([]);
+    expect(tabCloseProblems(makeDocTab())).toEqual([]);
   });
 
   it("puts a new tab immediately after the active one", () => {
-    const first = model({ path: "a.md" });
-    const second = model({ path: "b.md" });
+    const first = makeDocTab({ path: "a.md" });
+    const second = makeDocTab({ path: "b.md" });
     expect(insertionIndex([first, second], first.id)).toBe(1);
     expect(insertionIndex([first, second], second.id)).toBe(2);
     expect(insertionIndex([first, second], null)).toBe(2);
@@ -250,6 +203,12 @@ describe("background snapshot mapping", () => {
       updatedContent: "[A](renamed.md)\nbody!",
       edits: [{ from: 4, to: 8, before: "a.md", after: "renamed.md" }],
     };
+    const expectedUndoSteps = [
+      "[A](a.md)\nbody!",
+      "[A](a.md)\nbody",
+      "[A](a.md)\nbody!",
+      "[A](renamed.md)\nbody!",
+    ];
 
     const withNullSelection = referenceUpdatedSnapshot(
       snapshot({
@@ -262,14 +221,9 @@ describe("background snapshot mapping", () => {
     );
     expect(withNullSelection?.selection).toBeNull();
     expect(withNullSelection?.history).not.toBeNull();
-    expect(
-      applyUndoOnRestored("[A](renamed.md)\nbody!", withNullSelection!),
-    ).toEqual([
-      "[A](a.md)\nbody!",
-      "[A](a.md)\nbody",
-      "[A](a.md)\nbody!",
-      "[A](renamed.md)\nbody!",
-    ]);
+    expect(applyUndoOnRestored("[A](renamed.md)\nbody!", withNullSelection!)).toEqual(
+      expectedUndoSteps,
+    );
 
     const withRangeSelection = referenceUpdatedSnapshot(
       snapshot({
@@ -291,14 +245,9 @@ describe("background snapshot mapping", () => {
       ],
       main: 1,
     });
-    expect(
-      applyUndoOnRestored("[A](renamed.md)\nbody!", withRangeSelection!),
-    ).toEqual([
-      "[A](a.md)\nbody!",
-      "[A](a.md)\nbody",
-      "[A](a.md)\nbody!",
-      "[A](renamed.md)\nbody!",
-    ]);
+    expect(applyUndoOnRestored("[A](renamed.md)\nbody!", withRangeSelection!)).toEqual(
+      expectedUndoSteps,
+    );
 
     const withCorruptHistory = referenceUpdatedSnapshot(
       snapshot({
@@ -346,9 +295,7 @@ describe("tab order", () => {
     expect(next.map((tab) => tab.id)).toEqual([3, 1, 2]);
     expect(next[0]).toBe(tabs[2]);
     expect(tabs.map((tab) => tab.id)).toEqual([1, 2, 3]);
-    expect(reorderTabs(next, 3, 2, true).map((tab) => tab.id)).toEqual([
-      1, 2, 3,
-    ]);
+    expect(reorderTabs(next, 3, 2, true).map((tab) => tab.id)).toEqual([1, 2, 3]);
   });
 
   it("leaves stale or identical drag targets unchanged", () => {

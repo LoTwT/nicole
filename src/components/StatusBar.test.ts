@@ -1,16 +1,8 @@
-import { createApp, defineComponent, h } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { SaveStatusPresentation } from "../app/status";
 import StatusBar from "./StatusBar.vue";
-
-let app: ReturnType<typeof createApp> | null = null;
-
-afterEach(() => {
-  app?.unmount();
-  app = null;
-  document.body.innerHTML = "";
-});
+import { mountComponent } from "./test-helpers";
 
 interface MountOptions {
   isDark?: boolean;
@@ -18,46 +10,32 @@ interface MountOptions {
   notice?: string | null;
   noticeTone?: "success" | "danger" | "muted";
   noticeDetail?: string;
+  settingsActive?: boolean;
 }
 
-function mount(
-  showThemeToggle: boolean,
-  options: MountOptions & { settingsActive?: boolean } = {},
-) {
+function mount(showThemeToggle: boolean, options: MountOptions = {}) {
   const onToggle = vi.fn();
   const onOpenSettings = vi.fn();
-  document.body.innerHTML = '<div id="app"></div>';
-  app = createApp(
-    defineComponent({
-      render: () =>
-        h(StatusBar, {
-          saveStatus: options.saveStatus ?? null,
-          notice: options.notice ?? null,
-          noticeTone: options.noticeTone,
-          noticeDetail: options.noticeDetail,
-          showThemeToggle,
-          isDark: options.isDark ?? false,
-          platform: "macos",
-          settingsActive: options.settingsActive ?? false,
-          onToggleTheme: onToggle,
-          onOpenSettings,
-        }),
-    }),
-  );
-  app.mount("#app");
-  return {
-    host: document.querySelector<HTMLElement>("#app")!,
-    onToggle,
+  const { host } = mountComponent(StatusBar, {
+    saveStatus: options.saveStatus ?? null,
+    notice: options.notice ?? null,
+    noticeTone: options.noticeTone,
+    noticeDetail: options.noticeDetail,
+    showThemeToggle,
+    isDark: options.isDark ?? false,
+    platform: "macos",
+    settingsActive: options.settingsActive ?? false,
+    onToggleTheme: onToggle,
     onOpenSettings,
-  };
+  });
+  return { host, onToggle, onOpenSettings };
 }
 
 describe("StatusBar", () => {
   it("puts the fallback theme toggle in the bottom row below the divider", () => {
     const { host, onToggle } = mount(true);
-    const footer = host.querySelector("footer")!;
-    const theme = footer.querySelector<HTMLButtonElement>(
-      'button[aria-label="切换到暗色主题"]',
+    const theme = host.querySelector<HTMLButtonElement>(
+      'footer button[aria-label="切换到暗色主题"]',
     );
     expect(theme).not.toBeNull();
     expect(theme!.className).toContain("size-6");
@@ -66,13 +44,12 @@ describe("StatusBar", () => {
   });
 
   it("follows the current theme label and hides the toggle elsewhere", () => {
-    const { host: dark } = mount(true, { isDark: true });
     expect(
-      dark.querySelector('button[aria-label="切换到亮色主题"]'),
+      mount(true, { isDark: true }).host.querySelector(
+        'button[aria-label="切换到亮色主题"]',
+      ),
     ).not.toBeNull();
-    app?.unmount();
-    const { host } = mount(false);
-    expect(host.querySelector("button")).toBeNull();
+    expect(mount(false).host.querySelector("button")).toBeNull();
   });
 
   it("right-aligns save status after the theme toggle", () => {
@@ -102,8 +79,7 @@ describe("StatusBar", () => {
     const { host } = mount(false, {
       saveStatus: { label: "已保存", tone: "success" },
     });
-    const footer = host.querySelector("footer")!;
-    const statusRow = footer.firstElementChild as HTMLElement;
+    const statusRow = host.querySelector("footer")!.firstElementChild as HTMLElement;
     expect(statusRow.tagName).toBe("SPAN");
     expect(statusRow.className).toContain("justify-end");
     expect(statusRow.textContent?.trim()).toBe("已保存");
@@ -114,8 +90,7 @@ describe("StatusBar", () => {
       notice: "已载入磁盘上的新内容，但还有更多文字用于测试截断",
       noticeDetail: "raw backend error",
     });
-    const statusRow = host.querySelector("footer > span")!;
-    const label = statusRow.querySelector<HTMLElement>("span[title]")!;
+    const label = host.querySelector<HTMLElement>("footer > span span[title]")!;
     expect(label.textContent).toContain("已载入磁盘上的新内容");
     expect(label.className).toContain("truncate");
     expect(label.className).toContain("min-w-0");
@@ -135,8 +110,8 @@ describe("StatusBar", () => {
 
   it("pairs the settings button with the fallback theme toggle and reflects active state", () => {
     const { host, onOpenSettings } = mount(true, { settingsActive: true });
-    const footerButtons = [...host.querySelectorAll("footer button")].map(
-      (button) => button.getAttribute("aria-label"),
+    const footerButtons = [...host.querySelectorAll("footer button")].map((button) =>
+      button.getAttribute("aria-label"),
     );
     expect(footerButtons).toEqual(["设置 ⌘,", "切换到暗色主题"]);
     const settingsBtn = host.querySelector<HTMLButtonElement>(
@@ -148,8 +123,8 @@ describe("StatusBar", () => {
     settingsBtn.click();
     expect(onOpenSettings).toHaveBeenCalledOnce();
 
-    app?.unmount();
-    const { host: hiddenHost } = mount(false);
-    expect(hiddenHost.querySelector('[data-settings-button="status"]')).toBeNull();
+    expect(
+      mount(false).host.querySelector('[data-settings-button="status"]'),
+    ).toBeNull();
   });
 });

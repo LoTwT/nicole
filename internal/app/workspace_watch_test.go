@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,9 +11,8 @@ import (
 
 func TestIgnoreWatchEntryKeepsNonMarkdownFiles(t *testing.T) {
 	for _, tc := range []struct {
-		path  string
-		isDir bool
-		want  bool
+		path        string
+		isDir, want bool
 	}{
 		{".git", true, true},
 		{".obsidian", true, true},
@@ -32,115 +29,52 @@ func TestIgnoreWatchEntryKeepsNonMarkdownFiles(t *testing.T) {
 		{"document.pdf", false, false},
 		{"node_modules", false, false},
 	} {
-		if got := ignoreWatchEntry(tc.path, tc.isDir); got != tc.want {
-			t.Errorf("ignoreWatchEntry(%q, %v) = %v, want %v", tc.path, tc.isDir, got, tc.want)
-		}
+		requireEqual(t, ignoreWatchEntry(tc.path, tc.isDir), tc.want)
 	}
 }
 
-func TestSelfWritesSuppressOwnContent(t *testing.T) {
+func TestSelfWritesLifecycleAndWatchGuards(t *testing.T) {
 	root := t.TempDir()
 	writes := newSelfWrites()
 	now := time.Now()
 	writes.now = func() time.Time { return now }
 
-	if err := os.WriteFile(filepath.Join(root, "note.md"), []byte("written"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	notePath := filepath.Join(root, "note.md")
+	mustWriteText(t, notePath, "written")
 	writes.record("note.md", []byte("written"))
 
 	for _, op := range []mygo.FileOp{mygo.FileWrite, mygo.FileCreate} {
-		if !writes.suppress(root, mygo.FileEvent{Op: op, Path: "note.md"}) {
-			t.Errorf("suppress(%s) = false, want true", op)
-		}
+		requireTrue(t, writes.suppress(root, mygo.FileEvent{Op: op, Path: "note.md"}), "want suppress(%s)=true", op)
 	}
 	for _, op := range []mygo.FileOp{mygo.FileRemove, mygo.FileRename, mygo.FileHint} {
-		if writes.suppress(root, mygo.FileEvent{Op: op, Path: "note.md"}) {
-			t.Errorf("suppress(%s) = true, want false", op)
-		}
+		requireTrue(t, !writes.suppress(root, mygo.FileEvent{Op: op, Path: "note.md"}), "want suppress(%s)=false", op)
 	}
-	if writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "note.md", IsDir: true}) {
-		t.Error("suppress() suppressed a folder event")
-	}
-	if writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "other.md"}) {
-		t.Error("suppress() suppressed a path that was not written")
-	}
+	requireTrue(t, !writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "note.md", IsDir: true}), "suppressed dir")
+	requireTrue(t, !writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "other.md"}), "suppressed unwritten path")
 
-	if err := os.WriteFile(filepath.Join(root, "note.md"), []byte("external"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "note.md"}) {
-		t.Error("suppress() hid an external edit")
-	}
-}
+	mustWriteText(t, notePath, "external")
+	requireTrue(t, !writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "note.md"}), "hid external edit")
 
-func TestWriteFileRecordsTheWriteForTheWatch(t *testing.T) {
-	root := t.TempDir()
-	mustWriteFile(t, filepath.Join(root, "note.md"), []byte("old"))
-	workspace := openTestWorkspace(t, root)
-	if err := workspace.WriteFile("note.md", "new", workspace.openGeneration()); err != nil {
-		t.Fatal(err)
-	}
-	if !workspace.writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "note.md"}) {
-		t.Error("WriteFile did not record its write; the watch would report it as external")
-	}
-}
-
-func TestSelfWritesExpire(t *testing.T) {
-	root := t.TempDir()
-	writes := newSelfWrites()
-	now := time.Now()
-	writes.now = func() time.Time { return now }
-	if err := os.WriteFile(filepath.Join(root, "note.md"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustWriteText(t, notePath, "x")
 	writes.record("note.md", []byte("x"))
 	now = now.Add(selfWriteWindow + time.Second)
-	if writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "note.md"}) {
-		t.Error("suppress() hid a write after the record expired")
-	}
-}
+	requireTrue(t, !writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "note.md"}), "hid expired write")
 
-func TestSelfWritesForget(t *testing.T) {
-	root := t.TempDir()
-	writes := newSelfWrites()
-	if err := os.WriteFile(filepath.Join(root, "note.md"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writes.record("new.md", []byte("new"))
+	_, oldOK := writes.records["note.md"]
+	_, newOK := writes.records["new.md"]
+	requireTrue(t, !oldOK && newOK, "prune failed: %+v", writes.records)
+
 	writes.record("note.md", []byte("x"))
 	writes.forget("note.md")
-	if writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "note.md"}) {
-		t.Error("suppress() still suppressed a forgotten write")
-	}
-}
+	requireTrue(t, !writes.suppress(root, mygo.FileEvent{Op: mygo.FileWrite, Path: "note.md"}), "suppressed forgotten write")
 
-func TestSelfWritesRecordPrunesOldEntries(t *testing.T) {
-	writes := newSelfWrites()
-	now := time.Now()
-	writes.now = func() time.Time { return now }
-	writes.record("old.md", []byte("old"))
-	now = now.Add(selfWriteWindow + time.Second)
-	writes.record("new.md", []byte("new"))
-	if _, ok := writes.records["old.md"]; ok {
-		t.Error("record() kept an expired entry")
-	}
-	if _, ok := writes.records["new.md"]; !ok {
-		t.Error("record() dropped the newest entry")
-	}
-}
+	ws, wsRoot, gen := newTestWorkspace(t, map[string]string{"note.md": "old"})
+	requireNoErr(t, ws.WriteFile("note.md", "new", gen))
+	requireTrue(t, ws.writes.suppress(wsRoot, mygo.FileEvent{Op: mygo.FileWrite, Path: "note.md"}), "WriteFile did not record self-write")
 
-func TestWatchChecksGenerationBeforeStarting(t *testing.T) {
-	workspace := openTestWorkspace(t, t.TempDir())
-	generation := workspace.openGeneration()
 	var parts *mygo.Channel[FileWatchPart]
-	if err := workspace.Watch(context.Background(), generation-1, parts); !errors.Is(err, errWorkspaceChange) {
-		t.Errorf("Watch(stale) = %v, want %v", err, errWorkspaceChange)
-	}
-	if err := workspace.Watch(context.Background(), generation, parts); err == nil {
-		t.Error("Watch(nil channel) succeeded, want an error")
-	}
-	noWorkspace := NewWorkspace()
-	if err := noWorkspace.Watch(context.Background(), 1, parts); !errors.Is(err, errNoWorkspace) {
-		t.Errorf("Watch(no workspace) = %v, want %v", err, errNoWorkspace)
-	}
+	requireErrIs(t, ws.Watch(context.Background(), gen-1, parts), errWorkspaceChange)
+	requireErr(t, ws.Watch(context.Background(), gen, parts))
+	requireErrIs(t, NewWorkspace().Watch(context.Background(), 1, parts), errNoWorkspace)
 }

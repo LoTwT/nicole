@@ -163,6 +163,13 @@ function* scanLeadingIndent(raw: string, index: number, col: number, virtualSpac
   return { index: step.index, indent: totalIndent };
 }
 
+function consumeQuoteMarker(raw: string, quoteIndex: number, quoteCol: number) {
+  let index = quoteIndex + 1, col = quoteCol + 1, virtualSpaces = 0;
+  if (raw.charCodeAt(index) === 32) { index++; col++; }
+  else if (raw.charCodeAt(index) === 9) { const tabW = 4 - (col % 4); index++; col++; virtualSpaces = tabW - 1; }
+  return { index, col, virtualSpaces };
+}
+
 function matchOpenContainers(raw: string, containers: readonly Container[], maxDepth = containers.length) {
   let index = 0, col = 0, virtualSpaces = 0, matchedDepth = 0;
   for (let d = 0; d < maxDepth; d++) {
@@ -170,11 +177,7 @@ function matchOpenContainers(raw: string, containers: readonly Container[], maxD
     if (container.kind === "quote") {
       const lead = measureIndentBounded(raw, index, col, 4, virtualSpaces);
       if (!lead.done || lead.indent > 3 || raw.charCodeAt(lead.index) !== 62) break;
-      index = lead.index + 1;
-      col = lead.col + 1;
-      virtualSpaces = 0;
-      if (raw.charCodeAt(index) === 32) { index++; col++; }
-      else if (raw.charCodeAt(index) === 9) { index++; col += 4 - (col % 4); }
+      ({ index, col, virtualSpaces } = consumeQuoteMarker(raw, lead.index, lead.col));
       matchedDepth++;
       continue;
     }
@@ -211,47 +214,46 @@ function parseListMarker(raw: string, start: number, end: number) {
   return { listKind: "ordered" as const, markerLen: pos + 1 - start, isOrderedOne: pos - start === 1 && first === 49 };
 }
 
-function isThematicBreakLine(raw: string, start: number): boolean {
-  const marker = raw.charCodeAt(start);
-  if (marker !== 42 && marker !== 45 && marker !== 95) return false;
-  let count = 0;
-  for (let i = start; i < raw.length; i++) {
-    const ch = raw.charCodeAt(i);
-    if (ch === marker) count++;
-    else if (!isSpaceOrTab(ch)) return false;
-  }
-  return count >= 3;
-}
-
-function openNestedContainers(
+function* openNestedContainers(
   raw: string,
   startIndex: number,
   startCol: number,
   startVirtual: number,
   existing: readonly Container[],
   hasOpenParagraph: boolean,
+  budget: ScanBudget,
   siblingListKind?: "bullet" | "ordered",
-) {
+): ScanGen<{ index: number; col: number; virtualSpaces: number; opened: Container[] }> {
   let curIdx = startIndex, curCol = startCol, curVirtual = startVirtual;
+  let bad42 = -1, bad45 = -1, bad95 = -1;
   const opened: Container[] = [];
   let breaking = hasOpenParagraph;
   let inBullet = existing.some((c) => c.kind === "list" && c.listKind === "bullet") || siblingListKind === "bullet";
   let inOrdered = existing.some((c) => c.kind === "list" && c.listKind === "ordered") || siblingListKind === "ordered";
 
   for (;;) {
+    const prevIdx = curIdx;
     const lead = measureIndentBounded(raw, curIdx, curCol, 4, curVirtual);
     if (!lead.done || lead.indent > 3 || lead.index >= raw.length) break;
     if (raw.charCodeAt(lead.index) === 62) {
-      curIdx = lead.index + 1;
-      curCol = lead.col + 1;
-      curVirtual = 0;
-      if (raw.charCodeAt(curIdx) === 32) { curIdx++; curCol++; }
+      ({ index: curIdx, col: curCol, virtualSpaces: curVirtual } = consumeQuoteMarker(raw, lead.index, lead.col));
       opened.push({ kind: "quote" });
       breaking = false;
+      if (chargeBudget(budget, curIdx - prevIdx)) yield;
       continue;
     }
     const marker = parseListMarker(raw, lead.index, raw.length);
-    if (!marker || (marker.listKind === "bullet" && isThematicBreakLine(raw, lead.index))) break;
+    if (!marker) break;
+    if (marker.listKind === "bullet") {
+      const mCh = raw.charCodeAt(lead.index);
+      const bad = mCh === 42 ? bad42 : mCh === 45 ? bad45 : mCh === 95 ? bad95 : raw.length;
+      if (bad <= lead.index) {
+        let count = 0;
+        const pos = yield* scanWhile(raw, lead.index, raw.length, (ch) => (ch === mCh ? (count++, true) : isSpaceOrTab(ch)), budget);
+        if (pos >= raw.length && count >= 3) break;
+        if (mCh === 42) bad42 = pos; else if (mCh === 45) bad45 = pos; else if (mCh === 95) bad95 = pos;
+      }
+    }
     const afterIdx = lead.index + marker.markerLen;
     const afterCol = lead.col + marker.markerLen;
     const spacesAfter = measureIndentBounded(raw, afterIdx, afterCol, 5);
@@ -266,6 +268,7 @@ function openNestedContainers(
     if (marker.listKind === "bullet") inBullet = true;
     else inOrdered = true;
     breaking = false;
+    if (chargeBudget(budget, curIdx - prevIdx)) yield;
   }
   return { index: curIdx, col: curCol, virtualSpaces: curVirtual, opened };
 }
@@ -568,8 +571,8 @@ function* scanDocumentHeadings(doc: Text, headings: DocumentHeading[], budget: S
       const previousDepth = containers.length;
       const activeContainers = matchedDepth === previousDepth ? containers : containers.slice(0, matchedDepth);
       const sibling = matchedDepth < previousDepth ? containers[matchedDepth] : undefined;
-      const probe = openNestedContainers(
-        raw, index, col, virtualSpaces, activeContainers, paragraph !== null,
+      const probe = yield* openNestedContainers(
+        raw, index, col, virtualSpaces, activeContainers, paragraph !== null, budget,
         sibling?.kind === "list" ? sibling.listKind : undefined,
       );
       if (probe.opened.length > 0) {

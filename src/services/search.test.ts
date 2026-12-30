@@ -11,7 +11,6 @@ vi.mock("mygo-runtime", () => ({
   Channel: class {
     onmessage: ((value: unknown) => void) | null = null;
     close = vi.fn();
-
     constructor(onmessage?: (value: unknown) => void) {
       this.onmessage = onmessage ?? null;
       runtimeMocks.channels.push(this);
@@ -20,11 +19,9 @@ vi.mock("mygo-runtime", () => ({
 }));
 
 const mygoMocks = vi.hoisted(() => ({ search: vi.fn() }));
+vi.mock("./mygo", () => ({ Workspace: { search: mygoMocks.search } }));
 
-vi.mock("./mygo", () => ({
-  Workspace: { search: mygoMocks.search },
-}));
-
+import { deferred } from "../test-fixtures";
 import type { SearchPart, SearchRequest } from "./mygo";
 import { searchWorkspace } from "./search";
 
@@ -58,11 +55,14 @@ const linePart: SearchPart = {
   ],
 };
 
-function channel() {
+const channel = () => {
   const current = runtimeMocks.channels.at(-1);
   if (!current) throw new Error("channel was not created");
   return current;
-}
+};
+
+const promiseState = (promise: Promise<unknown>) =>
+  Promise.race([promise.then(() => "settled"), Promise.resolve("pending")]);
 
 beforeEach(() => {
   runtimeMocks.channels.length = 0;
@@ -71,11 +71,8 @@ beforeEach(() => {
 
 describe("searchWorkspace", () => {
   it("forwards line parts and resolves with the done summary", async () => {
-    let finishCall!: () => void;
-    const call = new Promise<void>((resolve) => {
-      finishCall = resolve;
-    });
-    mygoMocks.search.mockReturnValue(call);
+    const call = deferred<void>();
+    mygoMocks.search.mockReturnValue(call.promise);
     const lines: SearchPart[] = [];
     const search = searchWorkspace(request, (part) => lines.push(part));
     const parts = channel();
@@ -84,19 +81,10 @@ describe("searchWorkspace", () => {
     parts.onmessage?.(linePart);
     expect(lines).toEqual([linePart]);
 
-    parts.onmessage?.({
-      type: "done",
-      fileCount: 2,
-      matchCount: 3,
-      truncated: true,
-    });
-    await expect(search.result).resolves.toEqual({
-      files: 2,
-      matches: 3,
-      truncated: true,
-    });
-    finishCall();
-    await call;
+    parts.onmessage?.({ type: "done", fileCount: 2, matchCount: 3, truncated: true });
+    await expect(search.result).resolves.toEqual({ files: 2, matches: 3, truncated: true });
+    call.resolve();
+    await call.promise;
     await vi.waitFor(() => expect(parts.close).toHaveBeenCalled());
   });
 
@@ -109,17 +97,12 @@ describe("searchWorkspace", () => {
   it("rejects when the call ends without a done part", async () => {
     mygoMocks.search.mockResolvedValue(undefined);
     const search = searchWorkspace(request, () => {});
-    await expect(search.result).rejects.toThrow(
-      "workspace: search ended without a result",
-    );
+    await expect(search.result).rejects.toThrow("workspace: search ended without a result");
   });
 
   it("closes the channel and ignores results after cancellation", async () => {
-    let finishCall!: () => void;
-    const call = new Promise<void>((resolve) => {
-      finishCall = resolve;
-    });
-    mygoMocks.search.mockReturnValue(call);
+    const call = deferred<void>();
+    mygoMocks.search.mockReturnValue(call.promise);
     const lines: SearchPart[] = [];
     const search = searchWorkspace(request, (part) => lines.push(part));
     const parts = channel();
@@ -128,30 +111,19 @@ describe("searchWorkspace", () => {
     expect(parts.close).toHaveBeenCalled();
     parts.onmessage?.(linePart);
     parts.onmessage?.({ type: "done", fileCount: 1, matchCount: 1 });
-    finishCall();
-    await call;
+    call.resolve();
+    await call.promise;
     expect(lines).toEqual([]);
-    const state = await Promise.race([
-      search.result.then(() => "settled"),
-      Promise.resolve("pending"),
-    ]);
-    expect(state).toBe("pending");
+    await expect(promiseState(search.result)).resolves.toBe("pending");
   });
 
   it("ignores an old call error after cancellation", async () => {
-    let failCall!: (error: unknown) => void;
-    const call = new Promise<void>((_resolve, reject) => {
-      failCall = reject;
-    });
-    mygoMocks.search.mockReturnValue(call);
+    const call = deferred<void>();
+    mygoMocks.search.mockReturnValue(call.promise);
     const search = searchWorkspace(request, () => {});
     search.close();
-    failCall(new Error("workspace: channel closed"));
-    await call.catch(() => {});
-    const state = await Promise.race([
-      search.result.then(() => "settled"),
-      Promise.resolve("pending"),
-    ]);
-    expect(state).toBe("pending");
+    call.reject(new Error("workspace: channel closed"));
+    await call.promise.catch(() => {});
+    await expect(promiseState(search.result)).resolves.toBe("pending");
   });
 });

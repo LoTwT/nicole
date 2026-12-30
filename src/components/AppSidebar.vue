@@ -1,6 +1,10 @@
 <script lang="ts">
 import { defineAsyncComponent } from "vue";
 const WorkspaceSearch = defineAsyncComponent(() => import("./WorkspaceSearch.vue"));
+export const DEFAULT_SIDEBAR_WIDTH = 240;
+export const MIN_SIDEBAR_WIDTH = 200;
+export const MAX_SIDEBAR_WIDTH = 400;
+export const clampSidebarWidth = (w: number) => Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, w));
 </script>
 
 <script setup lang="ts">
@@ -54,7 +58,6 @@ let dragStartWidth = 0;
 let lastWidth = props.width;
 
 const hint = (label: string, cmd: string) => `${label} ${commandShortcut(cmd, props.platform)}`;
-const clampWidth = (w: number) => Math.min(400, Math.max(200, w));
 
 watch(() => props.leaving, (isLeaving) => {
   if (isLeaving && asideEl.value?.contains(document.activeElement) && document.activeElement instanceof HTMLElement) {
@@ -100,7 +103,7 @@ function startResize(event: PointerEvent) {
 
 function moveResize(event: PointerEvent) {
   if (!resizing.value) return;
-  lastWidth = clampWidth(dragStartWidth + event.clientX - dragStartX);
+  lastWidth = clampSidebarWidth(dragStartWidth + event.clientX - dragStartX);
   emit("width-change", lastWidth);
 }
 
@@ -114,7 +117,7 @@ function endResize() {
 function resizeWithKeyboard(event: KeyboardEvent) {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   event.preventDefault();
-  const width = clampWidth(props.width + (event.key === "ArrowLeft" ? -10 : 10));
+  const width = clampSidebarWidth(props.width + (event.key === "ArrowLeft" ? -10 : 10));
   emit("width-change", width);
   emit("width-commit", width);
 }
@@ -202,7 +205,7 @@ defineExpose({
 
     <div
       class="sidebar-resizer" role="separator" aria-orientation="vertical" tabindex="0"
-      :aria-valuenow="width" aria-valuemin="200" aria-valuemax="400" aria-label="调整侧栏宽度"
+      :aria-valuenow="width" :aria-valuemin="MIN_SIDEBAR_WIDTH" :aria-valuemax="MAX_SIDEBAR_WIDTH" aria-label="调整侧栏宽度"
       :data-resizing="resizing ? 'true' : undefined"
       @pointerdown="startResize" @dblclick="emit('reset-width')" @keydown="resizeWithKeyboard"
     />
