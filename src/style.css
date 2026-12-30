@@ -48,8 +48,7 @@
 @layer base {
   input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--text-accent); }
 }
-html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
-#app { position: fixed; inset: 0; overflow: hidden; }
+html, body, #app { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .app-drag { --app-region: drag; }
 .app-no-drag { --app-region: no-drag; }
 .sidebar-top, .topbar--inset-left { padding-left: calc(0.5rem + var(--mygo-titlebar-inset-left, 0px)); }

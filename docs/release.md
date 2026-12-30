@@ -1,6 +1,6 @@
 # 发布与自动更新
 
-更新日期：2026-12-25。本文维护 Nicole 的版本规则、两条发布渠道、打标签与发布步骤、更新密钥管理、Release 资产一览和发布后验证清单；本地构建与打包 workflow 的用法见[开发指南](development.md#打包与自动更新)，MyGo 1.0.0-beta.15 的事实与来源见 [MyGo 参考](references/mygo.md#分发)、[自动更新](references/mygo.md#自动更新)和 [GitHub Actions](references/mygo.md#github-actions)。发布由 `LoTwT/nicole` 的 GitHub Releases 承担，也是 MyGo 内置更新的下载源。
+更新日期：2026-12-30。本文维护 Nicole 的版本规则、两条发布渠道、打标签与发布步骤、更新密钥管理、Release 资产一览和发布后验证清单；本地构建与打包 workflow 的用法见[开发指南](development.md#打包与自动更新)，MyGo 1.0.0-beta.15 的事实与来源见 [MyGo 参考](references/mygo.md#分发)、[自动更新](references/mygo.md#自动更新)和 [GitHub Actions](references/mygo.md#github-actions)。发布由 `LoTwT/nicole` 的 GitHub Releases 承担，也是 MyGo 内置更新的下载源。
 
 ## 版本号与两条渠道
 
@@ -39,7 +39,7 @@ updates: {
 
 ## 发布步骤
 
-> **MyGo 1.0 首次发版前置门禁（Linux `0.x → 1.0` 升级边界）**：已发布的 `v0.0.1`–`v0.0.5` 由 MyGo 0.10.0（Linux GTK 3 / WebKitGTK 4.1）构建，其更新器不检查系统 GTK 版本且替换二进制前不会创建 `.mygo-previous` 回滚备份；而 MyGo 1.0.0-beta.15 构建的清单会继续输出兼容 0.x 的 `signature`。因此在推送下一个 `v*` 正式标签前，必须明确二选一并经用户确认：① 按 MyGo `docs/updates.md` 的 `SetSource` 过渡方案先拆新 `tagPrefix` 并发一版 0.x 过渡版（检测 `libgtk-4.so.1 >= 4.14` 后再切源）；或 ② 确认接受对 Ubuntu 22.04 / Debian 12 等旧 Linux `install.sh` 实例的破坏性边界，并在 Release 说明中醒目标注最低系统要求升至 **macOS 13+** 与 **Linux GTK 4.14+ / WebKitGTK 6.0**（Ubuntu 24.04+ / Debian 13+）。
+> **MyGo 1.0 首次发版前置门禁（Linux `0.x → 1.0` 升级边界，已于 `v0.0.6` 按方案 ② 确认执行）**：已发布的 `v0.0.1`–`v0.0.5` 由 MyGo 0.10.0（Linux GTK 3 / WebKitGTK 4.1）构建，其更新器不检查系统 GTK 版本且替换二进制前不会创建 `.mygo-previous` 回滚备份；而 MyGo 1.0.0-beta.15 构建的清单会继续输出兼容 0.x 的 `signature`。2026-12-30 发布 `v0.0.6` 前经用户明确确认采用方案 ②：直接在 `v*` 正式渠道发布 MyGo 1.0 构建，并在 [CHANGELOG.md](../CHANGELOG.md) `## 0.0.6` 与 [`scripts/generate-release-downloads.mjs`](../scripts/generate-release-downloads.mjs) 生成的 Release 顶部下载安装区醒目标注最低系统要求升至 **macOS 13+** 与 **Linux GTK 4.14+ / WebKitGTK 6.0**（Ubuntu 24.04+ / Debian 13+，提示 Ubuntu 22.04 / Debian 12 等旧 GTK 3 环境不支持 0.0.6 及后续版本）。
 
 1. 在合并到 `main` 的候选提交上完成发版前 macOS 固定内存协议验收（见[性能预算与测量](specs/performance.md#2-发版前-macos-固定协议门禁)；若本版本改动编辑器内核或标签生命周期，同时执行 30 分钟长时序列），并将结果记入[内存基线](references/memory-baseline.md)。任一红线未达标时阻塞发布，须修复或经用户明确批准调整/豁免。
 2. 确认目标版本号已在 [CHANGELOG.md](../CHANGELOG.md) 有小节、相对同一渠道的上一发布版递增，且要发布的提交已合并 `main`；首个正式版的版本号不与测试渠道比较，因此已有 `test-v0.0.2` 时仍可发布 `v0.0.1`。
@@ -76,7 +76,7 @@ MyGo 1.0.0-beta.15 的文件名都不含空格（与 0.10.0 / 0.9.0 / 0.7.3 相�
 
 ## Release 下载入口
 
-Release 说明按“下载安装 → 更新内容”排列。顶部三平台下载表突出系统名称和下载链接，直接链接该版本的 macOS 通用 DMG、Windows x64 EXE 和 Debian / Ubuntu x64 DEB；表后保留 Linux tar.gz 安装版及两种 Linux 安装方式的升级区别。系统安全提示、`SHA256SUMS` 链接和其他 Assets 说明收进“安装提示与文件校验”折叠区，使用 GitHub 支持的 `<details>` / `<summary>`，并保留标签与 Markdown 正文之间的空行。README 引导用户进入最新正式版的下载表。
+Release 说明按“下载安装 → 更新内容”排列。顶部三平台下载表突出系统名称、适用设备与最低系统要求（macOS 13+、Linux GTK 4.14+ / WebKitGTK 6.0）和下载链接，直接链接该版本的 macOS 通用 DMG、Windows x64 EXE 和 Debian 13+ / Ubuntu 24.04+ x64 DEB；表后保留 Linux tar.gz 安装版、旧 GTK 3 环境不兼容提示及两种 Linux 安装方式的升级区别。系统要求与安全提示、`SHA256SUMS` 链接和其他 Assets 说明收进“安装提示与文件校验”折叠区，使用 GitHub 支持的 `<details>` / `<summary>`，并保留标签与 Markdown 正文之间的空行。README 引导用户进入最新正式版的下载表。
 
 `v0.0.1` 已于 2026-11-15 同步该下载表，五个资产链接均返回 HTTP 200；回读确认原有更新说明、12 份资产与 Release 属性保留，latest 仍为 `v0.0.1`。`v0.0.2` 已于 2026-12-01 由修复后的发布 job 自动生成该下载入口，五个资产链接均返回 HTTP 200 且不含 `/untagged-` 链接；`v0.0.3`（2026-12-02）、`v0.0.4`（2026-12-05）与 `v0.0.5`（2026-12-07）同样自动生成该下载表，五个资产链接均返回 HTTP 200 且不含 `/untagged-` 链接，详见[发布后验证](#发布后验证)。
 
