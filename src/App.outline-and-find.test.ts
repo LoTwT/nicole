@@ -46,6 +46,8 @@ import {
   typeSlashAtEnd,
   withViewportWidth,
 } from "./test-app-harness";
+import { OUTLINE_FIXED_MIN_WIDTH } from "./app/outline";
+import { DEFAULT_SIDEBAR_WIDTH } from "./components/AppSidebar.vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 setupAppTestHarness();
@@ -259,7 +261,7 @@ describe("outline panel", () => {
       expect(outlinePanel()?.dataset.placement).toBe("fixed");
       expect(mocks.setOutlineVisible).toHaveBeenLastCalledWith(true);
 
-      await resizeTo(1090);
+      await resizeTo(DEFAULT_SIDEBAR_WIDTH + OUTLINE_FIXED_MIN_WIDTH - 2);
       expect(outlinePanel()).toBeNull();
       expect(mocks.setOutlineVisible).toHaveBeenCalledTimes(1);
 
