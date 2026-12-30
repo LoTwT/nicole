@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,28 +10,20 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
-	"sync/atomic"
 	"unicode/utf8"
 )
 
-const (
-	maxReferenceFiles      = 2000
-	maxReferenceFileBytes  = 2 * 1024 * 1024
-	maxReferenceTotalBytes = 20 * 1024 * 1024
-	referenceBackupPrefix  = ".nicole-reference-backup-"
-)
+const maxReferenceFiles, maxReferenceFileBytes, referenceBackupPrefix = 2000, 2 << 20, ".nicole-reference-backup-"
 
 type WorkspaceReferenceDocument struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
 }
-
 type WorkspaceReferenceSnapshot struct {
 	Files []WorkspaceReferenceDocument `json:"files"`
 }
-
 type WorkspaceReferenceRenameRequest struct {
 	Source     string                       `json:"source"`
 	Name       string                       `json:"name"`
@@ -38,548 +31,344 @@ type WorkspaceReferenceRenameRequest struct {
 	Documents  []WorkspaceReferenceDocument `json:"documents"`
 	Updates    []WorkspaceReferenceDocument `json:"updates"`
 }
-
 type WorkspaceReferenceRenameResult struct {
 	Path         string   `json:"path"`
 	UpdatedFiles []string `json:"updatedFiles"`
 }
-
-func (w *Workspace) ReadReferenceSnapshot(generation int) (WorkspaceReferenceSnapshot, error) {
-	w.state.mu.RLock()
-	defer w.state.mu.RUnlock()
-	if w.state.root == "" {
-		return WorkspaceReferenceSnapshot{}, errNoWorkspace
-	}
-	if generation != w.state.generation {
-		return WorkspaceReferenceSnapshot{}, errWorkspaceChange
-	}
-	root, err := os.OpenRoot(w.state.root)
-	if err != nil {
-		return WorkspaceReferenceSnapshot{}, err
-	}
-	defer root.Close()
-	return readReferenceSnapshot(root)
-}
-
-func readReferenceSnapshot(root *os.Root) (WorkspaceReferenceSnapshot, error) {
-	files, err := listMarkdownFiles(root)
-	if err != nil {
-		return WorkspaceReferenceSnapshot{}, err
-	}
-	if len(files) > maxReferenceFiles {
-		return WorkspaceReferenceSnapshot{}, fmt.Errorf("工作区超过 %d 个 Markdown 文件，无法安全更新引用", maxReferenceFiles)
-	}
-	if len(files) == 0 {
-		return WorkspaceReferenceSnapshot{Files: []WorkspaceReferenceDocument{}}, nil
-	}
-
-	dirCache := newVerifiedDirCache(root)
-	defer dirCache.close()
-
-	docs := make([]WorkspaceReferenceDocument, len(files))
-	errs := make([]error, len(files))
-	var totalBytes atomic.Int64
-	var stopWorkers atomic.Bool
-	runParallel(len(files), stopWorkers.Load, func(i int, _ *[]byte) bool {
-		file := files[i]
-		data, readErr := readRegularFileCached(dirCache, file, maxReferenceFileBytes, stopWorkers.Load, nil)
-		if readErr != nil {
-			if stopWorkers.Load() {
-				return false
-			}
-			errs[i] = fmt.Errorf("无法检查引用文件 %s：%w", file, readErr)
-			stopWorkers.Store(true)
-			return false
-		}
-		if !utf8.Valid(data) {
-			errs[i] = fmt.Errorf("文件 %s 不是 UTF-8，重命名前请先处理编码", file)
-			stopWorkers.Store(true)
-			return false
-		}
-		if totalBytes.Add(int64(len(data))) > maxReferenceTotalBytes {
-			errs[i] = fmt.Errorf("Markdown 内容合计超过 20 MiB，无法安全更新引用")
-			stopWorkers.Store(true)
-			return false
-		}
-		docs[i] = WorkspaceReferenceDocument{Path: file, Content: string(data)}
-		return true
-	})
-
-	total := 0
-	for i := range files {
-		if errs[i] != nil {
-			return WorkspaceReferenceSnapshot{}, errs[i]
-		}
-		total += len(docs[i].Content)
-		if total > maxReferenceTotalBytes {
-			return WorkspaceReferenceSnapshot{}, fmt.Errorf("Markdown 内容合计超过 20 MiB，无法安全更新引用")
-		}
-	}
-	return WorkspaceReferenceSnapshot{Files: docs}, nil
-}
-
 type referenceBackupEntry struct {
 	Path    string `json:"path"`
 	NewPath string `json:"newPath"`
 	Before  string `json:"before"`
 	After   string `json:"after"`
+	mode    fs.FileMode
+	temp    string
 }
 
-type referenceBackupManifest struct {
-	Version int                    `json:"version"`
-	Source  string                 `json:"source"`
-	Target  string                 `json:"target"`
-	IsDir   bool                   `json:"isDir"`
-	Files   []referenceBackupEntry `json:"files"`
-}
-
-func renamedWorkspaceReferencePath(file, source, target string, isDir bool) string {
-	if file == source || isDir && strings.HasPrefix(file, source+"/") {
-		return target + strings.TrimPrefix(file, source)
+func (w *Workspace) withReadLockedRoot(generation int, fn func(string, *os.Root) error) error {
+	w.state.mu.RLock()
+	defer w.state.mu.RUnlock()
+	if w.state.root == "" {
+		return errNoWorkspace
 	}
-	return file
+	if generation != w.state.generation {
+		return errWorkspaceChange
+	}
+	_, err := withOpenRoot(w.state.root, func(r string, rootFS *os.Root) (int, error) { return 0, fn(r, rootFS) })
+	return err
 }
-
-func inReferenceTargetSubtree(rel, target string, isDir bool) bool {
-	return isDir && (rel == target || strings.HasPrefix(rel, target+"/"))
+func (w *Workspace) ReadReferenceSnapshot(gen int) (s WorkspaceReferenceSnapshot, err error) {
+	return s, w.withReadLockedRoot(gen, func(_ string, r *os.Root) (e error) { s.Files, e = scanReferenceSnapshot(r, nil); return e })
 }
-
+func (w *Workspace) RenameEntryWithReferences(req WorkspaceReferenceRenameRequest) (WorkspaceReferenceRenameResult, error) {
+	return w.renameEntryWithReferences(req, nil)
+}
 func validateReferenceDocuments(documents []WorkspaceReferenceDocument) (map[string]string, error) {
 	if len(documents) > maxReferenceFiles {
 		return nil, fmt.Errorf("引用快照文件数超限")
 	}
-	result := make(map[string]string, len(documents))
-	total := 0
-	for _, document := range documents {
-		if err := validateWorkspaceFile(document.Path); err != nil {
+	result, total := make(map[string]string, len(documents)), 0
+	for _, doc := range documents {
+		if err := validateWorkspaceFile(doc.Path); err != nil {
 			return nil, err
 		}
-		if _, exists := result[document.Path]; exists {
-			return nil, fmt.Errorf("引用快照有重复路径：%s", document.Path)
+		if _, exists := result[doc.Path]; exists {
+			return nil, fmt.Errorf("引用快照有重复路径：%s", doc.Path)
 		}
-		if len(document.Content) > maxReferenceFileBytes || !utf8.ValidString(document.Content) {
-			return nil, fmt.Errorf("引用文件过大或编码无效：%s", document.Path)
+		if len(doc.Content) > maxReferenceFileBytes || !utf8.ValidString(doc.Content) {
+			return nil, fmt.Errorf("引用文件过大或编码无效：%s", doc.Path)
 		}
-		total += len(document.Content)
-		if total > maxReferenceTotalBytes {
+		if total += len(doc.Content); total > 20<<20 {
 			return nil, fmt.Errorf("引用快照内容超限")
 		}
-		result[document.Path] = document.Content
+		result[doc.Path] = doc.Content
 	}
 	return result, nil
 }
-
-func verifyReferenceSnapshot(root *os.Root, expected map[string]string) error {
-	current, err := readReferenceSnapshot(root)
-	if err != nil {
-		return err
+func scanReferenceSnapshot(root *os.Root, expected map[string]string) ([]WorkspaceReferenceDocument, error) {
+	files, err := listMarkdownFiles(root)
+	if err != nil || len(files) > maxReferenceFiles {
+		return nil, cmpError(err, fmt.Errorf("工作区超过 %d 个 Markdown 文件，无法安全更新引用", maxReferenceFiles))
 	}
-	if len(current.Files) != len(expected) {
-		return fmt.Errorf("工作区文件清单已变化，请重新重命名")
+	if expected != nil && len(files) != len(expected) {
+		return nil, fmt.Errorf("工作区文件清单已变化，请重新重命名")
 	}
-	for _, file := range current.Files {
-		before, exists := expected[file.Path]
-		if !exists || file.Content != before {
-			return fmt.Errorf("文件 %s 已被外部修改，重命名已取消", file.Path)
+	dirCache := newVerifiedDirCache(root)
+	defer dirCache.close()
+	docs, totalBytes := make([]WorkspaceReferenceDocument, 0, len(files)), 0
+	for _, file := range files {
+		if _, exists := expected[file]; expected != nil && !exists {
+			return nil, fmt.Errorf("文件 %s 已被外部修改，重命名已取消", file)
 		}
-	}
-	return nil
-}
-
-func (w *Workspace) RenameEntryWithReferences(request WorkspaceReferenceRenameRequest) (WorkspaceReferenceRenameResult, error) {
-	return w.renameEntryWithReferences(request, nil)
-}
-
-func (w *Workspace) renameEntryWithReferences(request WorkspaceReferenceRenameRequest, beforeReplace func(int, string) error) (WorkspaceReferenceRenameResult, error) {
-	w.referenceMu.Lock()
-	defer w.referenceMu.Unlock()
-
-	w.state.mu.RLock()
-	defer w.state.mu.RUnlock()
-	if w.state.root == "" {
-		return WorkspaceReferenceRenameResult{}, errNoWorkspace
-	}
-	if request.Generation != w.state.generation {
-		return WorkspaceReferenceRenameResult{}, errWorkspaceChange
-	}
-	rootPath := w.state.root
-	source, sourceInfo, err := resolveTreeEntry(rootPath, request.Source)
-	if err != nil {
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	if source != request.Source {
-		return WorkspaceReferenceRenameResult{}, fmt.Errorf("重命名来源路径已变化，请刷新文件树")
-	}
-	if err := validateTreeName(request.Name); err != nil {
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	target := path.Join(path.Dir(source), request.Name)
-	if err := validateTreePath(target); err != nil {
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	if source == target {
-		return WorkspaceReferenceRenameResult{Path: target, UpdatedFiles: []string{}}, nil
-	}
-	expected, err := validateReferenceDocuments(request.Documents)
-	if err != nil {
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	updates, err := validateReferenceDocuments(request.Updates)
-	if err != nil {
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	for file := range updates {
-		if _, exists := expected[file]; !exists {
-			return WorkspaceReferenceRenameResult{}, fmt.Errorf("更新路径不在引用快照内：%s", file)
-		}
-	}
-	root, err := os.OpenRoot(rootPath)
-	if err != nil {
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	defer root.Close()
-	if err := referenceTargetAbsent(root, source, sourceInfo, target); err != nil {
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	if err := verifyReferenceSnapshot(root, expected); err != nil {
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	files := make([]string, 0, len(updates))
-	for file, content := range updates {
-		if expected[file] == content {
-			continue
-		}
-		info, err := root.Lstat(filepath.FromSlash(file))
+		data, err := readRegularFileCached(dirCache, file, maxReferenceFileBytes, nil)
 		if err != nil {
-			return WorkspaceReferenceRenameResult{}, err
+			return nil, fmt.Errorf("无法检查引用文件 %s：%w", file, err)
 		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0o222 == 0 {
-			return WorkspaceReferenceRenameResult{}, fmt.Errorf("无法更新只读或非常规文件：%s", file)
+		if !utf8.Valid(data) {
+			return nil, fmt.Errorf("文件 %s 不是 UTF-8，重命名前请先处理编码", file)
 		}
-		files = append(files, file)
-	}
-	sort.Strings(files)
-	backupName, err := newTempFileName()
-	if err != nil {
-		return WorkspaceReferenceRenameResult{}, err
-	}
-
-	backup := referenceBackupPrefix + strings.TrimSuffix(strings.TrimPrefix(backupName, tempFilePrefix), tempFileSuffix)
-	if err := root.Mkdir(backup, 0o700); err != nil {
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	manifest := referenceBackupManifest{Version: 1, Source: source, Target: target, IsDir: sourceInfo.IsDir(), Files: []referenceBackupEntry{}}
-	modes := make([]fs.FileMode, 0, len(files))
-	tempPaths := make([]string, len(files))
-	cleanTemps := func() {
-		for i, tempPath := range tempPaths {
-			if tempPath != "" {
-				_ = root.Remove(tempPath)
-				tempPaths[i] = ""
-			}
+		if totalBytes += len(data); totalBytes > 20<<20 {
+			return nil, fmt.Errorf("Markdown 内容合计超过 20 MiB，无法安全更新引用")
+		}
+		if expected == nil {
+			docs = append(docs, WorkspaceReferenceDocument{Path: file, Content: string(data)})
+		} else if string(data) != expected[file] {
+			return nil, fmt.Errorf("文件 %s 已被外部修改，重命名已取消", file)
 		}
 	}
-	defer cleanTemps()
-	cleanStage := func() {
-		cleanTemps()
-		_ = root.RemoveAll(backup)
-	}
-	for index, file := range files {
-		beforeName, afterName := fmt.Sprintf("%d.before", index), fmt.Sprintf("%d.after", index)
-		info, err := root.Lstat(filepath.FromSlash(file))
-		if err != nil {
-			cleanStage()
-			return WorkspaceReferenceRenameResult{}, err
-		}
-		perm := info.Mode().Perm()
-		for _, item := range []struct {
-			name, content string
-			mode          fs.FileMode
-		}{{beforeName, expected[file], 0o600}, {afterName, updates[file], perm}} {
-			if err := writeReferenceStage(root, path.Join(backup, item.name), []byte(item.content), item.mode); err != nil {
-				cleanStage()
-				return WorkspaceReferenceRenameResult{}, err
-			}
-		}
-		newPath := renamedWorkspaceReferencePath(file, source, target, sourceInfo.IsDir())
-		manifest.Files = append(manifest.Files, referenceBackupEntry{Path: file, NewPath: newPath, Before: beforeName, After: afterName})
-		modes = append(modes, perm)
-	}
-	data, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		cleanStage()
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	if err := writeReferenceStage(root, path.Join(backup, "manifest.json"), data, 0o600); err != nil {
-		cleanStage()
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	if err := writeReferenceStage(root, path.Join(backup, "README.txt"), []byte("这是 Nicole 重命名/引用更新的恢复副本。\nmanifest.json 记录原路径、重命名目标和各文件的修改前副本（*.before）。\n若操作失败或应用中断，请先关闭 Nicole，再核对现有文件与副本；不要直接覆盖包含外部更新的文件。\n确认后可按 manifest 手动恢复原文件内容及名称。此目录不会被临时文件清理自动删除。\n"), 0o600); err != nil {
-		cleanStage()
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	if err := syncRootDirectory(root, backup); err != nil {
-		cleanStage()
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	for index, entry := range manifest.Files {
-		if inReferenceTargetSubtree(entry.NewPath, target, sourceInfo.IsDir()) {
-			continue
-		}
-		tempPath, err := createRootTempFileWithMode(root, path.Dir(entry.NewPath), []byte(updates[entry.Path]), modes[index], nil)
-		if err != nil {
-			cleanStage()
-			return WorkspaceReferenceRenameResult{}, err
-		}
-		tempPaths[index] = tempPath
-	}
-	if err := syncRootDirectory(root, "."); err != nil {
-		cleanStage()
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	if err := verifyReferenceSnapshot(root, expected); err != nil {
-		cleanStage()
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	currentSource, err := root.Lstat(filepath.FromSlash(source))
-	if err != nil || !os.SameFile(sourceInfo, currentSource) {
-		cleanStage()
-		return WorkspaceReferenceRenameResult{}, fmt.Errorf("重命名来源已变化，操作已取消")
-	}
-	if err := referenceTargetAbsent(root, source, currentSource, target); err != nil {
-		cleanStage()
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	if err := retryRename(func() error { return root.Rename(filepath.FromSlash(source), filepath.FromSlash(target)) }); err != nil {
-		cleanStage()
-		return WorkspaceReferenceRenameResult{}, err
-	}
-	completed := make([]referenceBackupEntry, 0, len(manifest.Files))
-	fail := func(cause error) (WorkspaceReferenceRenameResult, error) {
-		cleanTemps()
-		rollbackErr := w.rollbackReferenceRename(root, rootPath, source, target, sourceInfo, completed, expected, updates)
-		rollbackMessage := "已恢复原名称及已写文件，外部更新保留"
-		if rollbackErr != nil {
-			rollbackMessage = "部分内容未恢复：" + rollbackErr.Error()
-		}
-		return WorkspaceReferenceRenameResult{}, fmt.Errorf("重命名或引用更新失败：%v；恢复副本保留在 %s（manifest.json 记录原路径）。回滚结果：%s", cause, filepath.Join(rootPath, backup), rollbackMessage)
-	}
-	for index, entry := range manifest.Files {
-		if tempPaths[index] == "" {
-			tempPath, err := createRootTempFileWithMode(root, path.Dir(entry.NewPath), []byte(updates[entry.Path]), modes[index], nil)
-			if err != nil {
-				return fail(err)
-			}
-			tempPaths[index] = tempPath
-		}
-	}
-	for index, entry := range manifest.Files {
-		if beforeReplace != nil {
-			if err := beforeReplace(index, entry.NewPath); err != nil {
-				return fail(err)
-			}
-		}
-		current, _, err := readReferenceBytes(root, entry.NewPath)
-		if err != nil || string(current) != expected[entry.Path] {
-			return fail(fmt.Errorf("文件 %s 已变化，未覆盖该文件", entry.NewPath))
-		}
-		tempPath := tempPaths[index]
-		w.writes.record(entry.NewPath, []byte(updates[entry.Path]))
-		if err := retryRename(func() error {
-			return root.Rename(tempPath, filepath.FromSlash(entry.NewPath))
-		}); err != nil {
-			w.writes.forget(entry.NewPath)
-			return fail(err)
-		}
-		tempPaths[index] = ""
-		completed = append(completed, entry)
-		if validateWorkspaceFile(entry.NewPath) == nil {
-			w.recordDiskHash(rootPath, entry.NewPath, entry.NewPath, []byte(updates[entry.Path]))
-		}
-		if err := syncRootDirectory(root, path.Dir(entry.NewPath)); err != nil {
-			return fail(err)
-		}
-	}
-	if err := syncRootDirectory(root, path.Dir(target)); err != nil {
-		return fail(err)
-	}
-	for file, content := range expected {
-		moved := renamedWorkspaceReferencePath(file, source, target, sourceInfo.IsDir())
-		if updated, exists := updates[file]; exists {
-			content = updated
-		}
-		if moved != file {
-			if w.hashes != nil {
-				w.hashes.forget(filepath.Join(rootPath, filepath.FromSlash(file)))
-			}
-			if validateWorkspaceFile(moved) == nil {
-				w.recordDiskHash(rootPath, moved, moved, []byte(content))
-			}
-		}
-	}
-
-	_ = root.RemoveAll(backup)
-	return WorkspaceReferenceRenameResult{Path: target, UpdatedFiles: referenceUpdatedPaths(manifest)}, nil
+	return docs, nil
 }
-
-func referenceUpdatedPaths(manifest referenceBackupManifest) []string {
-	result := make([]string, 0, len(manifest.Files))
-	for _, file := range manifest.Files {
-		result = append(result, file.NewPath)
-	}
-	return result
-}
-
 func referenceTargetAbsent(root *os.Root, source string, sourceInfo fs.FileInfo, target string) error {
 	targetInfo, err := root.Lstat(filepath.FromSlash(target))
-	if err == nil {
-		if sourceInfo != nil && strings.EqualFold(source, target) && os.SameFile(sourceInfo, targetInfo) {
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && sourceInfo != nil && strings.EqualFold(source, target) && os.SameFile(sourceInfo, targetInfo)) {
+		return nil
+	}
+	return cmpError(err, fmt.Errorf("%w: %s", errTargetExists, target))
+}
+func (w *Workspace) renameEntryWithReferences(request WorkspaceReferenceRenameRequest, beforeReplace func(int, string) error) (res WorkspaceReferenceRenameResult, err error) {
+	if beforeReplace == nil {
+		beforeReplace = func(int, string) error { return nil }
+	}
+	w.referenceMu.Lock()
+	defer w.referenceMu.Unlock()
+	err = w.withReadLockedRoot(request.Generation, func(rootPath string, root *os.Root) error {
+		readRef := func(rel string) ([]byte, fs.FileInfo, error) {
+			if e := validateTreePath(rel); e != nil {
+				return nil, nil, e
+			}
+			return readVerifiedRegularFile(root, rel, maxReferenceFileBytes, nil)
+		}
+		source, sourceInfo, err := resolveTreeEntryIn(rootPath, root, request.Source)
+		if err != nil || source != request.Source {
+			return cmpError(err, fmt.Errorf("重命名来源路径已变化，请刷新文件树"))
+		}
+		target := path.Join(path.Dir(source), request.Name)
+		if err := cmpError(validateTreeName(request.Name), validateTreePath(target)); err != nil {
+			return err
+		}
+		if source == target {
+			res = WorkspaceReferenceRenameResult{Path: target, UpdatedFiles: []string{}}
 			return nil
 		}
-		return fmt.Errorf("%w: %s", errTargetExists, target)
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
-func writeReferenceStage(root *os.Root, name string, data []byte, mode fs.FileMode) error {
-	file, err := root.OpenFile(filepath.FromSlash(name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
-	if err != nil {
-		return err
-	}
-	_, writeErr := file.Write(data)
-	chmodErr := file.Chmod(mode.Perm())
-	syncErr := file.Sync()
-	closeErr := file.Close()
-	return errors.Join(writeErr, chmodErr, syncErr, closeErr)
-}
-
-func readReferenceBytes(root *os.Root, rel string) ([]byte, fs.FileInfo, error) {
-	if err := validateTreePath(rel); err != nil {
-		return nil, nil, err
-	}
-	data, info, err := readVerifiedRegularFile(root, rel, maxReferenceFileBytes, nil)
-	if err != nil {
-		switch {
-		case errors.Is(err, errVerifiedNotDir):
-			return nil, nil, errSymlinkEntry
-		case errors.Is(err, errVerifiedNotRegular):
-			return nil, nil, errNotRegular
-		case errors.Is(err, errVerifiedDirChanged), errors.Is(err, errVerifiedFileChanged):
-			return nil, nil, errOpenChanged
-		case errors.Is(err, errFileReadLimit):
-			return nil, nil, fmt.Errorf("文件过大：%s", rel)
-		default:
-			return nil, nil, err
+		expected, err1 := validateReferenceDocuments(request.Documents)
+		updates, err2 := validateReferenceDocuments(request.Updates)
+		if err := cmpError(err1, err2, referenceTargetAbsent(root, source, sourceInfo, target)); err != nil {
+			return err
 		}
-	}
-	return data, info, nil
-}
-
-func (w *Workspace) rollbackReferenceRename(root *os.Root, rootPath, source, target string, sourceInfo fs.FileInfo, completed []referenceBackupEntry, expected, updates map[string]string) error {
-	var failures []error
-	inCompleted := make(map[string]bool, len(completed))
-	rolledBack := make(map[string]bool, len(completed))
-	forgetHash := func(rel string) {
-		if w.hashes != nil {
-			w.hashes.forget(filepath.Join(rootPath, filepath.FromSlash(rel)))
+		for file := range updates {
+			if _, exists := expected[file]; !exists {
+				return fmt.Errorf("更新路径不在引用快照内：%s", file)
+			}
 		}
-	}
-	for index := len(completed) - 1; index >= 0; index-- {
-		entry := completed[index]
-		inCompleted[entry.Path] = true
-		current, info, err := readReferenceBytes(root, entry.NewPath)
-		if err != nil || !bytes.Equal(current, []byte(updates[entry.Path])) {
-			forgetHash(entry.NewPath)
-			failures = append(failures, fmt.Errorf("%s 有更新，未覆盖", entry.NewPath))
-			continue
+		if _, err := scanReferenceSnapshot(root, expected); err != nil {
+			return err
 		}
-		original := []byte(expected[entry.Path])
-		dir := path.Dir(entry.NewPath)
-		tempPath, err := createRootTempFileWithMode(root, dir, original, info.Mode().Perm(), nil)
+		var files []string
+		for file, content := range updates {
+			if expected[file] != content {
+				if info, err := root.Lstat(filepath.FromSlash(file)); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o222 == 0 {
+					return cmpError(err, fmt.Errorf("无法更新只读或非常规文件：%s", file))
+				}
+				files = append(files, file)
+			}
+		}
+		renamed := func(file string) string {
+			if file == source || (sourceInfo.IsDir() && strings.HasPrefix(file, source+"/")) {
+				return target + strings.TrimPrefix(file, source)
+			}
+			return file
+		}
+		forgetHash := func(rel string) { w.hashes.forget(filepath.Join(rootPath, filepath.FromSlash(rel))) }
+		writeAt := func(dst, tempPath string, data []byte, perm fs.FileMode) (e error) {
+			if tempPath == "" {
+				if tempPath, e = createRootTempFileWithMode(root, path.Dir(dst), data, perm, nil); e != nil {
+					return e
+				}
+			}
+			digest := sha256.Sum256(data)
+			w.writes.recordDigest(dst, digest, int64(len(data)))
+			if e = retryRename(func() error { return root.Rename(tempPath, filepath.FromSlash(dst)) }); e != nil {
+				w.writes.forget(dst)
+				_ = root.Remove(tempPath)
+				return e
+			}
+			if validateWorkspaceFile(dst) == nil {
+				w.recordDiskHash(rootPath, 0, dst, dst, digestHex(digest))
+			}
+			return nil
+		}
+		renameSource := func() error {
+			cur, err := root.Lstat(filepath.FromSlash(source))
+			if err != nil || !os.SameFile(sourceInfo, cur) {
+				return fmt.Errorf("重命名来源已变化，操作已取消")
+			}
+			if err := referenceTargetAbsent(root, source, cur, target); err != nil {
+				return err
+			}
+			return retryRename(func() error { return root.Rename(filepath.FromSlash(source), filepath.FromSlash(target)) })
+		}
+		recordMovedHashes := func() {
+			for file, content := range expected {
+				if updated, exists := updates[file]; exists {
+					content = updated
+				}
+				if moved := renamed(file); moved != file {
+					forgetHash(file)
+					if validateWorkspaceFile(moved) == nil {
+						w.recordDiskHash(rootPath, 0, moved, moved, hashBytesHex([]byte(content)))
+					}
+				}
+			}
+		}
+		if len(files) == 0 {
+			if err := renameSource(); err != nil {
+				return err
+			}
+			_ = syncRootDirectory(root, path.Dir(target))
+			recordMovedHashes()
+			res = WorkspaceReferenceRenameResult{Path: target, UpdatedFiles: []string{}}
+			return nil
+		}
+		slices.Sort(files)
+		token, err := randomHex(8)
 		if err != nil {
-			forgetHash(entry.NewPath)
-			failures = append(failures, err)
-			continue
+			return err
 		}
-		w.writes.record(entry.NewPath, original)
-		if err := retryRename(func() error {
-			return root.Rename(tempPath, filepath.FromSlash(entry.NewPath))
-		}); err != nil {
-			_ = root.Remove(tempPath)
-			w.writes.forget(entry.NewPath)
-			forgetHash(entry.NewPath)
-			failures = append(failures, err)
-			continue
+		backup := referenceBackupPrefix + token
+		if err := root.Mkdir(backup, 0o700); err != nil {
+			return err
 		}
-		rolledBack[entry.Path] = true
-		if validateWorkspaceFile(entry.NewPath) == nil {
-			w.recordDiskHash(rootPath, entry.NewPath, entry.NewPath, original)
-		}
-		if err := syncRootDirectory(root, dir); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	reversed := false
-	current, statErr := root.Lstat(filepath.FromSlash(target))
-	if err := referenceTargetAbsent(root, target, current, source); err != nil {
-		failures = append(failures, err)
-	} else {
-		safe := statErr == nil && os.SameFile(sourceInfo, current)
-		if !safe && !sourceInfo.IsDir() {
-			data, _, readErr := readReferenceBytes(root, target)
-			original, tracked := expected[source]
-			safe = tracked && readErr == nil && string(data) == original
-		}
-		if !safe {
-			failures = append(failures, fmt.Errorf("%s 已变化，未反向改名", target))
-		} else if err := retryRename(func() error {
-			return root.Rename(filepath.FromSlash(target), filepath.FromSlash(source))
-		}); err != nil {
-			failures = append(failures, err)
-		} else {
-			reversed = true
-		}
-	}
-	if reversed {
-		for file, content := range expected {
-			moved := renamedWorkspaceReferencePath(file, source, target, sourceInfo.IsDir())
-			if moved == file {
-				if inCompleted[file] && !rolledBack[file] {
-					forgetHash(file)
+		entries := make([]referenceBackupEntry, 0, len(files))
+		cleanTemps := func() {
+			for i := range entries {
+				if entries[i].temp != "" {
+					_ = root.Remove(entries[i].temp)
+					entries[i].temp = ""
 				}
-				continue
-			}
-			forgetHash(moved)
-			if inCompleted[file] && !rolledBack[file] {
-				forgetHash(file)
-			} else if validateWorkspaceFile(file) == nil {
-				w.recordDiskHash(rootPath, file, file, []byte(content))
 			}
 		}
-		targetDir := path.Dir(target)
-		if err := syncRootDirectory(root, targetDir); err != nil {
-			failures = append(failures, err)
+		defer cleanTemps()
+		failStage := func(e error) error { _ = root.RemoveAll(backup); return e }
+		stageFile := func(name string, data []byte, mode fs.FileMode) error {
+			f, err := root.OpenFile(filepath.FromSlash(path.Join(backup, name)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+			if err != nil {
+				return err
+			}
+			return writeChmodAndSyncFile(f, data, mode.Perm(), true)
 		}
-		if sourceDir := path.Dir(source); sourceDir != targetDir {
-			if err := syncRootDirectory(root, sourceDir); err != nil {
-				failures = append(failures, err)
+		for i, file := range files {
+			info, err := root.Lstat(filepath.FromSlash(file))
+			if err != nil {
+				return failStage(err)
+			}
+			bName, aName, perm := fmt.Sprintf("%d.before", i), fmt.Sprintf("%d.after", i), info.Mode().Perm()
+			if err := cmpError(stageFile(bName, []byte(expected[file]), 0o600), stageFile(aName, []byte(updates[file]), perm)); err != nil {
+				return failStage(err)
+			}
+			entries = append(entries, referenceBackupEntry{Path: file, NewPath: renamed(file), Before: bName, After: aName, mode: perm})
+		}
+		manifestJSON, mErr := json.MarshalIndent(map[string]any{"version": 1, "source": source, "target": target, "isDir": sourceInfo.IsDir(), "files": entries}, "", "  ")
+		const readme = "这是 Nicole 重命名/引用更新的恢复副本。\nmanifest.json 记录原路径、重命名目标和各文件的修改前副本（*.before）。\n若操作失败或应用中断，请先关闭 Nicole，再核对现有文件与副本；不要直接覆盖包含外部更新的文件。\n确认后可按 manifest 手动恢复原文件内容及名称。此目录不会被临时文件清理自动删除。\n"
+		if cmpError(mErr, stageFile("manifest.json", manifestJSON, 0o600), stageFile("README.txt", []byte(readme), 0o600), syncRootDirectory(root, backup)) != nil {
+			return failStage(cmpError(mErr, errors.New("无法写入引用恢复副本")))
+		}
+		stageTemp := func(i int) error {
+			entries[i].temp, err = createRootTempFileWithMode(root, path.Dir(entries[i].NewPath), []byte(updates[entries[i].Path]), entries[i].mode, nil)
+			return err
+		}
+		for i, e := range entries {
+			if !(sourceInfo.IsDir() && (e.NewPath == target || strings.HasPrefix(e.NewPath, target+"/"))) && stageTemp(i) != nil {
+				return failStage(err)
 			}
 		}
-	} else {
-		for file := range expected {
-			moved := renamedWorkspaceReferencePath(file, source, target, sourceInfo.IsDir())
-			if moved == file {
-				if inCompleted[file] && !rolledBack[file] {
-					forgetHash(file)
+		_, snapErr := scanReferenceSnapshot(root, expected)
+		if err := cmpError(syncRootDirectory(root, "."), snapErr); err != nil {
+			return failStage(err)
+		}
+		if err := renameSource(); err != nil {
+			return failStage(err)
+		}
+		var completed []referenceBackupEntry
+		fail := func(cause error) error {
+			cleanTemps()
+			var failures []error
+			unrestored := map[string]bool{}
+			for i := len(completed) - 1; i >= 0; i-- {
+				e := completed[i]
+				current, info, rErr := readRef(e.NewPath)
+				if rErr != nil || !bytes.Equal(current, []byte(updates[e.Path])) {
+					forgetHash(e.NewPath)
+					unrestored[e.Path], failures = true, append(failures, fmt.Errorf("%s 有更新，未覆盖", e.NewPath))
+				} else if tErr := writeAt(e.NewPath, "", []byte(expected[e.Path]), info.Mode().Perm()); tErr != nil {
+					forgetHash(e.NewPath)
+					unrestored[e.Path], failures = true, append(failures, tErr)
+				} else {
+					failures = append(failures, syncRootDirectory(root, path.Dir(e.NewPath)))
 				}
-				continue
 			}
-			forgetHash(file)
-			forgetHash(moved)
+			reversed := false
+			current, statErr := root.Lstat(filepath.FromSlash(target))
+			safe := statErr == nil && os.SameFile(sourceInfo, current)
+			if !safe && !sourceInfo.IsDir() {
+				data, _, rErr := readRef(target)
+				orig, tracked := expected[source]
+				safe = tracked && rErr == nil && string(data) == orig
+			}
+			if tErr := referenceTargetAbsent(root, target, current, source); tErr != nil || !safe {
+				failures = append(failures, cmpError(tErr, fmt.Errorf("%s 已变化，未反向改名", target)))
+			} else if rErr := retryRename(func() error { return root.Rename(filepath.FromSlash(target), filepath.FromSlash(source)) }); rErr != nil {
+				failures = append(failures, rErr)
+			} else {
+				reversed, failures = true, append(failures, syncRootDirectory(root, path.Dir(target)))
+				if path.Dir(source) != path.Dir(target) {
+					failures = append(failures, syncRootDirectory(root, path.Dir(source)))
+				}
+			}
+			for file, content := range expected {
+				moved := renamed(file)
+				if moved != file {
+					forgetHash(moved)
+				}
+				if (!reversed && moved != file) || unrestored[file] {
+					forgetHash(file)
+				} else if reversed && moved != file && validateWorkspaceFile(file) == nil {
+					w.recordDiskHash(rootPath, 0, file, file, hashBytesHex([]byte(content)))
+				}
+			}
+			msg := "已恢复原名称及已写文件，外部更新保留"
+			if rbErr := errors.Join(failures...); rbErr != nil {
+				msg = "部分内容未恢复：" + rbErr.Error()
+			}
+			return fmt.Errorf("重命名或引用更新失败：%v；恢复副本保留在 %s（manifest.json 记录原路径）。回滚结果：%s", cause, filepath.Join(rootPath, backup), msg)
 		}
-	}
-	return errors.Join(failures...)
+		for i := range entries {
+			if entries[i].temp == "" && stageTemp(i) != nil {
+				return fail(err)
+			}
+		}
+		updatedFiles := make([]string, 0, len(entries))
+		for i := range entries {
+			e := &entries[i]
+			if err := beforeReplace(i, e.NewPath); err != nil {
+				return fail(err)
+			}
+			if current, _, err := readRef(e.NewPath); err != nil || string(current) != expected[e.Path] {
+				return fail(fmt.Errorf("文件 %s 已变化，未覆盖该文件", e.NewPath))
+			}
+			if err := writeAt(e.NewPath, e.temp, []byte(updates[e.Path]), 0); err != nil {
+				return fail(err)
+			}
+			e.temp, completed, updatedFiles = "", append(completed, *e), append(updatedFiles, e.NewPath)
+			if err := syncRootDirectory(root, path.Dir(e.NewPath)); err != nil {
+				return fail(err)
+			}
+		}
+		if err := syncRootDirectory(root, path.Dir(target)); err != nil {
+			return fail(err)
+		}
+		recordMovedHashes()
+		_ = root.RemoveAll(backup)
+		res = WorkspaceReferenceRenameResult{Path: target, UpdatedFiles: updatedFiles}
+		return nil
+	})
+	return res, err
 }

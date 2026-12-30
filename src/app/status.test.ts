@@ -31,9 +31,9 @@ describe("banner priority", () => {
   });
 
   it("shows modification before save failure", () => {
-    expect(
-      selectBanner({ ...base, externallyModified: true, saveError: "denied" })?.kind,
-    ).toBe("external-modified");
+    expect(selectBanner({ ...base, externallyModified: true, saveError: "denied" })?.kind).toBe(
+      "external-modified",
+    );
   });
 
   it("keeps the backend error only as banner detail", () => {
@@ -47,49 +47,29 @@ describe("banner priority", () => {
   });
 
   it("maps common save failures to short Chinese messages", () => {
-    expect(saveFailureMessage('workspace: file is read-only: "a.md"')).toBe(
-      "文件是只读的，无法保存",
-    );
-    expect(saveFailureMessage("permission denied")).toBe(
-      "没有权限保存这个文件",
-    );
-    expect(saveFailureMessage("no space left on device")).toBe(
-      "磁盘空间不足，无法保存",
-    );
-    expect(saveFailureMessage("no such file or directory")).toBe(
-      "文件已被删除或移走，无法保存",
-    );
-    expect(saveFailureMessage("workspace: path is outside the folder")).toBe(
-      "文件路径超出工作区，无法保存",
-    );
-    expect(saveFailureMessage("something unexpected")).toBe(
-      "保存失败，请稍后重试",
-    );
+    for (const [raw, expected] of [
+      ['workspace: file is read-only: "a.md"', "文件是只读的，无法保存"],
+      ["permission denied", "没有权限保存这个文件"],
+      ["no space left on device", "磁盘空间不足，无法保存"],
+      ["no such file or directory", "文件已被删除或移走，无法保存"],
+      ["workspace: path is outside the folder", "文件路径超出工作区，无法保存"],
+      ["something unexpected", "保存失败，请稍后重试"],
+    ] as const) {
+      expect(saveFailureMessage(raw)).toBe(expected);
+    }
   });
 
   it("maps folder-open failures to short Chinese messages", () => {
-    expect(folderOpenFailureMessage("open /blocked: permission denied")).toBe(
-      "没有权限打开这个文件夹",
-    );
-    expect(folderOpenFailureMessage('workspace: not a folder: "/blocked"')).toBe(
-      "所选项目不是文件夹",
-    );
-    expect(
-      folderOpenFailureMessage(
-        'workspace: folder cannot be opened as a workspace: "/blocked"',
-      ),
-    ).toBe("不能把这个文件夹作为工作区");
-    expect(
-      folderOpenFailureMessage(
-        'workspace: folder was not chosen by the user: "/blocked"',
-      ),
-    ).toBe("无法打开这个文件夹");
-    expect(
-      folderOpenFailureMessage('workspace: folder is not absolute: "blocked"'),
-    ).toBe("无法打开这个文件夹");
-    expect(folderOpenFailureMessage("boom: unexpected failure")).toBe(
-      "打开文件夹失败，请稍后重试",
-    );
+    for (const [raw, expected] of [
+      ["open /blocked: permission denied", "没有权限打开这个文件夹"],
+      ['workspace: not a folder: "/blocked"', "所选项目不是文件夹"],
+      ['workspace: folder cannot be opened as a workspace: "/blocked"', "不能把这个文件夹作为工作区"],
+      ['workspace: folder was not chosen by the user: "/blocked"', "无法打开这个文件夹"],
+      ['workspace: folder is not absolute: "blocked"', "无法打开这个文件夹"],
+      ["boom: unexpected failure", "打开文件夹失败，请稍后重试"],
+    ] as const) {
+      expect(folderOpenFailureMessage(raw)).toBe(expected);
+    }
   });
 
   it("keeps the single-file notice last", () => {
@@ -99,26 +79,15 @@ describe("banner priority", () => {
 
 describe("save status", () => {
   it("uses the labels from the interface spec", () => {
-    expect(saveStatusPresentation("editing", false)).toEqual({
-      label: "编辑中",
-      tone: "muted",
-    });
-    expect(saveStatusPresentation("saving", false)).toEqual({
-      label: "保存中",
-      tone: "muted",
-    });
-    expect(saveStatusPresentation("saved", false)).toEqual({
-      label: "已保存",
-      tone: "success",
-    });
+    expect(saveStatusPresentation("editing", false)).toEqual({ label: "编辑中", tone: "muted" });
+    expect(saveStatusPresentation("saving", false)).toEqual({ label: "保存中", tone: "muted" });
+    expect(saveStatusPresentation("saved", false)).toEqual({ label: "已保存", tone: "success" });
     expect(saveStatusPresentation("failed", false)?.tone).toBe("danger");
     expect(saveStatusPresentation("paused", false)).toEqual({
       label: "已暂停自动保存",
       tone: "warning",
     });
-    expect(saveStatusPresentation("saved", true)?.label).toBe(
-      "换行风格混合，未自动保存",
-    );
+    expect(saveStatusPresentation("saved", true)?.label).toBe("换行风格混合，未自动保存");
   });
 
   it("marks only problem tabs", () => {
@@ -131,39 +100,18 @@ describe("save status", () => {
 
 describe("restored banner", () => {
   it("offers keeping or loading the recovered content", () => {
-    const banner = selectBanner({
-      deleted: false,
-      externallyModified: false,
-      saveError: null,
-      mixedLineEndings: false,
-      singleFile: false,
-      restored: true,
-    });
+    const banner = selectBanner({ ...base, restored: true });
     expect(banner?.kind).toBe("restored");
     expect(banner?.actions).toEqual(["keep-restored", "use-disk"]);
   });
 
   it("lets external and failure banners win", () => {
-    expect(
-      selectBanner({
-        deleted: false,
-        externallyModified: true,
-        saveError: null,
-        mixedLineEndings: false,
-        singleFile: false,
-        restored: true,
-      })?.kind,
-    ).toBe("external-modified");
-    expect(
-      selectBanner({
-        deleted: false,
-        externallyModified: false,
-        saveError: "保存失败",
-        mixedLineEndings: false,
-        singleFile: false,
-        restored: true,
-      })?.kind,
-    ).toBe("save-failed");
+    expect(selectBanner({ ...base, externallyModified: true, restored: true })?.kind).toBe(
+      "external-modified",
+    );
+    expect(selectBanner({ ...base, saveError: "保存失败", restored: true })?.kind).toBe(
+      "save-failed",
+    );
   });
 });
 
@@ -207,10 +155,7 @@ describe("large document banners", () => {
     });
     expect(warnBanner?.kind).toBe("large-document-warn");
     expect(warnBanner?.tone).toBe("warning");
-    expect(warnBanner?.actions).toEqual([
-      "switch-source",
-      "dismiss-large-warning",
-    ]);
+    expect(warnBanner?.actions).toEqual(["switch-source", "dismiss-large-warning"]);
     expect(warnBanner?.message).toContain("15,000");
   });
 });

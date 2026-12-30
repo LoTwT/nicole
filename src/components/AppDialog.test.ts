@@ -1,66 +1,45 @@
-import { createApp, defineComponent, h, nextTick, ref } from "vue";
-import { afterEach, describe, expect, it } from "vitest";
+import { h, ref } from "vue";
+import { describe, expect, it } from "vitest";
 
 import AppDialog from "./AppDialog.vue";
-
-let app: ReturnType<typeof createApp> | null = null;
-
-async function settle() {
-  for (let index = 0; index < 6; index++) {
-    await nextTick();
-  }
-}
+import { mountComponent, pressKey, settle } from "./test-helpers";
 
 function mountDialog() {
-  const host = document.createElement("div");
-  document.body.append(host);
   const open = ref(false);
   const cancel = ref(0);
-  const Component = defineComponent({
-    setup() {
-      return () =>
-        h("div", [
-          h("button", { id: "opener", onClick: () => (open.value = true) }, "open"),
-          h(
-            AppDialog,
-            {
-              open: open.value,
-              title: "切换到“博客”",
-              onCancel: () => {
-                cancel.value++;
-                open.value = false;
-              },
-            },
-            {
-              default: () => h("p", "当前标签页会关闭"),
-              actions: () => [
-                h("button", { "data-autofocus": "" }, "取消"),
-                h("button", {}, "切换"),
-              ],
-            },
-          ),
-        ]);
-    },
-  });
-  app = createApp(Component);
-  app.mount(host);
+  const { host } = mountComponent(() =>
+    h("div", [
+      h("button", { id: "opener", onClick: () => (open.value = true) }, "open"),
+      h(
+        AppDialog,
+        {
+          open: open.value,
+          title: "切换到“博客”",
+          onCancel: () => {
+            cancel.value++;
+            open.value = false;
+          },
+        },
+        {
+          default: () => h("p", "当前标签页会关闭"),
+          actions: () => [
+            h("button", { "data-autofocus": "" }, "取消"),
+            h("button", {}, "切换"),
+          ],
+        },
+      ),
+    ]),
+  );
   return { host, open, cancel };
 }
-
-afterEach(() => {
-  app?.unmount();
-  app = null;
-  document.body.innerHTML = "";
-});
 
 describe("AppDialog", () => {
   it("uses dialog semantics and moves focus into the dialog", async () => {
     const { host, open } = mountDialog();
-    await settle();
-    const opener = host.querySelector<HTMLButtonElement>("#opener")!;
-    opener.focus();
+    await settle(6);
+    host.querySelector<HTMLButtonElement>("#opener")!.focus();
     open.value = true;
-    await settle();
+    await settle(6);
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog).not.toBeNull();
@@ -70,35 +49,24 @@ describe("AppDialog", () => {
 
   it("traps Tab and restores focus after Escape", async () => {
     const { host, open, cancel } = mountDialog();
-    await settle();
+    await settle(6);
     const opener = host.querySelector<HTMLButtonElement>("#opener")!;
     opener.focus();
     open.value = true;
-    await settle();
+    await settle(6);
 
-    const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')];
-    const first = buttons[0]!;
-    const last = buttons[1]!;
-    last.focus();
-    last.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
-    );
+    const [first, last] = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ];
+    last!.focus();
+    pressKey(last!, "Tab");
     expect(document.activeElement).toBe(first);
 
-    first.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Tab",
-        shiftKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressKey(first!, "Tab", { shiftKey: true });
     expect(document.activeElement).toBe(last);
 
-    last.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-    );
-    await settle();
+    pressKey(last!, "Escape");
+    await settle(6);
     expect(cancel.value).toBe(1);
     expect(document.activeElement).toBe(opener);
   });

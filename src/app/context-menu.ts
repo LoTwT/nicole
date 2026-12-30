@@ -2,134 +2,59 @@ import { getCommand, nativeAccelerator } from "../commands/registry";
 import type { NativeMenuItem } from "../services/backend";
 import { revealLabel, trashLabel, type AppPlatform } from "./platform";
 
-export type MenuTarget =
-  | "file"
-  | "folder"
-  | "blank"
-  | "tab"
-  | "workspace-tools";
-
+export type MenuTarget = "file" | "folder" | "blank" | "tab" | "workspace-tools";
 export interface ContextMenuOptions {
-  target: MenuTarget;
-  platform: AppPlatform;
-  isMarkdown: boolean;
-  isSettings?: boolean;
-  inWorkspace: boolean;
-  hasOtherTabs?: boolean;
-  hasTabsRight?: boolean;
-  canReopen?: boolean;
+  target: MenuTarget; platform: AppPlatform; isMarkdown: boolean; isSettings?: boolean;
+  inWorkspace: boolean; hasOtherTabs?: boolean; hasTabsRight?: boolean; canReopen?: boolean;
 }
 
-function accelerator(id: string, platform: AppPlatform): string | undefined {
-  const command = getCommand(id);
-  return command ? (nativeAccelerator(command, platform) ?? undefined) : undefined;
-}
+const SEP = (): NativeMenuItem => ({ id: "", label: "", separator: true });
 
-export function buildContextMenu(
-  options: ContextMenuOptions,
-): NativeMenuItem[] {
+export function buildContextMenu(options: ContextMenuOptions): NativeMenuItem[] {
   const { target, platform } = options;
+  const accel = (id: string) => { const c = getCommand(id); return c ? (nativeAccelerator(c, platform) ?? undefined) : undefined; };
+  const item = (id: string, label: string, extra?: { cmd?: string; disabled?: boolean }): NativeMenuItem => ({
+    id, label,
+    ...(extra?.cmd ? { accelerator: accel(extra.cmd) } : {}),
+    ...(extra?.disabled !== undefined ? { disabled: extra.disabled } : {}),
+  });
+  const reveal = revealLabel(platform);
+
   if (target === "tab") {
+    const isSettings = options.isSettings === true, inWsDoc = options.inWorkspace && !isSettings;
     return [
-      {
-        id: "close-tab",
-        label: "关闭",
-        accelerator: accelerator("tab.close", platform),
-      },
-      { id: "close-other-tabs", label: "关闭其他", disabled: !options.hasOtherTabs },
-      { id: "close-tabs-right", label: "关闭右侧", disabled: !options.hasTabsRight },
-      { id: "close-all-tabs", label: "关闭全部" },
-      { id: "", label: "", separator: true },
-      {
-        id: "reopen-tab",
-        label: "重新打开关闭的标签页",
-        accelerator: accelerator("tab.reopen", platform),
-        disabled: !options.canReopen,
-      },
-      { id: "", label: "", separator: true },
-      {
-        id: "reveal-in-tree",
-        label: "在文件树中定位",
-        disabled: !(options.inWorkspace && options.isSettings !== true),
-      },
-      {
-        id: "reveal",
-        label: revealLabel(platform),
-        disabled: options.isSettings === true,
-      },
-      { id: "", label: "", separator: true },
-      {
-        id: "copy-path",
-        label: "复制路径",
-        disabled: options.isSettings === true,
-      },
-      {
-        id: "copy-relative-path",
-        label: "复制相对路径",
-        disabled: !(options.inWorkspace && options.isSettings !== true),
-      },
+      item("close-tab", "关闭", { cmd: "tab.close" }),
+      item("close-other-tabs", "关闭其他", { disabled: !options.hasOtherTabs }),
+      item("close-tabs-right", "关闭右侧", { disabled: !options.hasTabsRight }),
+      item("close-all-tabs", "关闭全部"), SEP(),
+      item("reopen-tab", "重新打开关闭的标签页", { cmd: "tab.reopen", disabled: !options.canReopen }), SEP(),
+      item("reveal-in-tree", "在文件树中定位", { disabled: !inWsDoc }),
+      item("reveal", reveal, { disabled: isSettings }), SEP(),
+      item("copy-path", "复制路径", { disabled: isSettings }),
+      item("copy-relative-path", "复制相对路径", { disabled: !inWsDoc }),
     ];
   }
-
   if (target === "blank") {
     return [
-      {
-        id: "new-file",
-        label: "新建文件",
-        accelerator: accelerator("app.new-file", platform),
-      },
-      {
-        id: "new-folder",
-        label: "新建文件夹",
-        accelerator: accelerator("file-tree.new-folder", platform),
-      },
-      { id: "", label: "", separator: true },
-      { id: "reveal", label: revealLabel(platform) },
-      { id: "", label: "", separator: true },
-      { id: "copy-path", label: "复制路径" },
-      { id: "", label: "", separator: true },
-      { id: "app.close-workspace", label: "关闭工作区" },
+      item("new-file", "新建文件", { cmd: "app.new-file" }),
+      item("new-folder", "新建文件夹", { cmd: "file-tree.new-folder" }), SEP(),
+      item("reveal", reveal), SEP(), item("copy-path", "复制路径"), SEP(),
+      item("app.close-workspace", "关闭工作区"),
     ];
   }
-
   if (target === "workspace-tools") {
     return [
-      { id: "app.reveal-workspace", label: revealLabel(platform) },
-      { id: "copy-workspace-path", label: "复制路径" },
-      { id: "", label: "", separator: true },
-      { id: "app.close-workspace", label: "关闭工作区" },
+      item("app.reveal-workspace", reveal), item("copy-workspace-path", "复制路径"), SEP(),
+      item("app.close-workspace", "关闭工作区"),
     ];
   }
-
-  const items: NativeMenuItem[] = [
-    {
-      id: "new-file",
-      label: "新建文件",
-      accelerator: accelerator("app.new-file", platform),
-    },
-    {
-      id: "new-folder",
-      label: "新建文件夹",
-      accelerator: accelerator("file-tree.new-folder", platform),
-    },
-    {
-      id: "rename",
-      label: "重命名",
-      accelerator: accelerator("file-tree.rename", platform),
-    },
-    {
-      id: "trash",
-      label: trashLabel(platform),
-      accelerator: accelerator("file-tree.trash", platform),
-    },
+  return [
+    item("new-file", "新建文件", { cmd: "app.new-file" }),
+    item("new-folder", "新建文件夹", { cmd: "file-tree.new-folder" }),
+    item("rename", "重命名", { cmd: "file-tree.rename" }),
+    item("trash", trashLabel(platform), { cmd: "file-tree.trash" }), SEP(),
+    ...(target === "file" && !options.isMarkdown ? [item("open-default-app", "用默认应用打开")] : []),
+    item("reveal", reveal), SEP(),
+    item("copy-path", "复制路径"), item("copy-relative-path", "复制相对路径"),
   ];
-  items.push({ id: "", label: "", separator: true });
-  if (target === "file" && !options.isMarkdown) {
-    items.push({ id: "open-default-app", label: "用默认应用打开" });
-  }
-  items.push({ id: "reveal", label: revealLabel(platform) });
-  items.push({ id: "", label: "", separator: true });
-  items.push({ id: "copy-path", label: "复制路径" });
-  items.push({ id: "copy-relative-path", label: "复制相对路径" });
-  return items;
 }

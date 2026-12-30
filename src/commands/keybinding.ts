@@ -1,191 +1,68 @@
 import { base, keyName, shift } from "w3c-keyname";
-
 import type { AppPlatform } from "../app/platform";
-import {
-  canonicalKeyName,
-  commandBindings,
-  parseKeyBinding,
-  type ParsedKeyBinding,
-} from "./keybinding-settings";
-import type {
-  CommandDefinition,
-  CommandKeyBinding,
-  CommandScope,
-} from "./types";
+import { canonicalKeyName, commandBindings, keyFromPhysicalCode, parseKeyBinding, type ParsedKeyBinding } from "./keybinding-settings";
+import type { CommandDefinition, CommandKeyBinding, CommandScope } from "./types";
 
-const CODE_KEYS: Record<string, string> = {
-  BracketLeft: "[",
-  BracketRight: "]",
-  Comma: ",",
-  Period: ".",
-  Slash: "/",
-  Backslash: "\\",
-  IntlBackslash: "\\",
-  Semicolon: ";",
-  Quote: "'",
-  Backquote: "`",
-  Minus: "-",
-  Equal: "=",
-  Space: " ",
-  Enter: "Enter",
-  NumpadEnter: "Enter",
-  Tab: "Tab",
-  Backspace: "Backspace",
-  Delete: "Delete",
-  Insert: "Insert",
-  Home: "Home",
-  End: "End",
-  PageUp: "PageUp",
-  PageDown: "PageDown",
-  ArrowUp: "ArrowUp",
-  ArrowDown: "ArrowDown",
-  ArrowLeft: "ArrowLeft",
-  ArrowRight: "ArrowRight",
-  Escape: "Escape",
-};
-
-function keyFromCode(code: string): string | null {
-  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
-  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
-  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
-  return CODE_KEYS[code] ?? null;
-}
-
-function characterKey(event: KeyboardEvent): string {
-  return canonicalKeyName(keyName(event));
-}
+const characterKey = (e: KeyboardEvent): string => canonicalKeyName(keyName(e));
 
 function physicalKeys(event: KeyboardEvent): Set<string> {
   const keys = new Set<string>();
   const character = characterKey(event);
-  const allowLetters = !(
-    character.length === 1 && character.charCodeAt(0) < 0x80
-  );
-  const add = (name: string | null | undefined) => {
+  const allowLetters = !(character.length === 1 && character.charCodeAt(0) < 0x80);
+  const add = (name?: string | null) => {
     if (!name) return;
-    const key = canonicalKeyName(name);
-    if (!allowLetters && /^[a-z]$/.test(key)) return;
-    if (key !== character) keys.add(key);
+    const k = canonicalKeyName(name);
+    if ((allowLetters || !/^[a-z]$/.test(k)) && k !== character) keys.add(k);
   };
-
-  if (allowLetters) add(keyFromCode(event.code));
-  const fromKeyCode = event.keyCode;
-  if (fromKeyCode) {
-    add(base[fromKeyCode]);
-    if (event.shiftKey) add(shift[fromKeyCode]);
+  if (allowLetters) add(keyFromPhysicalCode(event.code));
+  if (event.keyCode) {
+    add(base[event.keyCode]);
+    if (event.shiftKey) add(shift[event.keyCode]);
   }
   return keys;
 }
 
-function allowsPhysicalFallback(
-  event: KeyboardEvent,
-  platform: AppPlatform,
-): boolean {
-  if (!(event.altKey || event.ctrlKey || event.metaKey)) return false;
-  if (platform !== "macos" && event.ctrlKey && event.altKey) return false;
-  if (platform === "macos" && event.altKey && !event.ctrlKey && !event.metaKey) {
-    return false;
-  }
-  return true;
-}
+const allowsPhysicalFallback = (e: KeyboardEvent, platform: AppPlatform): boolean =>
+  (e.altKey || e.ctrlKey || e.metaKey) &&
+  !(platform !== "macos" && e.ctrlKey && e.altKey) &&
+  !(platform === "macos" && e.altKey && !e.ctrlKey && !e.metaKey);
 
-function modifiersMatch(
-  event: KeyboardEvent,
-  parsed: ParsedKeyBinding,
-): boolean {
-  return (
-    event.metaKey === parsed.meta &&
-    event.ctrlKey === parsed.ctrl &&
-    event.altKey === parsed.alt &&
-    event.shiftKey === parsed.shift
-  );
-}
+const modifiersMatch = (e: KeyboardEvent, p: ParsedKeyBinding): boolean =>
+  e.metaKey === p.meta && e.ctrlKey === p.ctrl && e.altKey === p.alt && e.shiftKey === p.shift;
 
-function matchesCharacter(
-  event: KeyboardEvent,
-  parsed: ParsedKeyBinding,
-): boolean {
-  return modifiersMatch(event, parsed) && characterKey(event) === parsed.key;
-}
+const matchesCharacter = (e: KeyboardEvent, p: ParsedKeyBinding): boolean => modifiersMatch(e, p) && characterKey(e) === p.key;
+const matchesPhysicalKey = (e: KeyboardEvent, p: ParsedKeyBinding, platform: AppPlatform): boolean =>
+  modifiersMatch(e, p) && allowsPhysicalFallback(e, platform) && physicalKeys(e).has(p.key);
 
-function matchesPhysicalKey(
-  event: KeyboardEvent,
-  parsed: ParsedKeyBinding,
-  platform: AppPlatform,
-): boolean {
-  if (!modifiersMatch(event, parsed)) return false;
-  if (!allowsPhysicalFallback(event, platform)) return false;
-  return physicalKeys(event).has(parsed.key);
-}
-
-export function matchesKeyBinding(
-  event: KeyboardEvent,
-  binding: CommandKeyBinding,
-  platform: AppPlatform,
-): boolean {
+export function matchesKeyBinding(event: KeyboardEvent, binding: CommandKeyBinding, platform: AppPlatform): boolean {
   const parsed = parseKeyBinding(binding, platform);
-  if (!parsed) return false;
-  return (
-    matchesCharacter(event, parsed) || matchesPhysicalKey(event, parsed, platform)
-  );
+  return parsed !== null && (matchesCharacter(event, parsed) || matchesPhysicalKey(event, parsed, platform));
 }
 
-export function matchCommand(
-  event: KeyboardEvent,
-  platform: AppPlatform,
-  commands: readonly CommandDefinition[],
-  scope: CommandScope,
-): CommandDefinition | null {
+export function matchCommand(event: KeyboardEvent, platform: AppPlatform, commands: readonly CommandDefinition[], scope: CommandScope): CommandDefinition | null {
   if (event.isComposing || event.keyCode === 229) return null;
-
-  const candidates: { command: CommandDefinition; parsed: ParsedKeyBinding }[] =
-    [];
+  const candidates: { command: CommandDefinition; parsed: ParsedKeyBinding }[] = [];
   for (const command of commands) {
     if (command.scope !== scope) continue;
-    for (const binding of commandBindings(command)) {
-      const parsed = parseKeyBinding(binding, platform);
+    for (const b of commandBindings(command)) {
+      const parsed = parseKeyBinding(b, platform);
       if (parsed) candidates.push({ command, parsed });
     }
   }
-  for (const { command, parsed } of candidates) {
-    if (matchesCharacter(event, parsed)) return command;
-  }
-  for (const { command, parsed } of candidates) {
-    if (matchesPhysicalKey(event, parsed, platform)) return command;
-  }
-  return null;
-}
-
-function sameBindings(
-  a: readonly CommandKeyBinding[],
-  b: readonly CommandKeyBinding[],
-): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  return a.every(
-    (item, index) =>
-      item.key === b[index]!.key &&
-      item.mac === b[index]!.mac &&
-      item.win === b[index]!.win &&
-      item.linux === b[index]!.linux,
+  return (
+    candidates.find(({ parsed }) => matchesCharacter(event, parsed))?.command ??
+    candidates.find(({ parsed }) => matchesPhysicalKey(event, parsed, platform))?.command ??
+    null
   );
 }
 
-export function matchesRetiredAppShortcut(
-  event: KeyboardEvent,
-  platform: AppPlatform,
-  commands: readonly CommandDefinition[],
-): boolean {
+const sameBindings = (a: readonly CommandKeyBinding[], b: readonly CommandKeyBinding[]): boolean =>
+  a === b || (a.length === b.length && a.every((x, i) => x.key === b[i]!.key && x.mac === b[i]!.mac && x.win === b[i]!.win && x.linux === b[i]!.linux));
+
+export function matchesRetiredAppShortcut(event: KeyboardEvent, platform: AppPlatform, commands: readonly CommandDefinition[]): boolean {
   if (event.isComposing || event.keyCode === 229) return false;
-  for (const command of commands) {
-    if (command.scope !== "app") continue;
-    const defaults = command.keys ?? [];
-    if (!defaults.length || sameBindings(commandBindings(command), defaults)) {
-      continue;
-    }
-    for (const binding of defaults) {
-      if (matchesKeyBinding(event, binding, platform)) return true;
-    }
-  }
-  return false;
+  return commands.some((c) => {
+    const defaults = c.scope === "app" ? (c.keys ?? []) : [];
+    return defaults.length > 0 && !sameBindings(commandBindings(c), defaults) && defaults.some((b) => matchesKeyBinding(event, b, platform));
+  });
 }

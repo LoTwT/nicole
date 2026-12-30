@@ -1,52 +1,20 @@
 import { isolateHistory } from "@codemirror/commands";
-import {
-  Compartment,
-  Prec,
-  StateEffect,
-  Transaction,
-  type ChangeSet,
-} from "@codemirror/state";
+import { Compartment, Prec, StateEffect, Transaction, type ChangeSet } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 
 import type { AppPlatform } from "../app/platform";
-import {
-  formatCommandShortcut,
-  slashCommands as registeredSlashCommands,
-} from "../commands/registry";
-import {
-  filterCommands,
-  loadPinyinMatcher,
-  readRecentCommandIds,
-  rememberRecentCommandId,
-  type CommandStorage,
-  type PinyinMatcher,
-} from "../commands/search";
-import type {
-  CommandDefinition,
-  CommandTarget,
-} from "../commands/types";
+import { formatCommandShortcut, slashCommands as registeredSlashCommands } from "../commands/registry";
+import { filterCommands, loadPinyinMatcher, readRecentCommandIds, rememberRecentCommandId, type CommandStorage, type PinyinMatcher } from "../commands/search";
+import type { CommandDefinition, CommandTarget } from "../commands/types";
 import { placePopover, type PopoverPlacement } from "./link-editor";
 import { inExcludedContext } from "./markdown-context";
 
 export const SLASH_MENU_WIDTH = 260;
 const SLASH_MENU_MAX_ITEMS = 8;
-const SLASH_MENU_MARGIN = 8;
-const SLASH_MENU_GAP = 4;
 
 type SlashTrigger = "/" | "、";
-
-export interface SlashAnchor {
-  left: number;
-  top: number;
-  bottom: number;
-}
-
-interface SlashMenuItem {
-  id: string;
-  label: string;
-  glyph: string;
-  shortcut: string | null;
-}
+interface SlashAnchor { left: number; top: number; bottom: number }
+interface SlashMenuItem { id: string; label: string; glyph: string; shortcut: string | null }
 
 export interface SlashMenuState {
   trigger: SlashTrigger;
@@ -60,12 +28,11 @@ export interface SlashMenuState {
 }
 
 export type SlashMenuSnapshot = SlashMenuState | null;
+export type SlashMenuPlacement = PopoverPlacement;
 
 interface SlashMenuOptions {
   view: EditorView;
-  commands?:
-    | readonly CommandDefinition[]
-    | (() => readonly CommandDefinition[]);
+  commands?: readonly CommandDefinition[] | (() => readonly CommandDefinition[]);
   platform: AppPlatform;
   onChange: (state: SlashMenuSnapshot) => void;
   enabled?: () => boolean;
@@ -84,326 +51,173 @@ export interface SlashMenuController {
   destroy(): void;
 }
 
-export type SlashMenuPlacement = PopoverPlacement;
-
-interface Size {
-  width: number;
-  height: number;
-}
-
-export function placeSlashMenu(
+export const placeSlashMenu = (
   anchor: SlashAnchor,
-  menu: Size,
-  viewport: Size,
-  margin = SLASH_MENU_MARGIN,
-): SlashMenuPlacement {
-  return placePopover(
-    anchor,
-    menu,
-    { left: 0, top: 0, right: viewport.width, bottom: viewport.height },
-    { margin, gap: SLASH_MENU_GAP },
-  );
-}
-
-function isTriggerCharacter(text: string): text is SlashTrigger {
-  return text === "/" || text === "、";
-}
+  menu: { width: number; height: number },
+  viewport: { width: number; height: number },
+  margin = 8,
+): SlashMenuPlacement => placePopover(anchor, menu, { left: 0, top: 0, right: viewport.width, bottom: viewport.height }, { margin, gap: 4 });
 
 export function createSlashMenu(options: SlashMenuOptions): SlashMenuController {
   const { view, platform, onChange, storage } = options;
-  const commandOption = options.commands;
-  const readCommands: () => readonly CommandDefinition[] =
-    typeof commandOption === "function"
-      ? commandOption
-      : () => commandOption ?? registeredSlashCommands();
+  const cmdOpt = options.commands;
+  const readCommands = typeof cmdOpt === "function" ? cmdOpt : () => cmdOpt ?? registeredSlashCommands();
   const loadPinyin = options.loadPinyin ?? loadPinyinMatcher;
   const compartment = new Compartment();
 
-  let open = false;
-  let triggerPosition = -1;
-  let queryEnd = -1;
-  let triggerCharacter: SlashTrigger = "/";
-  let query = "";
-  let selectedIndex = 0;
-  let matches: readonly CommandDefinition[] = [];
-  let items: readonly SlashMenuItem[] = [];
-  let pinyinMatcher: PinyinMatcher | null = null;
-  let pinyinLoading = false;
+  let open = false, triggerPosition = -1, queryEnd = -1, selectedIndex = 0;
+  let triggerCharacter: SlashTrigger = "/", query = "";
+  let matches: readonly CommandDefinition[] = [], items: readonly SlashMenuItem[] = [];
+  let pinyinMatcher: PinyinMatcher | null = null, pinyinLoading = false;
   let recentIds = readRecentCommandIds(storage);
-  let destroyed = false;
-  let commandsLoading = false;
-  let imeKeyPending = false;
+  let destroyed = false, commandsLoading = false, imeKeyPending = false;
   let imeKeyTimer: ReturnType<typeof setTimeout> | null = null;
   const geometryListeners = new Set<() => void>();
   let hostObserver: ResizeObserver | null = null;
 
-  function notifyGeometry() {
-    if (!open || destroyed) return;
-    for (const listener of geometryListeners) listener();
-  }
-
-  function subscribe(listener: () => void): () => void {
-    geometryListeners.add(listener);
-    return () => {
-      geometryListeners.delete(listener);
-    };
-  }
-
+  const notifyGeometry = () => { if (open && !destroyed) for (const fn of geometryListeners) fn(); };
+  const subscribe = (fn: () => void) => { geometryListeners.add(fn); return () => geometryListeners.delete(fn); };
   if (typeof ResizeObserver !== "undefined") {
     hostObserver = new ResizeObserver(notifyGeometry);
     hostObserver.observe(view.dom);
   }
 
-  function anchorAtCursor(): SlashAnchor {
-    const position = view.state.selection.main.head;
-    const coords = view.coordsAtPos(position);
-    if (coords) {
-      return { left: coords.left, top: coords.top, bottom: coords.bottom };
-    }
-    const fallback = view.dom.getBoundingClientRect();
-    return { left: fallback.left, top: fallback.bottom, bottom: fallback.bottom };
-  }
+  const anchorAtCursor = (): SlashAnchor => {
+    const coords = view.coordsAtPos(view.state.selection.main.head);
+    if (coords) return { left: coords.left, top: coords.top, bottom: coords.bottom };
+    const r = view.dom.getBoundingClientRect();
+    return { left: r.left, top: r.bottom, bottom: r.bottom };
+  };
 
-  function snapshot(): SlashMenuState | null {
-    if (!open) return null;
+  const emit = () => {
+    if (!open) { onChange(null); return; }
     const currentAnchor = anchorAtCursor();
-    return {
-      trigger: triggerCharacter,
-      query,
-      anchor: currentAnchor,
+    onChange({
+      trigger: triggerCharacter, query, anchor: currentAnchor,
       readAnchor: () => (open && !destroyed ? anchorAtCursor() : currentAnchor),
-      subscribe,
-      items,
-      selectedIndex,
-      loading: commandsLoading,
-    };
-  }
+      subscribe, items, selectedIndex, loading: commandsLoading,
+    });
+  };
 
-  function emit() {
-    onChange(snapshot());
-  }
+  const resetState = () => {
+    open = false; triggerPosition = queryEnd = -1; triggerCharacter = "/";
+    query = ""; selectedIndex = 0; matches = []; items = [];
+  };
 
-  function clearMenuState() {
-    open = false;
-    triggerPosition = -1;
-    queryEnd = -1;
-    triggerCharacter = "/";
-    query = "";
-    selectedIndex = 0;
-    matches = [];
-    items = [];
-  }
-
-  function close() {
+  const close = () => {
     if (!open) return;
-    clearMenuState();
+    resetState();
     onChange(null);
     options.onClose?.();
-  }
+  };
 
-  function composing(): boolean {
-    return imeKeyPending || view.compositionStarted || view.composing;
-  }
+  const composing = () => imeKeyPending || view.compositionStarted || view.composing;
 
-  function refresh() {
+  const refresh = () => {
     if (!open || destroyed || composing()) return;
-    const filtered = filterCommands(readCommands(), query, {
-      matcher: pinyinMatcher,
-      recentIds,
-    });
-    matches = filtered.slice(0, SLASH_MENU_MAX_ITEMS);
-    items = matches.map((command) => ({
-      id: command.id,
-      label: command.label,
-      glyph: command.glyph ?? command.label.slice(0, 2),
-      shortcut: formatCommandShortcut(command, platform),
+    matches = filterCommands(readCommands(), query, { matcher: pinyinMatcher, recentIds }).slice(0, SLASH_MENU_MAX_ITEMS);
+    items = matches.map((cmd) => ({
+      id: cmd.id, label: cmd.label, glyph: cmd.glyph ?? cmd.label.slice(0, 2), shortcut: formatCommandShortcut(cmd, platform),
     }));
-
-    if (matches.length === 0) {
-      const waitingForPinyin =
-        query !== "" && pinyinMatcher === null && pinyinLoading;
-      if (!waitingForPinyin && !commandsLoading) {
-        close();
-        return;
-      }
-    }
-
-    if (selectedIndex >= items.length) {
-      selectedIndex = Math.max(0, items.length - 1);
-    }
+    if (!matches.length && !(query !== "" && pinyinMatcher === null && pinyinLoading) && !commandsLoading) { close(); return; }
+    if (selectedIndex >= items.length) selectedIndex = Math.max(0, items.length - 1);
     emit();
-  }
+  };
 
-  function openAt(position: number, character: SlashTrigger) {
+  const openAt = (position: number, character: SlashTrigger) => {
     if (destroyed || view.state.readOnly) return;
-    open = true;
-    triggerPosition = position;
-    queryEnd = position + 1;
-    triggerCharacter = character;
-    query = "";
-    selectedIndex = 0;
-    matches = [];
-    items = [];
+    open = true; triggerPosition = position; queryEnd = position + 1;
+    triggerCharacter = character; query = ""; selectedIndex = 0; matches = []; items = [];
     refresh();
     if (!open) return;
     options.onOpen?.();
     if (!pinyinMatcher && !pinyinLoading) {
       pinyinLoading = true;
       void loadPinyin()
-        .then((matcher) => {
-          pinyinMatcher = matcher;
-        })
+        .then((m) => { pinyinMatcher = m; })
         .catch(() => {})
-        .finally(() => {
-          pinyinLoading = false;
-          if (open) refresh();
-        });
+        .finally(() => { pinyinLoading = false; if (open) refresh(); });
     }
-  }
+  };
 
-  function maybeOpen(update: ViewUpdate) {
+  const maybeOpen = (update: ViewUpdate) => {
     if (
-      update.state.readOnly ||
-      view.state.readOnly ||
-      (options.enabled !== undefined && !options.enabled())
+      update.state.readOnly || view.state.readOnly || (options.enabled && !options.enabled()) ||
+      !update.transactions.some((tr) => tr.isUserEvent("input.type"))
     ) {
-      return;
-    }
-    if (!update.transactions.some((tr) => tr.isUserEvent("input.type"))) {
       return;
     }
     let changes = 0;
-    const candidates: { position: number; character: SlashTrigger }[] = [];
+    let candidate: { position: number; character: SlashTrigger } | null = null;
     update.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
       changes++;
-      if (fromA !== toA || toB - fromB !== 1) return;
-      const text = inserted.toString();
-      if (isTriggerCharacter(text)) {
-        candidates.push({ position: fromA, character: text });
-      }
+      const t = fromA === toA && toB - fromB === 1 ? inserted.toString() : "";
+      if (t === "/" || t === "、") candidate = { position: fromA, character: t };
     });
-    const candidate = candidates[0];
     if (changes !== 1 || !candidate) return;
-
+    const { position, character } = candidate as { position: number; character: SlashTrigger };
     const state = update.startState;
-    const line = state.doc.lineAt(candidate.position);
-    const previous =
-      candidate.position > 0
-        ? state.sliceDoc(candidate.position - 1, candidate.position)
-        : "";
-    if (candidate.position !== line.from && previous !== " ") return;
-    if (inExcludedContext(state, candidate.position)) return;
-    openAt(candidate.position, candidate.character);
-  }
+    if ((position === state.doc.lineAt(position).from || (position > 0 && state.sliceDoc(position - 1, position) === " ")) && !inExcludedContext(state, position)) {
+      openAt(position, character);
+    }
+  };
 
-  function syncFromView(update?: ViewUpdate) {
+  const syncFromView = (update?: ViewUpdate) => {
     if (!open) return;
-    if (view.state.readOnly) {
-      close();
-      return;
-    }
-    const state = view.state;
-    const range = state.selection.main;
-    if (!range.empty) {
-      if (composing()) return;
-      close();
-      return;
-    }
-    const head = range.head;
-    if (update && !update.docChanged && head !== queryEnd) {
-      if (composing()) return;
-      close();
-      return;
-    }
-    const offTrigger =
-      triggerPosition < 0 ||
-      head <= triggerPosition ||
-      state.sliceDoc(triggerPosition, triggerPosition + 1) !==
-        triggerCharacter ||
-      state.doc.lineAt(head).number !==
-        state.doc.lineAt(triggerPosition).number;
-    if (offTrigger) {
-      if (composing()) return;
-      close();
+    if (view.state.readOnly) { close(); return; }
+    const { state } = view;
+    const range = state.selection.main, head = range.head;
+    if (
+      !range.empty || (update && !update.docChanged && head !== queryEnd) || triggerPosition < 0 ||
+      head <= triggerPosition || state.sliceDoc(triggerPosition, triggerPosition + 1) !== triggerCharacter ||
+      state.doc.lineAt(head).number !== state.doc.lineAt(triggerPosition).number
+    ) {
+      if (!composing()) close();
       return;
     }
     const nextQuery = state.sliceDoc(triggerPosition + 1, head);
-    if (/\s/.test(nextQuery)) {
-      if (composing()) return;
-      close();
-      return;
-    }
-    if (nextQuery !== query) {
-      query = nextQuery;
-      selectedIndex = 0;
-    }
+    if (/\s/.test(nextQuery)) { if (!composing()) close(); return; }
+    if (nextQuery !== query) { query = nextQuery; selectedIndex = 0; }
     queryEnd = head;
     refresh();
-  }
+  };
 
   function execute(index = selectedIndex) {
     if (!open || destroyed || composing()) return;
-    if (view.state.readOnly) {
-      close();
-      return;
-    }
-    const command = matches[index];
-    if (!command) return;
-    const state = view.state;
+    const { state } = view;
     const range = state.selection.main;
     if (
-      !range.empty ||
-      range.head <= triggerPosition ||
-      range.head !== queryEnd
-    ) {
-      close();
-      return;
-    }
-    if (
+      state.readOnly || !range.empty || range.head <= triggerPosition || range.head !== queryEnd ||
       state.sliceDoc(triggerPosition, triggerPosition + 1) !== triggerCharacter
     ) {
       close();
       return;
     }
+    const command = matches[index];
+    if (!command) return;
 
     const from = triggerPosition;
-    const deletion = state.update({
-      changes: { from, to: queryEnd, insert: "" },
-      selection: { anchor: from },
-    });
+    const deletion = state.update({ changes: { from, to: queryEnd, insert: "" }, selection: { anchor: from } });
     let targetState = deletion.state;
-    const capture = {
-      changes: null as ChangeSet | null,
-      effects: [] as StateEffect<unknown>[],
-    };
+    let capturedChanges: ChangeSet | null = null;
+    const effects: StateEffect<unknown>[] = [];
     const target: CommandTarget = {
-      get state() {
-        return targetState;
-      },
+      get state() { return targetState; },
       dispatch(...specs) {
         for (const spec of specs) {
-          const transaction = targetState.update(spec);
-          if (!transaction.changes.empty) {
-            capture.changes = capture.changes
-              ? capture.changes.compose(transaction.changes)
-              : transaction.changes;
-          }
-          capture.effects.push(...transaction.effects);
-          targetState = transaction.state;
+          const tr = targetState.update(spec);
+          if (!tr.changes.empty) capturedChanges = capturedChanges ? capturedChanges.compose(tr.changes) : tr.changes;
+          effects.push(...tr.effects);
+          targetState = tr.state;
         }
       },
     };
-
     command.run({ view: target, platform });
     close();
-
-    const changes = capture.changes
-      ? deletion.changes.compose(capture.changes)
-      : deletion.changes;
     view.dispatch({
-      changes,
+      changes: capturedChanges ? deletion.changes.compose(capturedChanges) : deletion.changes,
       selection: targetState.selection,
-      ...(capture.effects.length > 0 ? { effects: capture.effects } : {}),
+      ...(effects.length ? { effects } : {}),
       userEvent: "input.format",
       annotations: isolateHistory.of("full"),
     });
@@ -411,158 +225,80 @@ export function createSlashMenu(options: SlashMenuOptions): SlashMenuController 
     view.focus();
   }
 
-  function handleMenuKey(
-    key: "Escape" | "ArrowUp" | "ArrowDown" | "Enter",
-  ): boolean {
-    if (!open) return false;
-    if (composing()) return false;
-    if (key === "Escape") {
-      close();
-      return true;
-    }
-    if (key === "ArrowDown" || key === "ArrowUp") {
-      if (items.length > 0) {
-        const direction = key === "ArrowDown" ? 1 : -1;
-        selectedIndex =
-          (selectedIndex + direction + items.length) % items.length;
-        emit();
-      }
-      return true;
-    }
-    if (items.length > 0) {
-      execute(selectedIndex);
-      return true;
-    }
-    close();
-    return false;
-  }
-
-  function markImeKey() {
-    imeKeyPending = true;
+  const clearImeTimer = () => {
     if (imeKeyTimer !== null) clearTimeout(imeKeyTimer);
-    imeKeyTimer = setTimeout(() => {
-      imeKeyTimer = null;
-      imeKeyPending = false;
-      if (open) syncFromView();
-    }, 0);
-  }
+    imeKeyTimer = null;
+    imeKeyPending = false;
+  };
 
   const updateListener = EditorView.updateListener.of((update) => {
-    if (update.state.readOnly) {
-      if (open) close();
-      return;
-    }
+    if (update.state.readOnly) { if (open) close(); return; }
     if (update.docChanged) {
-      if (open) {
-        triggerPosition = update.changes.mapPos(triggerPosition, -1);
-        queryEnd = update.changes.mapPos(queryEnd, 1);
-        if (!composing()) {
-          const userEvents = update.transactions.map((tr) =>
-            tr.annotation(Transaction.userEvent),
-          );
-          if (
-            userEvents.some(
-              (event) =>
-                !event ||
-                event.startsWith("undo") ||
-                event.startsWith("redo"),
-            )
-          ) {
-            close();
-            return;
-          }
-        }
-        syncFromView(update);
-      } else {
-        maybeOpen(update);
+      if (!open) { maybeOpen(update); return; }
+      triggerPosition = update.changes.mapPos(triggerPosition, -1);
+      queryEnd = update.changes.mapPos(queryEnd, 1);
+      if (!composing() && update.transactions.some((tr) => {
+        const ev = tr.annotation(Transaction.userEvent);
+        return !ev || ev.startsWith("undo") || ev.startsWith("redo");
+      })) {
+        close();
+        return;
       }
-      return;
-    }
-    if (update.selectionSet) {
       syncFromView(update);
-      return;
-    }
-    if (open && (update.geometryChanged || update.viewportChanged)) {
-      notifyGeometry();
-    }
+    } else if (update.selectionSet) syncFromView(update);
+    else if (open && (update.geometryChanged || update.viewportChanged)) notifyGeometry();
   });
 
   const menuKeys = Prec.highest(
     EditorView.domEventHandlers({
       keydown(event) {
         if (!open) return false;
-        if (view.state.readOnly) {
-          close();
-          return false;
-        }
+        if (view.state.readOnly) { close(); return false; }
         if (event.keyCode === 229) {
-          markImeKey();
+          imeKeyPending = true;
+          if (imeKeyTimer !== null) clearTimeout(imeKeyTimer);
+          imeKeyTimer = setTimeout(() => { imeKeyTimer = null; imeKeyPending = false; if (open) syncFromView(); }, 0);
           return false;
         }
-        if (event.isComposing || composing()) {
-          return false;
+        if (event.isComposing || composing()) return false;
+        if (event.key === "Escape") { close(); return true; }
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          if (items.length) {
+            selectedIndex = (selectedIndex + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+            emit();
+          }
+          return true;
         }
-        if (
-          event.key === "Escape" ||
-          event.key === "ArrowUp" ||
-          event.key === "ArrowDown" ||
-          event.key === "Enter"
-        ) {
-          return handleMenuKey(event.key);
+        if (event.key === "Enter") {
+          if (items.length) { execute(selectedIndex); return true; }
+          close();
         }
         return false;
       },
     }),
   );
 
-  view.dispatch({
-    effects: StateEffect.appendConfig.of(
-      compartment.of([updateListener, menuKeys]),
-    ),
-  });
+  view.dispatch({ effects: StateEffect.appendConfig.of(compartment.of([updateListener, menuKeys])) });
 
-  const compositionEnd = () => {
-    if (imeKeyTimer !== null) {
-      clearTimeout(imeKeyTimer);
-      imeKeyTimer = null;
-    }
-    imeKeyPending = false;
-    queueMicrotask(() => {
-      if (open) syncFromView();
-    });
-  };
-  const blur = () => {
-    if (open) close();
-  };
+  const compositionEnd = () => { clearImeTimer(); queueMicrotask(() => { if (open) syncFromView(); }); };
+  const blur = () => { if (open) close(); };
   view.contentDOM.addEventListener("compositionend", compositionEnd);
   view.contentDOM.addEventListener("blur", blur);
 
   return {
     execute,
-    highlight(index) {
-      if (!open || items.length === 0) return;
-      selectedIndex = Math.min(Math.max(index, 0), items.length - 1);
-      emit();
-    },
-    refreshCommands() {
-      if (!open || destroyed || composing()) return;
-      refresh();
-    },
+    highlight(index) { if (open && items.length) { selectedIndex = Math.min(Math.max(index, 0), items.length - 1); emit(); } },
+    refreshCommands() { if (open && !destroyed && !composing()) refresh(); },
     setCommandLoading(loading) {
-      if (commandsLoading === loading) return;
-      commandsLoading = loading;
-      if (!open || destroyed || composing()) return;
-      refresh();
+      if (commandsLoading !== loading) { commandsLoading = loading; if (open && !destroyed && !composing()) refresh(); }
     },
     close,
     destroy() {
       if (destroyed) return;
       destroyed = true;
       if (open) close();
-      clearMenuState();
-      if (imeKeyTimer !== null) clearTimeout(imeKeyTimer);
-      imeKeyTimer = null;
-      imeKeyPending = false;
+      resetState();
+      clearImeTimer();
       hostObserver?.disconnect();
       hostObserver = null;
       geometryListeners.clear();

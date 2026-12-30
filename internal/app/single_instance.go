@@ -31,14 +31,10 @@ func instanceDataDir() string {
 	if strings.TrimSpace(os.Getenv(userDataDirEnv)) == "" {
 		return ""
 	}
-	dir, err := userDataDir()
-	if err != nil || dir == "" {
-		return ""
+	if dir, err := userDataDir(); err == nil && dir != "" {
+		return evalClean(dir)
 	}
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		return resolved
-	}
-	return dir
+	return ""
 }
 
 func instanceNameForDataDir(base, dir string) string {
@@ -46,24 +42,8 @@ func instanceNameForDataDir(base, dir string) string {
 	return base + " [" + hex.EncodeToString(sum[:8]) + "]"
 }
 
-func installSecondInstanceFocus() {
-	mygo.App.OnSecondInstance(func([]string, string) {
-		focusMainWindow()
-	})
-}
-
-func focusMainWindow() {
-	focusMainWindowWith(mygo.Windows, func(win *mygo.Window) {
-		win.Restore()
-		win.Show()
-		win.Focus()
-	})
-}
-
 func focusMainWindowWith(list func() []*mygo.Window, focus func(*mygo.Window)) {
-	windows := list()
-	if len(windows) == 0 {
-		return
+	if wins := list(); len(wins) > 0 {
+		focus(wins[0])
 	}
-	focus(windows[0])
 }

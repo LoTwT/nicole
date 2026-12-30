@@ -7,89 +7,41 @@ import (
 	"github.com/egoist/mygo"
 )
 
-func TestInstanceNameForDataDirIsStableAndDistinct(t *testing.T) {
-	firstDir := filepath.Join(t.TempDir(), "first")
-	secondDir := filepath.Join(t.TempDir(), "second")
-
-	first := instanceNameForDataDir("Nicole", firstDir)
-	if again := instanceNameForDataDir("Nicole", firstDir); again != first {
-		t.Errorf("same data directory produced %q then %q", first, again)
-	}
-	second := instanceNameForDataDir("Nicole", secondDir)
-	if first == second {
-		t.Errorf("different data directories share the lock name %q", first)
-	}
-	if first == "Nicole" {
-		t.Error("data-directory instance name lost its namespace")
-	}
-}
-
 func stubSingleInstanceLock(t *testing.T, dataDir string, acquired bool) (*[]string, *int) {
 	t.Helper()
 	t.Setenv(userDataDirEnv, dataDir)
 	t.Setenv("MYGO_GENERATE", "")
-	originalName, originalSetName, originalRequest := appName, setAppName, requestSingleInstance
-	t.Cleanup(func() {
-		appName, setAppName, requestSingleInstance = originalName, originalSetName, originalRequest
-	})
+	origName, origSetName, origReq := appName, setAppName, requestSingleInstance
+	t.Cleanup(func() { appName, setAppName, requestSingleInstance = origName, origSetName, origReq })
 
 	var names []string
 	var requests int
 	appName = func() string { return "Nicole" }
 	setAppName = func(name string) { names = append(names, name) }
-	requestSingleInstance = func() bool {
-		requests++
-		return acquired
-	}
+	requestSingleInstance = func() bool { requests++; return acquired }
 	return &names, &requests
 }
 
-func TestAcquireSingleInstanceLockScopesAndRestoresTheName(t *testing.T) {
+func TestSingleInstanceLockAndFocusMainWindow(t *testing.T) {
+	firstDir := filepath.Join(t.TempDir(), "first")
+	secondDir := filepath.Join(t.TempDir(), "second")
+	first := instanceNameForDataDir("Nicole", firstDir)
+	requireEqual(t, instanceNameForDataDir("Nicole", firstDir), first)
+	requireTrue(t, first != instanceNameForDataDir("Nicole", secondDir) && first != "Nicole", "first = %q", first)
+
 	names, requests := stubSingleInstanceLock(t, t.TempDir(), true)
+	requireTrue(t, acquireSingleInstanceLock() && *requests == 1, "lock acquire failed")
+	requireDeepEqual(t, *names, []string{instanceNameForDataDir("Nicole", instanceDataDir()), "Nicole"})
 
-	if !acquireSingleInstanceLock() {
-		t.Fatal("acquireSingleInstanceLock() = false, want true")
-	}
-	if *requests != 1 {
-		t.Errorf("RequestSingleInstanceLock calls = %d, want 1", *requests)
-	}
-	want := instanceNameForDataDir("Nicole", instanceDataDir())
-	if len(*names) != 2 || (*names)[0] != want || (*names)[1] != "Nicole" {
-		t.Errorf("app names = %q, want [%q %q]", *names, want, "Nicole")
-	}
-}
+	failNames, _ := stubSingleInstanceLock(t, t.TempDir(), false)
+	requireTrue(t, !acquireSingleInstanceLock(), "expected failed lock")
+	requireTrue(t, len(*failNames) == 2 && (*failNames)[1] == "Nicole", "names = %q", *failNames)
 
-func TestAcquireSingleInstanceLockRestoresTheNameWhenItFails(t *testing.T) {
-	names, _ := stubSingleInstanceLock(t, t.TempDir(), false)
+	plainNames, plainReqs := stubSingleInstanceLock(t, "", true)
+	requireTrue(t, acquireSingleInstanceLock() && *plainReqs == 1 && len(*plainNames) == 0, "plain = %d %q", *plainReqs, *plainNames)
 
-	if acquireSingleInstanceLock() {
-		t.Fatal("acquireSingleInstanceLock() = true, want false")
-	}
-	if len(*names) != 2 || (*names)[1] != "Nicole" {
-		t.Errorf("app names after a failed lock = %q, want the display name restored", *names)
-	}
-}
-
-func TestAcquireSingleInstanceLockUsesThePlainNameWithoutAnOverride(t *testing.T) {
-	names, requests := stubSingleInstanceLock(t, "", true)
-
-	if !acquireSingleInstanceLock() {
-		t.Fatal("acquireSingleInstanceLock() = false, want true")
-	}
-	if *requests != 1 || len(*names) != 0 {
-		t.Errorf("requests = %d, names = %q; want one request and no temporary name", *requests, *names)
-	}
-}
-
-func TestFocusMainWindowWithChoosesTheFirstWindow(t *testing.T) {
-	first := &mygo.Window{}
-	second := &mygo.Window{}
+	w1, w2 := &mygo.Window{}, &mygo.Window{}
 	var focused *mygo.Window
-	focusMainWindowWith(
-		func() []*mygo.Window { return []*mygo.Window{first, second} },
-		func(win *mygo.Window) { focused = win },
-	)
-	if focused != first {
-		t.Errorf("focused %p, want the first window %p", focused, first)
-	}
+	focusMainWindowWith(func() []*mygo.Window { return []*mygo.Window{w1, w2} }, func(w *mygo.Window) { focused = w })
+	requireTrue(t, focused == w1, "focused = %p, want %p", focused, w1)
 }

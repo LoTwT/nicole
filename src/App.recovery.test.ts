@@ -1,8 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
-
 import {
   appState,
   button,
+  closeTabNamed,
   defaultSettings,
   deferred,
   dialog,
@@ -12,52 +11,35 @@ import {
   mocks,
   mountApp,
   mountAppWithApi,
+  mountWithRecovery,
+  mountWithSettings,
   openFile,
   pendingOpenDrainCalls,
+  pressEscape,
   pressPaletteShortcut,
   pressWindowKey,
+  queryPaletteInput,
+  recoveryItem,
   replaceEditorText,
+  runAppCommand,
   settle,
   setupAppTestHarness,
-  sidebarButton,
   tabElements,
   tabNamed,
+  triggerFolderSwitch,
 } from "./test-app-harness";
+import type { RecoveryItem } from "./services/backend";
+import { describe, expect, it, vi } from "vitest";
 
 setupAppTestHarness();
 
+async function mountReviewedRecovery(items: RecoveryItem[] = [recoveryItem()]) {
+  await mountWithRecovery(items);
+  dialogButton("逐个查看").click();
+  await settle();
+}
+
 describe("crash recovery", () => {
-  function recoveryItem(
-    overrides: Partial<import("./services/backend").RecoveryItem> = {},
-  ): import("./services/backend").RecoveryItem {
-    return {
-      id: "0123456789abcdef",
-      kind: "workspace",
-      root: "/notes",
-      path: "a.md",
-      name: "a.md",
-      savedAt: new Date().toISOString(),
-      lineEnding: "\n",
-      text: "# A\nmore\n",
-      diskText: "# A\n",
-      diskState: "same",
-      restorable: true,
-      ...overrides,
-    };
-  }
-
-  async function mountWithRecovery(
-    items: import("./services/backend").RecoveryItem[],
-    otherFolders = 0,
-  ) {
-    mocks.getSettings.mockResolvedValue(
-      defaultSettings({ recentFolders: ["/notes"] }),
-    );
-    mocks.openFolder.mockResolvedValue(folder("/notes"));
-    mocks.listRecovery.mockResolvedValue({ items, otherFolders });
-    await mountApp();
-  }
-
   it("shows copies at startup without writing the files", async () => {
     await mountWithRecovery([recoveryItem()], 1);
 
@@ -71,27 +53,16 @@ describe("crash recovery", () => {
 
   it("ignores the native close-workspace command behind the recovery dialog", async () => {
     await mountWithRecovery([recoveryItem()]);
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await runAppCommand("app.close-workspace");
     expect(mocks.closeWorkspace).not.toHaveBeenCalled();
   });
 
   it("ignores a folder drop while startup recovery is still checking", async () => {
     const listing = deferred<{ items: unknown[]; otherFolders: number }>();
-    mocks.getSettings.mockResolvedValue(defaultSettings({ workspaceClosed: true }));
     mocks.listRecovery.mockReturnValue(listing.promise);
-    await mountApp();
+    await mountWithSettings({ workspaceClosed: true });
 
-    appState.dropHandler?.({
-      token: "image",
-      folderToken: "folder-drop",
-      x: 10,
-      y: 10,
-    });
+    appState.dropHandler?.({ token: "image", folderToken: "folder-drop", x: 10, y: 10 });
     await settle();
     expect(mocks.openDroppedFolder).not.toHaveBeenCalled();
 
@@ -100,16 +71,10 @@ describe("crash recovery", () => {
   });
 
   it("ignores a folder drop while the recovery dialog is open", async () => {
-    mocks.getSettings.mockResolvedValue(defaultSettings({ workspaceClosed: true }));
     mocks.listRecovery.mockResolvedValue({ items: [recoveryItem()], otherFolders: 0 });
-    await mountApp();
+    await mountWithSettings({ workspaceClosed: true });
     expect(dialog()?.textContent).toContain("发现未保存的内容");
-    appState.dropHandler?.({
-      token: "image",
-      folderToken: "folder-drop",
-      x: 10,
-      y: 10,
-    });
+    appState.dropHandler?.({ token: "image", folderToken: "folder-drop", x: 10, y: 10 });
     await settle();
     expect(mocks.openDroppedFolder).not.toHaveBeenCalled();
   });
@@ -127,23 +92,19 @@ describe("crash recovery", () => {
     expect(tabElements()).toHaveLength(2);
     expect(tabNamed("a.md").getAttribute("aria-selected")).toBe("true");
 
-    const close = pressWindowKey({ key: "w", metaKey: true });
-    const open = pressWindowKey({ key: "o", metaKey: true });
-    const create = pressWindowKey({ key: "n", metaKey: true });
-    const save = pressWindowKey({ key: "s", metaKey: true });
-    const next = pressWindowKey({ key: "Tab", ctrlKey: true });
+    const events = [
+      pressWindowKey({ key: "w", metaKey: true }),
+      pressWindowKey({ key: "o", metaKey: true }),
+      pressWindowKey({ key: "n", metaKey: true }),
+      pressWindowKey({ key: "s", metaKey: true }),
+      pressWindowKey({ key: "Tab", ctrlKey: true }),
+    ];
     await settle();
 
-    expect(close.defaultPrevented).toBe(false);
-    expect(open.defaultPrevented).toBe(false);
-    expect(create.defaultPrevented).toBe(false);
-    expect(save.defaultPrevented).toBe(false);
-    expect(next.defaultPrevented).toBe(false);
+    for (const ev of events) expect(ev.defaultPrevented).toBe(false);
     expect(mocks.pickFolder).not.toHaveBeenCalled();
     expect(mocks.writeFile).not.toHaveBeenCalled();
-    expect(
-      appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]'),
-    ).toBeNull();
+    expect(appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]')).toBeNull();
     expect(tabElements()).toHaveLength(2);
     expect(tabNamed("a.md").getAttribute("aria-selected")).toBe("true");
     expect(dialog()).not.toBeNull();
@@ -153,58 +114,44 @@ describe("crash recovery", () => {
     await mountWithRecovery([recoveryItem()]);
     expect(dialog()?.textContent).toContain("发现未保存的内容");
 
-    const quickOpen = pressWindowKey({ key: "p", metaKey: true });
-    const command = pressWindowKey({ key: "P", metaKey: true, shiftKey: true });
-    const heading = pressWindowKey({ key: "O", metaKey: true, shiftKey: true });
+    const events = [
+      pressWindowKey({ key: "p", metaKey: true }),
+      pressWindowKey({ key: "P", metaKey: true, shiftKey: true }),
+      pressWindowKey({ key: "O", metaKey: true, shiftKey: true }),
+    ];
     await settle();
 
-    expect(quickOpen.defaultPrevented).toBe(false);
-    expect(command.defaultPrevented).toBe(false);
-    expect(heading.defaultPrevented).toBe(false);
+    for (const ev of events) expect(ev.defaultPrevented).toBe(false);
     expect(dialog()?.textContent).toContain("发现未保存的内容");
-    expect(
-      document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
-    ).toBeNull();
+    expect(queryPaletteInput()).toBeNull();
   });
 
   it("closes the palette when the recovery dialog appears", async () => {
     await mountAppWithApi();
     pressPaletteShortcut("P");
     await settle();
-    expect(
-      document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
-    ).not.toBeNull();
+    expect(queryPaletteInput()).not.toBeNull();
 
     mocks.pickFolder.mockResolvedValue({ path: "/notes", canceled: false });
     mocks.openFolder.mockResolvedValue(folder("/notes"));
-    mocks.listRecovery.mockResolvedValue({
-      items: [recoveryItem()],
-      otherFolders: 0,
-    });
+    mocks.listRecovery.mockResolvedValue({ items: [recoveryItem()], otherFolders: 0 });
     await appState.exposedApp!.value.chooseFolder();
     await settle();
 
     expect(dialog()?.textContent).toContain("发现未保存的内容");
-    expect(
-      document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
-    ).toBeNull();
+    expect(queryPaletteInput()).toBeNull();
   });
 
   it("does not open the palette while recovery is being listed", async () => {
     mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
     mocks.openFolder.mockResolvedValue(folder("/notes"));
-    const pending = deferred<{
-      items: import("./services/backend").RecoveryItem[];
-      otherFolders: number;
-    }>();
+    const pending = deferred<{ items: RecoveryItem[]; otherFolders: number }>();
     mocks.listRecovery.mockReturnValue(pending.promise);
 
     await mountAppWithApi();
     appState.exposedApp!.value.openCommandPalette("command");
     await settle();
-    expect(
-      document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
-    ).toBeNull();
+    expect(queryPaletteInput()).toBeNull();
 
     pending.resolve({ items: [], otherFolders: 0 });
     await settle();
@@ -214,42 +161,24 @@ describe("crash recovery", () => {
     await mountAppWithApi();
     mocks.pickFolder.mockResolvedValue({ path: "/notes", canceled: false });
     mocks.openFolder.mockResolvedValue(folder("/notes"));
-    mocks.listRecovery.mockResolvedValue({
-      items: [recoveryItem()],
-      otherFolders: 0,
-    });
+    mocks.listRecovery.mockResolvedValue({ items: [recoveryItem()], otherFolders: 0 });
     await appState.exposedApp!.value.chooseFolder();
     await settle();
     expect(dialog()).not.toBeNull();
 
-    const querySelector = vi
-      .spyOn(document, "querySelector")
-      .mockReturnValue(null);
+    const querySelector = vi.spyOn(document, "querySelector").mockReturnValue(null);
     appState.exposedApp!.value.openCommandPalette("command");
     querySelector.mockRestore();
     await settle();
 
     expect(dialog()).not.toBeNull();
-    expect(
-      document.querySelector('[role="combobox"][aria-label^="命令面板"]'),
-    ).toBeNull();
+    expect(queryPaletteInput()).toBeNull();
   });
 
   it("marks changed and missing copies instead of a word difference", async () => {
     await mountWithRecovery([
-      recoveryItem({
-        id: "1111111111111111",
-        path: "b.md",
-        name: "b.md",
-        diskState: "changed",
-      }),
-      recoveryItem({
-        id: "2222222222222222",
-        path: "c.md",
-        name: "c.md",
-        diskState: "missing",
-        diskText: "",
-      }),
+      recoveryItem({ id: "1111111111111111", path: "b.md", diskState: "changed" }),
+      recoveryItem({ id: "2222222222222222", path: "c.md", diskState: "missing", diskText: "" }),
     ]);
     const text = dialog()?.textContent ?? "";
     expect(text).toContain("磁盘上的文件已更改");
@@ -262,9 +191,7 @@ describe("crash recovery", () => {
     await mountWithRecovery([recoveryItem()]);
 
     expect(dialogButton("全部恢复").className).toContain("button-primary");
-    expect(dialogButton("全部恢复").className).not.toContain(
-      "border-[var(--accent-primary)]",
-    );
+    expect(dialogButton("全部恢复").className).not.toContain("border-[var(--accent-primary)]");
     expect(dialogButton("逐个查看").className).toContain("button-secondary");
     dialogButton("全部恢复").click();
     await settle();
@@ -275,17 +202,12 @@ describe("crash recovery", () => {
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
     expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# A\nmore\n", 1);
-    expect(mocks.deleteRecovery).toHaveBeenCalledWith(
-      "0123456789abcdef",
-      1,
-    );
+    expect(mocks.deleteRecovery).toHaveBeenCalledWith("0123456789abcdef", 1);
   });
 
   it("keeps changed copies from being saved automatically", async () => {
     vi.useFakeTimers();
-    await mountWithRecovery([
-      recoveryItem({ diskState: "changed", diskText: "# Disk\n" }),
-    ]);
+    await mountWithRecovery([recoveryItem({ diskState: "changed", diskText: "# Disk\n" })]);
 
     dialogButton("全部恢复").click();
     await settle();
@@ -304,23 +226,16 @@ describe("crash recovery", () => {
     button("载入磁盘版本").click();
     await settle();
     expect(editorView().state.doc.toString()).toBe("# Disk\n");
-    expect(mocks.deleteRecovery).toHaveBeenCalledWith(
-      "0123456789abcdef",
-      1,
-    );
+    expect(mocks.deleteRecovery).toHaveBeenCalledWith("0123456789abcdef", 1);
   });
 
   it("restores a deleted file and reaches the delete banner", async () => {
     vi.useFakeTimers();
-    await mountWithRecovery([
-      recoveryItem({ diskState: "missing", diskText: "" }),
-    ]);
+    await mountWithRecovery([recoveryItem({ diskState: "missing", diskText: "" })]);
 
     dialogButton("全部恢复").click();
     await settle();
-    expect(appState.host.textContent).toContain(
-      "此文件已在磁盘上被删除或移走",
-    );
+    expect(appState.host.textContent).toContain("此文件已在磁盘上被删除或移走");
     await vi.advanceTimersByTimeAsync(3000);
     expect(mocks.writeFile).not.toHaveBeenCalled();
 
@@ -331,10 +246,7 @@ describe("crash recovery", () => {
 
   it("reviews copies behind the restored banner and keeps them on request", async () => {
     vi.useFakeTimers();
-    await mountWithRecovery([recoveryItem()]);
-
-    dialogButton("逐个查看").click();
-    await settle();
+    await mountReviewedRecovery();
     expect(dialog()).toBeNull();
     expect(appState.host.textContent).toContain("这是恢复的内容");
     expect(appState.host.textContent).toContain("保留恢复内容");
@@ -345,17 +257,12 @@ describe("crash recovery", () => {
     button("保留恢复内容").click();
     await settle();
     expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# A\nmore\n", 1);
-    expect(mocks.deleteRecovery).toHaveBeenCalledWith(
-      "0123456789abcdef",
-      1,
-    );
+    expect(mocks.deleteRecovery).toHaveBeenCalledWith("0123456789abcdef", 1);
   });
 
   it("treats Esc as review without writing", async () => {
     await mountWithRecovery([recoveryItem()]);
-    document.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    );
+    pressEscape(document);
     await settle();
     expect(dialog()).toBeNull();
     expect(appState.host.textContent).toContain("这是恢复的内容");
@@ -366,39 +273,33 @@ describe("crash recovery", () => {
 
   it("discards only the listed copies", async () => {
     await mountWithRecovery([
-      recoveryItem({ id: "1111111111111111", path: "b.md", name: "b.md" }),
-      recoveryItem({ id: "2222222222222222", path: "c.md", name: "c.md" }),
+      recoveryItem({ id: "1111111111111111", path: "b.md" }),
+      recoveryItem({ id: "2222222222222222", path: "c.md" }),
     ]);
     dialogButton("全部丢弃").click();
     await settle();
-    expect(mocks.discardRecovery).toHaveBeenCalledWith(
-      ["1111111111111111", "2222222222222222"],
-      1,
-    );
+    expect(mocks.discardRecovery).toHaveBeenCalledWith(["1111111111111111", "2222222222222222"], 1);
     expect(mocks.writeFile).not.toHaveBeenCalled();
   });
 
   it("re-authorizes a single file through its copy", async () => {
     vi.useFakeTimers();
-    const item = recoveryItem({
-      id: "3333333333333333",
-      kind: "single",
-      root: "",
-      path: "/tmp/note.md",
-      name: "note.md",
-      diskText: "old\n",
-      text: "new\n",
-    });
-    await mountWithRecovery([item]);
+    await mountWithRecovery([
+      recoveryItem({
+        id: "3333333333333333",
+        kind: "single",
+        root: "",
+        path: "/tmp/note.md",
+        name: "note.md",
+        diskText: "old\n",
+        text: "new\n",
+      }),
+    ]);
 
     dialogButton("全部恢复").click();
     await settle();
-    expect(mocks.restoreRecoverySingleFile).toHaveBeenCalledWith(
-      "3333333333333333",
-    );
-    expect(appState.host.querySelector('[role="tab"]')?.textContent).toContain(
-      "note.md",
-    );
+    expect(mocks.restoreRecoverySingleFile).toHaveBeenCalledWith("3333333333333333");
+    expect(appState.host.querySelector('[role="tab"]')?.textContent).toContain("note.md");
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
     expect(mocks.writeSingleFile).toHaveBeenCalledWith("/tmp/note.md", "new\n");
@@ -455,10 +356,7 @@ describe("crash recovery", () => {
     await settle();
     expect(mocks.saveRecovery).toHaveBeenCalled();
 
-    tabNamed("a.md")
-      .querySelector<HTMLButtonElement>('button[aria-label^="关闭"]')
-      ?.click();
-    await settle();
+    await closeTabNamed("a.md");
     expect(dialog()?.textContent).toContain("放弃更改并关闭");
     dialogButton("放弃更改并关闭").click();
     await settle();
@@ -470,24 +368,10 @@ describe("crash recovery", () => {
     await openFile();
     mocks.listRecovery.mockImplementation(async (generation: number) =>
       generation === 2
-        ? {
-            items: [
-              recoveryItem({
-                root: "/second",
-                path: "b.md",
-                name: "b.md",
-              }),
-            ],
-            otherFolders: 0,
-          }
+        ? { items: [recoveryItem({ root: "/second", path: "b.md" })], otherFolders: 0 }
         : { items: [], otherFolders: 0 },
     );
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
-    mocks.openFolder.mockResolvedValue(folder("/second", 2));
-    sidebarButton("切换文件夹").click();
-    await settle();
-    dialogButton("切换").click();
-    await settle();
+    await triggerFolderSwitch("/second", "切换");
     expect(dialog()?.textContent).toContain("发现未保存的内容");
     expect(dialog()?.textContent).toContain("b.md");
   });
@@ -505,9 +389,7 @@ describe("crash recovery", () => {
   });
 
   it("does not rewrite an untouched restored copy when the window closes", async () => {
-    await mountWithRecovery([recoveryItem()]);
-    dialogButton("逐个查看").click();
-    await settle();
+    await mountReviewedRecovery();
     mocks.saveRecovery.mockClear();
 
     await appState.closeHandler?.(9);
@@ -537,9 +419,7 @@ describe("crash recovery", () => {
       active: "a.md",
     });
     appState.openFileText = "# Disk\n";
-    await mountWithRecovery([
-      recoveryItem({ diskText: "# Disk\n", text: "# Disk\nrecovered\n" }),
-    ]);
+    await mountWithRecovery([recoveryItem({ diskText: "# Disk\n", text: "# Disk\nrecovered\n" })]);
     appState.openFileText = "# Pulled\n";
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
     await settle();
@@ -554,9 +434,7 @@ describe("crash recovery", () => {
   });
 
   it("rechecks before keeping restored content", async () => {
-    await mountWithRecovery([recoveryItem()]);
-    dialogButton("逐个查看").click();
-    await settle();
+    await mountReviewedRecovery();
     mocks.listRecovery.mockResolvedValue({
       items: [recoveryItem({ diskState: "changed", diskText: "# New\n" })],
       otherFolders: 0,
@@ -570,102 +448,61 @@ describe("crash recovery", () => {
 
   it("writes reviewed edits when List only reports a lost baseline hash", async () => {
     vi.useFakeTimers();
-    await mountWithRecovery([recoveryItem()]);
-    dialogButton("逐个查看").click();
-    await settle();
+    await mountReviewedRecovery();
     replaceEditorText("# A\nmore!\n");
     await vi.advanceTimersByTimeAsync(2000);
     await settle();
     expect(mocks.saveRecovery).toHaveBeenCalledWith(
-      expect.objectContaining({
-        text: "# A\nmore!\n",
-        baselineUnconfirmed: true,
-      }),
+      expect.objectContaining({ text: "# A\nmore!\n", baselineUnconfirmed: true }),
       1,
     );
 
     mocks.listRecovery.mockResolvedValue({
-      items: [
-        recoveryItem({
-          text: "# A\nmore!\n",
-          diskText: "# A\n",
-          diskState: "changed",
-        }),
-      ],
+      items: [recoveryItem({ text: "# A\nmore!\n", diskText: "# A\n", diskState: "changed" })],
       otherFolders: 0,
     });
     button("保留恢复内容").click();
     await settle();
-    expect(appState.host.textContent).not.toContain(
-      "此文件已在 Nicole 之外被修改",
-    );
-    expect(mocks.writeFile).toHaveBeenCalledWith(
-      "a.md",
-      "# A\nmore!\n",
-      1,
-    );
+    expect(appState.host.textContent).not.toContain("此文件已在 Nicole 之外被修改");
+    expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# A\nmore!\n", 1);
   });
 
   it("reports a real disk change after editing a reviewed copy", async () => {
     vi.useFakeTimers();
-    await mountWithRecovery([recoveryItem()]);
-    dialogButton("逐个查看").click();
-    await settle();
+    await mountReviewedRecovery();
     replaceEditorText("# A\nmore!\n");
     await vi.advanceTimersByTimeAsync(2000);
     await settle();
 
     mocks.listRecovery.mockResolvedValue({
-      items: [
-        recoveryItem({
-          text: "# A\nmore!\n",
-          diskText: "# Disk\n",
-          diskState: "changed",
-        }),
-      ],
+      items: [recoveryItem({ text: "# A\nmore!\n", diskText: "# Disk\n", diskState: "changed" })],
       otherFolders: 0,
     });
     button("保留恢复内容").click();
     await settle();
-    expect(appState.host.textContent).toContain(
-      "此文件已在 Nicole 之外被修改",
-    );
+    expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
     expect(mocks.writeFile).not.toHaveBeenCalled();
   });
 
   it("does not save over a watcher update while rechecking restored content", async () => {
-    await mountWithRecovery([recoveryItem()]);
-    dialogButton("逐个查看").click();
-    await settle();
+    await mountReviewedRecovery();
 
-    const pending = deferred<{
-      items: import("./services/backend").RecoveryItem[];
-      otherFolders: number;
-    }>();
+    const pending = deferred<{ items: RecoveryItem[]; otherFolders: number }>();
     mocks.listRecovery.mockReturnValueOnce(pending.promise);
     button("保留恢复内容").click();
     await settle();
 
     appState.watchEvents?.([{ op: "write", path: "a.md", isDir: false }]);
     await settle();
-    pending.resolve({
-      items: [recoveryItem({ diskState: "changed" })],
-      otherFolders: 0,
-    });
+    pending.resolve({ items: [recoveryItem({ diskState: "changed" })], otherFolders: 0 });
     await settle();
 
     expect(mocks.writeFile).not.toHaveBeenCalled();
-    expect(appState.host.textContent).toContain(
-      "此文件已在 Nicole 之外被修改",
-    );
+    expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
   });
 
   it("does not write when rechecking makes the copy unrestorable", async () => {
-    await mountWithRecovery([
-      recoveryItem({ text: "# A\nmore\n", diskText: "" }),
-    ]);
-    dialogButton("逐个查看").click();
-    await settle();
+    await mountReviewedRecovery([recoveryItem({ text: "# A\nmore\n", diskText: "" })]);
 
     mocks.listRecovery.mockResolvedValue({
       items: [
@@ -681,9 +518,7 @@ describe("crash recovery", () => {
     });
     button("保留恢复内容").click();
     await settle();
-    expect(appState.host.textContent).toContain(
-      "此文件已在 Nicole 之外被修改",
-    );
+    expect(appState.host.textContent).toContain("此文件已在 Nicole 之外被修改");
     expect(mocks.writeFile).not.toHaveBeenCalled();
   });
 
@@ -719,10 +554,7 @@ describe("crash recovery", () => {
     appState.watchEvents?.([{ op: "remove", path: "a.md", isDir: false }]);
     await settle();
     expect(mocks.saveRecovery).toHaveBeenCalledWith(
-      expect.objectContaining({
-        text: "# A\nchanged\n",
-        baselineUnconfirmed: true,
-      }),
+      expect.objectContaining({ text: "# A\nchanged\n", baselineUnconfirmed: true }),
       1,
     );
   });
@@ -741,15 +573,9 @@ describe("crash recovery", () => {
     mocks.saveRecovery.mockClear();
     appState.watchEvents?.([{ op: "rename", oldPath: "a.md", path: "b.md", isDir: false }]);
     await settle();
-    expect(mocks.deleteRecovery).toHaveBeenCalledWith(
-      "0123456789abcdef",
-      1,
-    );
+    expect(mocks.deleteRecovery).toHaveBeenCalledWith("0123456789abcdef", 1);
     expect(mocks.saveRecovery).toHaveBeenCalledWith(
-      expect.objectContaining({
-        path: "b.md",
-        text: "# A\nchanged\n",
-      }),
+      expect.objectContaining({ path: "b.md", text: "# A\nchanged\n" }),
       1,
     );
     expect(appState.host.querySelector('[role="tab"]')?.textContent).toContain("b.md");
@@ -763,10 +589,7 @@ describe("crash recovery", () => {
     replaceEditorText("# Single changed\n");
     await settle();
 
-    mocks.listRecovery.mockResolvedValue({
-      items: [recoveryItem()],
-      otherFolders: 0,
-    });
+    mocks.listRecovery.mockResolvedValue({ items: [recoveryItem()], otherFolders: 0 });
     mocks.openFolder.mockResolvedValue(folder("/notes", 1));
     button("打开文件夹").click();
     await settle();
@@ -774,10 +597,7 @@ describe("crash recovery", () => {
 
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
-    expect(mocks.writeSingleFile).toHaveBeenCalledWith(
-      "/tmp/single.md",
-      "# Single changed\n",
-    );
+    expect(mocks.writeSingleFile).toHaveBeenCalledWith("/tmp/single.md", "# Single changed\n");
   });
 
   it("does not save a listed file while the dialog is open", async () => {
@@ -865,9 +685,7 @@ describe("crash recovery", () => {
     await openFile();
     const first = deferred<void>();
     const second = deferred<void>();
-    mocks.writeFile
-      .mockReturnValueOnce(first.promise)
-      .mockReturnValue(second.promise);
+    mocks.writeFile.mockReturnValueOnce(first.promise).mockReturnValue(second.promise);
     replaceEditorText("# First\n");
     await vi.advanceTimersByTimeAsync(2000);
     await settle();
@@ -880,9 +698,6 @@ describe("crash recovery", () => {
 
     second.resolve();
     await settle();
-    expect(mocks.deleteRecovery).toHaveBeenCalledWith(
-      "0123456789abcdef",
-      1,
-    );
+    expect(mocks.deleteRecovery).toHaveBeenCalledWith("0123456789abcdef", 1);
   });
 });

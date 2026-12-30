@@ -6,79 +6,38 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
-	"strings"
 	"syscall"
 	"testing"
 )
 
 func TestPasteImageFallsBackWhenHardLinksAreUnsupported(t *testing.T) {
-	root := t.TempDir()
-	mustWriteFile(t, filepath.Join(root, "chapter.md"), []byte("# Chapter"))
-	existing := []byte("existing image")
-	existingPath := filepath.Join(root, "assets", "image-20261101-120000.png")
-	mustWriteFile(t, existingPath, existing)
-	workspace := openTestWorkspace(t, root)
-
-	assets := testAssets(workspace, fakeClipboard{image: testPNG()})
-	assets.write = func(root *os.Root, target string, data []byte) error {
+	ws, root, gen := newTestWorkspace(t, map[string]string{
+		"chapter.md":                       "# Chapter",
+		"assets/image-20261101-120000.png": "existing image",
+	})
+	assets := testAssets(ws, fakeClipboard{image: testPNG()})
+	assets.write = func(r *os.Root, target string, data []byte) error {
 		hooks := defaultNewFileHooks()
-		hooks.link = func(*os.Root, string, string) error {
-			return syscall.ENOTSUP
-		}
-		return writeNewWorkspaceFileWithHooks(root, target, data, hooks)
+		hooks.link = func(*os.Root, string, string) error { return syscall.ENOTSUP }
+		return writeNewWorkspaceFileWithHooks(r, target, data, hooks)
 	}
 
-	images, err := assets.PasteImage("chapter.md", workspace.openGeneration())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(images) != 1 || images[0].Path != "assets/image-20261101-120000-2.png" {
-		t.Fatalf("PasteImage() = %+v, want the next suffix", images)
-	}
+	imgs := must2(assets.PasteImage("chapter.md", gen))(t)
+	requireTrue(t, len(imgs) == 1 && imgs[0].Path == "assets/image-20261101-120000-2.png", "imgs = %+v", imgs)
+	requireFileText(t, filepath.Join(root, "assets", "image-20261101-120000.png"), "existing image")
+	requireFileBytes(t, filepath.Join(root, "assets", "image-20261101-120000-2.png"), testPNG())
+	requireNoTempFiles(t, filepath.Join(root, "assets"))
 
-	data, err := os.ReadFile(existingPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(data, existing) {
-		t.Errorf("existing image = %q, want %q", data, existing)
-	}
-	data, err = os.ReadFile(filepath.Join(root, "assets", "image-20261101-120000-2.png"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(data, testPNG()) {
-		t.Errorf("fallback image = %q, want %q", data, testPNG())
-	}
-
-	entries, err := os.ReadDir(filepath.Join(root, "assets"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), tempFilePrefix) {
-			t.Errorf("fallback left temporary file %q", entry.Name())
-		}
-	}
-}
-
-func TestHardLinkUnsupportedErrors(t *testing.T) {
-	for _, test := range []struct {
-		name string
+	for _, tc := range []struct {
 		err  error
 		want bool
 	}{
-		{"not supported", syscall.ENOTSUP, true},
-		{"operation not supported", syscall.EOPNOTSUPP, true},
-		{"cross device", syscall.EXDEV, true},
-		{"permission", syscall.EPERM, true},
-		{"other", errors.New("not a link error"), false},
+		{syscall.ENOTSUP, true},
+		{syscall.EOPNOTSUPP, true},
+		{syscall.EXDEV, true},
+		{syscall.EPERM, true},
+		{errors.New("not a link error"), false},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := hardLinkUnsupported(test.err); got != test.want {
-				t.Errorf("hardLinkUnsupported(%v) = %v, want %v", test.err, got, test.want)
-			}
-		})
+		requireEqual(t, hardLinkUnsupported(tc.err), tc.want)
 	}
 }

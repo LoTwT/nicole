@@ -15,31 +15,20 @@ function headingsFor(doc: string) {
   return outlineHeadings(state.doc, extractHeadingsWithStatus(state).headings);
 }
 
+const headingTexts = (doc: string) => headingsFor(doc).map((h) => h.text);
+
 describe("outlineHeadings", () => {
   it("drops frontmatter and the single leading H1 article title", () => {
     const doc = [
-      "---",
-      "title: 文章",
-      "tags:",
-      "  - 随笔",
-      "---",
-      "",
-      "# 文章标题",
-      "",
-      "## 第一节",
-      "",
-      "### 细节",
-      "",
-      "```md",
-      "# 代码块里的标题",
-      "```",
-      "",
-      "#### 不显示",
-      "",
+      "---\ntitle: 文章\ntags:\n  - 随笔\n---\n",
+      "# 文章标题\n",
+      "## 第一节\n",
+      "### 细节\n",
+      "```md\n# 代码块里的标题\n```\n",
+      "#### 不显示\n",
     ].join("\n");
 
     const result = headingsFor(doc);
-
     expect(result.map((heading) => [heading.level, heading.text])).toEqual([
       [2, "第一节"],
       [3, "细节"],
@@ -49,23 +38,15 @@ describe("outlineHeadings", () => {
   });
 
   it("drops the article title when it is a Setext heading", () => {
-    const doc = ["文章标题", "========", "", "## 小节", ""].join("\n");
-    expect(headingsFor(doc).map((item) => item.text)).toEqual([
-      "小节",
-    ]);
+    expect(headingTexts("文章标题\n========\n\n## 小节\n")).toEqual(["小节"]);
   });
 
   it("keeps the only H1 when it is not the first non-empty body line", () => {
-    const doc = ["前言", "", "# 标题", "", "## 小节", ""].join("\n");
-    expect(headingsFor(doc).map((item) => item.text)).toEqual([
-      "标题",
-      "小节",
-    ]);
+    expect(headingTexts("前言\n\n# 标题\n\n## 小节\n")).toEqual(["标题", "小节"]);
   });
 
   it("keeps every H1 when the document has more than one", () => {
-    const doc = ["# 第一章", "", "# 第二章", "", "## 小节", ""].join("\n");
-    expect(headingsFor(doc).map((item) => item.text)).toEqual([
+    expect(headingTexts("# 第一章\n\n# 第二章\n\n## 小节\n")).toEqual([
       "第一章",
       "第二章",
       "小节",
@@ -73,40 +54,22 @@ describe("outlineHeadings", () => {
   });
 
   it("keeps a leading H1 when the opening fence is not frontmatter", () => {
-    const doc = ["---", "", "# 标题", "", "## 小节", ""].join("\n");
-    expect(headingsFor(doc).map((item) => item.text)).toEqual([
-      "标题",
-      "小节",
-    ]);
+    expect(headingTexts("---\n\n# 标题\n\n## 小节\n")).toEqual(["标题", "小节"]);
   });
 
   it("keeps an empty heading for the component to label", () => {
-    const doc = ["# 文章", "", "## #", ""].join("\n");
+    const doc = "# 文章\n\n## #\n";
     expect(headingsFor(doc)).toEqual([
       { level: 2, text: "", position: doc.indexOf("## #"), line: 3 },
     ]);
   });
 
   it("accepts a CodeMirror Text document directly without flattening to a string", () => {
-    const doc = [
-      "---",
-      "title: 笔记",
-      "---",
-      "",
-      "# 文章标题",
-      "",
-      "## 第一节",
-      "",
-      "### 子节",
-      "",
-    ].join("\n");
+    const doc = "---\ntitle: 笔记\n---\n\n# 文章标题\n\n## 第一节\n\n### 子节\n";
     const state = EditorState.create({ doc, extensions: [markdown()] });
     const extracted = extractHeadingsWithStatus(state).headings;
 
-    expect(outlineHeadings(state.doc, extracted).map((h) => h.text)).toEqual([
-      "第一节",
-      "子节",
-    ]);
+    expect(outlineHeadings(state.doc, extracted).map((h) => h.text)).toEqual(["第一节", "子节"]);
   });
 
   it("returns immediately without scanning lines when headings is empty", () => {

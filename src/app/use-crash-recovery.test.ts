@@ -3,10 +3,12 @@ import { computed, ref } from "vue";
 
 import type { RecoveryItem, RecoveryListing } from "../services/backend";
 import {
-  isEditableTab,
-  type DocumentTabModel,
-  type TabModel,
-} from "./tabs";
+  deferred,
+  flushMicrotasks,
+  makeDocTab as baseMakeDocTab,
+  makeRecoveryItem as baseMakeRecoveryItem,
+} from "../test-fixtures";
+import { isEditableTab, type DocumentTabModel, type TabModel } from "./tabs";
 import {
   needsRecoveryCopy,
   presentRecoveryItem,
@@ -15,71 +17,37 @@ import {
   type RecoveryBackend,
 } from "./use-crash-recovery";
 
-function deferred<T = void>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-function makeDocTab(
-  overrides: Partial<DocumentTabModel> = {},
-): DocumentTabModel {
-  return {
+const makeDocTab = (overrides: Partial<DocumentTabModel> = {}) =>
+  baseMakeDocTab({
     id: 1,
-    kind: "workspace",
     path: "notes/a.md",
-    name: "a.md",
     text: "edited",
     originalText: "disk",
-    lineEnding: "\n",
-    mixedLineEndings: false,
     savePhase: "editing",
-    saveError: null,
-    saveErrorDetail: null,
-    externalState: "none",
     revision: 1,
-    generation: 1,
-    restored: false,
-    recoveryId: null,
-    snapshot: null,
     ...overrides,
-  };
-}
+  });
 
-function makeRecoveryItem(overrides: Partial<RecoveryItem> = {}): RecoveryItem {
-  return {
+const makeRecoveryItem = (overrides: Partial<RecoveryItem> = {}) =>
+  baseMakeRecoveryItem({
     id: "rec-1",
-    kind: "workspace",
     root: "/ws",
     path: "notes/a.md",
-    name: "a.md",
-    lineEnding: "\n",
     savedAt: "2026-12-01T10:00:00Z",
     text: "recovered text",
     diskText: "disk text",
-    diskState: "same",
-    restorable: true,
     reason: "",
     ...overrides,
-  };
-}
+  });
 
-async function flushMicrotasks() {
-  for (let i = 0; i < 6; i += 1) {
-    await Promise.resolve();
-  }
-}
-
-function createHarness(options: {
-  tabs?: TabModel[];
-  activeTabId?: number | null;
-  workspace?: CrashRecoveryWorkspace | null;
-  backend?: Partial<RecoveryBackend>;
-} = {}) {
+function createHarness(
+  options: {
+    tabs?: TabModel[];
+    activeTabId?: number | null;
+    workspace?: CrashRecoveryWorkspace | null;
+    backend?: Partial<RecoveryBackend>;
+  } = {},
+) {
   const tabs = ref<TabModel[]>(options.tabs ?? []);
   const activeTabId = ref<number | null>(options.activeTabId ?? null);
   const workspace = ref<CrashRecoveryWorkspace | null>(
@@ -95,24 +63,24 @@ function createHarness(options: {
     saveRecovery: vi.fn().mockResolvedValue("rec-saved"),
     deleteRecovery: vi.fn().mockResolvedValue(undefined),
     discardRecovery: vi.fn().mockResolvedValue(undefined),
-    listRecovery: vi
-      .fn()
-      .mockResolvedValue({ items: [], otherFolders: 0 } satisfies RecoveryListing),
+    listRecovery: vi.fn().mockResolvedValue({ items: [], otherFolders: 0 } satisfies RecoveryListing),
     restoreRecoverySingleFile: vi.fn().mockResolvedValue(undefined),
     ...options.backend,
   };
 
-  const clearTabSaveTimers = vi.fn();
-  const scheduleAutosave = vi.fn();
-  const rescheduleDirtyTabs = vi.fn();
-  const saveTab = vi.fn().mockResolvedValue(true);
-  const replaceActiveEditorDocument = vi.fn();
-  const focusEditor = vi.fn();
-  const onBeforeShowDialog = vi.fn();
-  const showNotice = vi.fn();
-  const activateTab = vi.fn(async (id: number) => {
-    activeTabId.value = id;
-  });
+  const callbacks = {
+    activateTab: vi.fn(async (id: number) => {
+      activeTabId.value = id;
+    }),
+    clearTabSaveTimers: vi.fn(),
+    scheduleAutosave: vi.fn(),
+    rescheduleDirtyTabs: vi.fn(),
+    saveTab: vi.fn().mockResolvedValue(true),
+    replaceActiveEditorDocument: vi.fn(),
+    focusEditor: vi.fn(),
+    onBeforeShowDialog: vi.fn(),
+    showNotice: vi.fn(),
+  };
 
   const controller = useCrashRecovery({
     backend,
@@ -120,13 +88,9 @@ function createHarness(options: {
     activeTabId,
     currentMarkdown,
     workspace,
-    findTab: (id) =>
-      id === null ? null : (tabs.value.find((t) => t.id === id) ?? null),
+    findTab: (id) => (id === null ? null : (tabs.value.find((t) => t.id === id) ?? null)),
     findOpenTabForWorkspacePath: (_root, path) =>
-      tabs.value.find(
-        (t): t is DocumentTabModel =>
-          t.kind === "workspace" && t.path === path,
-      ),
+      tabs.value.find((t): t is DocumentTabModel => t.kind === "workspace" && t.path === path),
     makeMarkdownTab: (kind, path, name, text, opts) =>
       makeDocTab({
         id: nextId++,
@@ -140,33 +104,10 @@ function createHarness(options: {
     insertTab: (tab) => {
       tabs.value = [...tabs.value, tab];
     },
-    activateTab,
-    clearTabSaveTimers,
-    scheduleAutosave,
-    rescheduleDirtyTabs,
-    saveTab,
-    replaceActiveEditorDocument,
-    focusEditor,
-    onBeforeShowDialog,
-    showNotice,
+    ...callbacks,
   });
 
-  return {
-    controller,
-    backend,
-    tabs,
-    activeTabId,
-    workspace,
-    clearTabSaveTimers,
-    scheduleAutosave,
-    rescheduleDirtyTabs,
-    saveTab,
-    replaceActiveEditorDocument,
-    focusEditor,
-    onBeforeShowDialog,
-    showNotice,
-    activateTab,
-  };
+  return { controller, backend, tabs, activeTabId, workspace, ...callbacks };
 }
 
 describe("useCrashRecovery", () => {
@@ -175,28 +116,23 @@ describe("useCrashRecovery", () => {
   });
 
   it("identifies tabs needing recovery copies and formats dialog items", () => {
-    expect(needsRecoveryCopy(makeDocTab({ text: "a", originalText: "a" }))).toBe(
-      false,
-    );
+    expect(needsRecoveryCopy(makeDocTab({ text: "a", originalText: "a" }))).toBe(false);
     expect(
-      needsRecoveryCopy(
-        makeDocTab({ text: "a", originalText: "a", externalState: "deleted" }),
-      ),
+      needsRecoveryCopy(makeDocTab({ text: "a", originalText: "a", externalState: "deleted" })),
     ).toBe(true);
     expect(needsRecoveryCopy(makeDocTab({ kind: "preview" }))).toBe(false);
     expect(needsRecoveryCopy({ id: 9, kind: "settings" })).toBe(false);
 
-    expect(
-      presentRecoveryItem(
-        makeRecoveryItem({ restorable: false, reason: "符号链接" }),
-      ),
-    ).toMatchObject({ unable: true, note: "无法恢复（符号链接）" });
-    expect(
-      presentRecoveryItem(makeRecoveryItem({ diskState: "changed" })).note,
-    ).toBe("磁盘上的文件已更改");
-    expect(
-      presentRecoveryItem(makeRecoveryItem({ diskState: "missing" })).note,
-    ).toBe("文件已不存在");
+    expect(presentRecoveryItem(makeRecoveryItem({ restorable: false, reason: "符号链接" }))).toMatchObject({
+      unable: true,
+      note: "无法恢复（符号链接）",
+    });
+    expect(presentRecoveryItem(makeRecoveryItem({ diskState: "changed" })).note).toBe(
+      "磁盘上的文件已更改",
+    );
+    expect(presentRecoveryItem(makeRecoveryItem({ diskState: "missing" })).note).toBe(
+      "文件已不存在",
+    );
   });
 
   it("deduplicates identical writes, serializes queued writes, and tracks baselineUnconfirmed", async () => {
@@ -207,10 +143,7 @@ describe("useCrashRecovery", () => {
       .mockReturnValueOnce(firstWrite.promise)
       .mockReturnValueOnce(secondWrite.promise);
     const tab = makeDocTab({ id: 1, text: "v1", originalText: "v0" });
-    const { controller } = createHarness({
-      tabs: [tab],
-      backend: { saveRecovery },
-    });
+    const { controller } = createHarness({ tabs: [tab], backend: { saveRecovery } });
 
     controller.writeRecoveryCopy(1);
     tab.text = "v2";
@@ -249,10 +182,7 @@ describe("useCrashRecovery", () => {
       .mockReturnValueOnce(firstWrite.promise)
       .mockResolvedValueOnce("rec-deleted");
     const tab = makeDocTab({ id: 1, text: "v1", originalText: "v0" });
-    const { controller } = createHarness({
-      tabs: [tab],
-      backend: { saveRecovery },
-    });
+    const { controller } = createHarness({ tabs: [tab], backend: { saveRecovery } });
 
     controller.writeRecoveryCopy(1);
     expect(saveRecovery).toHaveBeenCalledTimes(1);
@@ -267,10 +197,7 @@ describe("useCrashRecovery", () => {
 
     expect(saveRecovery).toHaveBeenCalledTimes(2);
     expect(saveRecovery).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        text: "v1",
-        baselineUnconfirmed: true,
-      }),
+      expect.objectContaining({ text: "v1", baselineUnconfirmed: true }),
       1,
     );
     expect(tab.recoveryId).toBe("rec-deleted");
@@ -297,12 +224,7 @@ describe("useCrashRecovery", () => {
   it("waits for pending operations with timeout and resumes copies after pending deletes", async () => {
     vi.useFakeTimers();
     const deleteGate = deferred<void>();
-    const tab = makeDocTab({
-      id: 1,
-      text: "dirty",
-      originalText: "disk",
-      recoveryId: "rec-old",
-    });
+    const tab = makeDocTab({ id: 1, text: "dirty", originalText: "disk", recoveryId: "rec-old" });
     const { controller, backend } = createHarness({
       tabs: [tab],
       backend: {
@@ -331,40 +253,27 @@ describe("useCrashRecovery", () => {
 
   it("scans recovery copies, ignores stale generation, and discards cleanly", async () => {
     const listGate = deferred<RecoveryListing>();
-    const item = makeRecoveryItem();
-    const {
-      controller,
-      backend,
-      workspace,
-      onBeforeShowDialog,
-      rescheduleDirtyTabs,
-    } = createHarness({
-      backend: { listRecovery: vi.fn(() => listGate.promise) },
-    });
+    const { controller, backend, workspace, onBeforeShowDialog, rescheduleDirtyTabs } =
+      createHarness({ backend: { listRecovery: vi.fn(() => listGate.promise) } });
 
     const staleCheck = controller.maybeShowRecoveryDialog();
     expect(controller.recoveryChecking.value).toBe(true);
     workspace.value = { root: "/ws2", generation: 2 };
-    listGate.resolve({ items: [item], otherFolders: 1 });
+    listGate.resolve({ items: [makeRecoveryItem()], otherFolders: 1 });
     await staleCheck;
     expect(controller.recoveryDialog.value).toBeNull();
     expect(controller.recoveryChecking.value).toBe(false);
 
-    const wsItem = makeRecoveryItem({ root: "/ws2" });
     vi.mocked(backend.listRecovery).mockResolvedValueOnce({
-      items: [wsItem],
+      items: [makeRecoveryItem({ root: "/ws2" })],
       otherFolders: 2,
     });
     await controller.maybeShowRecoveryDialog();
 
     expect(onBeforeShowDialog).toHaveBeenCalledTimes(1);
     expect(controller.recoveryDialog.value?.otherFolders).toBe(2);
-    expect(
-      controller.tabInRecoveryDialog(makeDocTab({ path: "notes/a.md" })),
-    ).toBe(true);
-    expect(
-      controller.tabInRecoveryDialog(makeDocTab({ path: "notes/other.md" })),
-    ).toBe(false);
+    expect(controller.tabInRecoveryDialog(makeDocTab({ path: "notes/a.md" }))).toBe(true);
+    expect(controller.tabInRecoveryDialog(makeDocTab({ path: "notes/other.md" }))).toBe(false);
 
     let closed = false;
     const waitClosed = controller.waitForDialogClosed().then(() => {
@@ -398,18 +307,13 @@ describe("useCrashRecovery", () => {
       restorable: false,
       reason: "路径已失效",
     });
-    const listing: RecoveryListing = {
-      items: [sameItem, unableItem],
-      otherFolders: 0,
-    };
-    const {
-      controller,
-      tabs,
-      scheduleAutosave,
-      showNotice,
-      focusEditor,
-    } = createHarness({
-      backend: { listRecovery: vi.fn().mockResolvedValue(listing) },
+    const { controller, tabs, scheduleAutosave, showNotice, focusEditor } = createHarness({
+      backend: {
+        listRecovery: vi.fn().mockResolvedValue({
+          items: [sameItem, unableItem],
+          otherFolders: 0,
+        } satisfies RecoveryListing),
+      },
     });
 
     await controller.maybeShowRecoveryDialog();
@@ -443,23 +347,11 @@ describe("useCrashRecovery", () => {
         listRecovery: vi
           .fn()
           .mockResolvedValueOnce({
-            items: [
-              makeRecoveryItem({
-                id: "rec-1",
-                diskText: "disk-v2-changed",
-                diskState: "changed",
-              }),
-            ],
+            items: [makeRecoveryItem({ id: "rec-1", diskText: "disk-v2-changed", diskState: "changed" })],
             otherFolders: 0,
           })
           .mockResolvedValueOnce({
-            items: [
-              makeRecoveryItem({
-                id: "rec-1",
-                diskText: "disk-v1",
-                diskState: "same",
-              }),
-            ],
+            items: [makeRecoveryItem({ id: "rec-1", diskText: "disk-v1", diskState: "same" })],
             otherFolders: 0,
           }),
       },

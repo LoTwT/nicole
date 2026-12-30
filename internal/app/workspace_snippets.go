@@ -2,33 +2,24 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
 const (
-	snippetsParentDir = ".nicole"
-	snippetsDir       = "snippets"
-
-	snippetMaxFiles      = 100
-	snippetMaxFileBytes  = 64 * 1024
-	snippetMaxTotalBytes = 1024 * 1024
-
-	snippetIDPrefix = "snippet:"
+	snippetsParentDir, snippetsDir                             = ".nicole", "snippets"
+	snippetMaxFiles, snippetMaxFileBytes, snippetMaxTotalBytes = 100, 64 * 1024, 1 << 20
 )
 
-var (
-	errSnippetNotDir  = errors.New("workspace: snippet directory is not a regular folder")
-	errSnippetChanged = errors.New("workspace: snippet directory changed while reading")
-	errSnippetTooMany = errors.New("workspace: too many snippet files")
-)
+var errSnippetTooMany = errors.New("workspace: too many snippet files")
 
 type WorkspaceSnippet struct {
 	ID    string `json:"id"`
@@ -42,203 +33,139 @@ type WorkspaceSnippets struct {
 }
 
 func (w *Workspace) ListSnippets(generation int) (WorkspaceSnippets, error) {
-	root, err := w.currentRoot(generation)
-	if err != nil {
-		return WorkspaceSnippets{}, err
-	}
-	rootFS, err := os.OpenRoot(root)
-	if err != nil {
-		return WorkspaceSnippets{}, err
-	}
-	defer rootFS.Close()
+	return withRoot(w, generation, false, func(root string, rootFS *os.Root) (WorkspaceSnippets, error) {
+		snippets, warnings, err := listSnippetsFromRoot(rootFS, func() bool {
+			r, g := w.state.snapshot()
+			return r != root || g != generation
+		})
+		return WorkspaceSnippets{Snippets: append([]WorkspaceSnippet{}, snippets...), Warnings: append([]string{}, warnings...)}, err
+	})
+}
 
-	stop := func() bool {
-		currentRoot, currentGeneration := w.state.snapshot()
-		return currentRoot != root || currentGeneration != generation
+func openVerifiedSnippets(root *os.Root, maxFiles int, stop func() bool) (*os.Root, func(), []string, string, error) {
+	stopped := func() bool { return stop != nil && stop() }
+	var owned []*os.Root
+	closeAll := func() {
+		for i := len(owned) - 1; i >= 0; i-- {
+			_ = owned[i].Close()
+		}
 	}
-	snippets, warnings, err := listSnippetsFromRoot(rootFS, stop)
+	abort := func(st string, e error) (*os.Root, func(), []string, string, error) {
+		closeAll()
+		return nil, nil, nil, st, e
+	}
+	snippetsRoot, stage := root, ""
+	for _, name := range []string{snippetsParentDir, snippetsDir} {
+		if stage = strings.TrimPrefix(stage+"/"+name, "/"); stopped() {
+			return abort("", errWorkspaceChange)
+		}
+		next, err := openVerifiedDir(snippetsRoot, name)
+		if err == nil {
+			owned, snippetsRoot = append(owned, next), next
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return abort(stage, err)
+		} else if stopped() {
+			return abort("", errWorkspaceChange)
+		} else {
+			return abort("", nil)
+		}
+	}
+	if stopped() {
+		return abort("", errWorkspaceChange)
+	}
+	file, err := snippetsRoot.Open(".")
 	if err != nil {
-		return WorkspaceSnippets{}, err
+		return abort("read", err)
 	}
-	if snippets == nil {
-		snippets = []WorkspaceSnippet{}
+	defer file.Close()
+	var names []string
+	for {
+		if stopped() {
+			return abort("", errWorkspaceChange)
+		}
+		entries, readErr := file.ReadDir(64)
+		for _, entry := range entries {
+			if isMarkdownName(entry.Name()) {
+				if len(names) >= maxFiles {
+					return abort("read", errSnippetTooMany)
+				}
+				names = append(names, entry.Name())
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return abort("read", readErr)
+		}
 	}
-	if warnings == nil {
-		warnings = []string{}
+	if stopped() {
+		return abort("", errWorkspaceChange)
 	}
-	return WorkspaceSnippets{Snippets: snippets, Warnings: warnings}, nil
+	slices.Sort(names)
+	return snippetsRoot, closeAll, names, "", nil
 }
 
 func listSnippetsFromRoot(root *os.Root, stop func() bool) ([]WorkspaceSnippet, []string, error) {
-	parent, err := openSnippetDir(root, snippetsParentDir, stop)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, nil
-		}
-		if errors.Is(err, errWorkspaceChange) {
-			return nil, nil, err
-		}
-		return nil, []string{snippetDirWarning(err)}, nil
-	}
-	defer parent.Close()
-
-	snippetsRoot, err := openSnippetDir(parent, snippetsDir, stop)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, nil
-		}
-		if errors.Is(err, errWorkspaceChange) {
-			return nil, nil, err
-		}
-		return nil, []string{snippetDirWarning(err)}, nil
-	}
-	defer snippetsRoot.Close()
-
-	names, err := snippetFileNames(snippetsRoot, stop)
+	snippetsRoot, closeAll, names, _, err := openVerifiedSnippets(root, snippetMaxFiles, stop)
 	if err != nil {
 		if errors.Is(err, errWorkspaceChange) || errors.Is(err, errSearchStopped) {
 			return nil, nil, errWorkspaceChange
 		}
-		if errors.Is(err, errSnippetTooMany) {
-			return nil, []string{fmt.Sprintf(
-				"用户模板目录的 .md 文件超过 %d 个，未加载用户模板",
-				snippetMaxFiles,
-			)}, nil
+		dir := snippetsParentDir + "/" + snippetsDir
+		msg := fmt.Sprintf("无法读取用户模板目录 %s：%s", dir, err)
+		switch {
+		case errors.Is(err, errSnippetTooMany):
+			msg = fmt.Sprintf("用户模板目录的 .md 文件超过 %d 个，未加载用户模板", snippetMaxFiles)
+		case errors.Is(err, errVerifiedNotDir):
+			msg = fmt.Sprintf("用户模板目录 %s 不是普通文件夹，已忽略", dir)
+		case errors.Is(err, errVerifiedDirChanged):
+			msg = fmt.Sprintf("用户模板目录 %s 在读取期间发生变化，已忽略", dir)
+		case errors.Is(err, fs.ErrPermission):
+			msg = fmt.Sprintf("无法读取用户模板目录 %s（没有读取权限）", dir)
 		}
-		return nil, []string{snippetDirWarning(err)}, nil
+		return nil, []string{msg}, nil
 	}
-
-	snippets := make([]WorkspaceSnippet, 0, len(names))
-	warnings := make([]string, 0)
-	total := 0
+	if closeAll == nil {
+		return nil, nil, nil
+	}
+	defer closeAll()
+	snippets, total, warnings := make([]WorkspaceSnippet, 0, len(names)), 0, []string(nil)
 	for _, name := range names {
 		if stop() {
 			return nil, nil, errWorkspaceChange
 		}
 		data, err := readRegularFile(snippetsRoot, name, snippetMaxFileBytes, stop)
 		if err != nil {
-
 			if errors.Is(err, errWorkspaceChange) || errors.Is(err, errSearchStopped) {
 				return nil, nil, errWorkspaceChange
 			}
-			warnings = append(warnings, snippetFileWarning(name, err))
+			msg := fmt.Sprintf("无法读取用户模板“%s”：%s", name, err)
+			switch {
+			case errors.Is(err, errFileReadLimit):
+				msg = fmt.Sprintf("用户模板“%s”超过 %d KiB，已跳过", name, snippetMaxFileBytes/1024)
+			case errors.Is(err, errSearchSkip):
+				msg = fmt.Sprintf("用户模板“%s”是符号链接、不是普通文件或路径不安全，已跳过", name)
+			case errors.Is(err, fs.ErrNotExist):
+				msg = fmt.Sprintf("用户模板“%s”已不存在，已跳过", name)
+			case errors.Is(err, fs.ErrPermission):
+				msg = fmt.Sprintf("无法读取用户模板“%s”（没有读取权限），已跳过", name)
+			}
+			warnings = append(warnings, msg)
 			continue
 		}
-		data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
-		if !utf8.Valid(data) {
+		if data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}); !utf8.Valid(data) {
 			warnings = append(warnings, fmt.Sprintf("用户模板“%s”不是有效的 UTF-8 文本，已跳过", name))
 			continue
 		}
-
 		body := normalizeNewlines(string(data))
-		if total+len(body) > snippetMaxTotalBytes {
-			reason := fmt.Sprintf(
-				"用户模板正文合计超过 %d MiB，未加载用户模板",
-				snippetMaxTotalBytes/(1024*1024),
-			)
-			return nil, append([]string{reason}, warnings...), nil
+		if total += len(body); total > snippetMaxTotalBytes {
+			return nil, append([]string{fmt.Sprintf("用户模板正文合计超过 %d MiB，未加载用户模板", snippetMaxTotalBytes/(1024*1024))}, warnings...), nil
 		}
-		total += len(body)
-		label := strings.TrimSuffix(name, filepath.Ext(name))
-		if label == "" {
-			label = name
-		}
-		snippets = append(snippets, WorkspaceSnippet{
-			ID:    snippetIDPrefix + name,
-			Label: label,
-			Body:  body,
-		})
+		snippets = append(snippets, WorkspaceSnippet{ID: "snippet:" + name, Label: cmp.Or(strings.TrimSuffix(name, filepath.Ext(name)), name), Body: body})
 	}
-
 	if stop() {
 		return nil, nil, errWorkspaceChange
 	}
 	return snippets, warnings, nil
-}
-
-func openSnippetDir(parent *os.Root, name string, stop func() bool) (*os.Root, error) {
-	if stop() {
-		return nil, errWorkspaceChange
-	}
-	dir, err := openVerifiedDir(parent, name)
-	if err != nil {
-		switch {
-		case errors.Is(err, errVerifiedNotDir):
-			return nil, errSnippetNotDir
-		case errors.Is(err, errVerifiedDirChanged):
-			return nil, errSnippetChanged
-		default:
-			return nil, err
-		}
-	}
-	if stop() {
-		_ = dir.Close()
-		return nil, errWorkspaceChange
-	}
-	return dir, nil
-}
-
-func snippetFileNames(dir *os.Root, stop func() bool) ([]string, error) {
-	file, err := dir.Open(".")
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	names := make([]string, 0, 16)
-	for {
-		if stop() {
-			return nil, errWorkspaceChange
-		}
-		entries, readErr := file.ReadDir(64)
-		for _, entry := range entries {
-			if !isMarkdownName(entry.Name()) {
-				continue
-			}
-			if len(names) == snippetMaxFiles {
-				return nil, errSnippetTooMany
-			}
-			names = append(names, entry.Name())
-		}
-		if errors.Is(readErr, io.EOF) {
-			break
-		}
-		if readErr != nil {
-			return nil, readErr
-		}
-	}
-	sort.Strings(names)
-	return names, nil
-}
-
-func snippetDirWarning(err error) string {
-	switch {
-	case errors.Is(err, errSnippetNotDir):
-		return fmt.Sprintf("用户模板目录 %s/%s 不是普通文件夹，已忽略", snippetsParentDir, snippetsDir)
-	case errors.Is(err, errSnippetChanged):
-		return fmt.Sprintf("用户模板目录 %s/%s 在读取期间发生变化，已忽略", snippetsParentDir, snippetsDir)
-	case errors.Is(err, fs.ErrPermission):
-		return fmt.Sprintf("无法读取用户模板目录 %s/%s（没有读取权限）", snippetsParentDir, snippetsDir)
-	default:
-		return fmt.Sprintf("无法读取用户模板目录 %s/%s：%s", snippetsParentDir, snippetsDir, err)
-	}
-}
-
-func snippetFileWarning(name string, err error) string {
-	switch {
-	case errors.Is(err, errFileReadLimit):
-		return fmt.Sprintf(
-			"用户模板“%s”超过 %d KiB，已跳过",
-			name,
-			snippetMaxFileBytes/1024,
-		)
-	case errors.Is(err, errSearchSkip):
-		return fmt.Sprintf("用户模板“%s”是符号链接、不是普通文件或路径不安全，已跳过", name)
-	case errors.Is(err, fs.ErrNotExist):
-		return fmt.Sprintf("用户模板“%s”已不存在，已跳过", name)
-	case errors.Is(err, fs.ErrPermission):
-		return fmt.Sprintf("无法读取用户模板“%s”（没有读取权限），已跳过", name)
-	default:
-		return fmt.Sprintf("无法读取用户模板“%s”：%s", name, err)
-	}
 }

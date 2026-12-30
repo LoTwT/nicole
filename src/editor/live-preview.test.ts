@@ -1,92 +1,51 @@
 import { syntaxTreeAvailable } from "@codemirror/language";
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
+import type { CreateEditorOptions, EditorMode } from "./index";
 import {
-  createEditor,
-  type CreateEditorOptions,
-  type EditorHandle,
-  type EditorMode,
-} from "./index";
-import { until } from "./test-helpers";
-
-let parent: HTMLElement;
-let editor: EditorHandle | undefined;
+  dispatchComposition, mountEditor, nextFrame, setCaret, setSelection, until,
+} from "./test-helpers";
 
 async function mount(
   doc: string,
   mode: EditorMode = "live",
-  options: Partial<CreateEditorOptions> = {},
+  options: Partial<Omit<CreateEditorOptions, "parent">> = {},
 ) {
-  editor?.destroy();
-  editor = createEditor({ parent, doc, mode, ...options });
+  const editor = mountEditor({ doc, mode, ...options });
   await until(
-    () => syntaxTreeAvailable(editor!.view.state, doc.length),
+    () => syntaxTreeAvailable(editor.view.state, doc.length),
     "syntax tree to finish parsing",
   );
   return editor;
 }
 
-function lineText(view: EditorView, lineIndex = 0) {
-  const lines = view.contentDOM.querySelectorAll(".cm-line");
-  return lines[lineIndex]?.textContent ?? "";
-}
-
-function renderedText(view: EditorView) {
-  return view.contentDOM.textContent ?? "";
-}
-
-function images(view: EditorView) {
-  return view.contentDOM.querySelectorAll<HTMLImageElement>("img.cm-nicole-image");
-}
-
-function setCaret(view: EditorView, pos: number) {
-  view.dispatch({ selection: EditorSelection.cursor(pos) });
-}
-
-function setSelection(view: EditorView, anchor: number, head: number) {
-  view.dispatch({ selection: EditorSelection.range(anchor, head) });
-}
-
-async function settle() {
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-}
-
-beforeEach(() => {
-  document.body.innerHTML = '<div id="host"></div>';
-  parent = document.querySelector<HTMLElement>("#host")!;
-  parent.style.height = "600px";
-});
-
-afterEach(() => {
-  editor?.destroy();
-  editor = undefined;
-});
+const lineText = (view: EditorView, lineIndex = 0) =>
+  view.contentDOM.querySelectorAll(".cm-line")[lineIndex]?.textContent ?? "";
+const renderedText = (view: EditorView) => view.contentDOM.textContent ?? "";
+const images = (view: EditorView) =>
+  view.contentDOM.querySelectorAll<HTMLImageElement>("img.cm-nicole-image");
+const cdnImages = { resolveImage: (raw: string) => `https://cdn.example/${raw}` };
 
 describe("live preview element-level reveal", () => {
   it("reveals only the touched inline element among multiple elements on the same line", async () => {
     const line = "普通 **加粗** 和 *斜体* 与 `代码` 及 [链接](https://a.com) 还有 ~~删除~~ 末尾";
-    const instance = await mount(line);
-    const { view } = instance;
+    const { view } = await mount(line);
 
     setCaret(view, 1);
     expect(lineText(view)).toBe("普通 加粗 和 斜体 与 代码 及 链接 还有 删除 末尾");
 
-    setCaret(view, line.indexOf("加粗") + 1);
-    expect(lineText(view)).toBe("普通 **加粗** 和 斜体 与 代码 及 链接 还有 删除 末尾");
-
-    setCaret(view, line.indexOf("斜体") + 1);
-    expect(lineText(view)).toBe("普通 加粗 和 *斜体* 与 代码 及 链接 还有 删除 末尾");
-
-    setCaret(view, line.indexOf("代码") + 1);
-    expect(lineText(view)).toBe("普通 加粗 和 斜体 与 `代码` 及 链接 还有 删除 末尾");
-
-    setCaret(view, line.indexOf("链接") + 1);
-    expect(lineText(view)).toBe("普通 加粗 和 斜体 与 代码 及 [链接](https://a.com) 还有 删除 末尾");
-
-    setCaret(view, line.indexOf("删除") + 1);
-    expect(lineText(view)).toBe("普通 加粗 和 斜体 与 代码 及 链接 还有 ~~删除~~ 末尾");
+    for (const [needle, expected] of [
+      ["加粗", "普通 **加粗** 和 斜体 与 代码 及 链接 还有 删除 末尾"],
+      ["斜体", "普通 加粗 和 *斜体* 与 代码 及 链接 还有 删除 末尾"],
+      ["代码", "普通 加粗 和 斜体 与 `代码` 及 链接 还有 删除 末尾"],
+      ["链接", "普通 加粗 和 斜体 与 代码 及 [链接](https://a.com) 还有 删除 末尾"],
+      ["删除", "普通 加粗 和 斜体 与 代码 及 链接 还有 ~~删除~~ 末尾"],
+    ] as const) {
+      setCaret(view, line.indexOf(needle) + 1);
+      expect(lineText(view)).toBe(expected);
+    }
 
     setSelection(view, 0, line.indexOf("加粗") + 1);
     expect(lineText(view)).toBe("普通 **加粗** 和 斜体 与 代码 及 链接 还有 删除 末尾");
@@ -94,35 +53,27 @@ describe("live preview element-level reveal", () => {
 
   it("reveals on closed-interval edge boundaries and between adjacent elements", async () => {
     const doc = "前 **a**`b` 后";
-    const instance = await mount(doc);
-    const { view } = instance;
+    const { view } = await mount(doc);
     const firstStart = doc.indexOf("**a**");
     const boundary = doc.indexOf("`b`");
     const secondEnd = boundary + "`b`".length;
 
-    setCaret(view, firstStart - 1);
-    expect(lineText(view)).toBe("前 ab 后");
-
-    setCaret(view, firstStart);
-    expect(lineText(view)).toBe("前 **a**b 后");
-
-    setCaret(view, boundary);
-    expect(lineText(view)).toBe("前 **a**`b` 后");
-
-    setCaret(view, boundary + 1);
-    expect(lineText(view)).toBe("前 a`b` 后");
-
-    setCaret(view, secondEnd);
-    expect(lineText(view)).toBe("前 a`b` 后");
-
-    setCaret(view, secondEnd + 1);
-    expect(lineText(view)).toBe("前 ab 后");
+    for (const [pos, expected] of [
+      [firstStart - 1, "前 ab 后"],
+      [firstStart, "前 **a**b 后"],
+      [boundary, "前 **a**`b` 后"],
+      [boundary + 1, "前 a`b` 后"],
+      [secondEnd, "前 a`b` 后"],
+      [secondEnd + 1, "前 ab 后"],
+    ] as const) {
+      setCaret(view, pos);
+      expect(lineText(view)).toBe(expected);
+    }
   });
 
   it("reveals every element touched by multi-cursor selections while keeping others rendered", async () => {
     const doc = "前 **加粗** 中 `代码` 间 ~~删除~~ 后";
-    const instance = await mount(doc);
-    const { view } = instance;
+    const { view } = await mount(doc);
 
     view.dispatch({
       selection: EditorSelection.create([
@@ -130,7 +81,6 @@ describe("live preview element-level reveal", () => {
         EditorSelection.cursor(doc.indexOf("删除") + 1),
       ]),
     });
-
     expect(lineText(view)).toBe("前 **加粗** 中 代码 间 ~~删除~~ 后");
   });
 
@@ -145,10 +95,7 @@ describe("live preview element-level reveal", () => {
       "[普通 **加粗**](https://a.com)",
     ];
     const doc = `开头\n${cases.join("\n")}\n结尾`;
-    const instance = await mount(doc, "live", {
-      resolveImage: (raw) => `https://cdn.example/${raw}`,
-    });
-    const { view } = instance;
+    const { view } = await mount(doc, "live", cdnImages);
 
     setCaret(view, 0);
     expect(lineText(view, 1)).toBe("加粗链接");
@@ -157,50 +104,46 @@ describe("live preview element-level reveal", () => {
     expect(lineText(view, 7)).toBe("普通 加粗");
     expect(images(view)).toHaveLength(3);
 
-    const boldLinkOffset = doc.indexOf("**[加粗链接](https://a.com)**");
+    const boldLinkOffset = doc.indexOf(cases[0]!);
     setCaret(view, boldLinkOffset);
     expect(lineText(view, 1)).toBe("**加粗链接**");
     setCaret(view, boldLinkOffset + 4);
-    expect(lineText(view, 1)).toBe("**[加粗链接](https://a.com)**");
+    expect(lineText(view, 1)).toBe(cases[0]);
 
-    const linkBoldOffset = doc.indexOf("[**加粗链接**](https://a.com)");
+    const linkBoldOffset = doc.indexOf(cases[1]!);
     setCaret(view, linkBoldOffset + "[**加粗链接**](".length + 2);
     expect(lineText(view, 2)).toBe("[加粗链接](https://a.com)");
     setCaret(view, linkBoldOffset + 4);
-    expect(lineText(view, 2)).toBe("[**加粗链接**](https://a.com)");
+    expect(lineText(view, 2)).toBe(cases[1]);
 
-    const nestedEmphOffset = doc.indexOf("**外层 *内层* 外层**");
+    const nestedEmphOffset = doc.indexOf(cases[2]!);
     setCaret(view, nestedEmphOffset + 3);
     expect(lineText(view, 3)).toBe("**外层 内层 外层**");
     setCaret(view, nestedEmphOffset + "**外层 *".length + 1);
-    expect(lineText(view, 3)).toBe("**外层 *内层* 外层**");
+    expect(lineText(view, 3)).toBe(cases[2]);
 
-    const imgAltOffset = doc.indexOf("![*alt*](img.png)");
-    setCaret(view, imgAltOffset + 4);
-    expect(lineText(view, 4)).toBe("![*alt*](img.png)");
+    setCaret(view, doc.indexOf(cases[3]!) + 4);
+    expect(lineText(view, 4)).toBe(cases[3]);
     expect(images(view)).toHaveLength(2);
 
-    const linkedImgOffset = doc.indexOf("[![alt](img.png)](https://a.com)");
+    const linkedImgOffset = doc.indexOf(cases[4]!);
     setCaret(view, linkedImgOffset + "[![alt](img.png)](".length + 2);
     expect(images(view)).toHaveLength(3);
     expect(lineText(view, 5)).toBe("[](https://a.com)");
     setCaret(view, linkedImgOffset + 4);
     expect(images(view)).toHaveLength(2);
-    expect(lineText(view, 5)).toBe("[![alt](img.png)](https://a.com)");
+    expect(lineText(view, 5)).toBe(cases[4]);
 
-    const mixedLinkOffset = doc.indexOf("[普通 **加粗**](https://a.com)");
+    const mixedLinkOffset = doc.indexOf(cases[6]!);
     setCaret(view, mixedLinkOffset + 2);
     expect(lineText(view, 7)).toBe("[普通 加粗](https://a.com)");
     setCaret(view, mixedLinkOffset + "[普通 **".length + 1);
-    expect(lineText(view, 7)).toBe("[普通 **加粗**](https://a.com)");
+    expect(lineText(view, 7)).toBe(cases[6]);
   });
 
   it("reveals an inline image only when touched while keeping it rendered for text on the same line", async () => {
     const doc = "前文 ![配图](pic.png) 后文";
-    const instance = await mount(doc, "live", {
-      resolveImage: (raw) => `https://cdn.example/${raw}`,
-    });
-    const { view } = instance;
+    const { view } = await mount(doc, "live", cdnImages);
 
     setCaret(view, 1);
     expect(images(view)).toHaveLength(1);
@@ -218,21 +161,10 @@ describe("live preview element-level reveal", () => {
 
   it("keeps block prefixes line-level while inline elements on those lines remain element-level", async () => {
     const doc = [
-      "开头",
-      "# 标题 **加粗**",
-      "> 引用 **加粗**",
-      "",
-      "> [!NOTE] 提示 **加粗**",
-      "",
-      "- 普通 **加粗**",
-      "- [ ] 任务 **加粗**",
-      "---",
-      "```ts",
-      "const a = 1;",
-      "```",
+      "开头", "# 标题 **加粗**", "> 引用 **加粗**", "", "> [!NOTE] 提示 **加粗**", "",
+      "- 普通 **加粗**", "- [ ] 任务 **加粗**", "---", "```ts", "const a = 1;", "```",
     ].join("\n");
-    const instance = await mount(doc);
-    const { view } = instance;
+    const { view } = await mount(doc);
 
     setCaret(view, 0);
     expect(lineText(view, 1)).toBe("标题 加粗");
@@ -276,93 +208,63 @@ describe("live preview element-level reveal", () => {
 
   it("freezes element-level decorations during IME composition and rebuilds afterward", async () => {
     const doc = "前 **加粗** 后";
-    const instance = await mount(doc);
-    const { view } = instance;
+    const { view } = await mount(doc);
 
     setCaret(view, 0);
     expect(lineText(view)).toBe("前 加粗 后");
 
-    view.contentDOM.dispatchEvent(
-      new CompositionEvent("compositionstart", { bubbles: true }),
-    );
+    dispatchComposition(view, "compositionstart");
     expect(view.compositionStarted).toBe(true);
 
     setCaret(view, doc.indexOf("加粗") + 1);
-    await settle();
+    await nextFrame();
     expect(lineText(view)).toBe("前 加粗 后");
 
-    view.contentDOM.dispatchEvent(
-      new CompositionEvent("compositionend", { bubbles: true }),
-    );
+    dispatchComposition(view, "compositionend");
     expect(view.compositionStarted).toBe(false);
 
     view.dispatch({});
-    await settle();
+    await nextFrame();
     expect(lineText(view)).toBe("前 **加粗** 后");
   });
 
   it("keeps immersive and source modes unchanged when caret touches inline elements", async () => {
     const doc = "# 标题\n\n普通 **加粗** 和 `代码` 与 [链接](https://a.com) 及 ~~删除~~ ![图](a.png)";
-    const instance = await mount(doc, "immersive", {
-      resolveImage: (raw) => `https://cdn.example/${raw}`,
-    });
+    const instance = await mount(doc, "immersive", cdnImages);
     const { view } = instance;
 
     for (const needle of ["标题", "加粗", "代码", "链接", "删除"]) {
       setCaret(view, doc.indexOf(needle) + 1);
-      expect(renderedText(view)).not.toContain("# ");
-      expect(renderedText(view)).not.toContain("**");
-      expect(renderedText(view)).not.toContain("`");
-      expect(renderedText(view)).not.toContain("https://a.com");
-      expect(renderedText(view)).not.toContain("~~");
+      for (const hidden of ["# ", "**", "`", "https://a.com", "~~"]) {
+        expect(renderedText(view)).not.toContain(hidden);
+      }
       expect(images(view)).toHaveLength(1);
     }
 
     instance.setMode("source");
     setCaret(view, 0);
-    expect(renderedText(view)).toContain("# 标题");
-    expect(renderedText(view)).toContain("**加粗**");
-    expect(renderedText(view)).toContain("`代码`");
-    expect(renderedText(view)).toContain("[链接](https://a.com)");
-    expect(renderedText(view)).toContain("~~删除~~");
-    expect(renderedText(view)).toContain("![图](a.png)");
+    for (const raw of ["# 标题", "**加粗**", "`代码`", "[链接](https://a.com)", "~~删除~~", "![图](a.png)"]) {
+      expect(renderedText(view)).toContain(raw);
+    }
     expect(images(view)).toHaveLength(0);
   });
 
   it("handles multi-line inline elements with balanced link hiding and safe image fallback", async () => {
     const doc = [
-      "开头",
-      "**line 1",
-      "line 2**",
-      "",
-      "[line 1",
-      "line 2](https://a.com)",
-      "",
-      "[text](https://a.com",
-      '"title")',
-      "",
-      "[text](",
-      "https://a.com)",
-      "",
-      "![alt 1",
-      "alt 2](img.png)",
+      "开头", "**line 1", "line 2**", "", "[line 1", "line 2](https://a.com)", "",
+      "[text](https://a.com", '"title")', "", "[text](", "https://a.com)", "",
+      "![alt 1", "alt 2](img.png)",
     ].join("\n");
-    const instance = await mount(doc, "live", {
-      resolveImage: (raw) => `https://cdn.example/${raw}`,
-    });
-    const { view } = instance;
+    const { view } = await mount(doc, "live", cdnImages);
 
     setCaret(view, 0);
-    expect(lineText(view, 1)).toBe("line 1");
-    expect(lineText(view, 2)).toBe("line 2");
-    expect(lineText(view, 4)).toBe("line 1");
-    expect(lineText(view, 5)).toBe("line 2");
-    expect(lineText(view, 7)).toBe("[text](https://a.com");
-    expect(lineText(view, 8)).toBe('"title")');
-    expect(lineText(view, 10)).toBe("[text](");
-    expect(lineText(view, 11)).toBe("https://a.com)");
-    expect(lineText(view, 13)).toBe("![alt 1");
-    expect(lineText(view, 14)).toBe("alt 2](img.png)");
+    for (const [idx, expected] of [
+      [1, "line 1"], [2, "line 2"], [4, "line 1"], [5, "line 2"],
+      [7, "[text](https://a.com"], [8, '"title")'], [10, "[text]("], [11, "https://a.com)"],
+      [13, "![alt 1"], [14, "alt 2](img.png)"],
+    ] as const) {
+      expect(lineText(view, idx)).toBe(expected);
+    }
     expect(images(view)).toHaveLength(0);
 
     setCaret(view, doc.indexOf("**line 1") + 4);
@@ -387,13 +289,8 @@ describe("live preview element-level reveal", () => {
   });
 
   it("handles foldable callout header marker and element-level inline reveal on the same line", async () => {
-    const doc = [
-      "开头",
-      "> [!NOTE]+ 标题 **加粗**",
-      "> 正文",
-    ].join("\n");
-    const instance = await mount(doc);
-    const { view } = instance;
+    const doc = ["开头", "> [!NOTE]+ 标题 **加粗**", "> 正文"].join("\n");
+    const { view } = await mount(doc);
 
     setCaret(view, 0);
     const inactiveToggle = view.contentDOM.querySelector(".cm-nicole-callout-toggle");

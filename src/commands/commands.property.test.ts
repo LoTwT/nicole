@@ -1,8 +1,13 @@
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 
 import type { AppPlatform } from "../app/platform";
+import { createCommandKeymap } from "../editor/keymap";
+import { mountEditorHost, pressKey } from "../editor/test-helpers";
 import { forAll } from "../test-property";
 import { appCommands } from "./app";
+import { matchesRetiredAppShortcut } from "./keybinding";
 import {
   canCustomizeCommand,
   canonicalShortcut,
@@ -11,25 +16,19 @@ import {
   validateKeybinding,
   validatedKeybindings,
 } from "./keybinding-settings";
-import { matchesRetiredAppShortcut } from "./keybinding";
-import { commandRegistry } from "./registry";
+import { commandRegistry, formatKeyBinding, nativeAccelerator } from "./registry";
 import { normalizeSearchText, textMatchRank, type PinyinMatcher } from "./search";
 import { shortcutSections } from "./shortcuts";
 
+const PLATFORMS: readonly AppPlatform[] = ["macos", "windows", "linux"];
+
 describe("commands and keybinding historical-bug properties", () => {
   it("parseKeyString preserves dash and symbol keys across all platforms (E1a, E7)", () => {
-    const platforms: readonly AppPlatform[] = ["macos", "windows", "linux"];
     const keys = ["-", "=", "[", "]", "a", "k", "0", "9", "Enter", "Escape", "Tab", "ArrowUp"];
-    const modCombos = [
-      ["Mod"],
-      ["Mod", "Shift"],
-      ["Mod", "Alt"],
-      ["Ctrl", "Shift"],
-      ["Alt", "Shift"],
-    ];
+    const modCombos = [["Mod"], ["Mod", "Shift"], ["Mod", "Alt"], ["Ctrl", "Shift"], ["Alt", "Shift"]];
 
     forAll(200, 0x5ec4, (rng) => {
-      const platform = rng.pick(platforms);
+      const platform = rng.pick(PLATFORMS);
       const mods = rng.pick(modCombos);
       const key = rng.pick(keys);
       const raw = `${mods.join("-")}-${key}`;
@@ -40,42 +39,34 @@ describe("commands and keybinding historical-bug properties", () => {
         expect(parsed!.meta).toBe(platform === "macos");
         expect(parsed!.ctrl).toBe(platform !== "macos");
       }
-      const canonical = canonicalShortcut(raw, platform);
       if (!["Enter", "Escape", "Tab", "ArrowUp"].includes(key)) {
-        expect(canonical).not.toBeNull();
+        expect(canonicalShortcut(raw, platform)).not.toBeNull();
       }
     });
   });
 
   it("matchesRetiredAppShortcut cannot be spoofed by randomized override strings (E1b)", () => {
-    const platforms: readonly AppPlatform[] = ["macos", "windows", "linux"];
-    const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789:-[]{}\", ";
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789:-[]{}", ';
     try {
       forAll(120, 0xe1b2, (rng) => {
-        const platform = rng.pick(platforms);
-        const value = rng.pick([
-          "Mod-Alt-s",
-          "retired:app.save",
-          JSON.stringify({ retired: "app.save" }),
-          "",
-          rng.string(alphabet, 0, 24),
-        ]);
-        setCommandKeybindings({ "app.save": value });
+        const platform = rng.pick(PLATFORMS);
+        setCommandKeybindings({
+          "app.save": rng.pick([
+            "Mod-Alt-s",
+            "retired:app.save",
+            JSON.stringify({ retired: "app.save" }),
+            "",
+            rng.string(alphabet, 0, 24),
+          ]),
+        });
         const defaultSaveEvent = new KeyboardEvent("keydown", {
           key: "s",
           metaKey: platform === "macos",
           ctrlKey: platform !== "macos",
         });
+        expect(matchesRetiredAppShortcut(defaultSaveEvent, platform, appCommands)).toBe(true);
         expect(
-          matchesRetiredAppShortcut(defaultSaveEvent, platform, appCommands),
-        ).toBe(true);
-
-        const unrelatedEvent = new KeyboardEvent("keydown", {
-          key: "q",
-          altKey: true,
-        });
-        expect(
-          matchesRetiredAppShortcut(unrelatedEvent, platform, appCommands),
+          matchesRetiredAppShortcut(new KeyboardEvent("keydown", { key: "q", altKey: true }), platform, appCommands),
         ).toBe(false);
       });
     } finally {
@@ -84,29 +75,20 @@ describe("commands and keybinding historical-bug properties", () => {
   });
 
   it("shortcutSections partitions command IDs uniquely and never mutates non-customizable commands (#81d, #33)", () => {
-    const platforms: readonly AppPlatform[] = ["macos", "windows", "linux"];
     try {
       forAll(60, 0x81d4, (rng) => {
-        const platform = rng.pick(platforms);
+        const platform = rng.pick(PLATFORMS);
         const overrides: Record<string, string> = {};
         for (const cmd of commandRegistry) {
-          if (rng.bool(0.25)) {
-            overrides[cmd.id] = rng.pick(["Mod-Shift-y", "Mod-Alt-z", "Mod-c", ""]);
-          }
+          if (rng.bool(0.25)) overrides[cmd.id] = rng.pick(["Mod-Shift-y", "Mod-Alt-z", "Mod-c", ""]);
         }
         const valid = validatedKeybindings(overrides, commandRegistry, platform);
         for (const cmd of commandRegistry) {
-          if (!canCustomizeCommand(cmd.id)) {
-            expect(valid[cmd.id]).toBeUndefined();
-          }
-          if (cmd.requiresClosedTab) {
-            expect(cmd.requiresWorkspace).toBe(true);
-          }
+          if (!canCustomizeCommand(cmd.id)) expect(valid[cmd.id]).toBeUndefined();
+          if (cmd.requiresClosedTab) expect(cmd.requiresWorkspace).toBe(true);
         }
         setCommandKeybindings(valid);
-        const sections = shortcutSections(commandRegistry, platform, {
-          includeUnbound: rng.bool(),
-        });
+        const sections = shortcutSections(commandRegistry, platform, { includeUnbound: rng.bool() });
         const seenIds = new Set<string>();
         for (const section of sections) {
           for (const item of section.entries) {
@@ -123,28 +105,21 @@ describe("commands and keybinding historical-bug properties", () => {
   });
 
   it("validatedKeybindings always returns a conflict-free effective binding table (A8)", () => {
-    const platforms: readonly AppPlatform[] = ["macos", "windows", "linux"];
     const ids = ["format.bold", "format.italic", "format.code", "format.link", "app.save"];
     const candidateKeys = ["Mod-c", "Mod-v", "Mod-b", "Mod-i", "Mod-e", "Mod-k", "Mod-Shift-y", "Mod-Alt-u", ""];
 
     forAll(150, 0xa8d8, (rng) => {
-      const platform = rng.pick(platforms);
+      const platform = rng.pick(PLATFORMS);
       const raw: Record<string, string> = {};
-      for (const id of ids) {
-        if (rng.bool(0.6)) raw[id] = rng.pick(candidateKeys);
-      }
+      for (const id of ids) if (rng.bool(0.6)) raw[id] = rng.pick(candidateKeys);
       const valid = validatedKeybindings(raw, commandRegistry, platform);
       for (const [id, key] of Object.entries(valid)) {
         expect(validateKeybinding(id, key, valid, commandRegistry, platform)).toBeNull();
       }
     });
 
-    const regression = validatedKeybindings(
-      { "format.bold": "Mod-c", "format.italic": "Mod-b" },
-      commandRegistry,
-      "macos",
-    );
-    expect(regression).toEqual({});
+    expect(validatedKeybindings({ "format.bold": "Mod-c", "format.italic": "Mod-b" }, commandRegistry, "macos"))
+      .toEqual({});
   });
 
   it("textMatchRank short-circuit matches exact minimum rank across queries with pinyin matcher (Invariant B10)", () => {
@@ -191,9 +166,71 @@ describe("commands and keybinding historical-bug properties", () => {
       const label = rng.pick(labels);
       const query = normalizeSearchText(rng.pick(queries));
       const base = rng.pick([0, 2, 6]);
-      expect(textMatchRank(label, query, matcher, base)).toBe(
-        oracleRank(label, query, base),
-      );
+      expect(textMatchRank(label, query, matcher, base)).toBe(oracleRank(label, query, base));
     });
+  });
+
+  it("platform-specific q/h/m reservation, glyph-free nativeAccelerator Meta->Super distinction, and Mod-Space keymap execution hold (#113)", () => {
+    const unbindFindReplace = { "edit.find-replace": "" };
+    for (const letter of ["q", "h", "m"]) {
+      expect(validateKeybinding("format.bold", `Mod-${letter}`, unbindFindReplace, commandRegistry, "macos"))
+        .not.toBeNull();
+      expect(validateKeybinding("format.bold", `Mod-${letter}`, unbindFindReplace, commandRegistry, "windows"))
+        .toBeNull();
+      expect(validateKeybinding("format.bold", `Mod-${letter}`, unbindFindReplace, commandRegistry, "linux"))
+        .toBeNull();
+    }
+
+    const chords = [
+      "Mod-z", "Mod-Shift-z", "Mod-Alt-v", "Ctrl-z", "Meta-z", "Ctrl-Meta-s", "Alt-Shift-/", "Mod-Space",
+    ];
+    try {
+      forAll(120, 0x113a, (rng) => {
+        setCommandKeybindings({ "edit.undo": rng.pick(chords) });
+        const acc = nativeAccelerator(commandRegistry.find((c) => c.id === "edit.undo")!, rng.pick(PLATFORMS));
+        expect(acc).not.toBeNull();
+        expect(/[⌘⌥⌃⇧]/.test(acc!)).toBe(false);
+      });
+    } finally {
+      setCommandKeybindings({});
+    }
+
+    setCommandKeybindings({ "edit.undo": "Meta-z" });
+    try {
+      const undoCmd = commandRegistry.find((c) => c.id === "edit.undo")!;
+      expect(nativeAccelerator(undoCmd, "windows")).toBe("Super+z");
+      expect(nativeAccelerator(undoCmd, "linux")).toBe("Super+z");
+      expect(formatKeyBinding({ key: "Meta-z" }, "windows")).toBe("Win+Z");
+      expect(formatKeyBinding({ key: "Meta-z" }, "linux")).toBe("Super+Z");
+    } finally {
+      setCommandKeybindings({});
+    }
+
+    let fired = 0;
+    const view = new EditorView({
+      parent: mountEditorHost(""),
+      state: EditorState.create({
+        doc: "hello",
+        extensions: [
+          createCommandKeymap(
+            [{
+              id: "test.mod-space",
+              label: "Test Space",
+              group: "inline",
+              scope: "editor",
+              keys: [{ key: "Mod-Space" }],
+              run: () => ((fired += 1), true),
+            }],
+            "linux",
+          ),
+        ],
+      }),
+    });
+    try {
+      pressKey(view, " ", { ctrlKey: true });
+      expect(fired).toBe(1);
+    } finally {
+      view.destroy();
+    }
   });
 });

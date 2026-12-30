@@ -10,12 +10,8 @@ function rewrite(
   isDir = false,
 ) {
   return (
-    planLinkReferenceUpdates(
-      [{ path: source, content }],
-      oldPath,
-      newPath,
-      isDir,
-    )[0]?.updatedContent ?? content
+    planLinkReferenceUpdates([{ path: source, content }], oldPath, newPath, isDir)[0]
+      ?.updatedContent ?? content
   );
 }
 
@@ -32,9 +28,7 @@ describe("workspace link reference plans", () => {
     const text =
       '---\nurl: [x](target.md)\n---\n\n`[x](target.md)`\n\n```md\n[x](target.md)\n```\n\n<a href="target.md">text</a>\n\n[web](https://example.com/target.md) target.md\n';
     expect(rewrite(text)).toBe(text);
-    expect(rewrite("---\nurl: [x](target.md)")).toBe(
-      "---\nurl: [x](target.md)",
-    );
+    expect(rewrite("---\nurl: [x](target.md)")).toBe("---\nurl: [x](target.md)");
     expect(rewrite("---\ntext: |\n  ```\n---\n\n[x](target.md)")).toBe(
       "---\ntext: |\n  ```\n---\n\n[x](new%20name.md)",
     );
@@ -55,56 +49,30 @@ describe("workspace link reference plans", () => {
     expect(plan[1]!.updatedContent).toBe(
       "[same](../b.md) [out](../../outside.md) ![img](../../assets/a.png) [root](/renamed/b.md)",
     );
-    expect(
-      rewrite(
-        "[out](../target.md)",
-        "notes/source.md",
-        "notes",
-        "deep/notes",
-        true,
-      ),
-    ).toBe("[out](../../target.md)");
+    expect(rewrite("[out](../target.md)", "notes/source.md", "notes", "deep/notes", true)).toBe(
+      "[out](../../target.md)",
+    );
   });
 
   it("matches decoded escapes, angle spaces and encoded punctuation without changing fragment source", () => {
     expect(
-      rewrite(
-        '[x](target\\(1\\).md&#35;part "title")',
-        "notes/a.md",
-        "notes/target(1).md",
-        "notes/new[2].md",
-      ),
+      rewrite('[x](target\\(1\\).md&#35;part "title")', "notes/a.md", "notes/target(1).md", "notes/new[2].md"),
     ).toBe('[x](new%5B2%5D.md&#35;part "title")');
-    expect(
-      rewrite(
-        "[x](<target name.md>)",
-        "notes/a.md",
-        "notes/target name.md",
-        "notes/new.md",
-      ),
-    ).toBe("[x](<new.md>)");
-    expect(
-      rewrite(
-        "[x](target%23name.md#frag)",
-        "notes/a.md",
-        "notes/target#name.md",
-        "notes/a&b.md",
-      ),
-    ).toBe("[x](a%26b.md#frag)");
+    expect(rewrite("[x](<target name.md>)", "notes/a.md", "notes/target name.md", "notes/new.md")).toBe(
+      "[x](<new.md>)",
+    );
+    expect(rewrite("[x](target%23name.md#frag)", "notes/a.md", "notes/target#name.md", "notes/a&b.md")).toBe(
+      "[x](a%26b.md#frag)",
+    );
   });
 
   it("keeps unsupported or escaping paths and unrelated byte spellings untouched", () => {
     const source =
       "[x](../../../target.md) [x](bad%2Ftarget.md) [x](target.md?x=1) [x](C:/target.md) [x](#local)";
     expect(rewrite(source)).toBe(source);
-    expect(
-      rewrite(
-        "[x](./other%20file.md)",
-        "notes/source.md",
-        "notes/source.md",
-        "notes/renamed.md",
-      ),
-    ).toBe("[x](./other%20file.md)");
+    expect(rewrite("[x](./other%20file.md)", "notes/source.md", "notes/source.md", "notes/renamed.md")).toBe(
+      "[x](./other%20file.md)",
+    );
   });
 
   it("plans independent dirty overlays and returns original UTF-16 edit coordinates", () => {
@@ -116,29 +84,19 @@ describe("workspace link reference plans", () => {
       false,
     )[0]!;
     expect(update.content).toBe(dirty);
-    expect(dirty.slice(update.edits[0]!.from, update.edits[0]!.to)).toBe(
-      "target.md",
-    );
+    expect(dirty.slice(update.edits[0]!.from, update.edits[0]!.to)).toBe("target.md");
     expect(update.updatedContent).toBe("😀 unsaved [x](new.md)");
   });
 
   it("refuses to rewrite links toward hidden directories or node_modules while allowing dotfile markdown in visible folders", () => {
     expect(
-      planLinkReferenceUpdates(
-        [
-          {
-            path: "outside.md",
-            content:
-              "[file](notes/target.md) ![img](notes/target.md)\n\n[ref]: notes/target.md\n",
-          },
-        ],
+      rewrite(
+        "[file](notes/target.md) ![img](notes/target.md)\n\n[ref]: notes/target.md\n",
+        "outside.md",
         "notes/target.md",
         "notes/.target.md",
-        false,
-      )[0]?.updatedContent,
-    ).toBe(
-      "[file](notes/.target.md) ![img](notes/.target.md)\n\n[ref]: notes/.target.md\n",
-    );
+      ),
+    ).toBe("[file](notes/.target.md) ![img](notes/.target.md)\n\n[ref]: notes/.target.md\n");
 
     const movedDotfilePlan = planLinkReferenceUpdates(
       [
@@ -149,23 +107,19 @@ describe("workspace link reference plans", () => {
       "archive",
       true,
     );
-    expect(movedDotfilePlan[0]?.updatedContent).toBe(
-      "[draft](archive/.draft.md#sec)",
-    );
+    expect(movedDotfilePlan[0]?.updatedContent).toBe("[draft](archive/.draft.md#sec)");
     expect(movedDotfilePlan[1]?.newPath).toBe("archive/.draft.md");
-    expect(movedDotfilePlan[1]?.updatedContent).toBe(
-      "[out](../outside.md) [root](/archive/.draft.md)",
-    );
+    expect(movedDotfilePlan[1]?.updatedContent).toBe("[out](../outside.md) [root](/archive/.draft.md)");
 
+    const selfDoc = "[self](a.md) [root](/notes/sub/a.md)";
     expect(
       planLinkReferenceUpdates(
         [
           {
             path: "outside.md",
-            content:
-              "[in](notes/sub/a.md#frag) [root](/notes/sub/a.md) [dir](notes)",
+            content: "[in](notes/sub/a.md#frag) [root](/notes/sub/a.md) [dir](notes)",
           },
-          { path: "notes/sub/a.md", content: "[self](a.md) [root](/notes/sub/a.md)" },
+          { path: "notes/sub/a.md", content: selfDoc },
         ],
         "notes",
         ".notes",
@@ -174,26 +128,22 @@ describe("workspace link reference plans", () => {
     ).toEqual([
       {
         path: "notes/sub/a.md",
-        content: "[self](a.md) [root](/notes/sub/a.md)",
+        content: selfDoc,
         newPath: ".notes/sub/a.md",
         edits: [],
-        updatedContent: "[self](a.md) [root](/notes/sub/a.md)",
+        updatedContent: selfDoc,
       },
     ]);
 
     for (const hiddenOrExcluded of ["node_modules", "sub/node_modules", "NODE_MODULES", "sub/.archive"]) {
-      const updates = planLinkReferenceUpdates(
-        [
-          {
-            path: "outside.md",
-            content: "[in](notes/a.md) [dot](notes/.draft.md) [dir](notes)",
-          },
-        ],
-        "notes",
-        hiddenOrExcluded,
-        true,
-      );
-      expect(updates).toEqual([]);
+      expect(
+        planLinkReferenceUpdates(
+          [{ path: "outside.md", content: "[in](notes/a.md) [dot](notes/.draft.md) [dir](notes)" }],
+          "notes",
+          hiddenOrExcluded,
+          true,
+        ),
+      ).toEqual([]);
     }
 
     expect(

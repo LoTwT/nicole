@@ -1,22 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { deferred, flushMicrotasks } from "../test-fixtures";
 import { useOpeningGuard } from "./use-opening-guard";
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-async function flushMicrotasks() {
-  for (let i = 0; i < 6; i++) {
-    await Promise.resolve();
-  }
-}
 
 describe("useOpeningGuard", () => {
   afterEach(() => {
@@ -34,7 +19,6 @@ describe("useOpeningGuard", () => {
       .mockReturnValueOnce(secondBegin.promise)
       .mockReturnValueOnce(thirdBegin.promise);
     const settleOpeningGuard = vi.fn().mockResolvedValue(undefined);
-
     const guard = useOpeningGuard({ beginOpeningGuard, settleOpeningGuard });
 
     const first = guard.begin({ tabId: 1, root: "/ws", path: "a.png" });
@@ -69,7 +53,6 @@ describe("useOpeningGuard", () => {
     const pendingBegin = deferred<number>();
     const beginOpeningGuard = vi.fn(() => pendingBegin.promise);
     const settleOpeningGuard = vi.fn().mockResolvedValue(undefined);
-
     const guard = useOpeningGuard({ beginOpeningGuard, settleOpeningGuard });
 
     const handle = guard.begin({ tabId: 7, root: "/ws", path: "fast.txt" });
@@ -100,10 +83,7 @@ describe("useOpeningGuard", () => {
     });
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
 
-    const beginOpeningGuard = vi
-      .fn()
-      .mockResolvedValueOnce(501)
-      .mockResolvedValueOnce(502);
+    const beginOpeningGuard = vi.fn().mockResolvedValueOnce(501).mockResolvedValueOnce(502);
     const settleOpeningGuard = vi.fn().mockResolvedValue(undefined);
     const guard = useOpeningGuard({ beginOpeningGuard, settleOpeningGuard });
 

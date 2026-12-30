@@ -1,41 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppSettings } from "../services/backend";
+import { deferred, flushMicrotasks } from "../test-fixtures";
 import { defaultBackgroundSettings } from "./background";
-import {
-  useSettingsStore,
-  type SettingsBackend,
-  type SettingsStore,
-} from "./use-settings-store";
+import { useSettingsStore, type SettingsBackend, type SettingsStore } from "./use-settings-store";
+import { defaultWritingPreferences } from "./writing-preferences";
 
-function deferred<T = void>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
+function makeBackground(
+  imageFile: string,
+  detectedTheme: AppSettings["background"]["detectedTheme"],
+  overrides: Partial<AppSettings["background"]> = {},
+): AppSettings["background"] {
+  return { ...defaultBackgroundSettings(), imageFile, detectedTheme, ...overrides };
 }
 
 function makeSettings(overrides: Partial<AppSettings> = {}): AppSettings {
   return {
-    theme: "system",
-    codeTheme: "default",
-    background: defaultBackgroundSettings(),
-    editorMode: "live",
-    outlineVisible: false,
-    formatToolbarVisible: false,
-    uiFont: "",
-    readingFont: "",
-    codeFont: "",
-    showAllFiles: true,
-    hideMarkdownExtension: false,
+    theme: "system", codeTheme: "default", background: defaultBackgroundSettings(),
+    editorMode: "live", outlineVisible: false, formatToolbarVisible: false,
+    uiFont: "", readingFont: "", codeFont: "",
+    showAllFiles: true, hideMarkdownExtension: false,
     slashEnabled: { live: true, immersive: true, source: true },
-    sidebarWidth: 252,
-    recentFolders: [],
-    expandedFolders: {},
-    workspaceClosed: false,
+    sidebarWidth: 240, recentFolders: [], expandedFolders: {}, workspaceClosed: false,
     ...overrides,
   };
 }
@@ -44,20 +30,14 @@ function createFakeMatchMedia(initialMatches = false) {
   let matches = initialMatches;
   const listeners = new Set<(event: MediaQueryListEvent) => void>();
   const mql = {
-    get matches() {
-      return matches;
-    },
+    get matches() { return matches; },
     media: "(prefers-color-scheme: dark)",
-    addEventListener: vi.fn(
-      (_type: string, listener: (event: MediaQueryListEvent) => void) => {
-        listeners.add(listener);
-      },
-    ),
-    removeEventListener: vi.fn(
-      (_type: string, listener: (event: MediaQueryListEvent) => void) => {
-        listeners.delete(listener);
-      },
-    ),
+    addEventListener: vi.fn((_type: string, cb: (event: MediaQueryListEvent) => void) => {
+      listeners.add(cb);
+    }),
+    removeEventListener: vi.fn((_type: string, cb: (event: MediaQueryListEvent) => void) => {
+      listeners.delete(cb);
+    }),
   } as unknown as MediaQueryList;
 
   return {
@@ -66,9 +46,7 @@ function createFakeMatchMedia(initialMatches = false) {
     emit(next: boolean) {
       matches = next;
       const event = { matches: next } as MediaQueryListEvent;
-      for (const listener of [...listeners]) {
-        listener(event);
-      }
+      for (const listener of [...listeners]) listener(event);
     },
     listenerCount: () => listeners.size,
   };
@@ -78,85 +56,66 @@ function createMemoryStorage(initial: Record<string, string> = {}) {
   const map = new Map(Object.entries(initial));
   return {
     getItem: vi.fn((key: string) => map.get(key) ?? null),
-    removeItem: vi.fn((key: string) => {
-      map.delete(key);
-    }),
+    removeItem: vi.fn((key: string) => { map.delete(key); }),
     has: (key: string) => map.has(key),
   };
 }
 
+const VOID_BACKEND_SETTERS = [
+  "setTheme", "setCodeTheme", "setBackground", "setEditorMode", "setOutlineVisible",
+  "setFormatToolbarVisible", "setFonts", "setShowAllFiles", "setHideMarkdownExtension",
+  "setSlashEnabled", "setWritingPreferences",
+] as const;
+
 function createMockBackend(
   overrides: Partial<SettingsBackend> = {},
+  initial?: Partial<AppSettings>,
 ): SettingsBackend {
+  const setters = Object.fromEntries(
+    VOID_BACKEND_SETTERS.map((key) => [key, vi.fn().mockResolvedValue(undefined)]),
+  ) as unknown as Pick<SettingsBackend, (typeof VOID_BACKEND_SETTERS)[number]>;
   return {
-    getSettings: vi.fn().mockResolvedValue(makeSettings()),
+    ...setters,
+    getSettings: vi.fn().mockResolvedValue(makeSettings(initial)),
     migrateLegacyTheme: vi.fn().mockResolvedValue(makeSettings()),
-    setTheme: vi.fn().mockResolvedValue(undefined),
-    setCodeTheme: vi.fn().mockResolvedValue(undefined),
     pickBackgroundImage: vi.fn().mockResolvedValue({
       canceled: true,
       background: defaultBackgroundSettings(),
     }),
-    clearBackgroundImage: vi
-      .fn()
-      .mockResolvedValue(defaultBackgroundSettings()),
-    setBackground: vi.fn().mockResolvedValue(undefined),
-    setEditorMode: vi.fn().mockResolvedValue(undefined),
-    setOutlineVisible: vi.fn().mockResolvedValue(undefined),
-    setFormatToolbarVisible: vi.fn().mockResolvedValue(undefined),
-    setFonts: vi.fn().mockResolvedValue(undefined),
-    setShowAllFiles: vi.fn().mockResolvedValue(undefined),
-    setHideMarkdownExtension: vi.fn().mockResolvedValue(undefined),
-    setSlashEnabled: vi.fn().mockResolvedValue(undefined),
-    setWritingPreferences: vi.fn().mockResolvedValue(undefined),
+    clearBackgroundImage: vi.fn().mockResolvedValue(defaultBackgroundSettings()),
     ...overrides,
   };
-}
-
-async function flushMicrotasks() {
-  for (let i = 0; i < 20; i += 1) {
-    await Promise.resolve();
-  }
 }
 
 describe("useSettingsStore", () => {
   let stores: SettingsStore[] = [];
 
   function createStore(
-    options: Partial<Parameters<typeof useSettingsStore>[0]> = {},
+    options: Partial<Parameters<typeof useSettingsStore>[0]> & {
+      initial?: Partial<AppSettings>;
+    } = {},
   ) {
-    const backend = createMockBackend(options.backend);
+    const { initial, ...storeOptions } = options;
+    const backend = createMockBackend(storeOptions.backend, initial);
     const media = createFakeMatchMedia(false);
     const storage = createMemoryStorage();
-    const onError = vi.fn();
-    const onStartupSettings = vi.fn();
-    const onModeApplied = vi.fn();
-    const onSlashDisabledForActiveMode = vi.fn();
-    const onFormatToolbarShown = vi.fn();
+    const hooks = {
+      onError: vi.fn(),
+      onStartupSettings: vi.fn(),
+      onModeApplied: vi.fn(),
+      onSlashDisabledForActiveMode: vi.fn(),
+      onFormatToolbarShown: vi.fn(),
+    };
     const store = useSettingsStore({
       matchMedia: media.matchMedia,
       storage,
       icons: { dark: "/dark.png", light: "/light.png" },
-      onError,
-      onStartupSettings,
-      onModeApplied,
-      onSlashDisabledForActiveMode,
-      onFormatToolbarShown,
-      ...options,
+      ...hooks,
+      ...storeOptions,
       backend,
     });
     stores.push(store);
-    return {
-      store,
-      backend,
-      media,
-      storage,
-      onError,
-      onStartupSettings,
-      onModeApplied,
-      onSlashDisabledForActiveMode,
-      onFormatToolbarShown,
-    };
+    return { store, backend, media, storage, ...hooks };
   }
 
   beforeEach(() => {
@@ -167,31 +126,18 @@ describe("useSettingsStore", () => {
   });
 
   afterEach(() => {
-    for (const store of stores) {
-      store.dispose();
-    }
+    for (const store of stores) store.dispose();
     vi.useRealTimers();
   });
 
   it("hydrates settings, normalizes invalid values, and notifies startup/mode/slash hooks", async () => {
     const loaded = makeSettings({
-      theme: "dark",
-      editorMode: "source",
-      outlineVisible: true,
-      formatToolbarVisible: true,
-      showAllFiles: false,
-      hideMarkdownExtension: true,
-      uiFont: "Inter",
-      readingFont: "Georgia",
-      codeFont: "JetBrains Mono",
+      theme: "dark", editorMode: "source", outlineVisible: true, formatToolbarVisible: true,
+      showAllFiles: false, hideMarkdownExtension: true,
+      uiFont: "Inter", readingFont: "Georgia", codeFont: "JetBrains Mono",
       slashEnabled: { live: true, immersive: true, source: false },
     });
-    const {
-      store,
-      onStartupSettings,
-      onModeApplied,
-      onSlashDisabledForActiveMode,
-    } = createStore({
+    const { store, onStartupSettings, onModeApplied, onSlashDisabledForActiveMode } = createStore({
       backend: { getSettings: vi.fn().mockResolvedValue(loaded) },
     });
 
@@ -200,9 +146,7 @@ describe("useSettingsStore", () => {
     expect(store.theme.value).toBe("dark");
     expect(store.isDark.value).toBe(true);
     expect(document.documentElement.classList.contains("dark")).toBe(true);
-    expect(
-      document.querySelector<HTMLLinkElement>("#app-favicon")?.getAttribute("href"),
-    ).toBe("/dark.png");
+    expect(document.querySelector<HTMLLinkElement>("#app-favicon")?.getAttribute("href")).toBe("/dark.png");
     expect(store.mode.value).toBe("source");
     expect(store.outlineVisible.value).toBe(true);
     expect(store.formatToolbarVisible.value).toBe(true);
@@ -212,9 +156,7 @@ describe("useSettingsStore", () => {
     expect(store.uiFont.value).toBe("Inter");
     expect(store.readingFont.value).toBe("Georgia");
     expect(store.codeFont.value).toBe("JetBrains Mono");
-    expect(
-      document.documentElement.style.getPropertyValue("--app-font-sans"),
-    ).toContain('"Inter"');
+    expect(document.documentElement.style.getPropertyValue("--app-font-sans")).toContain('"Inter"');
     expect(onStartupSettings).toHaveBeenCalledWith(loaded);
     expect(onModeApplied).toHaveBeenCalledWith("source", "hydrate");
     expect(onSlashDisabledForActiveMode).toHaveBeenCalledTimes(1);
@@ -260,15 +202,9 @@ describe("useSettingsStore", () => {
 
     loadGate.resolve(
       makeSettings({
-        theme: "light",
-        editorMode: "source",
-        outlineVisible: false,
-        formatToolbarVisible: false,
-        showAllFiles: false,
-        hideMarkdownExtension: false,
-        uiFont: "Stored UI",
-        readingFont: "Stored Reading",
-        codeFont: "Stored Code",
+        theme: "light", editorMode: "source", outlineVisible: false, formatToolbarVisible: false,
+        showAllFiles: false, hideMarkdownExtension: false,
+        uiFont: "Stored UI", readingFont: "Stored Reading", codeFont: "Stored Code",
         slashEnabled: { live: true, immersive: false, source: true },
       }),
     );
@@ -281,19 +217,11 @@ describe("useSettingsStore", () => {
     expect(store.formatToolbarVisible.value).toBe(true);
     expect(store.showAllFiles.value).toBe(true);
     expect(store.hideMarkdownExtension.value).toBe(true);
-    expect(store.slashEnabled.value).toEqual({
-      live: false,
-      immersive: false,
-      source: true,
-    });
+    expect(store.slashEnabled.value).toEqual({ live: false, immersive: false, source: true });
     expect(store.uiFont.value).toBe("Custom Sans");
     expect(store.readingFont.value).toBe("Stored Reading");
     expect(store.codeFont.value).toBe("Stored Code");
-    expect(backend.setFonts).toHaveBeenCalledWith(
-      "Custom Sans",
-      "Stored Reading",
-      "Stored Code",
-    );
+    expect(backend.setFonts).toHaveBeenCalledWith("Custom Sans", "Stored Reading", "Stored Code");
   });
 
   it("migrates legacy localStorage theme and re-syncs if user chose another theme mid-migration", async () => {
@@ -301,9 +229,7 @@ describe("useSettingsStore", () => {
     const storage = createMemoryStorage({ "nicole-theme": "light" });
     const { store, backend } = createStore({
       storage,
-      backend: {
-        migrateLegacyTheme: vi.fn(() => migrateGate.promise),
-      },
+      backend: { migrateLegacyTheme: vi.fn(() => migrateGate.promise) },
     });
 
     const loading = store.loadSettings();
@@ -323,12 +249,8 @@ describe("useSettingsStore", () => {
     const firstWrite = deferred<void>();
     const setShowAllFiles = vi.fn().mockReturnValueOnce(firstWrite.promise);
     const { store, onError } = createStore({
-      backend: {
-        getSettings: vi
-          .fn()
-          .mockResolvedValue(makeSettings({ showAllFiles: true })),
-        setShowAllFiles,
-      },
+      initial: { showAllFiles: true },
+      backend: { setShowAllFiles },
     });
 
     await store.loadSettings();
@@ -368,10 +290,7 @@ describe("useSettingsStore", () => {
     const loadGate = deferred<AppSettings>();
     const setTheme = vi.fn().mockRejectedValue(new Error("read-only"));
     const { store, onError } = createStore({
-      backend: {
-        getSettings: vi.fn(() => loadGate.promise),
-        setTheme,
-      },
+      backend: { getSettings: vi.fn(() => loadGate.promise), setTheme },
     });
 
     const loading = store.loadSettings();
@@ -390,9 +309,7 @@ describe("useSettingsStore", () => {
 
   it("does not roll back or report error when toggleTheme fails", async () => {
     const { store, onError } = createStore({
-      backend: {
-        setTheme: vi.fn().mockRejectedValue(new Error("boom")),
-      },
+      backend: { setTheme: vi.fn().mockRejectedValue(new Error("boom")) },
     });
     await store.loadSettings();
 
@@ -430,9 +347,7 @@ describe("useSettingsStore", () => {
     expect(getSettings).toHaveBeenCalledTimes(2);
 
     store.setFontPreference("ui", "Second");
-    retryGate.resolve(
-      makeSettings({ uiFont: "Old UI", readingFont: "Serif", codeFont: "Mono" }),
-    );
+    retryGate.resolve(makeSettings({ uiFont: "Old UI", readingFont: "Serif", codeFont: "Mono" }));
     expect(await r1).toBe(true);
     await flushMicrotasks();
 
@@ -458,31 +373,20 @@ describe("useSettingsStore", () => {
 
     const styleEl = document.head.querySelector("style[data-nicole-custom-reading]");
     expect(styleEl).not.toBeNull();
-    expect(
-      document.documentElement.style.getPropertyValue("--reading-font-size"),
-    ).toBe("18px");
+    expect(document.documentElement.style.getPropertyValue("--reading-font-size")).toBe("18px");
 
-    store.updateWritingPreference({
-      fontSize: 22,
-      customCss: "p { color: red; }",
-    });
+    store.updateWritingPreference({ fontSize: 22, customCss: "p { color: red; }" });
     await flushMicrotasks();
 
-    expect(
-      document.documentElement.style.getPropertyValue("--reading-font-size"),
-    ).toBe("22px");
+    expect(document.documentElement.style.getPropertyValue("--reading-font-size")).toBe("22px");
     expect(styleEl?.textContent).toContain("[data-nicole-reading] p");
 
     store.dispose();
     await flushMicrotasks();
 
     expect(backend.setWritingPreferences).toHaveBeenCalledTimes(1);
-    expect(
-      document.head.querySelector("style[data-nicole-custom-reading]"),
-    ).toBeNull();
-    expect(
-      document.documentElement.style.getPropertyValue("--reading-font-size"),
-    ).toBe("");
+    expect(document.head.querySelector("style[data-nicole-custom-reading]")).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--reading-font-size")).toBe("");
   });
 
   it("persists, preserves pre-hydration intent, and rolls back cjkTypography writing preference", async () => {
@@ -493,10 +397,7 @@ describe("useSettingsStore", () => {
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("disk full"));
     const { store, onError } = createStore({
-      backend: {
-        getSettings: vi.fn(() => loadGate.promise),
-        setWritingPreferences,
-      },
+      backend: { getSettings: vi.fn(() => loadGate.promise), setWritingPreferences },
     });
 
     expect(store.writingPreference.value.cjkTypography).toBe(true);
@@ -505,14 +406,10 @@ describe("useSettingsStore", () => {
     loadGate.resolve(
       makeSettings({
         writingPreferences: {
-          focusMode: false,
-          typewriterMode: false,
-          cjkTypography: true,
+          ...defaultWritingPreferences(),
           fontSize: 20,
           lineHeight: 1.8,
           contentWidth: 70,
-          keybindings: {},
-          customCss: "",
         },
       }),
     );
@@ -535,32 +432,16 @@ describe("useSettingsStore", () => {
 
   it("follows background image polarity in background theme and lets toggleTheme override", async () => {
     const { store, media, backend } = createStore({
+      initial: {
+        theme: "background",
+        background: makeBackground("background-0123456789abcdef.png", "dark", { opacity: 0.25 }),
+      },
       backend: {
-        getSettings: vi.fn().mockResolvedValue(
-          makeSettings({
-            theme: "background",
-            background: {
-              imageFile: "background-0123456789abcdef.png",
-              detectedTheme: "dark",
-              opacity: 0.25,
-              fit: "cover",
-              position: "center",
-            },
-          }),
-        ),
         pickBackgroundImage: vi.fn().mockResolvedValue({
           canceled: false,
-          background: {
-            imageFile: "background-fedcba9876543210.png",
-            detectedTheme: "light",
-            opacity: 0.25,
-            fit: "cover",
-            position: "center",
-          },
+          background: makeBackground("background-fedcba9876543210.png", "light", { opacity: 0.25 }),
         }),
-        clearBackgroundImage: vi.fn().mockResolvedValue(
-          defaultBackgroundSettings(),
-        ),
+        clearBackgroundImage: vi.fn().mockResolvedValue(defaultBackgroundSettings()),
       },
     });
     store.mount();
@@ -596,10 +477,8 @@ describe("useSettingsStore", () => {
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("read-only"));
     const { store, onError } = createStore({
-      backend: {
-        getSettings: vi.fn().mockResolvedValue(makeSettings({ codeTheme: "vitesse" })),
-        setCodeTheme,
-      },
+      initial: { codeTheme: "vitesse" },
+      backend: { setCodeTheme },
     });
     await store.loadSettings();
     expect(store.codeTheme.value).toBe("vitesse");
@@ -628,20 +507,8 @@ describe("useSettingsStore", () => {
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("disk full"));
     const { store, onError } = createStore({
-      backend: {
-        getSettings: vi.fn().mockResolvedValue(
-          makeSettings({
-            background: {
-              imageFile: "background-0123456789abcdef.png",
-              detectedTheme: "light",
-              opacity: 0.18,
-              fit: "cover",
-              position: "center",
-            },
-          }),
-        ),
-        setBackground,
-      },
+      initial: { background: makeBackground("background-0123456789abcdef.png", "light") },
+      backend: { setBackground },
     });
     await store.loadSettings();
 
@@ -667,30 +534,14 @@ describe("useSettingsStore", () => {
     const setBackground = vi.fn().mockImplementation(async (opacity: number) => {
       events.push(`set:${opacity}`);
     });
-    const pickGate = deferred<{
-      canceled: boolean;
-      background: AppSettings["background"];
-    }>();
+    const pickGate = deferred<{ canceled: boolean; background: AppSettings["background"] }>();
     const pickBackgroundImage = vi.fn().mockImplementation(() => {
       events.push("pick");
       return pickGate.promise;
     });
     const { store } = createStore({
-      backend: {
-        getSettings: vi.fn().mockResolvedValue(
-          makeSettings({
-            background: {
-              imageFile: "background-0123456789abcdef.png",
-              detectedTheme: "light",
-              opacity: 0.18,
-              fit: "cover",
-              position: "center",
-            },
-          }),
-        ),
-        setBackground,
-        pickBackgroundImage,
-      },
+      initial: { background: makeBackground("background-0123456789abcdef.png", "light") },
+      backend: { setBackground, pickBackgroundImage },
     });
     await store.loadSettings();
 
@@ -701,21 +552,13 @@ describe("useSettingsStore", () => {
 
     pickGate.resolve({
       canceled: false,
-      background: {
-        imageFile: "background-fedcba9876543210.png",
-        detectedTheme: "dark",
-        opacity: 0.5,
-        fit: "cover",
-        position: "center",
-      },
+      background: makeBackground("background-fedcba9876543210.png", "dark", { opacity: 0.5 }),
     });
     await picking;
 
     expect(store.backgroundBusy.value).toBe(false);
     expect(events).toEqual(["set:0.5", "pick"]);
-    expect(store.background.value.imageFile).toBe(
-      "background-fedcba9876543210.png",
-    );
+    expect(store.background.value.imageFile).toBe("background-fedcba9876543210.png");
     expect(store.background.value.opacity).toBe(0.5);
   });
 
@@ -724,23 +567,17 @@ describe("useSettingsStore", () => {
     const loadGate = deferred<AppSettings>();
     const setBackground = vi.fn().mockResolvedValue(undefined);
     const { store, onError } = createStore({
-      backend: {
-        getSettings: vi.fn(() => loadGate.promise),
-        setBackground,
-      },
+      backend: { getSettings: vi.fn(() => loadGate.promise), setBackground },
     });
 
     const loading = store.loadSettings();
     store.updateBackgroundDisplay({ opacity: 0.42 });
     loadGate.resolve(
       makeSettings({
-        background: {
-          imageFile: "background-0123456789abcdef.png",
-          detectedTheme: "light",
-          opacity: 0.18,
+        background: makeBackground("background-0123456789abcdef.png", "light", {
           fit: "contain",
           position: "top",
-        },
+        }),
       }),
     );
     await loading;
@@ -750,18 +587,13 @@ describe("useSettingsStore", () => {
     expect(onError).not.toHaveBeenCalled();
 
     const failingStore = createStore({
-      backend: {
-        getSettings: vi.fn().mockRejectedValue(new Error("offline")),
-      },
+      backend: { getSettings: vi.fn().mockRejectedValue(new Error("offline")) },
     });
     await failingStore.store.loadSettings();
     failingStore.store.updateBackgroundDisplay({ opacity: 0.6 });
     await flushMicrotasks();
 
-    expect(failingStore.onError).toHaveBeenCalledWith(
-      "保存设置失败",
-      "设置尚未加载",
-    );
+    expect(failingStore.onError).toHaveBeenCalledWith("保存设置失败", "设置尚未加载");
   });
 
   it("serializes mode, outline, writing, font, and background writes on a single queue and formats non-Error failures", async () => {
@@ -782,9 +614,7 @@ describe("useSettingsStore", () => {
         }),
         setWritingPreferences: vi.fn(async (prefs) => {
           order.push(`writing:start:${prefs.fontSize}`);
-          if (prefs.fontSize === 24) {
-            await writingGate.promise;
-          }
+          if (prefs.fontSize === 24) await writingGate.promise;
           order.push(`writing:end:${prefs.fontSize}`);
         }),
         setFonts: vi.fn(async (ui) => {
@@ -809,11 +639,7 @@ describe("useSettingsStore", () => {
 
     expect(store.mode.value).toBe("source");
     expect(store.outlineVisible.value).toBe(true);
-    expect(order).toEqual([
-      "mode:start:source",
-      "outline:true",
-      "writing:start:24",
-    ]);
+    expect(order).toEqual(["mode:start:source", "outline:true", "writing:start:24"]);
 
     store.updateWritingPreference({ fontSize: 28 });
     const flushingSecond = store.flushPendingWrites();
@@ -822,33 +648,13 @@ describe("useSettingsStore", () => {
 
     expect(store.writingPreference.value.fontSize).toBe(28);
     expect(order).toEqual([
-      "mode:start:source",
-      "outline:true",
-      "writing:start:24",
-      "fonts:Inter",
-      "writing:start:28",
-      "writing:end:28",
+      "mode:start:source", "outline:true", "writing:start:24",
+      "fonts:Inter", "writing:start:28", "writing:end:28",
     ]);
-    expect(onError).toHaveBeenNthCalledWith(
-      1,
-      "保存设置失败",
-      "mode write blocked",
-    );
-    expect(onError).toHaveBeenNthCalledWith(
-      2,
-      "保存设置失败",
-      "outline permission denied",
-    );
-    expect(onError).toHaveBeenNthCalledWith(
-      3,
-      "保存设置失败",
-      '{"code":"EROFS"}',
-    );
-    expect(
-      onError.mock.calls.some(([, detail]) =>
-        String(detail).includes("[object Object]"),
-      ),
-    ).toBe(false);
+    expect(onError).toHaveBeenNthCalledWith(1, "保存设置失败", "mode write blocked");
+    expect(onError).toHaveBeenNthCalledWith(2, "保存设置失败", "outline permission denied");
+    expect(onError).toHaveBeenNthCalledWith(3, "保存设置失败", '{"code":"EROFS"}');
+    expect(onError.mock.calls.some(([, detail]) => String(detail).includes("[object Object]"))).toBe(false);
   });
 
   it("retries a failed initial baseline when writing preferences change and flushes merged values", async () => {
@@ -871,13 +677,8 @@ describe("useSettingsStore", () => {
     retryGate.resolve(
       makeSettings({
         writingPreferences: {
-          focusMode: false,
-          typewriterMode: false,
-          cjkTypography: true,
+          ...defaultWritingPreferences(),
           fontSize: 25,
-          lineHeight: 1.7,
-          contentWidth: 65,
-          keybindings: {},
           customCss: "p { color: red; }",
         },
       }),

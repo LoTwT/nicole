@@ -1,5 +1,5 @@
-import { createApp, defineComponent, h, nextTick } from "vue";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { h } from "vue";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../services/backend", () => ({
   listDirectory: vi.fn().mockResolvedValue({ path: ".", entries: [] }),
@@ -15,29 +15,17 @@ vi.mock("../services/clipboard", () => ({ copyText: vi.fn() }));
 
 import { copyText } from "../services/clipboard";
 import { listDirectory, popupNativeMenu } from "../services/backend";
-import AppSidebar from "./AppSidebar.vue";
+import AppSidebar, { DEFAULT_SIDEBAR_WIDTH } from "./AppSidebar.vue";
+import { mountComponent, pressKey, setInputValue, settle } from "./test-helpers";
 
 let host: HTMLElement;
-let app: ReturnType<typeof createApp> | null = null;
-
-async function settle() {
-  for (let index = 0; index < 6; index++) await nextTick();
-}
 
 beforeEach(() => {
-  document.body.innerHTML = '<div id="app"></div>';
-  host = document.querySelector<HTMLElement>("#app")!;
   vi.mocked(copyText).mockResolvedValue(true);
 });
 
-afterEach(() => {
-  app?.unmount();
-  app = null;
-  document.body.innerHTML = "";
-});
-
 function mount(
-  width = 252,
+  width = DEFAULT_SIDEBAR_WIDTH,
   platform: "macos" | "windows" | "linux" = "macos",
   initialExpanded: string[] = [],
 ) {
@@ -49,46 +37,37 @@ function mount(
   let searchAll = 0;
   const runCommands: string[] = [];
   const expandedChanges: string[][] = [];
-  const Component = defineComponent({
-    setup() {
-      return () =>
-        h(AppSidebar, {
-          width,
-          mode: "pinned",
-          platform,
-          rootName: "notes",
-          rootPath: "/tmp/notes",
-          generation: 1,
-          selectedPath: null,
-          initialExpanded,
-          isDark: false,
-          showAllFiles: true,
-          hideMarkdownExtension: false,
-          onWidthChange: (value: number) => changes.push(value),
-          onWidthCommit: (value: number) => commits.push(value),
-          onResetWidth: () => {
-            resets += 1;
-          },
-          onToggleTheme: () => {
-            themes += 1;
-          },
-          onOpenFolder: () => {
-            openFolders += 1;
-          },
-          onSearchAll: () => {
-            searchAll += 1;
-          },
-          onRunCommand: (id: string) => {
-            runCommands.push(id);
-          },
-          onExpandedChange: (folders: string[]) => {
-            expandedChanges.push(folders);
-          },
-        });
-    },
-  });
-  app = createApp(Component);
-  app.mount(host);
+  ({ host } = mountComponent(() =>
+    h(AppSidebar, {
+      width,
+      mode: "pinned",
+      platform,
+      rootName: "notes",
+      rootPath: "/tmp/notes",
+      generation: 1,
+      selectedPath: null,
+      initialExpanded,
+      isDark: false,
+      showAllFiles: true,
+      hideMarkdownExtension: false,
+      onWidthChange: (value: number) => changes.push(value),
+      onWidthCommit: (value: number) => commits.push(value),
+      onResetWidth: () => {
+        resets += 1;
+      },
+      onToggleTheme: () => {
+        themes += 1;
+      },
+      onOpenFolder: () => {
+        openFolders += 1;
+      },
+      onSearchAll: () => {
+        searchAll += 1;
+      },
+      onRunCommand: (id: string) => runCommands.push(id),
+      onExpandedChange: (folders: string[]) => expandedChanges.push(folders),
+    }),
+  ));
   return {
     changes,
     commits,
@@ -103,22 +82,15 @@ function mount(
 
 describe("AppSidebar", () => {
   it("drags the edge within 200-400 px and reports the committed width", async () => {
+    expect(DEFAULT_SIDEBAR_WIDTH).toBe(240);
     const log = mount();
-    await settle();
+    await settle(6);
     const handle = host.querySelector<HTMLElement>('[role="separator"]')!;
     handle.dispatchEvent(
-      new MouseEvent("pointerdown", {
-        bubbles: true,
-        clientX: 252,
-        button: 0,
-      }),
+      new MouseEvent("pointerdown", { bubbles: true, clientX: DEFAULT_SIDEBAR_WIDTH, button: 0 }),
     );
-    window.dispatchEvent(
-      new MouseEvent("pointermove", { bubbles: true, clientX: 320 }),
-    );
-    window.dispatchEvent(
-      new MouseEvent("pointermove", { bubbles: true, clientX: 620 }),
-    );
+    window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 320 }));
+    window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 620 }));
     window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
     expect(log.changes.at(-1)).toBe(400);
     expect(log.commits.at(-1)).toBe(400);
@@ -126,27 +98,21 @@ describe("AppSidebar", () => {
 
   it("resets the width on double click and with the keyboard", async () => {
     const log = mount(300);
-    await settle();
+    await settle(6);
     const handle = host.querySelector<HTMLElement>('[role="separator"]')!;
     handle.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(log.resets()).toBe(1);
 
-    handle.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
-    );
+    pressKey(handle, "ArrowLeft");
     expect(log.changes.at(-1)).toBe(290);
     expect(log.commits.at(-1)).toBe(290);
   });
 
   it("names icon-only controls", async () => {
     const log = mount();
-    await settle();
-    expect(
-      host.querySelector('button[aria-label^="隐藏侧栏"]'),
-    ).not.toBeNull();
-    expect(
-      host.querySelector('button[aria-label^="设置"]'),
-    ).not.toBeNull();
+    await settle(6);
+    expect(host.querySelector('button[aria-label^="隐藏侧栏"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label^="设置"]')).not.toBeNull();
     const search = host.querySelector<HTMLButtonElement>(
       'button[aria-label^="搜索工作区"]',
     );
@@ -157,27 +123,21 @@ describe("AppSidebar", () => {
     expect(search!.getAttribute("aria-label")).toContain("⇧⌘F");
     expect(search!.disabled).toBe(false);
     expect(search!.className).not.toContain("disabled:opacity-50");
-    const enabled = host.querySelector<HTMLButtonElement>(
-      'button[aria-label^="搜索工作区"]',
-    )!;
-    enabled.click();
+    search!.click();
     expect(log.searchAll()).toBe(1);
-    const settings = host.querySelector<HTMLButtonElement>(
-      'button[aria-label^="设置"]',
-    )!;
+
+    const settings = host.querySelector<HTMLButtonElement>('button[aria-label^="设置"]')!;
     expect(settings.disabled).toBe(false);
     expect(settings.className).not.toContain("disabled:opacity-50");
     expect(settings.getAttribute("title")).toContain("⌘,");
     settings.click();
     expect(log.runCommands.at(-1)).toBe("app.settings");
-    expect(
-      host.querySelector('button[aria-label="切换到暗色主题"]'),
-    ).not.toBeNull();
+    expect(host.querySelector('button[aria-label="切换到暗色主题"]')).not.toBeNull();
   });
 
   it("keeps the platform shortcut only in the search tooltip", async () => {
-    mount(252, "windows");
-    await settle();
+    mount(DEFAULT_SIDEBAR_WIDTH, "windows");
+    await settle(6);
     const search = host.querySelector<HTMLButtonElement>(
       'button[aria-label^="搜索工作区"]',
     )!;
@@ -189,7 +149,7 @@ describe("AppSidebar", () => {
 
   it("switches folders from an icon-only footer button", async () => {
     const log = mount();
-    await settle();
+    await settle(6);
     const button = host.querySelector<HTMLButtonElement>(
       'button[aria-label="切换文件夹 ⌘O"]',
     );
@@ -202,18 +162,14 @@ describe("AppSidebar", () => {
 
   it("toggles the theme from the sidebar footer", async () => {
     const log = mount();
-    await settle();
+    await settle(6);
     const footer = host
       .querySelector('[data-settings-button="sidebar"]')!
       .closest(".border-t")!;
     const footerLabels = [...footer.querySelectorAll("button")].map((button) =>
       button.getAttribute("aria-label"),
     );
-    expect(footerLabels).toEqual([
-      "设置 ⌘,",
-      "切换到暗色主题",
-      "切换文件夹 ⌘O",
-    ]);
+    expect(footerLabels).toEqual(["设置 ⌘,", "切换到暗色主题", "切换文件夹 ⌘O"]);
     host
       .querySelector<HTMLButtonElement>('button[aria-label="切换到暗色主题"]')!
       .click();
@@ -224,7 +180,7 @@ describe("AppSidebar", () => {
 describe("workspace tool row", () => {
   it("shows the workspace name and four labelled icon buttons", async () => {
     mount();
-    await settle();
+    await settle(6);
     const tools = host.querySelector('[role="group"][aria-label="工作区操作"]')!;
     expect(tools.textContent).toContain("notes");
     const labels = [...tools.querySelectorAll("button")].map((button) =>
@@ -240,52 +196,38 @@ describe("workspace tool row", () => {
 
   it("does not steal focus when an empty root creation blurs", async () => {
     mount();
-    await settle();
-    host
-      .querySelector<HTMLButtonElement>('button[aria-label="新建文件 ⌘N"]')!
-      .click();
-    await settle();
-    const input = host.querySelector<HTMLInputElement>(
-      'input[aria-label="新建文件"]',
-    )!;
-    input.value = "";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    const outside = document.createElement("button");
-    document.body.append(outside);
+    await settle(6);
+    host.querySelector<HTMLButtonElement>('button[aria-label="新建文件 ⌘N"]')!.click();
+    await settle(6);
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]')!;
+    setInputValue(input, "");
+    const outside = document.body.appendChild(document.createElement("button"));
     outside.focus();
-    await settle();
+    await settle(6);
     expect(document.activeElement).toBe(outside);
     expect(input.isConnected).toBe(false);
   });
 
   it("starts inline creation at the workspace root", async () => {
     mount();
-    await settle();
-    host
-      .querySelector<HTMLButtonElement>('button[aria-label="新建文件 ⌘N"]')!
-      .click();
-    await settle();
-    expect(
-      host.querySelector('input[aria-label="新建文件"]'),
-    ).not.toBeNull();
+    await settle(6);
+    host.querySelector<HTMLButtonElement>('button[aria-label="新建文件 ⌘N"]')!.click();
+    await settle(6);
+    expect(host.querySelector('input[aria-label="新建文件"]')).not.toBeNull();
 
     host
       .querySelector<HTMLButtonElement>('button[aria-label="新建文件夹 ⇧⌘N"]')!
       .click();
-    await settle();
-    expect(
-      host.querySelector('input[aria-label="新建文件夹"]'),
-    ).not.toBeNull();
+    await settle(6);
+    expect(host.querySelector('input[aria-label="新建文件夹"]')).not.toBeNull();
   });
 
   it("runs commands from the more menu", async () => {
     vi.mocked(popupNativeMenu).mockResolvedValue("app.close-workspace");
     const log = mount();
-    await settle();
-    host
-      .querySelector<HTMLButtonElement>('button[aria-label="更多"]')!
-      .click();
-    await settle();
+    await settle(6);
+    host.querySelector<HTMLButtonElement>('button[aria-label="更多"]')!.click();
+    await settle(6);
     expect(popupNativeMenu).toHaveBeenCalledOnce();
     const request = vi.mocked(popupNativeMenu).mock.calls[0]![0];
     expect(request.items.map((item) => item.label)).toEqual([
@@ -300,30 +242,26 @@ describe("workspace tool row", () => {
   it("copies the workspace root from the more menu", async () => {
     vi.mocked(popupNativeMenu).mockResolvedValue("copy-workspace-path");
     const log = mount();
-    await settle();
-    host
-      .querySelector<HTMLButtonElement>('button[aria-label="更多"]')!
-      .click();
-    await settle();
+    await settle(6);
+    host.querySelector<HTMLButtonElement>('button[aria-label="更多"]')!.click();
+    await settle(6);
     expect(vi.mocked(copyText)).toHaveBeenCalledWith("/tmp/notes");
     expect(log.runCommands).toEqual([]);
   });
 
   it("returns focus to the new-file button when inline creation is cancelled", async () => {
     mount();
-    await settle();
+    await settle(6);
     const trigger = host.querySelector<HTMLButtonElement>(
       'button[aria-label="新建文件 ⌘N"]',
     )!;
     trigger.click();
-    await settle();
-    const input = host.querySelector<HTMLInputElement>(
-      'input[aria-label="新建文件"]',
-    )!;
-    input.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    await settle(6);
+    pressKey(
+      host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]')!,
+      "Escape",
     );
-    await settle();
+    await settle(6);
     expect(document.activeElement).toBe(trigger);
   });
 });
@@ -335,13 +273,7 @@ describe("collapse all", () => {
         return {
           path: ".",
           entries: [
-            {
-              name: "notes",
-              path: "notes",
-              isDir: true,
-              isMarkdown: false,
-              size: 0,
-            },
+            { name: "notes", path: "notes", isDir: true, isMarkdown: false, size: 0 },
           ],
         };
       }
@@ -361,37 +293,33 @@ describe("collapse all", () => {
       }
       return { path, entries: [] };
     });
-    const log = mount(252, "macos", ["notes"]);
-    await settle();
-    const folder = host.querySelector<HTMLElement>(
-      '[data-tree-path="notes"]',
-    )!;
+    const log = mount(DEFAULT_SIDEBAR_WIDTH, "macos", ["notes"]);
+    await settle(6);
+    const folder = host.querySelector<HTMLElement>('[data-tree-path="notes"]')!;
     expect(folder.getAttribute("aria-expanded")).toBe("true");
 
-    host
-      .querySelector<HTMLButtonElement>('button[aria-label="全部折叠"]')!
-      .click();
-    await settle();
+    host.querySelector<HTMLButtonElement>('button[aria-label="全部折叠"]')!.click();
+    await settle(6);
     expect(folder.getAttribute("aria-expanded")).toBe("false");
     expect(log.expandedChanges.at(-1)).toEqual([]);
   });
 
   it("exposes resizer active state and locks root resize cursor until pointerup or pointercancel", async () => {
     mount();
-    await settle();
+    await settle(6);
     const handle = host.querySelector<HTMLElement>('[role="separator"]')!;
     expect(handle.dataset.resizing).toBeUndefined();
     expect(document.documentElement.hasAttribute("data-sidebar-resizing")).toBe(false);
 
     handle.dispatchEvent(
-      new MouseEvent("pointerdown", { bubbles: true, clientX: 252, button: 0 }),
+      new MouseEvent("pointerdown", { bubbles: true, clientX: DEFAULT_SIDEBAR_WIDTH, button: 0 }),
     );
-    await settle();
+    await settle(6);
     expect(handle.dataset.resizing).toBe("true");
     expect(document.documentElement.hasAttribute("data-sidebar-resizing")).toBe(true);
 
     window.dispatchEvent(new Event("pointercancel"));
-    await settle();
+    await settle(6);
     expect(handle.dataset.resizing).toBeUndefined();
     expect(document.documentElement.hasAttribute("data-sidebar-resizing")).toBe(false);
   });

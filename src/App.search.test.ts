@@ -1,11 +1,8 @@
-import { nextTick } from "vue";
-import { searchLineFromPart } from "./app/workspace-search";
-import { describe, expect, it, vi } from "vitest";
-
 import {
   appSetupState,
   appState,
   deferred,
+  dispatchComposingKey,
   EditorView,
   editorView,
   entry,
@@ -26,14 +23,19 @@ import {
   paletteOffers,
   paletteOptions,
   pressAppShortcut,
+  pressEnter,
+  pressEscape,
   pressMod,
   pressPaletteShortcut,
   replaceEditorText,
   searchInput,
   searchLine,
+  searchLineFromPart,
+  setInputValue,
   settle,
   setupAppTestHarness,
   setupWorkspace,
+  sidebarButton,
   slashMenuElement,
   tabElements,
   tabNamed,
@@ -45,36 +47,48 @@ import {
   typeSlashAtEnd,
   withViewportWidth,
 } from "./test-app-harness";
+import { nextTick } from "vue";
+import { describe, expect, it, vi } from "vitest";
 
 setupAppTestHarness();
+
+const searchPanel = () => appState.host.querySelector("[data-search-panel]");
+
+async function startSearch(query: string) {
+  pressAppShortcut("f", true);
+  await settle();
+  typeSearch(query);
+  await settle();
+}
+
+function openSearchMatch(
+  path = "b.md",
+  lineNo = 3,
+  lineText = "# 目标",
+  column = 2,
+  matchText = "目标",
+) {
+  const line = searchLineFromPart(searchLine(path, lineNo, lineText, column, matchText))!;
+  return appSetupState().openSearchResult({ generation: 1, line, match: line.matches[0] });
+}
 
 describe("workspace search", () => {
   it("opens from the sidebar, yields the tree on Escape, and restores focus", async () => {
     await mountApp();
     await openFile();
-    const searchButton = [
-      ...appState.host.querySelectorAll<HTMLButtonElement>("aside button"),
-    ].find((item) =>
-      item.getAttribute("aria-label")?.startsWith("搜索工作区"),
-    );
-    expect(searchButton).toBeDefined();
-    expect(searchButton!.disabled).toBe(false);
-    searchButton!.click();
+    const searchButton = sidebarButton("搜索工作区");
+    expect(searchButton.disabled).toBe(false);
+    searchButton.click();
     await settle();
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
     expect(appState.host.querySelector('[data-tree-path="a.md"]')).toBeNull();
     expect(document.activeElement).toBe(searchInput());
 
-    const escape = new KeyboardEvent("keydown", {
-      key: "Escape",
-      bubbles: true,
-      cancelable: true,
-    });
-    searchInput().dispatchEvent(escape);
+    const escape = pressEscape(searchInput());
     await settle();
     expect(escape.defaultPrevented).toBe(true);
-    expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
-    expect(appState.host.querySelector('[data-tree-path="a.md"]')).not.toBeNull();
+    expect(searchPanel()).toBeNull();
+    expect(treeRow("a.md")).not.toBeNull();
     expect(editorView().hasFocus).toBe(true);
   });
 
@@ -84,7 +98,7 @@ describe("workspace search", () => {
     await settle();
     expect(withoutWorkspace.defaultPrevented).toBe(true);
     expect(appState.searchSessions).toHaveLength(0);
-    expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
+    expect(searchPanel()).toBeNull();
 
     await appState.exposedApp!.value.openSingleFile("/tmp/single.md", "single.md");
     await settle();
@@ -92,13 +106,13 @@ describe("workspace search", () => {
     await settle();
     expect(single.defaultPrevented).toBe(true);
     expect(appState.searchSessions).toHaveLength(0);
-    expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
+    expect(searchPanel()).toBeNull();
 
     await openFolder();
     const withWorkspace = pressAppShortcut("f", true);
     await settle();
     expect(withWorkspace.defaultPrevented).toBe(true);
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
     expect(appState.searchSessions).toHaveLength(0);
   });
 
@@ -109,28 +123,17 @@ describe("workspace search", () => {
     await settle();
     expect(paletteOffers("全文搜索")).toBe(true);
     typePalette("quanwen");
-    await vi.waitFor(() =>
-      expect(paletteOptions()[0]?.textContent ?? "").toContain("全文搜索"),
-    );
-    paletteInput().dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    await vi.waitFor(() => expect(paletteOptions()[0]?.textContent ?? "").toContain("全文搜索"));
+    pressEnter(paletteInput());
     await settle();
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
     expect(document.activeElement).toBe(searchInput());
   });
 
   it("streams results and opens the matching UTF-16 range centered", async () => {
     await mountApp();
     await openFile("a.md", "中文😀foo\r\nnext\r\n");
-    pressAppShortcut("f", true);
-    await settle();
-    typeSearch("foo");
-    await settle();
+    await startSearch("foo");
     expect(lastSearch().request).toEqual({
       generation: 1,
       query: "foo",
@@ -158,10 +161,7 @@ describe("workspace search", () => {
   it("keeps a dirty tab and relocates a moved match; reports a stale result", async () => {
     await mountApp();
     await openFile("a.md", "first\nfoo here\n");
-    pressAppShortcut("f", true);
-    await settle();
-    typeSearch("foo");
-    await settle();
+    await startSearch("foo");
     lastSearch().onLine(searchLine("a.md", 2, "foo here", 0, "foo"));
     await settle();
 
@@ -186,11 +186,7 @@ describe("workspace search", () => {
 
   it("ignores a search result that finishes after another file is opened", async () => {
     await mountApp();
-    const files = {
-      "a.md": "# A\n",
-      "b.md": "# B\n",
-      "c.md": "# C\nfoo\n",
-    };
+    const files = { "a.md": "# A\n", "b.md": "# B\n", "c.md": "# C\nfoo\n" };
     await setupWorkspace(files);
     await openPath("/notes/b.md");
     expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
@@ -201,10 +197,7 @@ describe("workspace search", () => {
         ? cRead.promise
         : Promise.resolve(files[path as keyof typeof files] ?? ""),
     );
-    pressAppShortcut("f", true);
-    await settle();
-    typeSearch("foo");
-    await settle();
+    await startSearch("foo");
     lastSearch().onLine(searchLine("c.md", 2, "foo", 0, "foo"));
     await settle();
     appState.host.querySelector<HTMLButtonElement>("[data-search-result]")!.click();
@@ -212,17 +205,10 @@ describe("workspace search", () => {
     expect(mocks.readFile).toHaveBeenCalledWith("c.md");
     expect(tabElements()).toHaveLength(1);
 
-    searchInput().dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        code: "Escape",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressEscape(searchInput());
     await settle();
-    expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
-    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
+    expect(searchPanel()).toBeNull();
+    treeRow("a.md").click();
     await settle();
     expect(tabElements()).toHaveLength(2);
     expect(tabNamed("a.md").getAttribute("aria-selected")).toBe("true");
@@ -235,9 +221,9 @@ describe("workspace search", () => {
     await settle();
 
     expect(tabElements()).toHaveLength(2);
-    expect(appState.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain(
-      "a.md",
-    );
+    expect(
+      appState.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+    ).toContain("a.md");
     expect(editorView()).toBe(view);
     expect(editorView().state.doc.toString()).toBe("# A\n");
     expect(editorView().state.selection.main.from).toBe(1);
@@ -247,11 +233,7 @@ describe("workspace search", () => {
 
   it("honors a newer click on the same pending search result", async () => {
     await mountApp();
-    const files = {
-      "a.md": "# A\n",
-      "b.md": "# B\n",
-      "c.md": "# C\nfoo\n",
-    };
+    const files = { "a.md": "# A\n", "b.md": "# B\n", "c.md": "# C\nfoo\n" };
     await setupWorkspace(files);
     await openPath("/notes/a.md");
     await openPath("/notes/b.md");
@@ -262,10 +244,7 @@ describe("workspace search", () => {
         ? cRead.promise
         : Promise.resolve(files[path as keyof typeof files] ?? ""),
     );
-    pressAppShortcut("f", true);
-    await settle();
-    typeSearch("foo");
-    await settle();
+    await startSearch("foo");
     lastSearch().onLine(searchLine("c.md", 2, "foo", 0, "foo"));
     await settle();
     const cResult = appState.host.querySelector<HTMLButtonElement>(
@@ -295,27 +274,16 @@ describe("workspace search", () => {
 
   it("lets a newer search result supersede a pending older result", async () => {
     await mountApp();
-    const files = {
-      "a.md": "# A\n",
-      "c.md": "foo\n",
-      "d.md": "foo\n",
-    };
+    const files = { "a.md": "# A\n", "c.md": "foo\n", "d.md": "foo\n" };
     await setupWorkspace(files);
     await openPath("/notes/a.md");
 
-    const reads = {
-      "c.md": deferred<string>(),
-      "d.md": deferred<string>(),
-    };
+    const reads = { "c.md": deferred<string>(), "d.md": deferred<string>() };
     mocks.readFile.mockImplementation((path: string) => {
       const read = reads[path as keyof typeof reads];
-      if (read) return read.promise;
-      return Promise.resolve(files[path as keyof typeof files] ?? "");
+      return read ? read.promise : Promise.resolve(files[path as keyof typeof files] ?? "");
     });
-    pressAppShortcut("f", true);
-    await settle();
-    typeSearch("foo");
-    await settle();
+    await startSearch("foo");
     lastSearch().onLine(searchLine("c.md", 1, "foo", 0, "foo"));
     lastSearch().onLine(searchLine("d.md", 1, "foo", 0, "foo"));
     await settle();
@@ -352,10 +320,7 @@ describe("workspace search", () => {
     appState.tree = [entry("b.md", "b.md")];
     mocks.readFile.mockResolvedValue("different text\n");
     await openFolder();
-    pressAppShortcut("f", true);
-    await settle();
-    typeSearch("foo");
-    await settle();
+    await startSearch("foo");
     lastSearch().onLine(searchLine("b.md", 1, "foo", 0, "foo"));
     await settle();
 
@@ -371,26 +336,20 @@ describe("workspace search", () => {
     appState.tree = [entry("gone.md", "gone.md")];
     mocks.readFile.mockRejectedValue(new Error("ENOENT"));
     await openFolder();
-    pressAppShortcut("f", true);
-    await settle();
-    typeSearch("foo");
-    await settle();
+    await startSearch("foo");
     lastSearch().onLine(searchLine("gone.md", 1, "foo", 0, "foo"));
     await settle();
 
     appState.host.querySelector<HTMLButtonElement>("[data-search-result]")!.click();
     await settle();
     expect(appState.host.textContent).toContain("读取失败");
-    expect(appState.host.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    expect(tabElements()).toHaveLength(0);
   });
 
   it("cancels the channel when the workspace switches", async () => {
     await mountAppWithApi();
     await openFolder();
-    pressAppShortcut("f", true);
-    await settle();
-    typeSearch("needle");
-    await settle();
+    await startSearch("needle");
     const session = lastSearch();
 
     mocks.pickFolder.mockResolvedValue({ path: "/other", canceled: false });
@@ -398,21 +357,18 @@ describe("workspace search", () => {
     await appState.exposedApp!.value.chooseFolder();
     await settle();
     expect(session.close).toHaveBeenCalled();
-    expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
+    expect(searchPanel()).toBeNull();
   });
 
   it("cancels the channel when the workspace closes", async () => {
     await mountAppWithApi();
     await openFolder();
-    pressAppShortcut("f", true);
-    await settle();
-    typeSearch("needle");
-    await settle();
+    await startSearch("needle");
     const session = lastSearch();
     await appState.exposedApp!.value.closeWorkspace();
     await settle();
     expect(session.close).toHaveBeenCalled();
-    expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
+    expect(searchPanel()).toBeNull();
     expect(appState.host.textContent).toContain("开始写作");
   });
 
@@ -424,40 +380,26 @@ describe("workspace search", () => {
       const shortcut = pressAppShortcut("f", true);
       await settle();
       expect(shortcut.defaultPrevented).toBe(true);
-      expect(appState.host.querySelector("aside")?.className).toContain(
-        "sidebar--overlay",
-      );
+      expect(appState.host.querySelector("aside")?.className).toContain("sidebar--overlay");
       expect(searchInput()).not.toBeNull();
 
-      const escape = new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-      });
-      window.dispatchEvent(escape);
+      const escape = pressEscape();
       await settle();
       expect(escape.defaultPrevented).toBe(true);
       expect(appState.host.querySelector("aside")).toBeNull();
 
       pressAppShortcut("f", true);
       await settle();
-      expect(appState.host.querySelector("aside")?.className).toContain(
-        "sidebar--overlay",
-      );
-      expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+      expect(appState.host.querySelector("aside")?.className).toContain("sidebar--overlay");
+      expect(searchPanel()).not.toBeNull();
 
       typeSearch("needle");
       await settle();
-      searchInput().value = "";
-      searchInput().dispatchEvent(new Event("input", { bubbles: true }));
+      setInputValue(searchInput(), "");
       await settle();
-      expect(appState.host.querySelector("aside")?.className).toContain(
-        "sidebar--overlay",
-      );
-      expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
-      expect(document.activeElement?.getAttribute("aria-label")).toContain(
-        "搜索工作区",
-      );
+      expect(appState.host.querySelector("aside")?.className).toContain("sidebar--overlay");
+      expect(searchPanel()).toBeNull();
+      expect(document.activeElement?.getAttribute("aria-label")).toContain("搜索工作区");
     });
   });
 
@@ -466,15 +408,13 @@ describe("workspace search", () => {
     await openFile();
     pressAppShortcut("f", true);
     await settle();
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
     editorView().focus();
     pressAppShortcut("n");
     await settle();
-    expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
-    expect(appState.host.querySelector('[data-tree-path="a.md"]')).not.toBeNull();
-    const input = appState.host.querySelector<HTMLInputElement>(
-      'input[aria-label="新建文件"]',
-    );
+    expect(searchPanel()).toBeNull();
+    expect(treeRow("a.md")).not.toBeNull();
+    const input = appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]');
     expect(input).not.toBeNull();
     expect(input!.value).toBe("未命名.md");
   });
@@ -485,22 +425,16 @@ describe("workspace search", () => {
     await withViewportWidth(800, async () => {
       pressAppShortcut("f", true);
       await settle();
-      expect(appState.host.querySelector("aside")?.className).toContain(
-        "sidebar--overlay",
-      );
-      expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+      expect(appState.host.querySelector("aside")?.className).toContain("sidebar--overlay");
+      expect(searchPanel()).not.toBeNull();
 
       editorView().focus();
       pressAppShortcut("n");
       await settle();
-      expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
-      expect(appState.host.querySelector('[data-tree-path="a.md"]')).not.toBeNull();
-      expect(appState.host.querySelector("aside")?.className).toContain(
-        "sidebar--overlay",
-      );
-      const input = appState.host.querySelector<HTMLInputElement>(
-        'input[aria-label="新建文件"]',
-      );
+      expect(searchPanel()).toBeNull();
+      expect(treeRow("a.md")).not.toBeNull();
+      expect(appState.host.querySelector("aside")?.className).toContain("sidebar--overlay");
+      const input = appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]');
       expect(input).not.toBeNull();
       expect(input!.value).toBe("未命名.md");
     });
@@ -511,32 +445,21 @@ describe("workspace search", () => {
     await openFile("a.md", "# A\n");
     pressAppShortcut("f", true);
     await settle();
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
     editorView().focus();
     typeSlashAtEnd();
     await settle();
     expect(slashMenuElement()).not.toBeNull();
 
-    const escape = new KeyboardEvent("keydown", {
-      key: "Escape",
-      bubbles: true,
-      cancelable: true,
-    });
-    editorView().contentDOM.dispatchEvent(escape);
+    const escape = pressEscape(editorView().contentDOM);
     await settle();
     expect(escape.defaultPrevented).toBe(true);
     expect(slashMenuElement()).toBeNull();
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
 
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressEscape();
     await settle();
-    expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
+    expect(searchPanel()).toBeNull();
   });
 
   it("closes a floating outline before search from the search input", async () => {
@@ -545,26 +468,20 @@ describe("workspace search", () => {
     await withViewportWidth(800, async () => {
       pressAppShortcut("f", true);
       await settle();
-      expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+      expect(searchPanel()).not.toBeNull();
 
       outlineToggle()!.click();
       await settle();
       expect(outlinePanel()).not.toBeNull();
-      expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+      expect(searchPanel()).not.toBeNull();
 
       searchInput().focus();
-      const escape = new KeyboardEvent("keydown", {
-        key: "Escape",
-        code: "Escape",
-        bubbles: true,
-        cancelable: true,
-      });
-      searchInput().dispatchEvent(escape);
+      const escape = pressEscape(searchInput());
       await settle();
       expect(escape.defaultPrevented).toBe(true);
       expect(outlinePanel()).toBeNull();
       expect(document.activeElement).toBe(searchInput());
-      expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+      expect(searchPanel()).not.toBeNull();
     });
   });
 
@@ -575,29 +492,23 @@ describe("workspace search", () => {
       expect(outlinePanel()?.dataset.placement).toBe("fixed");
       pressAppShortcut("f", true);
       await settle();
-      expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+      expect(searchPanel()).not.toBeNull();
 
       editorView().focus();
       pressMod("f", "KeyF", "macos");
       await settle();
       expect(findPanel()).not.toBeNull();
       expect(outlinePanel()?.dataset.placement).toBe("fixed");
-      expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+      expect(searchPanel()).not.toBeNull();
 
       searchInput().focus();
-      const escape = new KeyboardEvent("keydown", {
-        key: "Escape",
-        code: "Escape",
-        bubbles: true,
-        cancelable: true,
-      });
-      searchInput().dispatchEvent(escape);
+      const escape = pressEscape(searchInput());
       await settle();
       expect(escape.defaultPrevented).toBe(true);
       expect(findPanel()).toBeNull();
       expect(outlinePanel()?.dataset.placement).toBe("fixed");
       expect(editorView().hasFocus).toBe(true);
-      expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+      expect(searchPanel()).not.toBeNull();
     });
   });
 
@@ -606,107 +517,68 @@ describe("workspace search", () => {
     await openFile("a.md", "# A\n");
     pressAppShortcut("f", true);
     await settle();
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
 
     editorView().focus();
     pressMod("f", "KeyF", "macos");
     await settle();
     expect(findPanel()).not.toBeNull();
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
 
     typeSlashAtEnd();
     await settle();
     expect(slashMenuElement()).not.toBeNull();
 
-    const slashEscape = new KeyboardEvent("keydown", {
-      key: "Escape",
-      code: "Escape",
-      bubbles: true,
-      cancelable: true,
-    });
-    editorView().contentDOM.dispatchEvent(slashEscape);
+    const slashEscape = pressEscape(editorView().contentDOM);
     await settle();
     expect(slashEscape.defaultPrevented).toBe(true);
     expect(slashMenuElement()).toBeNull();
     expect(findPanel()).not.toBeNull();
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
 
     searchInput().focus();
-    const findEscape = new KeyboardEvent("keydown", {
-      key: "Escape",
-      code: "Escape",
-      bubbles: true,
-      cancelable: true,
-    });
-    searchInput().dispatchEvent(findEscape);
+    const findEscape = pressEscape(searchInput());
     await settle();
     expect(findEscape.defaultPrevented).toBe(true);
     expect(findPanel()).toBeNull();
     expect(editorView().hasFocus).toBe(true);
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
 
-    const searchEscape = new KeyboardEvent("keydown", {
-      key: "Escape",
-      code: "Escape",
-      bubbles: true,
-      cancelable: true,
-    });
     searchInput().focus();
-    searchInput().dispatchEvent(searchEscape);
+    const searchEscape = pressEscape(searchInput());
     await settle();
     expect(searchEscape.defaultPrevented).toBe(true);
-    expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
+    expect(searchPanel()).toBeNull();
   });
 
   it("does not treat IME keys as search exit or navigation", async () => {
     await mountApp();
     await openFile();
-    pressAppShortcut("f", true);
-    await settle();
-    typeSearch("needle");
-    await settle();
+    await startSearch("needle");
 
-    const composing = new KeyboardEvent("keydown", {
-      key: "Escape",
-      isComposing: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    searchInput().dispatchEvent(composing);
+    const composing = dispatchComposingKey(searchInput(), "Escape", { isComposing: true });
     await settle();
     expect(composing.defaultPrevented).toBe(false);
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
 
-    const keyCode229 = new KeyboardEvent("keydown", {
-      key: "Escape",
-      bubbles: true,
-      cancelable: true,
-    });
-    Object.defineProperty(keyCode229, "keyCode", { value: 229 });
-    searchInput().dispatchEvent(keyCode229);
+    const keyCode229 = dispatchComposingKey(searchInput(), "Escape", { keyCode: 229 });
     await settle();
     expect(keyCode229.defaultPrevented).toBe(false);
-    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    expect(searchPanel()).not.toBeNull();
   });
+
+  const targetDoc = "prefix\n\n# 目标\n\nend\n";
 
   it.each(["popup-cycle", "source-edit", "source-rebuild"] as const)(
     "drops a pending search result when its source changes: %s",
     async (change) => {
       await mountWithSettings({ editorMode: "source" });
-      const target = "prefix\n\n# 目标\n\nend\n";
-      await setupWorkspace({ "a.md": "source\n", "b.md": target });
+      await setupWorkspace({ "a.md": "source\n", "b.md": targetDoc });
       await openPath("/notes/a.md");
       const source = editorView();
       const read = deferred<string>();
       mocks.readFile.mockImplementationOnce(() => read.promise);
-      const line = searchLineFromPart(
-        searchLine("b.md", 3, "# 目标", 2, "目标"),
-      )!;
-      const opening = appSetupState().openSearchResult({
-        generation: 1,
-        line,
-        match: line.matches[0],
-      });
+      const opening = openSearchMatch();
       expect(mocks.readFile).toHaveBeenLastCalledWith("b.md");
       if (change === "popup-cycle") {
         source.focus();
@@ -720,39 +592,25 @@ describe("workspace search", () => {
         await appSetupState().mountActive(false);
         expect(editorView()).not.toBe(source);
       }
-      read.resolve(target);
+      read.resolve(targetDoc);
       const result = await opening;
       await settle();
       expect(result).toBe(false);
       expect(tabNamed("a.md").getAttribute("aria-selected")).toBe("true");
-      expect(
-        [...appState.host.querySelectorAll('[role="tab"]')].some((tab) =>
-          tab.textContent?.includes("b.md"),
-        ),
-      ).toBe(false);
-      if (change === "popup-cycle") {
-        expect(linkImageDialog()).not.toBeNull();
-      }
+      expect(tabElements().some((tab) => tab.textContent?.includes("b.md"))).toBe(false);
+      if (change === "popup-cycle") expect(linkImageDialog()).not.toBeNull();
     },
   );
 
   it("keeps a pending search result when its source remains current", async () => {
     await mountWithSettings({ editorMode: "source" });
-    const target = "prefix\n\n# 目标\n\nend\n";
-    await setupWorkspace({ "a.md": "source\n", "b.md": target });
+    await setupWorkspace({ "a.md": "source\n", "b.md": targetDoc });
     await openPath("/notes/a.md");
     const read = deferred<string>();
     mocks.readFile.mockImplementationOnce(() => read.promise);
-    const line = searchLineFromPart(
-      searchLine("b.md", 3, "# 目标", 2, "目标"),
-    )!;
-    const opening = appSetupState().openSearchResult({
-      generation: 1,
-      line,
-      match: line.matches[0],
-    });
+    const opening = openSearchMatch();
     expect(mocks.readFile).toHaveBeenLastCalledWith("b.md");
-    read.resolve(target);
+    read.resolve(targetDoc);
     await expect(opening).resolves.toBe(true);
     await settle();
     expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
@@ -762,19 +620,9 @@ describe("workspace search", () => {
 
   it("opens a search result from the start page without a source tab", async () => {
     await mountWithSettings({ editorMode: "source" });
-    const target = "prefix\n\n# 目标\n\nend\n";
-    await setupWorkspace({ "b.md": target });
+    await setupWorkspace({ "b.md": targetDoc });
     expect(tabElements()).toHaveLength(0);
-    const line = searchLineFromPart(
-      searchLine("b.md", 3, "# 目标", 2, "目标"),
-    )!;
-    await expect(
-      appSetupState().openSearchResult({
-        generation: 1,
-        line,
-        match: line.matches[0],
-      }),
-    ).resolves.toBe(true);
+    await expect(openSearchMatch()).resolves.toBe(true);
     await settle();
     expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
     expect(editorView().state.selection.main.from).toBe(10);
@@ -783,23 +631,11 @@ describe("workspace search", () => {
 
   it("opens a search result from a preview tab without an editor", async () => {
     await mountApp();
-    await setupWorkspace({
-      "b.md": "prefix\n\n# 目标\n\nend\n",
-      "cover.png": "png",
-    });
+    await setupWorkspace({ "b.md": targetDoc, "cover.png": "png" });
     treeRow("cover.png").click();
     await settle();
     expect(tabNamed("cover.png").getAttribute("aria-selected")).toBe("true");
-    const line = searchLineFromPart(
-      searchLine("b.md", 3, "# 目标", 2, "目标"),
-    )!;
-    await expect(
-      appSetupState().openSearchResult({
-        generation: 1,
-        line,
-        match: line.matches[0],
-      }),
-    ).resolves.toBe(true);
+    await expect(openSearchMatch()).resolves.toBe(true);
     await settle();
     expect(tabNamed("b.md").getAttribute("aria-selected")).toBe("true");
     expect(editorView().state.selection.main.from).toBe(10);
@@ -809,10 +645,7 @@ describe("workspace search", () => {
   it("closes the search channel when the page is destroyed", async () => {
     await mountApp();
     await openFolder();
-    pressAppShortcut("f", true);
-    await settle();
-    typeSearch("needle");
-    await settle();
+    await startSearch("needle");
     const session = lastSearch();
     appState.app?.unmount();
     appState.app = null;
@@ -823,28 +656,15 @@ describe("workspace search", () => {
     "keeps a normal search handoff while ignoring a newer ordinary open: %s",
     async (ordinary) => {
       await mountWithSettings({ editorMode: "source" });
-      const target = "prefix\n\n# 目标\n\nend\n";
-      await setupWorkspace({
-        "a.md": "source\n",
-        "b.md": target,
-      });
+      await setupWorkspace({ "a.md": "source\n", "b.md": targetDoc });
       await openPath("/notes/a.md");
       await openPath("/notes/b.md");
       tabNamed("a.md").click();
       await settle();
-      const line = searchLineFromPart(
-        searchLine("b.md", 3, "# 目标", 2, "目标"),
-      )!;
-      const opening = appSetupState().openSearchResult({
-        generation: 1,
-        line,
-        match: line.matches[0],
-      });
+      const opening = openSearchMatch();
       await nextTick();
       expect(editorView().state.selection.main.head).toBe(0);
-      if (ordinary) {
-        appState.host.querySelector<HTMLElement>('[data-tree-path="b.md"]')!.click();
-      }
+      if (ordinary) treeRow("b.md").click();
       await opening;
       await settle();
       expect(editorView().state.selection.main.from).toBe(ordinary ? 0 : 10);

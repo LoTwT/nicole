@@ -2,10 +2,8 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -15,386 +13,182 @@ import (
 )
 
 func TestCloseWorkspaceClearsRootAndDependentServices(t *testing.T) {
-	root := resolveTestPath(t, t.TempDir())
-	mustWriteFile(t, filepath.Join(root, "a.md"), []byte("# A\n"))
-	store := newSettingsStoreIn(filepath.Join(t.TempDir(), settingsFileName))
+	root := realTempDir(t)
+	mustWriteText(t, filepath.Join(root, "a.md"), "# A\n")
+	env := newTestSettingsEnv(t)
 	tabsStore := newTabsStoreIn(filepath.Join(t.TempDir(), tabsFileName))
-	if err := tabsStore.save(root, StoredTabs{
-		Tabs:   []StoredTab{{Kind: tabKindMarkdown, Path: "a.md"}},
-		Active: "a.md",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	workspace := NewWorkspace()
+	requireNoErr(t, tabsStore.save(root, StoredTabs{
+		Tabs: []StoredTab{{Kind: tabKindMarkdown, Path: "a.md"}}, Active: "a.md",
+	}))
+
+	ws := NewWorkspace()
 	hashes := newDiskHashes()
-	workspace.useDiskHashes(hashes)
-	workspace.useSettings(store)
-	workspace.lastPicked = root
-	if _, err := workspace.OpenFolder(root); err != nil {
-		t.Fatal(err)
-	}
-	oldGeneration := workspace.openGeneration()
-	if _, err := workspace.ReadFile("a.md"); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := hashes.lookup(filepath.Join(root, "a.md")); !ok {
-		t.Fatal("reading the file did not record its disk hash")
-	}
+	ws.useDiskHashes(hashes)
+	ws.useSettings(env.store)
+	ws.lastPicked = root
+	must2(ws.OpenFolder(root))(t)
+	oldGen := ws.openGeneration()
+	must2(ws.ReadFile("a.md"))(t)
+	_, hasHash := hashes.lookup(filepath.Join(root, "a.md"))
+	requireTrue(t, hasHash, "missing recorded hash")
 
-	if err := workspace.CloseWorkspace(); err != nil {
-		t.Fatal(err)
-	}
-	if got := workspace.openRoot(); got != "" {
-		t.Errorf("openRoot() after close = %q, want empty", got)
-	}
-	if got := workspace.openGeneration(); got <= oldGeneration {
-		t.Errorf("generation after close = %d, want greater than %d", got, oldGeneration)
-	}
-	if _, ok := hashes.lookup(filepath.Join(root, "a.md")); ok {
-		t.Error("closing the workspace kept the old root's disk hash")
-	}
+	requireNoErr(t, ws.CloseWorkspace())
+	requireEqual(t, ws.openRoot(), "")
+	requireTrue(t, ws.openGeneration() > oldGen, "gen did not advance")
+	_, hasHash = hashes.lookup(filepath.Join(root, "a.md"))
+	requireTrue(t, !hasHash, "disk hash kept after close")
 
-	settings, err := store.get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !settings.WorkspaceClosed {
-		t.Error("closing the workspace did not set WorkspaceClosed")
-	}
-	if len(settings.RecentFolders) == 0 || settings.RecentFolders[0] != root {
-		t.Errorf("recent folders after close = %q, want %q first", settings.RecentFolders, root)
-	}
+	s := env.mustGet()
+	requireTrue(t, s.WorkspaceClosed && len(s.RecentFolders) > 0 && s.RecentFolders[0] == root, "settings = %+v", s)
 
-	for name, call := range map[string]func() error{
-		"ListFiles":          func() error { _, err := workspace.ListFiles(); return err },
-		"ReadFile":           func() error { _, err := workspace.ReadFile("a.md"); return err },
-		"WriteFile":          func() error { return workspace.WriteFile("a.md", "x", oldGeneration) },
-		"ListDirectory":      func() error { _, err := workspace.ListDirectory("."); return err },
-		"CreateFile":         func() error { _, err := workspace.CreateFile(".", "new", oldGeneration); return err },
-		"CreateFolder":       func() error { _, err := workspace.CreateFolder(".", "new", oldGeneration); return err },
-		"RenameEntry":        func() error { _, err := workspace.RenameEntry("a.md", "b.md", oldGeneration); return err },
-		"TrashEntry":         func() error { return workspace.TrashEntry("a.md", oldGeneration) },
-		"OpenWithDefaultApp": func() error { return workspace.OpenWithDefaultApp(context.Background(), "a.md", oldGeneration) },
-		"RevealEntry":        func() error { return workspace.RevealEntry("a.md", oldGeneration) },
-		"RevealImage":        func() error { return workspace.RevealImage("a.png", oldGeneration) },
-		"InspectVisibleFile": func() error { _, err := workspace.InspectVisibleFile("a.txt", oldGeneration); return err },
-		"InspectTreeFile":    func() error { _, err := workspace.InspectTreeFile("a.txt", oldGeneration); return err },
-		"ReadPreviewText":    func() error { _, err := workspace.ReadPreviewText("a.txt", oldGeneration); return err },
-		"Watch":              func() error { return workspace.Watch(context.Background(), oldGeneration, nil) },
+	for _, call := range []func() error{
+		func() error { _, err := ws.ListFiles(); return err },
+		func() error { _, err := ws.ReadFile("a.md"); return err },
+		func() error { return ws.WriteFile("a.md", "x", oldGen) },
+		func() error { _, err := ws.ListDirectory("."); return err },
+		func() error { _, err := ws.CreateFile(".", "new", oldGen); return err },
+		func() error { _, err := ws.CreateFolder(".", "new", oldGen); return err },
+		func() error { _, err := ws.RenameEntry("a.md", "b.md", oldGen); return err },
+		func() error { return ws.TrashEntry("a.md", oldGen) },
+		func() error { return ws.OpenWithDefaultApp(context.Background(), "a.md", oldGen) },
+		func() error { return ws.RevealEntry("a.md", oldGen) },
+		func() error { return ws.RevealImage("a.png", oldGen) },
+		func() error { _, err := ws.InspectVisibleFile("a.txt", oldGen); return err },
+		func() error { _, err := ws.InspectTreeFile("a.txt", oldGen); return err },
+		func() error { _, err := ws.ReadPreviewText("a.txt", oldGen); return err },
+		func() error { return ws.Watch(context.Background(), oldGen, nil) },
+		func() error { _, err := NewAssets(ws).PasteImage("a.md", oldGen); return err },
+		func() error { _, err := NewAssets(ws).ImportImages("a.md", oldGen, "token"); return err },
 	} {
-		if err := call(); !errors.Is(err, errNoWorkspace) {
-			t.Errorf("%s after close = %v, want errNoWorkspace", name, err)
-		}
+		requireErrIs(t, call(), errNoWorkspace)
 	}
 
-	assets := NewAssets(workspace)
-	if _, err := assets.PasteImage("a.md", oldGeneration); !errors.Is(err, errNoWorkspace) {
-		t.Errorf("PasteImage after close = %v, want errNoWorkspace", err)
-	}
-	if _, err := assets.ImportImages("a.md", oldGeneration, "token"); !errors.Is(err, errNoWorkspace) {
-		t.Errorf("ImportImages after close = %v, want errNoWorkspace", err)
-	}
-
-	response := imageRequest(workspace.state, http.MethodGet, imageURL(oldGeneration, "a.png"))
-	if response.Code != http.StatusNotFound {
-		t.Errorf("image request after close = %d, want 404", response.Code)
-	}
+	requireEqual(t, imageRequest(ws.state, http.MethodGet, imageURL(oldGen, "a.png")).Code, http.StatusNotFound)
 
 	tabs := NewWorkspaceTabs(newTabsStoreIn(filepath.Join(t.TempDir(), tabsFileName)))
-	tabs.useCurrentRoot(workspace.openRoot)
-	if _, err := tabs.Get(root); !errors.Is(err, errTabsRootNotCurrent) {
-		t.Errorf("WorkspaceTabs.Get after close = %v, want errTabsRootNotCurrent", err)
-	}
-	if err := tabs.Save(root, nil, "", nil); !errors.Is(err, errTabsRootNotCurrent) {
-		t.Errorf("WorkspaceTabs.Save after close = %v, want errTabsRootNotCurrent", err)
-	}
+	tabs.useCurrentRoot(ws.openRoot)
+	_, err := tabs.Get(root)
+	requireErrIs(t, err, errTabsRootNotCurrent)
+	requireErrIs(t, tabs.Save(root, nil, "", nil), errTabsRootNotCurrent)
 
-	stored, err := tabsStore.get(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(stored.Tabs) != 1 || stored.Tabs[0].Path != "a.md" {
-		t.Errorf("tabs.json after close = %+v, want the remembered layout", stored)
-	}
+	stored := must2(tabsStore.get(root))(t)
+	requireTrue(t, len(stored.Tabs) == 1 && stored.Tabs[0].Path == "a.md", "stored = %+v", stored)
+
+	requireErrIs(t, NewWorkspace().CloseWorkspace(), errNoWorkspace)
 }
 
-func TestClosingKeepsSingleFileHashesAndAReopenClearsTheFlag(t *testing.T) {
-	root := resolveTestPath(t, t.TempDir())
+func TestClosingKeepsSingleFileHashesAndWorkspaceClosedFlagLifecycle(t *testing.T) {
+	root := realTempDir(t)
 	singlePath := filepath.Join(root, "single.md")
-	mustWriteFile(t, singlePath, []byte("# Single\n"))
-	store := newSettingsStoreIn(filepath.Join(t.TempDir(), settingsFileName))
-	workspace := NewWorkspace()
+	mustWriteText(t, singlePath, "# Single\n")
+	env := newTestSettingsEnv(t)
+	requireTrue(t, !env.mustGet().WorkspaceClosed, "default WorkspaceClosed = true")
+	requireNoErr(t, env.store.markWorkspaceClosed())
+	requireEqual(t, env.readJSONMap()["workspaceClosed"], any(true))
+	requireTrue(t, env.mustGet().WorkspaceClosed, "markWorkspaceClosed not read back")
+	requireNoErr(t, env.store.clearWorkspaceClosed())
+	_, exists := env.readJSONMap()["workspaceClosed"]
+	requireTrue(t, !exists, "workspaceClosed remained in JSON")
+
+	ws := NewWorkspace()
 	hashes := newDiskHashes()
-	workspace.useDiskHashes(hashes)
-	workspace.useSettings(store)
+	ws.useDiskHashes(hashes)
+	ws.useSettings(env.store)
 	singles := NewSingleFileService()
 	singles.useDiskHashes(hashes)
-	file, err := singles.grant(singlePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	workspace.useOpenSingleFiles(singles.grantedPaths)
-	workspace.lastPicked = root
-	if _, err := workspace.OpenFolder(root); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := singles.ReadSingleFile(file.Path); err != nil {
-		t.Fatal(err)
-	}
-	if err := workspace.CloseWorkspace(); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := hashes.lookup(file.Path); !ok {
-		t.Error("closing the workspace dropped an open single file's hash")
-	}
-	settings, err := store.get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !settings.WorkspaceClosed {
-		t.Fatal("WorkspaceClosed was not set")
-	}
+	file := must2(singles.grant(singlePath))(t)
+	ws.useOpenSingleFiles(singles.grantedPaths)
+	ws.lastPicked = root
+	must2(ws.OpenFolder(root))(t)
+	must2(singles.ReadSingleFile(file.Path))(t)
+	requireNoErr(t, ws.CloseWorkspace())
+	_, ok := hashes.lookup(file.Path)
+	requireTrue(t, ok && env.mustGet().WorkspaceClosed, "single-file hash or WorkspaceClosed lost")
 
-	folder, err := workspace.OpenFolder(root)
-	if err != nil {
-		t.Fatalf("OpenFolder(recent) after close = %v, want success", err)
-	}
-	if folder.Generation == 0 {
-		t.Error("reopened workspace has no generation")
-	}
-	settings, err = store.get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if settings.WorkspaceClosed {
-		t.Error("opening a folder did not clear WorkspaceClosed")
-	}
+	folder := must2(ws.OpenFolder(root))(t)
+	requireTrue(t, folder.Generation > 0 && !env.mustGet().WorkspaceClosed, "reopen failed to clear WorkspaceClosed")
 }
 
-func TestCloseWithoutWorkspaceIsRejected(t *testing.T) {
-	if err := NewWorkspace().CloseWorkspace(); !errors.Is(err, errNoWorkspace) {
-		t.Fatalf("CloseWorkspace() = %v, want errNoWorkspace", err)
-	}
-}
-
-func TestSettingsWorkspaceClosedField(t *testing.T) {
-	store, dir := newTestSettings(t)
-	settings, err := store.get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if settings.WorkspaceClosed {
-		t.Error("default WorkspaceClosed is true")
-	}
-	if err := store.markWorkspaceClosed(); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, settingsFileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stored map[string]any
-	if err := json.Unmarshal(data, &stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored["workspaceClosed"] != true {
-		t.Errorf("settings.json workspaceClosed = %v, want true", stored["workspaceClosed"])
-	}
-	settings, err = store.get()
-	if err != nil || !settings.WorkspaceClosed {
-		t.Fatalf("Get() after mark = %+v, %v", settings, err)
-	}
-	if err := store.clearWorkspaceClosed(); err != nil {
-		t.Fatal(err)
-	}
-	data, err = os.ReadFile(filepath.Join(dir, settingsFileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	stored = nil
-	if err := json.Unmarshal(data, &stored); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := stored["workspaceClosed"]; ok {
-		t.Error("clearing WorkspaceClosed left the field in settings.json")
-	}
-}
-
-func TestFolderDropTokenIsOneTimeExpiringAndSingleFolder(t *testing.T) {
-	workspace := NewWorkspace()
+func TestFolderDropTokensAndAssetDropHandler(t *testing.T) {
+	ws := NewWorkspace()
 	now := time.Now()
-	workspace.now = func() time.Time { return now }
-	folder := resolveTestPath(t, t.TempDir())
-	other := resolveTestPath(t, t.TempDir())
+	ws.now = func() time.Time { return now }
+	folder, other := realTempDir(t), realTempDir(t)
 	file := filepath.Join(folder, "note.md")
-	mustWriteFile(t, file, []byte("# note\n"))
+	mustWriteText(t, file, "# note\n")
 
-	if _, ok := workspace.acceptFolderDrop([]string{folder, other}); ok {
-		t.Error("a multi-item drop got a folder token")
-	}
-	if _, ok := workspace.acceptFolderDrop([]string{file}); ok {
-		t.Error("a file drop got a folder token")
-	}
-	if _, ok := workspace.acceptFolderDrop([]string{filepath.Join(folder, "missing")}); ok {
-		t.Error("a missing path got a folder token")
+	for _, paths := range [][]string{{folder, other}, {file}, {filepath.Join(folder, "missing")}} {
+		_, ok := ws.acceptFolderDrop(paths)
+		requireTrue(t, !ok, "accepted invalid drop %v", paths)
 	}
 	if runtime.GOOS != "windows" {
 		link := filepath.Join(t.TempDir(), "link")
-		if err := os.Symlink(folder, link); err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := workspace.acceptFolderDrop([]string{link}); ok {
-			t.Error("a symlink to a folder got a folder token")
-		}
+		mustSymlink(t, folder, link)
+		_, ok := ws.acceptFolderDrop([]string{link})
+		requireTrue(t, !ok, "accepted symlink folder drop")
 	}
 
-	token, ok := workspace.acceptFolderDrop([]string{folder})
-	if !ok {
-		t.Fatal("single folder drop got no token")
-	}
-	if _, err := workspace.OpenDroppedFolder(token); err != nil {
-		t.Fatal(err)
-	}
-	if got := workspace.openRoot(); got != folder {
-		t.Errorf("OpenDroppedFolder root = %q, want %q", got, folder)
-	}
-	if _, err := workspace.OpenDroppedFolder(token); !errors.Is(err, errFolderDrop) {
-		t.Errorf("second OpenDroppedFolder = %v, want errFolderDrop", err)
-	}
-	if _, err := workspace.OpenFolder(other); !errors.Is(err, errFolderNotChosen) {
-		t.Errorf("OpenFolder(arbitrary) after a drop = %v, want errFolderNotChosen", err)
-	}
+	token, ok := ws.acceptFolderDrop([]string{folder})
+	requireTrue(t, ok, "single folder got no token")
+	must2(ws.OpenDroppedFolder(token))(t)
+	requireEqual(t, ws.openRoot(), folder)
+	_, err := ws.OpenDroppedFolder(token)
+	requireErrIs(t, err, errFolderDrop)
+	_, err = ws.OpenFolder(other)
+	requireErrIs(t, err, errFolderNotChosen)
 
-	token, ok = workspace.acceptFolderDrop([]string{other})
-	if !ok {
-		t.Fatal("second folder drop got no token")
-	}
+	token, ok = ws.acceptFolderDrop([]string{other})
+	requireTrue(t, ok, "second drop got no token")
 	now = now.Add(dropTokenLifetime + time.Second)
-	if _, err := workspace.OpenDroppedFolder(token); !errors.Is(err, errFolderDrop) {
-		t.Errorf("expired OpenDroppedFolder = %v, want errFolderDrop", err)
-	}
-}
+	_, err = ws.OpenDroppedFolder(token)
+	requireErrIs(t, err, errFolderDrop)
 
-func TestFailedFolderDropOpenConsumesTheToken(t *testing.T) {
-	workspace := NewWorkspace()
-	folder := resolveTestPath(t, t.TempDir())
-	token, ok := workspace.acceptFolderDrop([]string{folder})
-	if !ok {
-		t.Fatal("folder drop got no token")
-	}
-	if err := os.RemoveAll(folder); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := workspace.OpenDroppedFolder(token); err == nil || errors.Is(err, errFolderDrop) {
-		t.Fatalf("OpenDroppedFolder after removal = %v, want a path error", err)
-	}
-	if _, err := workspace.OpenDroppedFolder(token); !errors.Is(err, errFolderDrop) {
-		t.Errorf("reusing the consumed token = %v, want errFolderDrop", err)
-	}
-	if got := workspace.openRoot(); got != "" {
-		t.Errorf("failed drop open left root %q", got)
-	}
-}
+	t.Run("failedDropConsumesTokenAndDropClearsWorkspaceClosed", func(t *testing.T) {
+		dropWS := NewWorkspace()
+		doomed := realTempDir(t)
+		tok, ok := dropWS.acceptFolderDrop([]string{doomed})
+		requireTrue(t, ok, "no token")
+		mustRemoveAll(t, doomed)
+		_, err := dropWS.OpenDroppedFolder(tok)
+		requireTrue(t, err != nil && !errors.Is(err, errFolderDrop), "err = %v", err)
+		_, err = dropWS.OpenDroppedFolder(tok)
+		requireErrIs(t, err, errFolderDrop)
+		requireEqual(t, dropWS.openRoot(), "")
 
-func TestFolderDropOpenClearsWorkspaceClosed(t *testing.T) {
-	folder := resolveTestPath(t, t.TempDir())
-	store := newSettingsStoreIn(filepath.Join(t.TempDir(), settingsFileName))
-	if err := store.markWorkspaceClosed(); err != nil {
-		t.Fatal(err)
-	}
-	workspace := NewWorkspace()
-	workspace.useSettings(store)
-	token, ok := workspace.acceptFolderDrop([]string{folder})
-	if !ok {
-		t.Fatal("folder drop got no token")
-	}
-	if _, err := workspace.OpenDroppedFolder(token); err != nil {
-		t.Fatal(err)
-	}
-	settings, err := store.get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if settings.WorkspaceClosed {
-		t.Error("OpenDroppedFolder did not clear WorkspaceClosed")
-	}
-}
-
-func TestAssetDropHandlerAddsAFolderTokenOnlyForOneFolder(t *testing.T) {
-	workspace := NewWorkspace()
-	assets := NewAssets(workspace)
-	folder := resolveTestPath(t, t.TempDir())
-	file := filepath.Join(folder, "note.md")
-	mustWriteFile(t, file, []byte("# note\n"))
-
-	var emitted AssetDrop
-	handler := newAssetDropHandler(assets, workspace, func(drop AssetDrop) error {
-		emitted = drop
-		return nil
+		env := newTestSettingsEnv(t)
+		requireNoErr(t, env.store.markWorkspaceClosed())
+		closedWS := NewWorkspace()
+		closedWS.useSettings(env.store)
+		validTok, ok := closedWS.acceptFolderDrop([]string{realTempDir(t)})
+		requireTrue(t, ok, "no token")
+		must2(closedWS.OpenDroppedFolder(validTok))(t)
+		requireTrue(t, !env.mustGet().WorkspaceClosed, "OpenDroppedFolder did not clear WorkspaceClosed")
 	})
-	handler(&mygo.FileDropEvent{Paths: []string{folder}})
-	if emitted.Token == "" || emitted.FolderToken == "" {
-		t.Errorf("folder drop event = %+v, want both tokens", emitted)
-	}
-	emitted = AssetDrop{}
-	handler(&mygo.FileDropEvent{Paths: []string{folder, file}})
-	if emitted.Token == "" {
-		t.Error("multi-item drop emitted no image token")
-	}
-	if emitted.FolderToken != "" {
-		t.Error("multi-item drop got a folder token")
-	}
+
+	t.Run("assetDropHandlerFolderToken", func(t *testing.T) {
+		dropWS := NewWorkspace()
+		var emitted AssetDrop
+		handler := newAssetDropHandler(NewAssets(dropWS), dropWS, func(d AssetDrop) error { emitted = d; return nil })
+		handler(&mygo.FileDropEvent{Paths: []string{folder}})
+		requireTrue(t, emitted.Token != "" && emitted.FolderToken != "", "emitted = %+v", emitted)
+
+		emitted = AssetDrop{}
+		handler(&mygo.FileDropEvent{Paths: []string{folder, file}})
+		requireTrue(t, emitted.Token != "" && emitted.FolderToken == "", "emitted = %+v", emitted)
+	})
 }
 
 func TestRecoveryListWithoutRootShowsOnlySingleFileCopies(t *testing.T) {
-	root := resolveTestPath(t, t.TempDir())
-	mustWriteFile(t, filepath.Join(root, "a.md"), []byte("# A\n"))
-	workspace, singles, recovery := newTestRecovery(t, root)
-	generation := workspace.openGeneration()
-	if _, err := workspace.ReadFile("a.md"); err != nil {
-		t.Fatal(err)
-	}
-	saveTestCopy(t, recovery, RecoveryCopy{
-		Kind:       recoveryKindWorkspace,
-		Root:       root,
-		Path:       "a.md",
-		LineEnding: "\n",
-		Text:       "# A\nedited\n",
-	}, generation)
+	env := newTestRecoveryEnv(t, true, map[string]string{"a.md": "# A\n"})
+	must2(env.ws.ReadFile("a.md"))(t)
+	env.saveWS("a.md", "# A\nedited\n")
 
-	singlePath := filepath.Join(root, "single.md")
-	mustWriteFile(t, singlePath, []byte("# Single\n"))
-	file, err := singles.grant(singlePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	saveTestCopy(t, recovery, RecoveryCopy{
-		Kind:       recoveryKindSingle,
-		Path:       file.Path,
-		LineEnding: "\n",
-		Text:       "# Single\nedited\n",
-	}, 0)
+	file := env.grantSingle(filepath.Join(env.root, "single.md"), "# Single\n")
+	env.saveSingle(file.Path, "# Single\nedited\n")
 
-	if err := workspace.CloseWorkspace(); err != nil {
-		t.Fatal(err)
-	}
-	listing, err := recovery.List(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(listing.Items) != 1 || listing.Items[0].Kind != recoveryKindSingle {
-		t.Errorf("List after close = %+v, want one single-file copy", listing.Items)
-	}
-	if listing.OtherFolders != 1 {
-		t.Errorf("OtherFolders after close = %d, want 1", listing.OtherFolders)
-	}
-	if _, err := recovery.Save(RecoveryCopy{
-		Kind:       recoveryKindWorkspace,
-		Root:       root,
-		Path:       "a.md",
-		LineEnding: "\n",
-		Text:       "x",
-	}, generation); !errors.Is(err, errRecoveryGeneration) {
-		t.Errorf("workspace Save after close = %v, want errRecoveryGeneration", err)
-	}
+	requireNoErr(t, env.ws.CloseWorkspace())
+	listing := must2(env.rec.List(0))(t)
+	requireTrue(t, len(listing.Items) == 1 && listing.Items[0].Kind == recoveryKindSingle && listing.OtherFolders == 1, "listing = %+v", listing)
+	_, err := env.rec.Save(RecoveryCopy{Kind: recoveryKindWorkspace, Root: env.root, Path: "a.md", LineEnding: "\n", Text: "x"}, env.gen)
+	requireErrIs(t, err, errRecoveryGeneration)
 }

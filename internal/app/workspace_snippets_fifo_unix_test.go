@@ -3,53 +3,19 @@
 package app
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 )
 
 func TestListSnippetsSkipsFIFOWithoutBlocking(t *testing.T) {
-	root := t.TempDir()
+	ws, root, gen := newTestWorkspace(t, map[string]string{".nicole/snippets/normal.md": "ok"})
 	fifo := filepath.Join(root, ".nicole", "snippets", "pipe.md")
-	if err := os.MkdirAll(filepath.Dir(fifo), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	mustWriteFile(t, filepath.Join(root, ".nicole", "snippets", "normal.md"), []byte("ok"))
+	makeFIFO(t, fifo)
 
-	workspace := openTestWorkspace(t, root)
-	generation := workspace.openGeneration()
-	type outcome struct {
-		result WorkspaceSnippets
-		err    error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		result, err := workspace.ListSnippets(generation)
-		done <- outcome{result: result, err: err}
-	}()
-
-	select {
-	case got := <-done:
-		if got.err != nil {
-			t.Fatalf("ListSnippets: %v", got.err)
-		}
-		if len(got.result.Snippets) != 1 || got.result.Snippets[0].Label != "normal" {
-			t.Fatalf("snippets = %#v", got.result.Snippets)
-		}
-		if len(got.result.Warnings) != 1 || !strings.Contains(got.result.Warnings[0], "pipe.md") {
-			t.Fatalf("warnings = %#v", got.result.Warnings)
-		}
-	case <-time.After(2 * time.Second):
-
-		if writer, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
-			_ = writer.Close()
-		}
-		t.Fatal("ListSnippets blocked on a FIFO")
-	}
+	res := runWithFIFOTimeout(t, fifo, func() (WorkspaceSnippets, error) {
+		return ws.ListSnippets(gen)
+	})
+	requireTrue(t, len(res.Snippets) == 1 && res.Snippets[0].Label == "normal", "snippets = %#v", res.Snippets)
+	requireTrue(t, len(res.Warnings) == 1 && strings.Contains(res.Warnings[0], "pipe.md"), "warnings = %#v", res.Warnings)
 }

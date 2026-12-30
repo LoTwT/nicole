@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -13,61 +12,27 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	"image/png"
-	"io/fs"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
 
 const (
-	backgroundFilePrefix = "background-"
-	backgroundHexLength  = 16
-
-	maxBackgroundImageBytes  = 32 * 1024 * 1024
-	maxBackgroundDimension   = 2560
-	maxBackgroundDecodeEdge  = 16384
-	maxBackgroundDecodeArea  = 50_000_000
-	backgroundSampleGridSize = 64
-	backgroundLightThreshold = 0.179
-
-	defaultBackgroundOpacity = 0.18
-	minBackgroundOpacity     = 0.05
-	maxBackgroundOpacity     = 1.0
-
-	backgroundFitCover   = "cover"
-	backgroundFitContain = "contain"
-	backgroundFitRepeat  = "repeat"
-
-	backgroundPosCenter      = "center"
-	backgroundPosTop         = "top"
-	backgroundPosBottom      = "bottom"
-	backgroundPosLeft        = "left"
-	backgroundPosRight       = "right"
-	backgroundPosTopLeft     = "top-left"
-	backgroundPosTopRight    = "top-right"
-	backgroundPosBottomLeft  = "bottom-left"
-	backgroundPosBottomRight = "bottom-right"
+	maxBackgroundDimension, defaultBackgroundOpacity, minBackgroundOpacity, maxBackgroundOpacity = 2560, 0.18, 0.05, 1.0
+	backgroundFitCover, backgroundFitContain, backgroundFitRepeat                                = "cover", "contain", "repeat"
+	backgroundPosCenter, backgroundPosTop, backgroundPosTopRight, backgroundPosBottomLeft        = "center", "top", "top-right", "bottom-left"
 )
 
 var (
-	errInvalidBackgroundFit      = errors.New("settings: background fit must be cover, contain or repeat")
-	errInvalidBackgroundPosition = errors.New("settings: invalid background position")
-	errInvalidBackgroundOpacity  = errors.New("settings: background opacity must be a finite number")
-	errInvalidBackgroundImage    = errors.New("settings: unsupported or invalid background image")
-
-	backgroundImageExtensions = map[string]bool{
-		".png":  true,
-		".jpg":  true,
-		".jpeg": true,
-		".gif":  true,
-		".webp": true,
-	}
+	errInvalidBackgroundFit, errInvalidBackgroundPosition  = errors.New("settings: background fit must be cover, contain or repeat"), errors.New("settings: invalid background position")
+	errInvalidBackgroundOpacity, errInvalidBackgroundImage = errors.New("settings: background opacity must be a finite number"), errors.New("settings: unsupported or invalid background image")
+	backgroundImageExtensions, validBackgroundFits         = stringSet(".png .jpg .jpeg .gif .webp"), stringSet("cover contain repeat")
+	validBackgroundPositions                               = stringSet("center top bottom left right top-left top-right bottom-left bottom-right")
 )
 
 type BackgroundSettings struct {
@@ -77,543 +42,270 @@ type BackgroundSettings struct {
 	Fit           string  `json:"fit"`
 	Position      string  `json:"position"`
 }
-
 type BackgroundPickResult struct {
 	Canceled   bool               `json:"canceled"`
 	Background BackgroundSettings `json:"background"`
 }
 
 func defaultBackgroundSettings() BackgroundSettings {
-	return BackgroundSettings{
-		Opacity:  defaultBackgroundOpacity,
-		Fit:      backgroundFitCover,
-		Position: backgroundPosCenter,
-	}
+	return BackgroundSettings{Opacity: defaultBackgroundOpacity, Fit: backgroundFitCover, Position: backgroundPosCenter}
 }
-
+func clampBackgroundOpacity(v float64) float64 {
+	return math.Round(min(max(v, minBackgroundOpacity), maxBackgroundOpacity)*100) / 100
+}
 func decodeBackgroundSettings(raw json.RawMessage) BackgroundSettings {
-	settings := defaultBackgroundSettings()
-	if len(raw) == 0 || string(raw) == "null" {
-		return settings
+	f := decodeFields(raw)
+	if len(f) == 0 {
+		return defaultBackgroundSettings()
 	}
-	var file struct {
-		ImageFile     json.RawMessage `json:"imageFile"`
-		DetectedTheme json.RawMessage `json:"detectedTheme"`
-		Opacity       json.RawMessage `json:"opacity"`
-		Fit           json.RawMessage `json:"fit"`
-		Position      json.RawMessage `json:"position"`
-	}
-	if err := json.Unmarshal(raw, &file); err != nil {
-		return settings
-	}
-	settings.ImageFile = decodeJSON(file.ImageFile, "")
-	settings.DetectedTheme = decodeJSON(file.DetectedTheme, "")
-	settings.Opacity = decodeJSON(file.Opacity, defaultBackgroundOpacity)
-	if fit := decodeJSON(file.Fit, ""); fit != "" {
-		settings.Fit = fit
-	}
-	if position := decodeJSON(file.Position, ""); position != "" {
-		settings.Position = position
-	}
-	return normalizeBackgroundSettings(settings)
-}
-
-func normalizeBackgroundSettings(settings BackgroundSettings) BackgroundSettings {
-	settings.ImageFile = strings.TrimSpace(settings.ImageFile)
-	if !validBackgroundFileName(settings.ImageFile) {
-		settings.ImageFile = ""
-	}
-	settings.DetectedTheme = strings.TrimSpace(strings.ToLower(settings.DetectedTheme))
-	if settings.ImageFile == "" || (settings.DetectedTheme != themeLight && settings.DetectedTheme != themeDark) {
-		settings.DetectedTheme = ""
-	}
-	if math.IsNaN(settings.Opacity) || math.IsInf(settings.Opacity, 0) || settings.Opacity <= 0 {
-		settings.Opacity = defaultBackgroundOpacity
-	} else {
-		settings.Opacity = clampBackgroundOpacity(settings.Opacity)
-	}
-	settings.Fit = strings.TrimSpace(strings.ToLower(settings.Fit))
-	if !validBackgroundFit(settings.Fit) {
-		settings.Fit = backgroundFitCover
-	}
-	settings.Position = strings.TrimSpace(strings.ToLower(settings.Position))
-	if !validBackgroundPosition(settings.Position) {
-		settings.Position = backgroundPosCenter
-	}
-	return settings
-}
-
-func clampBackgroundOpacity(value float64) float64 {
-	clamped := min(max(value, minBackgroundOpacity), maxBackgroundOpacity)
-	return math.Round(clamped*100) / 100
-}
-
-func validBackgroundFit(fit string) bool {
-	return fit == backgroundFitCover || fit == backgroundFitContain || fit == backgroundFitRepeat
-}
-
-func validBackgroundPosition(position string) bool {
-	switch position {
-	case backgroundPosCenter,
-		backgroundPosTop,
-		backgroundPosBottom,
-		backgroundPosLeft,
-		backgroundPosRight,
-		backgroundPosTopLeft,
-		backgroundPosTopRight,
-		backgroundPosBottomLeft,
-		backgroundPosBottomRight:
-		return true
-	default:
-		return false
-	}
-}
-
-func validBackgroundFileName(name string) bool {
-	if !strings.HasPrefix(name, backgroundFilePrefix) {
-		return false
-	}
-	if strings.ContainsAny(name, `/\`) {
-		return false
-	}
-	ext := strings.ToLower(filepath.Ext(name))
-	if !backgroundImageExtensions[ext] {
-		return false
-	}
-	token := strings.TrimSuffix(strings.TrimPrefix(name, backgroundFilePrefix), ext)
-	if len(token) != backgroundHexLength {
-		return false
-	}
-	for _, r := range token {
-		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
-			return false
-		}
-	}
-	return true
-}
-
-func backgroundFilePresent(dir, name string) bool {
-	if name == "" || !validBackgroundFileName(name) {
-		return false
-	}
-	info, err := os.Lstat(filepath.Join(dir, name))
-	if err != nil {
-		return false
-	}
-	return info.Mode()&fs.ModeSymlink == 0 && info.Mode().IsRegular()
-}
-
-func newBackgroundFileName(ext string) (string, error) {
-	var random [backgroundHexLength / 2]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return "", err
-	}
-	return backgroundFilePrefix + hex.EncodeToString(random[:]) + ext, nil
-}
-
-func defaultPickBackgroundImage(ctx context.Context) ([]string, error) {
-	return mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent:      mygo.CallerWindow(ctx),
-		Title:       "选择背景图片",
-		ButtonLabel: "选择",
-		Filters: []mygo.FileFilter{
-			{
-				Name:       "图片",
-				Extensions: []string{"png", "jpg", "jpeg", "webp", "gif"},
-			},
-		},
+	return normalizeBackgroundSettings(BackgroundSettings{
+		ImageFile: decodeJSON(f["imageFile"], ""), DetectedTheme: decodeJSON(f["detectedTheme"], ""),
+		Opacity: decodeJSON(f["opacity"], defaultBackgroundOpacity),
+		Fit:     decodeJSON(f["fit"], backgroundFitCover), Position: decodeJSON(f["position"], backgroundPosCenter),
 	})
 }
-
+func normalizeBackgroundSettings(s BackgroundSettings) BackgroundSettings {
+	if s.ImageFile = strings.TrimSpace(s.ImageFile); !validBackgroundFileName(s.ImageFile) {
+		s.ImageFile = ""
+	}
+	if s.DetectedTheme = strings.TrimSpace(strings.ToLower(s.DetectedTheme)); s.ImageFile == "" || (s.DetectedTheme != themeLight && s.DetectedTheme != themeDark) {
+		s.DetectedTheme = ""
+	}
+	if math.IsNaN(s.Opacity) || math.IsInf(s.Opacity, 0) || s.Opacity <= 0 {
+		s.Opacity = defaultBackgroundOpacity
+	}
+	s.Opacity = clampBackgroundOpacity(s.Opacity)
+	if s.Fit = strings.TrimSpace(strings.ToLower(s.Fit)); !validBackgroundFits[s.Fit] {
+		s.Fit = backgroundFitCover
+	}
+	if s.Position = strings.TrimSpace(strings.ToLower(s.Position)); !validBackgroundPositions[s.Position] {
+		s.Position = backgroundPosCenter
+	}
+	return s
+}
+func validBackgroundFileName(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	if !strings.HasPrefix(name, "background-") || strings.ContainsAny(name, `/\`) || !backgroundImageExtensions[ext] {
+		return false
+	}
+	token := strings.TrimSuffix(strings.TrimPrefix(name, "background-"), ext)
+	_, err := hex.DecodeString(token)
+	return len(token) == 16 && token == strings.ToLower(token) && err == nil
+}
+func backgroundFilePresent(dir, name string) bool {
+	info, err := os.Lstat(filepath.Join(dir, name))
+	return validBackgroundFileName(name) && err == nil && isRegularFileInfo(info)
+}
 func (s *Settings) PickBackgroundImage(ctx context.Context) (BackgroundPickResult, error) {
 	paths, err := s.pickBackground(ctx)
 	if err != nil {
 		return BackgroundPickResult{}, err
 	}
 	if len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
-		current, getErr := s.store.get()
-		if getErr != nil {
-			return BackgroundPickResult{Canceled: true}, nil
-		}
-		return BackgroundPickResult{
-			Canceled:   true,
-			Background: current.Background,
-		}, nil
+		current, _ := s.store.get()
+		return BackgroundPickResult{Canceled: true, Background: current.Background}, nil
 	}
-	background, err := s.store.importBackgroundImage(paths[0])
-	if err != nil {
-		return BackgroundPickResult{}, err
-	}
-	return BackgroundPickResult{
-		Canceled:   false,
-		Background: background,
-	}, nil
+	bg, err := s.store.importBackgroundImage(paths[0])
+	return BackgroundPickResult{Background: bg}, err
 }
-
 func (s *Settings) ClearBackgroundImage() (BackgroundSettings, error) {
 	return s.store.clearBackgroundImage()
 }
-
-func (s *Settings) SetBackground(opacity float64, fit string, position string) error {
-	return s.store.setBackground(opacity, fit, position)
-}
-
-func (s *settingsStore) setBackground(opacity float64, fit string, position string) error {
+func (s *Settings) SetBackground(opacity float64, fit, position string) error {
 	if math.IsNaN(opacity) || math.IsInf(opacity, 0) {
 		return errInvalidBackgroundOpacity
 	}
-	fit = strings.TrimSpace(strings.ToLower(fit))
-	if !validBackgroundFit(fit) {
+	if fit = strings.TrimSpace(strings.ToLower(fit)); !validBackgroundFits[fit] {
 		return errInvalidBackgroundFit
 	}
-	position = strings.TrimSpace(strings.ToLower(position))
-	if !validBackgroundPosition(position) {
+	if position = strings.TrimSpace(strings.ToLower(position)); !validBackgroundPositions[position] {
 		return errInvalidBackgroundPosition
 	}
-	return s.update(func(settings *AppSettings) {
-		settings.Background.Opacity = clampBackgroundOpacity(opacity)
-		settings.Background.Fit = fit
-		settings.Background.Position = position
+	return s.set(func(a *AppSettings) {
+		a.Background.Opacity, a.Background.Fit, a.Background.Position = clampBackgroundOpacity(opacity), fit, position
 	})
 }
-
+func removeOldBackgroundFiles(dir, keep string) {
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if name := entry.Name(); name != keep && validBackgroundFileName(name) {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
+}
 func (s *settingsStore) importBackgroundImage(sourcePath string) (BackgroundSettings, error) {
 	data, ext, detectedTheme, err := prepareBackgroundImage(sourcePath)
 	if err != nil {
 		return BackgroundSettings{}, err
 	}
-	fileName, err := newBackgroundFileName(ext)
+	token, err := randomHex(8)
 	if err != nil {
 		return BackgroundSettings{}, err
 	}
-
+	fileName := "background-" + token + ext
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
 	dir := filepath.Dir(s.filePath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return BackgroundSettings{}, err
-	}
 	targetPath := filepath.Join(dir, fileName)
-	if err := writeFileAtomicAbs(targetPath, data); err != nil {
+	if err := cmpError(os.MkdirAll(dir, 0o755), writeFileAtomicAbs(targetPath, data)); err != nil {
 		return BackgroundSettings{}, err
 	}
-
-	settings, _, readErr := s.readLocked()
-	var writeErr error
-	if readErr == nil {
-		settings.Background.ImageFile = fileName
-		settings.Background.DetectedTheme = detectedTheme
-		settings = normalizeSettings(settings)
-		writeErr = writeJSONFileAtomic(s.filePath, settings)
-	}
-	if readErr != nil || writeErr != nil {
-		_ = os.Remove(targetPath)
-		if readErr != nil {
-			return BackgroundSettings{}, readErr
-		}
-		return BackgroundSettings{}, writeErr
-	}
-
-	cleanupBackgroundFiles(dir, fileName)
-	if settings.Theme == themeBackground {
-		applyThemeSource(resolvedTheme(settings))
-	}
-	return settings.Background, nil
-}
-
-func (s *settingsStore) clearBackgroundImage() (BackgroundSettings, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	settings, _, err := s.readLocked()
+	if err == nil {
+		settings.Background.ImageFile, settings.Background.DetectedTheme = fileName, detectedTheme
+		settings = normalizeSettings(settings)
+		err = writeJSONFileAtomic(s.filePath, settings)
+	}
 	if err != nil {
+		_ = os.Remove(targetPath)
 		return BackgroundSettings{}, err
 	}
-	settings.Background.ImageFile = ""
-	settings.Background.DetectedTheme = ""
-	settings = normalizeSettings(settings)
-	if err := writeJSONFileAtomic(s.filePath, settings); err != nil {
-		return BackgroundSettings{}, err
-	}
-
-	cleanupBackgroundFiles(filepath.Dir(s.filePath), "")
+	removeOldBackgroundFiles(dir, fileName)
 	if settings.Theme == themeBackground {
 		applyThemeSource(resolvedTheme(settings))
 	}
 	return settings.Background, nil
 }
-
-func cleanupBackgroundFiles(dir, keep string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == keep || !validBackgroundFileName(name) {
-			continue
+func (s *settingsStore) clearBackgroundImage() (BackgroundSettings, error) {
+	saved, err := s.updateWithHook(func(a *AppSettings) {
+		a.Background.ImageFile, a.Background.DetectedTheme = "", ""
+	}, func(a AppSettings) {
+		removeOldBackgroundFiles(filepath.Dir(s.filePath), "")
+		if a.Theme == themeBackground {
+			applyThemeSource(resolvedTheme(a))
 		}
-		_ = os.Remove(filepath.Join(dir, name))
-	}
+	})
+	return saved.Background, err
 }
-
 func prepareBackgroundImage(sourcePath string) ([]byte, string, string, error) {
 	sourcePath = filepath.Clean(strings.TrimSpace(sourcePath))
-	if sourcePath == "." || !filepath.IsAbs(sourcePath) {
-		return nil, "", "", fmt.Errorf("%w: path must be absolute", errInvalidBackgroundImage)
+	if sourcePath == "." || !filepath.IsAbs(sourcePath) || !backgroundImageExtensions[strings.ToLower(filepath.Ext(sourcePath))] {
+		return nil, "", "", fmt.Errorf("%w: invalid path or extension", errInvalidBackgroundImage)
 	}
-	ext := strings.ToLower(filepath.Ext(sourcePath))
-	if !backgroundImageExtensions[ext] {
-		return nil, "", "", fmt.Errorf("%w: unsupported extension %q", errInvalidBackgroundImage, ext)
+	data, err := readVerifiedLocalFile(sourcePath, 32<<20, false, errInvalidBackgroundImage)
+	if err != nil || !strings.HasPrefix(http.DetectContentType(data), "image/") {
+		return nil, "", "", cmpError(err, fmt.Errorf("%w: unrecognized image content", errInvalidBackgroundImage))
 	}
-	data, err := readVerifiedLocalFile(sourcePath, maxBackgroundImageBytes, false, errInvalidBackgroundImage)
-	if err != nil {
-		return nil, "", "", err
-	}
-	if !strings.HasPrefix(http.DetectContentType(data), "image/") {
-		return nil, "", "", fmt.Errorf("%w: unrecognized image content", errInvalidBackgroundImage)
-	}
-
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return nil, "", "", fmt.Errorf("%w: %v", errInvalidBackgroundImage, err)
+	ext := "." + strings.ToLower(format)
+	if ext == ".jpeg" {
+		ext = ".jpg"
 	}
-	canonicalExt, allowed := canonicalBackgroundExt(format)
-	if !allowed {
-		return nil, "", "", fmt.Errorf("%w: unsupported format %q", errInvalidBackgroundImage, format)
+	if err != nil || !backgroundImageExtensions[ext] || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 16384 || cfg.Height > 16384 || int64(cfg.Width)*int64(cfg.Height) > 50_000_000 {
+		return nil, "", "", fmt.Errorf("%w: %v", errInvalidBackgroundImage, cmpError(err, errors.New("invalid format or dimensions")))
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 ||
-		cfg.Width > maxBackgroundDecodeEdge || cfg.Height > maxBackgroundDecodeEdge ||
-		int64(cfg.Width)*int64(cfg.Height) > maxBackgroundDecodeArea {
-		return nil, "", "", fmt.Errorf("%w: dimensions %dx%d exceed limit", errInvalidBackgroundImage, cfg.Width, cfg.Height)
-	}
-
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, "", "", fmt.Errorf("%w: %v", errInvalidBackgroundImage, err)
 	}
 	detectedTheme := detectBackgroundTheme(img)
-
 	if cfg.Width <= maxBackgroundDimension && cfg.Height <= maxBackgroundDimension {
-		return data, canonicalExt, detectedTheme, nil
+		return data, ext, detectedTheme, nil
 	}
-
-	scaled := downscaleBackgroundImage(img, maxBackgroundDimension)
-	if canonicalExt == ".jpg" {
-		if orientation := readJPEGExifOrientation(data); orientation > 1 {
-			scaled = applyExifOrientation(scaled, orientation)
+	bounds := img.Bounds()
+	w, h := bounds.Dx(), bounds.Dy()
+	tw, th := maxBackgroundDimension, max(1, int(math.Round(float64(h)*float64(maxBackgroundDimension)/float64(w))))
+	if h > w {
+		tw, th = max(1, int(math.Round(float64(w)*float64(maxBackgroundDimension)/float64(h)))), maxBackgroundDimension
+	}
+	scaled := image.NewRGBA(image.Rect(0, 0, tw, th))
+	draw.ApproxBiLinear.Scale(scaled, scaled.Bounds(), img, bounds, draw.Src, nil)
+	if ext == ".jpg" && len(data) >= 4 && data[0] == 0xff && data[1] == 0xd8 {
+		for pos := 2; pos+4 <= len(data) && data[pos] == 0xff; {
+			for pos < len(data) && data[pos] == 0xff {
+				pos++
+			}
+			if pos >= len(data) || data[pos] == 0xd9 || data[pos] == 0xda {
+				break
+			}
+			marker := data[pos]
+			if pos++; marker == 0x01 || (marker >= 0xd0 && marker <= 0xd8) {
+				continue
+			}
+			if pos+2 > len(data) {
+				break
+			}
+			segLen := int(binary.BigEndian.Uint16(data[pos : pos+2]))
+			if segLen < 2 || pos+segLen > len(data) {
+				break
+			}
+			if marker == 0xe1 && segLen >= 16 && bytes.HasPrefix(data[pos+2:pos+segLen], []byte("Exif\x00\x00")) {
+				tiff := data[pos+8 : pos+segLen]
+				if order := map[string]binary.ByteOrder{"II": binary.LittleEndian, "MM": binary.BigEndian}[string(tiff[:2])]; order != nil && order.Uint16(tiff[2:4]) == 42 {
+					if ifd := int(order.Uint32(tiff[4:8])); ifd >= 8 && ifd+2 <= len(tiff) {
+						for i, n, off := 0, int(order.Uint16(tiff[ifd:ifd+2])), ifd+2; i < n && off+12 <= len(tiff); i, off = i+1, off+12 {
+							if order.Uint16(tiff[off:off+2]) == 0x0112 && order.Uint16(tiff[off+2:off+4]) == 3 && order.Uint32(tiff[off+4:off+8]) == 1 {
+								scaled = applyExifOrientation(scaled, int(order.Uint16(tiff[off+8:off+10])))
+								break
+							}
+						}
+					}
+				}
+				break
+			}
+			pos += segLen
 		}
 	}
 	var out bytes.Buffer
-	if imageHasTransparency(scaled) {
-		if err := png.Encode(&out, scaled); err != nil {
-			return nil, "", "", err
+	for i := 3; ext != ".jpg" && i < len(scaled.Pix); i += 4 {
+		if scaled.Pix[i] < 255 {
+			err = png.Encode(&out, scaled)
+			return out.Bytes(), ".png", detectedTheme, err
 		}
-		return out.Bytes(), ".png", detectedTheme, nil
 	}
-	if err := jpeg.Encode(&out, scaled, &jpeg.Options{Quality: 88}); err != nil {
-		return nil, "", "", err
-	}
-	return out.Bytes(), ".jpg", detectedTheme, nil
+	err = jpeg.Encode(&out, scaled, &jpeg.Options{Quality: 88})
+	return out.Bytes(), ".jpg", detectedTheme, err
 }
-
-func canonicalBackgroundExt(format string) (string, bool) {
-	switch strings.ToLower(format) {
-	case "png":
-		return ".png", true
-	case "jpeg":
-		return ".jpg", true
-	case "gif":
-		return ".gif", true
-	case "webp":
-		return ".webp", true
-	default:
-		return "", false
-	}
-}
-
-func downscaleBackgroundImage(src image.Image, maxEdge int) *image.NRGBA {
-	bounds := src.Bounds()
-	w, h := bounds.Dx(), bounds.Dy()
-	var targetW, targetH int
-	if w >= h {
-		targetW = maxEdge
-		targetH = max(1, int(math.Round(float64(h)*float64(maxEdge)/float64(w))))
-	} else {
-		targetH = maxEdge
-		targetW = max(1, int(math.Round(float64(w)*float64(maxEdge)/float64(h))))
-	}
-	dst := image.NewNRGBA(image.Rect(0, 0, targetW, targetH))
-	draw.BiLinear.Scale(dst, dst.Bounds(), src, bounds, draw.Over, nil)
-	return dst
-}
-
-func imageHasTransparency(img *image.NRGBA) bool {
-	for i := 3; i < len(img.Pix); i += 4 {
-		if img.Pix[i] < 255 {
-			return true
-		}
-	}
-	return false
-}
-
-func readJPEGExifOrientation(data []byte) int {
-	if len(data) < 4 || data[0] != 0xff || data[1] != 0xd8 {
-		return 1
-	}
-	pos := 2
-	for pos+4 <= len(data) {
-		if data[pos] != 0xff {
-			return 1
-		}
-		for pos < len(data) && data[pos] == 0xff {
-			pos++
-		}
-		if pos >= len(data) {
-			return 1
-		}
-		marker := data[pos]
-		pos++
-		if marker == 0xd9 || marker == 0xda {
-			return 1
-		}
-		if marker == 0x01 || (marker >= 0xd0 && marker <= 0xd8) {
-			continue
-		}
-		if pos+2 > len(data) {
-			return 1
-		}
-		segLen := int(binary.BigEndian.Uint16(data[pos : pos+2]))
-		if segLen < 2 || pos+segLen > len(data) {
-			return 1
-		}
-		if marker == 0xe1 && segLen >= 8 {
-			segment := data[pos+2 : pos+segLen]
-			if bytes.HasPrefix(segment, []byte("Exif\x00\x00")) {
-				return parseTIFFOrientation(segment[6:])
-			}
-		}
-		pos += segLen
-	}
-	return 1
-}
-
-func parseTIFFOrientation(tiff []byte) int {
-	if len(tiff) < 8 {
-		return 1
-	}
-	var order binary.ByteOrder
-	switch string(tiff[0:2]) {
-	case "II":
-		order = binary.LittleEndian
-	case "MM":
-		order = binary.BigEndian
-	default:
-		return 1
-	}
-	if order.Uint16(tiff[2:4]) != 42 {
-		return 1
-	}
-	ifdOffset := int(order.Uint32(tiff[4:8]))
-	if ifdOffset < 8 || ifdOffset+2 > len(tiff) {
-		return 1
-	}
-	entries := int(order.Uint16(tiff[ifdOffset : ifdOffset+2]))
-	offset := ifdOffset + 2
-	for i := 0; i < entries && offset+12 <= len(tiff); i++ {
-		tag := order.Uint16(tiff[offset : offset+2])
-		fieldType := order.Uint16(tiff[offset+2 : offset+4])
-		count := order.Uint32(tiff[offset+4 : offset+8])
-		if tag == 0x0112 && fieldType == 3 && count == 1 {
-			val := int(order.Uint16(tiff[offset+8 : offset+10]))
-			if val >= 1 && val <= 8 {
-				return val
-			}
-			return 1
-		}
-		offset += 12
-	}
-	return 1
-}
-
-func applyExifOrientation(src *image.NRGBA, orientation int) *image.NRGBA {
+func applyExifOrientation(src *image.RGBA, orientation int) *image.RGBA {
 	if orientation <= 1 || orientation > 8 {
 		return src
 	}
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()
-	dstW, dstH := w, h
+	dw, dh := w, h
 	if orientation >= 5 {
-		dstW, dstH = h, w
+		dw, dh = h, w
 	}
-	dst := image.NewNRGBA(image.Rect(0, 0, dstW, dstH))
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			var dx, dy int
-			switch orientation {
-			case 2:
-				dx, dy = w-1-x, y
-			case 3:
-				dx, dy = w-1-x, h-1-y
-			case 4:
-				dx, dy = x, h-1-y
-			case 5:
+	dst, sub := image.NewRGBA(image.Rect(0, 0, dw, dh)), (orientation-1)&3
+	for y := range h {
+		for x := range w {
+			dx, dy := x, y
+			if orientation >= 5 {
 				dx, dy = y, x
-			case 6:
-				dx, dy = h-1-y, x
-			case 7:
-				dx, dy = h-1-y, w-1-x
-			case 8:
-				dx, dy = y, w-1-x
 			}
-			si := src.PixOffset(x, y)
-			di := dst.PixOffset(dx, dy)
-			copy(dst.Pix[di:di+4], src.Pix[si:si+4])
+			if sub == 1 || sub == 2 {
+				dx = dw - 1 - dx
+			}
+			if sub >= 2 {
+				dy = dh - 1 - dy
+			}
+			copy(dst.Pix[dst.PixOffset(dx, dy):][:4], src.Pix[src.PixOffset(x, y):][:4])
 		}
 	}
 	return dst
 }
-
 func detectBackgroundTheme(img image.Image) string {
 	bounds := img.Bounds()
 	w, h := bounds.Dx(), bounds.Dy()
 	if w <= 0 || h <= 0 {
 		return themeLight
 	}
-
-	cols := min(w, backgroundSampleGridSize)
-	rows := min(h, backgroundSampleGridSize)
-	var sum float64
-	var count int
-	for row := 0; row < rows; row++ {
+	lin := func(c float64) float64 {
+		if c = min(max(c, 0), 1); c <= 0.04045 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	cols, rows, sum := min(w, 64), min(h, 64), 0.0
+	for row := range rows {
 		y := bounds.Min.Y + (row*2+1)*h/(rows*2)
-		for col := 0; col < cols; col++ {
-			x := bounds.Min.X + (col*2+1)*w/(cols*2)
-			r, g, b, a := img.At(x, y).RGBA()
-			alpha := float64(a) / 65535.0
-			const backdrop = 0.5
-			sr := float64(r)/65535.0 + backdrop*(1.0-alpha)
-			sg := float64(g)/65535.0 + backdrop*(1.0-alpha)
-			sb := float64(b)/65535.0 + backdrop*(1.0-alpha)
-			sum += 0.2126*srgbToLinear(sr) + 0.7152*srgbToLinear(sg) + 0.0722*srgbToLinear(sb)
-			count++
+		for col := range cols {
+			r, g, b, a := img.At(bounds.Min.X+(col*2+1)*w/(cols*2), y).RGBA()
+			bg := 0.5 * (1.0 - float64(a)/65535.0)
+			sum += 0.2126*lin(float64(r)/65535.0+bg) + 0.7152*lin(float64(g)/65535.0+bg) + 0.0722*lin(float64(b)/65535.0+bg)
 		}
 	}
-	if sum/float64(count) >= backgroundLightThreshold {
+	if sum/float64(cols*rows) >= 0.179 {
 		return themeLight
 	}
 	return themeDark
-}
-
-func srgbToLinear(channel float64) float64 {
-	if channel <= 0 {
-		return 0
-	}
-	if channel >= 1 {
-		return 1
-	}
-	if channel <= 0.04045 {
-		return channel / 12.92
-	}
-	return math.Pow((channel+0.055)/1.055, 2.4)
 }

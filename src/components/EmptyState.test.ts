@@ -1,75 +1,66 @@
-import { createApp, defineComponent, h, nextTick, reactive } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { h, reactive } from "vue";
+import { describe, expect, it } from "vitest";
 
 import type { AppPlatform } from "../app/platform";
 import EmptyState from "./EmptyState.vue";
 import NoFilePlaceholder from "./NoFilePlaceholder.vue";
-
-let app: ReturnType<typeof createApp> | null = null;
-
-function unmountApp() {
-  app?.unmount();
-  app = null;
-}
-
-afterEach(() => {
-  app?.unmount();
-  app = null;
-  vi.unstubAllGlobals();
-  document.body.innerHTML = "";
-});
+import {
+  findButton,
+  installMockResizeObserver,
+  mountComponent,
+  settle,
+} from "./test-helpers";
 
 interface MountOptions {
   mode?: "start" | "no-file";
   recentFolders?: string[];
   missingFolders?: string[];
   dropActive?: boolean;
+  live?: boolean;
+  markMissingOnOpen?: boolean;
 }
 
-function mount(
-  platform: AppPlatform,
-  options: MountOptions = {},
-) {
+function mount(platform: AppPlatform, options: MountOptions = {}) {
+  const state = reactive({
+    folders: [...(options.recentFolders ?? [])],
+    missing: [...(options.missingFolders ?? [])],
+  });
   const calls = {
     quickOpen: 0,
     openRecent: [] as string[],
     removeRecent: [] as string[],
   };
-  document.body.innerHTML = '<div id="app"></div>';
   const mode = options.mode ?? "no-file";
-  app = createApp(
-    defineComponent({
-      render: () =>
-        mode === "no-file"
-          ? h(NoFilePlaceholder, {
-              platform,
-              onQuickOpen: () => {
-                calls.quickOpen += 1;
-              },
-            })
-          : h(EmptyState, {
-              recentFolders: options.recentFolders ?? [],
-              missingFolders: options.missingFolders ?? [],
-              missingLastFolder: null,
-              homeDir: "/Users/test",
-              platform,
-              dropActive: options.dropActive ?? false,
-              onOpenRecent: (path: string) => {
-                calls.openRecent.push(path);
-              },
-              onRemoveRecent: (path: string) => {
-                calls.removeRecent.push(path);
-              },
-            }),
-    }),
+  const { host, unmount } = mountComponent(() =>
+    mode === "no-file"
+      ? h(NoFilePlaceholder, {
+          platform,
+          onQuickOpen: () => {
+            calls.quickOpen += 1;
+          },
+        })
+      : h(EmptyState, {
+          recentFolders: state.folders,
+          missingFolders: state.missing,
+          missingLastFolder: null,
+          homeDir: "/Users/test",
+          platform,
+          dropActive: options.dropActive ?? false,
+          onOpenRecent: (path: string) => {
+            calls.openRecent.push(path);
+            if (options.markMissingOnOpen) {
+              state.missing = [...state.missing, path];
+            }
+          },
+          onRemoveRecent: (path: string) => {
+            calls.removeRecent.push(path);
+            if (options.live) {
+              state.folders = state.folders.filter((folder) => folder !== path);
+            }
+          },
+        }),
   );
-  app.mount("#app");
-  return { host: document.querySelector<HTMLElement>("#app")!, calls };
-}
-
-function zIndexOf(element: Element | null): number {
-  const match = element?.className.match(/\bz-(\d+)\b/);
-  return match ? Number(match[1]) : 0;
+  return { host, calls, state, unmount };
 }
 
 function mountLive(
@@ -77,64 +68,23 @@ function mountLive(
   initialFolders: string[],
   options: { markMissingOnOpen?: boolean } = {},
 ) {
-  const state = reactive({
-    folders: [...initialFolders],
-    missing: [] as string[],
+  return mount(platform, {
+    mode: "start",
+    recentFolders: initialFolders,
+    live: true,
+    markMissingOnOpen: options.markMissingOnOpen,
   });
-  const calls = {
-    openRecent: [] as string[],
-    removeRecent: [] as string[],
-  };
-  document.body.innerHTML = '<div id="app"></div>';
-  app = createApp(
-    defineComponent({
-      render: () =>
-        h(EmptyState, {
-          recentFolders: state.folders,
-          missingFolders: state.missing,
-          missingLastFolder: null,
-          homeDir: "/Users/test",
-          platform,
-          dropActive: false,
-          onOpenRecent: (path: string) => {
-            calls.openRecent.push(path);
-            if (options.markMissingOnOpen === true) {
-              state.missing = [...state.missing, path];
-            }
-          },
-          onRemoveRecent: (path: string) => {
-            calls.removeRecent.push(path);
-            state.folders = state.folders.filter((folder) => folder !== path);
-          },
-        }),
-    }),
-  );
-  app.mount("#app");
-  return {
-    host: document.querySelector<HTMLElement>("#app")!,
-    calls,
-    state,
-  };
 }
 
-async function flush() {
-  for (let index = 0; index < 8; index++) {
-    await nextTick();
-  }
-}
-
-function button(host: HTMLElement, label: string): HTMLButtonElement {
-  const found = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-    (item) => item.textContent?.replace(/\s+/g, "") === label,
-  );
-  if (!found) throw new Error(`button ${label} not found`);
-  return found;
+function zIndexOf(element: Element | null): number {
+  const match = element?.className.match(/\bz-(\d+)\b/);
+  return match ? Number(match[1]) : 0;
 }
 
 describe("EmptyState", () => {
   it("renders quick open and new file as outlined secondary buttons", () => {
     const { host, calls } = mount("macos");
-    const quick = button(host, "快速打开");
+    const quick = findButton(host, "快速打开");
     expect(quick.querySelector("kbd")).toBeNull();
     expect(quick.textContent?.trim()).toBe("快速打开");
     expect(quick.getAttribute("aria-label")).toBe("快速打开 ⌘P");
@@ -150,7 +100,7 @@ describe("EmptyState", () => {
     quick.click();
     expect(calls.quickOpen).toBe(1);
 
-    const newFile = button(host, "新建文件");
+    const newFile = findButton(host, "新建文件");
     expect(newFile.textContent?.trim()).toBe("新建文件");
     expect(newFile.getAttribute("aria-label")).toBe("新建文件 ⌘N");
     expect(newFile.getAttribute("title")).toBe("新建文件 ⌘N");
@@ -161,33 +111,23 @@ describe("EmptyState", () => {
 
   it("uses the platform shortcut text for screen readers", () => {
     const { host } = mount("windows");
-    expect(button(host, "快速打开").getAttribute("aria-label")).toBe(
+    expect(findButton(host, "快速打开").getAttribute("aria-label")).toBe(
       "快速打开 Ctrl+P",
     );
-    expect(button(host, "新建文件").getAttribute("aria-label")).toBe(
+    expect(findButton(host, "新建文件").getAttribute("aria-label")).toBe(
       "新建文件 Ctrl+N",
     );
   });
 
   it("does not mount a ResizeObserver for the no-file placeholder", () => {
-    const created = vi.fn();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor() {
-          created();
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
+    const ro = installMockResizeObserver();
     mount("macos", { mode: "no-file" });
-    expect(created).not.toHaveBeenCalled();
+    expect(ro.instances).toHaveLength(0);
   });
 
   it("keeps the primary open-folder button text-only with a shortcut label", () => {
     const { host } = mount("macos", { mode: "start" });
-    const primary = button(host, "打开文件夹");
+    const primary = findButton(host, "打开文件夹");
     expect(primary.querySelector("kbd")).toBeNull();
     expect(primary.getAttribute("aria-label")).toBe("打开文件夹 ⌘O");
     expect(primary.getAttribute("title")).toBe("打开文件夹 ⌘O");
@@ -196,19 +136,10 @@ describe("EmptyState", () => {
   });
 
   it("shows at most five recent folders as name-only capsules", () => {
-    const folders = [
-      "/Users/test/one",
-      "/Users/test/two",
-      "/Users/test/three",
-      "/Users/test/four",
-      "/Users/test/five",
-      "/Users/test/six",
-      "/Users/test/seven",
-    ];
-    const { host } = mount("macos", {
-      mode: "start",
-      recentFolders: folders,
-    });
+    const recentFolders = ["one", "two", "three", "four", "five", "six", "seven"].map(
+      (name) => `/Users/test/${name}`,
+    );
+    const { host } = mount("macos", { mode: "start", recentFolders });
     const capsules = [...host.querySelectorAll("[data-recent-item]")];
     expect(capsules).toHaveLength(5);
     expect(capsules[0]?.textContent).toContain("one");
@@ -216,8 +147,9 @@ describe("EmptyState", () => {
     expect(host.textContent).not.toContain("six");
     expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(5);
     expect(
-      [...host.querySelectorAll('[data-recent-item] button[aria-label^="打开 "]')]
-        .map((item) => item.getAttribute("aria-label")),
+      [...host.querySelectorAll('[data-recent-item] button[aria-label^="打开 "]')].map(
+        (item) => item.getAttribute("aria-label"),
+      ),
     ).toEqual([
       "打开 one（~/one）",
       "打开 two（~/two）",
@@ -237,23 +169,18 @@ describe("EmptyState", () => {
     )!;
     expect(open.textContent?.replace(/\s+/g, "")).toBe("Notes");
     expect(open.getAttribute("title")).toBe("~/Notes");
-    expect(open.closest("[data-recent-item]")?.getAttribute("title")).toBe(
-      "~/Notes",
-    );
+    expect(open.closest("[data-recent-item]")?.getAttribute("title")).toBe("~/Notes");
     expect(host.textContent).not.toContain("~/Notes");
   });
 
   it("uses the shared suffix logic for duplicate folder names", () => {
     const { host } = mount("macos", {
       mode: "start",
-      recentFolders: [
-        "/Users/test/Dropbox/notes",
-        "/Users/test/Drive/notes",
-      ],
+      recentFolders: ["/Users/test/Dropbox/notes", "/Users/test/Drive/notes"],
     });
-    const open = [...host.querySelectorAll<HTMLButtonElement>(
-      'button[aria-label^="打开 notes"]',
-    )];
+    const open = [
+      ...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="打开 notes"]'),
+    ];
     expect(open).toHaveLength(2);
     expect(host.textContent).toContain("notes");
     expect(host.textContent).toContain("· Dropbox");
@@ -306,13 +233,17 @@ describe("EmptyState", () => {
     const remove = host.querySelector<HTMLButtonElement>(
       'button[aria-label="从最近打开中移除 Notes"]',
     )!;
-    expect(remove.className).toContain("opacity-0");
-    expect(remove.className).toContain("group-focus-within:opacity-100");
-    expect(remove.className).toContain("size-6");
-    expect(remove.className).toContain("-right-2");
-    expect(remove.className).toContain("-top-2");
-    expect(remove.className).toContain("group/remove");
-    expect(remove.className).toContain("focus-ring");
+    for (const token of [
+      "opacity-0",
+      "group-focus-within:opacity-100",
+      "size-6",
+      "-right-2",
+      "-top-2",
+      "group/remove",
+      "focus-ring",
+    ]) {
+      expect(remove.className).toContain(token);
+    }
     const circle = remove.querySelector("span")!;
     expect(circle.className).toContain("size-4");
     expect(circle.className).toContain("transition-colors");
@@ -341,10 +272,7 @@ describe("EmptyState", () => {
   });
 
   it("shows the path when a root folder has no basename", () => {
-    const { host } = mount("macos", {
-      mode: "start",
-      recentFolders: ["/"],
-    });
+    const { host } = mount("macos", { mode: "start", recentFolders: ["/"] });
     const open = host.querySelector<HTMLButtonElement>(
       'button[aria-label="打开 /（/）"]',
     )!;
@@ -372,9 +300,9 @@ describe("EmptyState", () => {
         "/Users/test/other/notes",
       ],
     });
-    const open = [...host.querySelectorAll<HTMLButtonElement>(
-      'button[aria-label^="打开 notes"]',
-    )];
+    const open = [
+      ...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="打开 notes"]'),
+    ];
     expect(open).toHaveLength(2);
     const name = open[0]!.querySelector<HTMLElement>("span")!;
     const suffix = open[0]!.querySelectorAll<HTMLElement>("span")[1]!;
@@ -387,10 +315,7 @@ describe("EmptyState", () => {
   it("uses the suffix and missing state in the remove accessible name", () => {
     const { host } = mount("macos", {
       mode: "start",
-      recentFolders: [
-        "/Users/test/Dropbox/notes",
-        "/Users/test/Drive/notes",
-      ],
+      recentFolders: ["/Users/test/Dropbox/notes", "/Users/test/Drive/notes"],
       missingFolders: ["/Users/test/Drive/notes"],
     });
     expect(
@@ -398,63 +323,55 @@ describe("EmptyState", () => {
         'button[aria-label="从最近打开中移除 notes · Drive（已不存在）"]',
       ),
     ).not.toBeNull();
-    expect(
-      host.querySelector('[data-recent-item] span.line-through'),
-    ).not.toBeNull();
+    expect(host.querySelector("[data-recent-item] span.line-through")).not.toBeNull();
   });
 
-  it("moves focus to the next, previous, or open-folder button after removal", async () => {
-    const first = mountLive("macos", ["/a", "/b", "/c"]);
-    await flush();
-    first.host
-      .querySelector<HTMLButtonElement>(
-        'button[aria-label="从最近打开中移除 b"]',
-      )!
-      .click();
-    await flush();
-    expect(document.activeElement?.getAttribute("aria-label")).toBe(
-      "打开 c（/c）",
-    );
-
-    unmountApp();
-    const last = mountLive("macos", ["/a", "/b", "/c"]);
-    await flush();
-    last.host
-      .querySelector<HTMLButtonElement>(
-        'button[aria-label="从最近打开中移除 c"]',
-      )!
-      .click();
-    await flush();
-    expect(document.activeElement?.getAttribute("aria-label")).toBe(
-      "打开 b（/b）",
-    );
-
-    unmountApp();
-    const only = mountLive("macos", ["/a"]);
-    await flush();
-    only.host
-      .querySelector<HTMLButtonElement>(
-        'button[aria-label="从最近打开中移除 a"]',
-      )!
-      .click();
-    await flush();
-    expect(document.activeElement?.getAttribute("aria-label")).toBe(
-      "打开文件夹 ⌘O",
-    );
-  });
+  it.each([
+    {
+      label: "next item",
+      folders: ["/a", "/b", "/c"],
+      removeName: "b",
+      expectedFocus: "打开 c（/c）",
+    },
+    {
+      label: "previous item",
+      folders: ["/a", "/b", "/c"],
+      removeName: "c",
+      expectedFocus: "打开 b（/b）",
+    },
+    {
+      label: "open-folder button",
+      folders: ["/a"],
+      removeName: "a",
+      expectedFocus: "打开文件夹 ⌘O",
+    },
+  ])(
+    "moves focus to the $label after removal",
+    async ({ folders, removeName, expectedFocus }) => {
+      const live = mountLive("macos", folders);
+      await settle();
+      live.host
+        .querySelector<HTMLButtonElement>(
+          `button[aria-label="从最近打开中移除 ${removeName}"]`,
+        )!
+        .click();
+      await settle();
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(expectedFocus);
+    },
+  );
 
   it("keeps the capsule DOM and focus when it becomes missing", async () => {
     const live = mountLive("macos", ["/Users/test/notes"], {
       markMissingOnOpen: true,
     });
-    await flush();
+    await settle();
     const open = live.host.querySelector<HTMLButtonElement>(
       'button[aria-label="打开 notes（~/notes）"]',
     )!;
     const capsule = open.closest("[data-recent-item]")!;
     open.focus();
     open.click();
-    await flush();
+    await settle();
     expect(open.disabled).toBe(false);
     expect(open.isConnected).toBe(true);
     expect(capsule.isConnected).toBe(true);
@@ -466,44 +383,23 @@ describe("EmptyState", () => {
 
   it("does not move focus when unrelated recent items change", async () => {
     const live = mountLive("macos", ["/a", "/b"]);
-    await flush();
+    await settle();
     const open = live.host.querySelector<HTMLButtonElement>(
       'button[aria-label="打开 a（/a）"]',
     )!;
     open.focus();
     live.state.folders = ["/a", "/b", "/c"];
-    await flush();
+    await settle();
     expect(document.activeElement).toBe(open);
   });
 
   it("uses actual measured widths, reflows on resize, and disconnects the observer", async () => {
-    class FakeResizeObserver {
-      static instances: FakeResizeObserver[] = [];
-      readonly observed = new Set<Element>();
-      disconnected = false;
-      constructor(readonly callback: ResizeObserverCallback) {
-        FakeResizeObserver.instances.push(this);
-      }
-      observe(element: Element) {
-        this.observed.add(element);
-      }
-      unobserve(element: Element) {
-        this.observed.delete(element);
-      }
-      disconnect() {
-        this.disconnected = true;
-        this.observed.clear();
-      }
-      trigger() {
-        this.callback([], this as unknown as ResizeObserver);
-      }
-    }
-    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
-    const { host } = mount("macos", {
+    const ro = installMockResizeObserver();
+    const { host, unmount } = mount("macos", {
       mode: "start",
       recentFolders: ["/a", "/b", "/c", "/d", "/e"],
     });
-    await flush();
+    await settle();
     const list = host.querySelector<HTMLElement>('[role="list"]')!;
     let width = 420;
     Object.defineProperty(list, "clientWidth", {
@@ -517,23 +413,20 @@ describe("EmptyState", () => {
         value: () => ({ width: 100 }) as DOMRect,
       });
     }
-    const observer = FakeResizeObserver.instances.find(
-      (item) => item.observed.size > 0,
-    )!;
+    const observer = ro.instances.find((item) => item.observed.size > 0)!;
     observer.trigger();
-    await flush();
+    await settle();
     expect(list.querySelectorAll(".basis-full")).toHaveLength(1);
     const firstCapsule = capsules[0]!;
 
     width = 220;
     observer.trigger();
-    await flush();
+    await settle();
     expect(list.querySelectorAll(".basis-full")).toHaveLength(2);
     expect(firstCapsule.isConnected).toBe(true);
 
-    unmountApp();
+    unmount();
     expect(observer.disconnected).toBe(true);
-    vi.unstubAllGlobals();
   });
 
   it("hides the recent block when there is no history", () => {
@@ -550,32 +443,24 @@ describe("EmptyState", () => {
     });
     const hint = host.querySelector("[data-drop-hint]");
     const removeButtons = [
-      ...host.querySelectorAll<HTMLElement>(
-        'button[aria-label^="从最近打开中移除"]',
-      ),
+      ...host.querySelectorAll<HTMLElement>('button[aria-label^="从最近打开中移除"]'),
     ];
     expect(hint).not.toBeNull();
     expect(removeButtons).toHaveLength(2);
-    for (const button of removeButtons) {
-      expect(zIndexOf(hint)).toBeGreaterThan(zIndexOf(button));
+    for (const removeBtn of removeButtons) {
+      expect(zIndexOf(hint)).toBeGreaterThan(zIndexOf(removeBtn));
     }
   });
 
   it("shows the drop hint only while a drop is active", () => {
     const { host } = mount("macos", { mode: "start", dropActive: true });
     const hint = host.querySelector("[data-drop-hint]");
-    expect(hint?.className).toContain(
-      "border-[var(--nicole-primary-fill)]",
-    );
+    expect(hint?.className).toContain("border-[var(--nicole-primary-fill)]");
     expect(hint?.className).toContain("bg-[var(--surface-canvas)]");
-    expect(
-      hint?.querySelector("[data-drop-hint-tint]")?.className,
-    ).toContain("bg-[var(--accent-soft)]/40");
+    expect(hint?.querySelector("[data-drop-hint-tint]")?.className).toContain(
+      "bg-[var(--accent-soft)]/40",
+    );
     expect(hint?.textContent).toContain("松开以打开文件夹");
-    const { host: idle } = (() => {
-      app?.unmount();
-      return mount("macos", { mode: "start" });
-    })();
-    expect(idle.querySelector("[data-drop-hint]")).toBeNull();
+    expect(mount("macos", { mode: "start" }).host.querySelector("[data-drop-hint]")).toBeNull();
   });
 });

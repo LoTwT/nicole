@@ -1,348 +1,126 @@
 import type { ComputedRef } from "vue";
-
 import { matchCommand, matchesRetiredAppShortcut } from "../commands/keybinding";
 import { commandRegistry } from "../commands/registry";
 import { ESCAPE_HELP } from "../commands/shortcuts";
 import type { CommandContext, CommandDefinition } from "../commands/types";
-import type { CommandPaletteMode } from "./command-palette";
+import { paletteModeForCommandId, type CommandPaletteMode } from "./command-palette";
 import type { AppPlatform } from "./platform";
 
-export const SETTINGS_GLOBAL_COMMANDS = new Set([
-  "tab.next",
-  "tab.previous",
-  "tab.close",
-]);
+const SETTINGS_GLOBAL_COMMANDS = new Set(["tab.next", "tab.previous", "tab.close"]);
+const isTextInput = (t: EventTarget | null): boolean =>
+  t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
+const isShortcutRecording = (t: EventTarget | null, doc: Document): boolean =>
+  (t instanceof HTMLElement && t.closest('[data-shortcut-recording="true"]') !== null) ||
+  doc.querySelector('[data-shortcut-recording="true"]') !== null;
 
-export function isTextInput(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-  return (
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
-  );
-}
-
-export function isWorkspaceSearchInput(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    target.matches("[data-search-panel] [data-search-input]")
-  );
-}
-
-export function isShortcutRecordingTarget(
-  target: EventTarget | null,
-  doc: Document = document,
-): boolean {
-  if (
-    target instanceof HTMLElement &&
-    target.closest('[data-shortcut-recording="true"]') !== null
-  ) {
-    return true;
-  }
-  return doc.querySelector('[data-shortcut-recording="true"]') !== null;
-}
-
-export interface LinkImageShortcutState {
-  readonly preserveEditorFocus: boolean;
-}
-
-export interface GlobalShortcutsOptions {
-  platform: ComputedRef<AppPlatform>;
-  commands?: readonly CommandDefinition[];
-  isAppModalOpen: () => boolean;
-  isDocumentDialogOpen: () => boolean;
-  isPaletteOpen: () => boolean;
-  isSlashOpen: () => boolean;
-  isFindOpen: () => boolean;
-  isOutlineOverlayOpen: () => boolean;
-  isOverlaySidebarOpen: () => boolean;
-  isSearchOpen: () => boolean;
-  isSettingsActive: () => boolean;
-  hasActiveExport: () => boolean;
-  getLinkImageEditor: () => LinkImageShortcutState | null;
-  getEditorDom: () => HTMLElement | null;
-  getEditorContentDom: () => HTMLElement | null;
-  commandContextAllows: (command: CommandDefinition) => boolean;
-  getCommandContext: () => CommandContext;
-  noteCompositionEndKey: (event: KeyboardEvent) => void;
-  abortDocumentExport: () => void;
-  closeLinkImageEditor: () => void;
-  focusLinkImageFirstField: () => void;
-  closeCommandPalette: () => void;
-  switchPaletteMode: (mode: CommandPaletteMode) => void;
-  closeFind: () => void;
-  closeOutlineOverlay: () => void;
-  dismissOverlaySidebar: () => void;
-  closeWorkspaceSearch: () => void;
-  windowTarget?: Pick<Window, "addEventListener" | "removeEventListener">;
-  documentTarget?: Document;
-}
-
+export interface LinkImageShortcutState { readonly preserveEditorFocus: boolean }
 export type GlobalShortcutsController = ReturnType<typeof useGlobalShortcuts>;
 
-export function useGlobalShortcuts(options: GlobalShortcutsOptions) {
-  const win = options.windowTarget ?? window;
-  const doc = options.documentTarget ?? document;
+export function useGlobalShortcuts(options: {
+  platform: ComputedRef<AppPlatform>; commands?: readonly CommandDefinition[];
+  isAppModalOpen: () => boolean; isDocumentDialogOpen: () => boolean; isPaletteOpen: () => boolean;
+  isSlashOpen: () => boolean; isFindOpen: () => boolean; isOutlineOverlayOpen: () => boolean;
+  isOverlaySidebarOpen: () => boolean; isSearchOpen: () => boolean; isSettingsActive: () => boolean;
+  hasActiveExport: () => boolean;
+  getLinkImageEditor: () => LinkImageShortcutState | null;
+  getEditorDom: () => HTMLElement | null; getEditorContentDom: () => HTMLElement | null;
+  commandContextAllows: (command: CommandDefinition) => boolean; getCommandContext: () => CommandContext;
+  noteCompositionEndKey: (event: KeyboardEvent) => void;
+  abortDocumentExport: () => void; closeLinkImageEditor: () => void; focusLinkImageFirstField: () => void;
+  closeCommandPalette: () => void; switchPaletteMode: (mode: CommandPaletteMode) => void;
+  closeFind: () => void; closeOutlineOverlay: () => void; dismissOverlaySidebar: () => void; closeWorkspaceSearch: () => void;
+  windowTarget?: Pick<Window, "addEventListener" | "removeEventListener">; documentTarget?: Document;
+}) {
+  const win = options.windowTarget ?? window, doc = options.documentTarget ?? document;
   const registry = options.commands ?? commandRegistry;
-
-  const handledAppShortcutEvents = new WeakSet<KeyboardEvent>();
-  const slashHandledEscapeEvents = new WeakSet<KeyboardEvent>();
+  const handledAppEvents = new WeakSet<KeyboardEvent>(), slashEscapes = new WeakSet<KeyboardEvent>();
   let mounted = false;
 
-  function settingsControlOwnsGlobalShortcut(
-    target: EventTarget | null,
-    commandId: string,
-  ): boolean {
-    return (
-      options.isSettingsActive() &&
-      target instanceof HTMLElement &&
-      target.closest("[data-settings-view]") !== null &&
-      SETTINGS_GLOBAL_COMMANDS.has(commandId)
-    );
-  }
+  const isComposing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
+  const insideLinkImage = (t: EventTarget | null): boolean =>
+    t instanceof Node && doc.querySelector<HTMLElement>("[data-link-image-editor]")?.contains(t) === true;
+  const editorOwnsFocus = (): boolean => {
+    const contentDom = options.getEditorContentDom(), active = doc.activeElement;
+    return contentDom !== null && (active === contentDom || contentDom.contains(active));
+  };
 
-  function paletteModeForShortcut(
-    event: KeyboardEvent,
-  ): CommandPaletteMode | null {
-    const command = matchCommand(event, options.platform.value, registry, "app");
-    switch (command?.id) {
-      case "nav.quick-open":
-        return "file";
-      case "nav.command-palette":
-        return "command";
-      case "nav.goto-heading":
-        return "heading";
-      default:
-        return null;
-    }
-  }
+  const noteSlashEscape = (e: KeyboardEvent) => {
+    if (e.key === ESCAPE_HELP.eventKey && options.isSlashOpen() && !isComposing(e)) slashEscapes.add(e);
+  };
 
-  function linkImageEditorElement(): HTMLElement | null {
-    return doc.querySelector<HTMLElement>("[data-link-image-editor]");
-  }
-
-  function targetInsideLinkImageEditor(target: EventTarget | null): boolean {
-    return (
-      target instanceof Node &&
-      linkImageEditorElement()?.contains(target) === true
-    );
-  }
-
-  function editorOwnsKeyboardFocus(): boolean {
-    const contentDom = options.getEditorContentDom();
-    if (contentDom === null) return false;
-    const active = doc.activeElement;
-    return active === contentDom || contentDom.contains(active);
-  }
-
-  function noteSlashEscape(event: KeyboardEvent) {
-    if (
-      event.key === ESCAPE_HELP.eventKey &&
-      options.isSlashOpen() &&
-      !event.isComposing &&
-      event.keyCode !== 229
-    ) {
-      slashHandledEscapeEvents.add(event);
-    }
-  }
-
-  function handleLinkImageCapture(event: KeyboardEvent) {
+  function handleLinkImageCapture(e: KeyboardEvent) {
     const linkImage = options.getLinkImageEditor();
-    if (
-      options.isDocumentDialogOpen() ||
-      linkImage === null ||
-      event.isComposing ||
-      event.keyCode === 229 ||
-      options.isAppModalOpen() ||
-      options.isPaletteOpen()
-    ) {
-      return;
-    }
-    if (event.key === ESCAPE_HELP.eventKey) {
-      if (
-        targetInsideLinkImageEditor(event.target) ||
-        !editorOwnsKeyboardFocus()
-      ) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      options.closeLinkImageEditor();
-      return;
-    }
-    if (
-      event.key !== "Tab" ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.altKey ||
-      event.shiftKey ||
-      !linkImage.preserveEditorFocus ||
-      targetInsideLinkImageEditor(event.target)
-    ) {
-      return;
-    }
-    if (!editorOwnsKeyboardFocus()) return;
-    event.preventDefault();
-    event.stopPropagation();
-    options.focusLinkImageFirstField();
+    if (options.isDocumentDialogOpen() || !linkImage || isComposing(e) || options.isAppModalOpen() || options.isPaletteOpen()) return;
+    if (e.key === ESCAPE_HELP.eventKey) {
+      if (!insideLinkImage(e.target) && editorOwnsFocus()) { e.preventDefault(); e.stopPropagation(); options.closeLinkImageEditor(); }
+    } else if (
+      e.key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey &&
+      linkImage.preserveEditorFocus && !insideLinkImage(e.target) && editorOwnsFocus()
+    ) { e.preventDefault(); e.stopPropagation(); options.focusLinkImageFirstField(); }
   }
 
   function runAppShortcutEvent(event: KeyboardEvent): boolean {
-    if (handledAppShortcutEvents.has(event)) {
-      return true;
-    }
-    if (event.defaultPrevented) {
-      return false;
-    }
+    if (handledAppEvents.has(event)) return true;
+    if (event.defaultPrevented) return false;
     const command = matchCommand(event, options.platform.value, registry, "app");
     if (command === null) {
-      const editorDom = options.getEditorDom();
-      const editorTarget =
-        event.target instanceof Node &&
-        editorDom !== null &&
-        editorDom.contains(event.target);
-      const treeTarget =
-        event.target instanceof HTMLElement &&
-        event.target.closest('[role="tree"]');
-      if (
-        (editorTarget &&
-          matchCommand(event, options.platform.value, registry, "editor")) ||
-        (treeTarget &&
-          matchCommand(event, options.platform.value, registry, "file-tree"))
-      ) {
+      const inEditor = event.target instanceof Node && options.getEditorDom()?.contains(event.target) === true;
+      const inTree = event.target instanceof HTMLElement && event.target.closest('[role="tree"]') !== null;
+      if ((inEditor && matchCommand(event, options.platform.value, registry, "editor")) || (inTree && matchCommand(event, options.platform.value, registry, "file-tree"))) {
         return false;
       }
-      if (matchesRetiredAppShortcut(event, options.platform.value, registry)) {
-        event.preventDefault();
-        return true;
-      }
+      if (matchesRetiredAppShortcut(event, options.platform.value, registry)) { event.preventDefault(); return true; }
       return false;
     }
-    if (
-      isTextInput(event.target) &&
-      !settingsControlOwnsGlobalShortcut(event.target, command.id)
-    ) {
-      return false;
-    }
-    handledAppShortcutEvents.add(event);
-    if (!options.commandContextAllows(command)) {
-      event.preventDefault();
-      return true;
-    }
-    const handled = command.run(options.getCommandContext());
-    if (handled) {
-      event.preventDefault();
-    }
+    const settingsOwns = options.isSettingsActive() && event.target instanceof HTMLElement &&
+      event.target.closest("[data-settings-view]") !== null && SETTINGS_GLOBAL_COMMANDS.has(command.id);
+    if (isTextInput(event.target) && !settingsOwns) return false;
+    handledAppEvents.add(event);
+    if (!options.commandContextAllows(command) || command.run(options.getCommandContext())) event.preventDefault();
     return true;
   }
 
   function handleGlobalKeydown(event: KeyboardEvent) {
-    const handledBySlash = slashHandledEscapeEvents.delete(event);
-    if (isShortcutRecordingTarget(event.target, doc)) {
-      return;
-    }
-    if (options.isDocumentDialogOpen()) return;
+    const handledBySlash = slashEscapes.delete(event);
+    if (isShortcutRecording(event.target, doc) || options.isDocumentDialogOpen()) return;
     options.noteCompositionEndKey(event);
-    if (event.isComposing || event.keyCode === 229) {
-      return;
-    }
-    if (options.isAppModalOpen()) {
-      return;
-    }
+    if (isComposing(event) || options.isAppModalOpen()) return;
     if (options.isPaletteOpen()) {
-      if (event.key === ESCAPE_HELP.eventKey) {
-        event.preventDefault();
-        options.closeCommandPalette();
-        return;
-      }
-      const nextMode = paletteModeForShortcut(event);
-      if (nextMode !== null) {
-        event.preventDefault();
-        options.switchPaletteMode(nextMode);
-      }
+      if (event.key === ESCAPE_HELP.eventKey) { event.preventDefault(); options.closeCommandPalette(); return; }
+      const nextMode = paletteModeForCommandId(matchCommand(event, options.platform.value, registry, "app")?.id);
+      if (nextMode !== null) { event.preventDefault(); options.switchPaletteMode(nextMode); }
       return;
     }
     if (event.key === ESCAPE_HELP.eventKey) {
-      if (handledBySlash) {
-        return;
-      }
+      if (handledBySlash) return;
       if (options.isFindOpen()) {
-        if (
-          isTextInput(event.target) &&
-          !isWorkspaceSearchInput(event.target)
-        ) {
-          return;
+        if (!isTextInput(event.target) || (event.target instanceof HTMLElement && event.target.matches("[data-search-panel] [data-search-input]"))) {
+          event.preventDefault(); options.closeFind();
         }
-        event.preventDefault();
-        options.closeFind();
-        return;
-      }
-      if (options.hasActiveExport()) {
-        options.abortDocumentExport();
-        event.preventDefault();
-        return;
-      }
-      if (options.isOutlineOverlayOpen()) {
-        event.preventDefault();
-        options.closeOutlineOverlay();
-        return;
-      }
-      if (options.isOverlaySidebarOpen()) {
-        event.preventDefault();
-        options.dismissOverlaySidebar();
-      } else if (options.isSearchOpen()) {
-        event.preventDefault();
-        options.closeWorkspaceSearch();
-      }
+      } else if (options.hasActiveExport()) { options.abortDocumentExport(); event.preventDefault(); }
+      else if (options.isOutlineOverlayOpen()) { event.preventDefault(); options.closeOutlineOverlay(); }
+      else if (options.isOverlaySidebarOpen()) { event.preventDefault(); options.dismissOverlaySidebar(); }
+      else if (options.isSearchOpen()) { event.preventDefault(); options.closeWorkspaceSearch(); }
       return;
     }
     runAppShortcutEvent(event);
   }
 
   function handleAppShortcutCapture(event: KeyboardEvent) {
-    if (isShortcutRecordingTarget(event.target, doc)) {
-      return;
-    }
+    if (isShortcutRecording(event.target, doc)) return;
     if (options.isDocumentDialogOpen()) {
-      if (matchCommand(event, options.platform.value, registry, "app")) {
-        event.preventDefault();
-      }
-      return;
+      if (matchCommand(event, options.platform.value, registry, "app")) event.preventDefault();
+    } else if (event.key !== ESCAPE_HELP.eventKey && !isComposing(event) && !options.isAppModalOpen() && !options.isPaletteOpen()) {
+      runAppShortcutEvent(event);
     }
-    if (event.key === ESCAPE_HELP.eventKey) {
-      return;
-    }
-    if (event.isComposing || event.keyCode === 229) {
-      return;
-    }
-    if (options.isAppModalOpen() || options.isPaletteOpen()) {
-      return;
-    }
-    runAppShortcutEvent(event);
   }
 
-  function mount() {
-    if (mounted) return;
-    mounted = true;
-    win.addEventListener("keydown", noteSlashEscape, true);
-    win.addEventListener("keydown", handleLinkImageCapture, true);
-    win.addEventListener("keydown", handleGlobalKeydown);
-    win.addEventListener("keydown", handleAppShortcutCapture, true);
-  }
-
-  function dispose() {
-    if (!mounted) return;
-    mounted = false;
-    win.removeEventListener("keydown", noteSlashEscape, true);
-    win.removeEventListener("keydown", handleLinkImageCapture, true);
-    win.removeEventListener("keydown", handleGlobalKeydown);
-    win.removeEventListener("keydown", handleAppShortcutCapture, true);
-  }
+  const listeners: readonly [(e: KeyboardEvent) => void, boolean][] = [
+    [noteSlashEscape, true], [handleLinkImageCapture, true], [handleGlobalKeydown, false], [handleAppShortcutCapture, true],
+  ];
 
   return {
-    mount,
-    dispose,
+    mount() { if (!mounted) { mounted = true; for (const [fn, cap] of listeners) win.addEventListener("keydown", fn as EventListener, cap); } },
+    dispose() { if (mounted) { mounted = false; for (const [fn, cap] of listeners) win.removeEventListener("keydown", fn as EventListener, cap); } },
   };
 }

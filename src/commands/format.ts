@@ -1,88 +1,39 @@
 import { isolateHistory } from "@codemirror/commands";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import type { ChangeSpec, EditorState, Line, TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import type {
-  ChangeSpec,
-  EditorState,
-  Line,
-  TransactionSpec,
-} from "@codemirror/state";
-
 import { openLinkEditorEffect } from "../editor/link-editor";
 import { editTableAtCursor } from "../editor/tables";
 import { localDateStamp } from "./snippets";
 import type { CommandDefinition, CommandTarget } from "./types";
 
-export { localDateStamp as formatDate };
+interface InlineFormat { node: string; mark: string; marker: string }
+export interface FormatToolbarState { readonly active: ReadonlySet<string>; readonly paragraph: string }
+export const EMPTY_FORMAT_TOOLBAR_STATE: FormatToolbarState = { active: new Set<string>(), paragraph: "format.paragraph" };
 
-interface InlineFormat {
-  node: string;
-  mark: string;
-  marker: string;
-}
-
-type SyntaxTree = ReturnType<typeof syntaxTree>;
-
-export interface FormatToolbarState {
-  readonly active: ReadonlySet<string>;
-  readonly paragraph: string;
-}
-
-export const EMPTY_FORMAT_TOOLBAR_STATE: FormatToolbarState = {
-  active: new Set<string>(),
-  paragraph: "format.paragraph",
-};
-
-const INLINE_STATE_NODES = [
-  ["format.bold", "StrongEmphasis"],
-  ["format.italic", "Emphasis"],
-  ["format.strikethrough", "Strikethrough"],
-  ["format.inline-code", "InlineCode"],
-  ["format.link", "Link"],
-] as const;
-
+const INLINE_NODE_TO_COMMAND = new Map<string, string>([
+  ["StrongEmphasis", "format.bold"], ["Emphasis", "format.italic"],
+  ["Strikethrough", "format.strikethrough"], ["InlineCode", "format.inline-code"], ["Link", "format.link"],
+]);
 const CODE_BLOCK_NODES = new Set(["FencedCode", "CodeBlock"]);
-
 const INLINE_FORMATS = {
   bold: { node: "StrongEmphasis", mark: "EmphasisMark", marker: "**" },
   italic: { node: "Emphasis", mark: "EmphasisMark", marker: "*" },
-  strikethrough: {
-    node: "Strikethrough",
-    mark: "StrikethroughMark",
-    marker: "~~",
-  },
+  strikethrough: { node: "Strikethrough", mark: "StrikethroughMark", marker: "~~" },
   code: { node: "InlineCode", mark: "CodeMark", marker: "`" },
 } satisfies Record<string, InlineFormat>;
 
 function dispatchFormat(target: CommandTarget, spec: TransactionSpec) {
-  let annotations: TransactionSpec["annotations"] = isolateHistory.of("full");
-  if (spec.annotations) {
-    annotations = Array.isArray(spec.annotations)
-      ? [isolateHistory.of("full"), ...spec.annotations]
-      : [isolateHistory.of("full"), spec.annotations];
-  }
-  target.dispatch({
-    ...spec,
-    userEvent: "input.format",
-    annotations,
-  });
+  const full = isolateHistory.of("full");
+  const annotations = spec.annotations ? (Array.isArray(spec.annotations) ? [full, ...spec.annotations] : [full, spec.annotations]) : full;
+  target.dispatch({ ...spec, userEvent: "input.format", annotations });
 }
 
 function findAncestor(state: EditorState, pos: number, name: string) {
-  return findAncestorIn(syntaxTree(state), pos, name);
-}
-
-function findAncestorIn(tree: SyntaxTree, pos: number, name: string) {
-  let node = tree.resolveInner(pos, 1);
-  while (node.parent && node.name !== name) {
-    node = node.parent;
-  }
+  let node = syntaxTree(state).resolveInner(pos, 1);
+  while (node.parent && node.name !== name) node = node.parent;
   return node.name === name ? node : null;
 }
-
-const INLINE_NODE_TO_COMMAND = new Map<string, string>(
-  INLINE_STATE_NODES.map(([command, node]) => [node, command]),
-);
 
 export function formatToolbarStateFor(state: EditorState): FormatToolbarState {
   const range = state.selection.main;
@@ -90,485 +41,185 @@ export function formatToolbarStateFor(state: EditorState): FormatToolbarState {
   const tree = ensureSyntaxTree(state, probe, 20) ?? syntaxTree(state);
   const active = new Set<string>();
   let inCodeBlock = false;
-
-  for (
-    let node: ReturnType<SyntaxTree["resolveInner"]> | null = tree.resolveInner(probe, 1);
-    node;
-    node = node.parent
-  ) {
-    const command = INLINE_NODE_TO_COMMAND.get(node.name);
-    if (command) active.add(command);
+  for (let node: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(probe, 1); node; node = node.parent) {
+    const cmd = INLINE_NODE_TO_COMMAND.get(node.name);
+    if (cmd) active.add(cmd);
     if (CODE_BLOCK_NODES.has(node.name)) inCodeBlock = true;
   }
   if (inCodeBlock) active.add("format.code-block");
 
   let paragraph = "format.paragraph";
   if (!inCodeBlock) {
-    const prefix = parseLinePrefix(state.doc.lineAt(probe).text);
-    if (prefix.kind === "heading" && prefix.headingLevel <= 3) {
-      paragraph = `format.heading-${prefix.headingLevel}`;
-      active.add(paragraph);
-    }
-    if (prefix.kind === "bullet") active.add("format.bullet-list");
-    if (prefix.kind === "ordered") active.add("format.ordered-list");
-    if (prefix.kind === "task") active.add("format.task-list");
-    if (prefix.quote !== "") active.add("format.quote");
+    const p = parseLinePrefix(state.doc.lineAt(probe).text);
+    if (p.kind === "heading" && p.headingLevel <= 3) active.add((paragraph = `format.heading-${p.headingLevel}`));
+    else if (p.kind === "bullet") active.add("format.bullet-list");
+    else if (p.kind === "ordered") active.add("format.ordered-list");
+    else if (p.kind === "task") active.add("format.task-list");
+    if (p.quote !== "") active.add("format.quote");
   }
-
   return { active, paragraph };
 }
 
-function inlineMarkPositions(
-  state: EditorState,
-  format: InlineFormat,
-): { from: number; to: number }[] | null {
-  const range = state.selection.main;
-  const node = findAncestor(state, range.from, format.node);
-  if (!node) return null;
-  const marks = node.getChildren(format.mark);
-  const first = marks[0];
-  const last = marks[marks.length - 1];
-  if (!first || !last || first === last) return null;
-  return [
-    { from: first.from, to: first.to },
-    { from: last.from, to: last.to },
-  ];
-}
-
-function toggleInline(view: CommandTarget, format: InlineFormat) {
-  const { state } = view;
-  const existing = inlineMarkPositions(state, format);
-  if (existing) {
-    dispatchFormat(view, { changes: existing });
+function toggleInline(view: CommandTarget, fmt: InlineFormat): boolean {
+  const range = view.state.selection.main;
+  const marks = findAncestor(view.state, range.from, fmt.node)?.getChildren(fmt.mark) ?? [];
+  const first = marks[0], last = marks[marks.length - 1];
+  if (first && last && first !== last) {
+    dispatchFormat(view, { changes: [{ from: first.from, to: first.to }, { from: last.from, to: last.to }] });
     return true;
   }
-
-  const range = state.selection.main;
-  if (range.empty) {
-    const at = range.from;
-    dispatchFormat(view, {
-      changes: { from: at, insert: format.marker + format.marker },
-      selection: { anchor: at + format.marker.length },
-    });
-    return true;
-  }
-
-  dispatchFormat(view, {
-    changes: [
-      { from: range.from, insert: format.marker },
-      { from: range.to, insert: format.marker },
-    ],
-    selection: {
-      anchor: range.from + format.marker.length,
-      head: range.to + format.marker.length,
-    },
-  });
+  const len = fmt.marker.length;
+  dispatchFormat(
+    view,
+    range.empty
+      ? { changes: { from: range.from, insert: fmt.marker + fmt.marker }, selection: { anchor: range.from + len } }
+      : {
+          changes: [{ from: range.from, insert: fmt.marker }, { from: range.to, insert: fmt.marker }],
+          selection: { anchor: range.from + len, head: range.to + len },
+        },
+  );
   return true;
 }
 
 interface LinePrefix {
-  indent: string;
-  quote: string;
-  marker: string;
+  indent: string; quote: string; marker: string;
   kind: "none" | "heading" | "bullet" | "ordered" | "task";
-  headingLevel: number;
-  rest: string;
+  headingLevel: number; rest: string;
 }
 
 function parseLinePrefix(text: string): LinePrefix {
   const indent = /^[ \t]*/.exec(text)?.[0] ?? "";
-  let rest = text.slice(indent.length);
-
-  let quote = "";
-  for (;;) {
-    const match = /^>[ \t]?/.exec(rest);
-    if (!match) break;
-    quote += match[0];
-    rest = rest.slice(match[0].length);
-  }
-
-  const heading = /^(#{1,6})(?:[ \t]+|$)/.exec(rest);
-  if (heading) {
-    return {
-      indent,
-      quote,
-      marker: heading[0],
-      kind: "heading",
-      headingLevel: heading[1]!.length,
-      rest: rest.slice(heading[0].length),
-    };
-  }
-
-  const bullet = /^([-*+])([ \t]+)(?:(\[[ xX]\])([ \t]+))?/.exec(rest);
-  if (bullet) {
-    return {
-      indent,
-      quote,
-      marker: bullet[0],
-      kind: bullet[3] ? "task" : "bullet",
-      headingLevel: 0,
-      rest: rest.slice(bullet[0].length),
-    };
-  }
-
-  const ordered = /^(\d{1,9}[.)])([ \t]+)/.exec(rest);
-  if (ordered) {
-    return {
-      indent,
-      quote,
-      marker: ordered[0],
-      kind: "ordered",
-      headingLevel: 0,
-      rest: rest.slice(ordered[0].length),
-    };
-  }
-
-  return {
-    indent,
-    quote,
-    marker: "",
-    kind: "none",
-    headingLevel: 0,
-    rest,
-  };
+  let rest = text.slice(indent.length), quote = "";
+  for (let m: RegExpExecArray | null; (m = /^>[ \t]?/.exec(rest)); ) { quote += m[0]; rest = rest.slice(m[0].length); }
+  const h = /^(#{1,6})(?:[ \t]+|$)/.exec(rest);
+  if (h) return { indent, quote, marker: h[0], kind: "heading", headingLevel: h[1]!.length, rest: rest.slice(h[0].length) };
+  const b = /^([-*+])([ \t]+)(?:(\[[ xX]\])([ \t]+))?/.exec(rest);
+  if (b) return { indent, quote, marker: b[0], kind: b[3] ? "task" : "bullet", headingLevel: 0, rest: rest.slice(b[0].length) };
+  const o = /^(\d{1,9}[.)])([ \t]+)/.exec(rest);
+  if (o) return { indent, quote, marker: o[0], kind: "ordered", headingLevel: 0, rest: rest.slice(o[0].length) };
+  return { indent, quote, marker: "", kind: "none", headingLevel: 0, rest };
 }
 
-function withPrefix(prefix: LinePrefix, marker: string) {
-  return `${prefix.indent}${prefix.quote}${marker}${prefix.rest}`;
-}
+const withPrefix = (p: LinePrefix, marker: string) => `${p.indent}${p.quote}${marker}${p.rest}`;
 
-function selectedLines(state: EditorState): Line[] {
+function replaceLines(view: CommandTarget, build: (prefix: LinePrefix, index: number) => string): boolean {
+  const { state } = view;
   const lines = new Map<number, Line>();
-  for (const range of state.selection.ranges) {
-    const start = state.doc.lineAt(range.from);
-    const lastPosition =
-      range.empty || range.to === range.from
-        ? range.head
-        : Math.max(range.from, range.to - 1);
-    const end = state.doc.lineAt(lastPosition);
-    for (let number = start.number; number <= end.number; number++) {
-      const line = state.doc.line(number);
+  for (const r of state.selection.ranges) {
+    const endPos = r.empty || r.to === r.from ? r.head : Math.max(r.from, r.to - 1);
+    const end = state.doc.lineAt(endPos).number;
+    for (let n = state.doc.lineAt(r.from).number; n <= end; n++) {
+      const line = state.doc.line(n);
       lines.set(line.from, line);
     }
   }
-  return [...lines.values()].sort((left, right) => left.from - right.from);
-}
-
-function replaceLines(
-  view: CommandTarget,
-  build: (line: Line, prefix: LinePrefix, index: number) => string,
-): boolean {
-  const { state } = view;
   const changes: ChangeSpec[] = [];
-  selectedLines(state).forEach((line, index) => {
-    const replacement = build(line, parseLinePrefix(line.text), index);
-    if (replacement !== line.text) {
-      changes.push({ from: line.from, to: line.to, insert: replacement });
-    }
+  [...lines.values()].sort((a, b) => a.from - b.from).forEach((line, i) => {
+    const next = build(parseLinePrefix(line.text), i);
+    if (next !== line.text) changes.push({ from: line.from, to: line.to, insert: next });
   });
-  if (changes.length === 0) return false;
+  if (!changes.length) return false;
   const changeSet = state.changes(changes);
-  dispatchFormat(view, {
-    changes: changeSet,
-    selection: state.selection.map(changeSet, 1),
-  });
+  dispatchFormat(view, { changes: changeSet, selection: state.selection.map(changeSet, 1) });
   return true;
 }
 
-function toggleHeading(view: CommandTarget, level: number) {
-  return replaceLines(view, (_line, prefix) => {
-    if (prefix.kind === "heading" && prefix.headingLevel === level) {
-      return withPrefix(prefix, "");
-    }
-    return withPrefix(prefix, `${"#".repeat(level)} `);
-  });
-}
-
-function makeParagraph(view: CommandTarget) {
-  return replaceLines(view, (_line, prefix) =>
-    prefix.kind === "heading" ? withPrefix(prefix, "") : withPrefix(prefix, prefix.marker),
-  );
-}
-
-function toggleList(
-  view: CommandTarget,
-  kind: "bullet" | "ordered" | "task",
-) {
-  return replaceLines(view, (_line, prefix, index) => {
-    if (prefix.kind === kind) {
-      return withPrefix(prefix, "");
-    }
-    if (kind === "ordered") {
-      return withPrefix(prefix, `${index + 1}. `);
-    }
-    return withPrefix(prefix, kind === "task" ? "- [ ] " : "- ");
-  });
-}
-
-function toggleQuote(view: CommandTarget) {
-  return replaceLines(view, (_line, prefix) => {
-    if (prefix.quote) {
-      return `${prefix.indent}${prefix.marker}${prefix.rest}`;
-    }
-    return withPrefix(prefix, `> ${prefix.marker}`);
-  });
-}
-
-function fenceLineChange(
-  state: EditorState,
-  line: { from: number; to: number },
-): ChangeSpec {
-  if (line.to < state.doc.length) {
-    return { from: line.from, to: line.to + 1, insert: "" };
-  }
-  return { from: Math.max(0, line.from - 1), to: line.to, insert: "" };
-}
-
-function removeFenceLines(state: EditorState, position: number) {
-  const fenced = syntaxTree(state).resolveInner(position, 1);
-  let current = fenced;
-  while (current.parent && current.name !== "FencedCode") {
-    current = current.parent;
-  }
-  if (current.name !== "FencedCode") return null;
-
-  const marks = current.getChildren("CodeMark");
-  const opening = marks[0];
-  const closing = marks[marks.length - 1];
-  if (!opening || !closing || opening === closing) return null;
-
-  return [
-    fenceLineChange(state, state.doc.lineAt(opening.from)),
-    fenceLineChange(state, state.doc.lineAt(closing.from)),
-  ];
-}
-
-function toggleCodeBlock(view: CommandTarget) {
+function toggleCodeBlock(view: CommandTarget): boolean {
   const { state } = view;
   const range = state.selection.main;
   const probe = range.empty ? range.head : Math.max(range.from, range.to - 1);
-  const fences = removeFenceLines(state, probe);
-  if (fences) {
-    const changeSet = state.changes(fences);
-    dispatchFormat(view, {
-      changes: changeSet,
-      selection: state.selection.map(changeSet, 1),
-    });
+  const marks = findAncestor(state, probe, "FencedCode")?.getChildren("CodeMark") ?? [];
+  const opening = marks[0], closing = marks[marks.length - 1];
+  if (opening && closing && opening !== closing) {
+    const drop = (l: { from: number; to: number }): ChangeSpec =>
+      l.to < state.doc.length ? { from: l.from, to: l.to + 1, insert: "" } : { from: Math.max(0, l.from - 1), to: l.to, insert: "" };
+    const changeSet = state.changes([drop(state.doc.lineAt(opening.from)), drop(state.doc.lineAt(closing.from))]);
+    dispatchFormat(view, { changes: changeSet, selection: state.selection.map(changeSet, 1) });
     return true;
   }
-
   if (range.empty) {
     const line = state.doc.lineAt(range.head);
-    if (line.text.trim() === "") {
-      const content = "```\n\n```";
-      dispatchFormat(view, {
-        changes: { from: line.from, to: line.to, insert: content },
-        selection: { anchor: line.from + 3 },
-      });
+    if (!line.text.trim()) {
+      dispatchFormat(view, { changes: { from: line.from, to: line.to, insert: "```\n\n```" }, selection: { anchor: line.from + 3 } });
       return true;
     }
-    const content = `\`\`\`\n${line.text}\n\`\`\``;
-    dispatchFormat(view, {
-      changes: { from: line.from, to: line.to, insert: content },
-      selection: {
-        anchor: line.from + 4 + (range.head - line.from),
-      },
-    });
-    return true;
   }
-
-  const firstLine = state.doc.lineAt(range.from);
-  const lastLine = state.doc.lineAt(Math.max(range.from, range.to - 1));
-  const content = state.sliceDoc(firstLine.from, lastLine.to);
-  const inserted = `\`\`\`\n${content}\n\`\`\``;
+  const firstLine = state.doc.lineAt(range.from), lastLine = state.doc.lineAt(Math.max(range.from, range.to - 1));
   dispatchFormat(view, {
-    changes: { from: firstLine.from, to: lastLine.to, insert: inserted },
-    selection: {
-      anchor: firstLine.from + 4 + (range.from - firstLine.from),
-      head: firstLine.from + 4 + (range.to - firstLine.from),
-    },
+    changes: { from: firstLine.from, to: lastLine.to, insert: `\`\`\`\n${state.sliceDoc(firstLine.from, lastLine.to)}\n\`\`\`` },
+    selection: { anchor: range.from + 4, head: range.to + 4 },
   });
   return true;
 }
 
-type TemplateMode = "inline" | "block";
+const selFor = (base: number, tpl: string, sel?: { anchor: number; head?: number }, off = 0) =>
+  !sel ? { anchor: base + off + tpl.length } : { anchor: base + off + sel.anchor, head: sel.head === undefined ? undefined : base + off + sel.head };
 
-interface TemplateOptions {
-  mode?: TemplateMode;
-  select?: { anchor: number; head?: number };
-}
-
-function insertTemplate(
-  view: CommandTarget,
-  template: string,
-  options: TemplateOptions = {},
-) {
-  const { state } = view;
-  const range = state.selection.main;
-  const mode = options.mode ?? "inline";
-  let from = range.empty ? range.head : range.from;
-  let to = range.empty ? range.head : range.to;
-  let base = from;
-  let needNewline = false;
-
+function insertTemplate(view: CommandTarget, tpl: string, mode: "inline" | "block" = "inline", sel?: { anchor: number; head?: number }) {
+  const range = view.state.selection.main;
+  let from = range.empty ? range.head : range.from, to = range.empty ? range.head : range.to, nl = false;
   if (range.empty && mode === "block") {
-    const line = state.doc.lineAt(range.head);
-    if (line.text.trim() === "") {
-      dispatchFormat(view, {
-        changes: { from: line.from, to: line.to, insert: template },
-        selection: selectionFor(line.from, template, options.select),
-      });
+    const line = view.state.doc.lineAt(range.head);
+    if (!line.text.trim()) {
+      dispatchFormat(view, { changes: { from: line.from, to: line.to, insert: tpl }, selection: selFor(line.from, tpl, sel) });
       return;
     }
-    from = line.to;
-    to = line.to;
-    base = line.to;
-    needNewline = true;
+    from = to = line.to;
+    nl = true;
   }
-
-  const inserted = needNewline ? `\n${template}` : template;
-  dispatchFormat(view, {
-    changes: { from, to, insert: inserted },
-    selection: selectionFor(base, template, options.select, needNewline ? 1 : 0),
-  });
+  dispatchFormat(view, { changes: { from, to, insert: nl ? `\n${tpl}` : tpl }, selection: selFor(from, tpl, sel, nl ? 1 : 0) });
 }
 
-function selectionFor(
-  base: number,
-  template: string,
-  select?: { anchor: number; head?: number },
-  offset = 0,
-): { anchor: number; head?: number } {
-  if (!select) {
-    return { anchor: base + offset + template.length };
-  }
-  return {
-    anchor: base + offset + select.anchor,
-    head:
-      select.head === undefined
-        ? undefined
-        : base + offset + select.head,
-  };
-}
-
-function textRange(
-  template: string,
-  needle: string,
-): { anchor: number; head: number } {
-  const index = template.indexOf(needle);
-  return { anchor: index, head: index + needle.length };
-}
-
-function insertInline(
-  view: CommandTarget,
-  template: string,
-  needle?: string,
-) {
-  insertTemplate(view, template, {
-    select: needle ? textRange(template, needle) : undefined,
-  });
-}
-
-function insertBlock(
-  view: CommandTarget,
-  template: string,
-  select?: { anchor: number; head?: number },
-) {
-  insertTemplate(view, template, { mode: "block", select });
-}
-
-const TABLE_TEMPLATE = "| 列 1 | 列 2 |\n| --- | --- |\n|  |  |";
-const CALLOUT_TEMPLATE = "> [!note]\n> ";
-const MATH_TEMPLATE = "$$\n\n$$";
-const MERMAID_TEMPLATE = "```mermaid\n\n```";
+const textRange = (tpl: string, needle: string) => ({ anchor: tpl.indexOf(needle), head: tpl.indexOf(needle) + needle.length });
+const insertInline = (v: CommandTarget, tpl: string, needle?: string) => insertTemplate(v, tpl, "inline", needle ? textRange(tpl, needle) : undefined);
+const insertBlock = (v: CommandTarget, tpl: string, sel?: { anchor: number; head?: number }) => insertTemplate(v, tpl, "block", sel);
+const TABLE_TPL = "| 列 1 | 列 2 |\n| --- | --- |\n|  |  |";
 
 type EditorCmdMeta = Omit<CommandDefinition, "id" | "label" | "group" | "scope" | "run">;
-
-function editorCmd(
-  id: string,
-  label: string,
-  group: CommandDefinition["group"],
-  run: (view: NonNullable<Parameters<CommandDefinition["run"]>[0]["view"]>) => boolean | void,
-  meta: EditorCmdMeta = {},
-): CommandDefinition {
-  return {
-    id,
-    label,
-    group,
-    scope: "editor",
-    ...meta,
-    run: ({ view }) => (view ? run(view) !== false : false),
-  };
-}
+const editorCmd = (id: string, label: string, group: CommandDefinition["group"], run: (v: CommandTarget) => boolean | void, meta: EditorCmdMeta = {}): CommandDefinition => ({
+  id, label, group, scope: "editor", ...meta, run: ({ view }) => (view ? run(view) !== false : false),
+});
 
 export const formatCommands: readonly CommandDefinition[] = [
-  editorCmd("format.bold", "加粗", "inline", (view) => toggleInline(view, INLINE_FORMATS.bold), {
-    pinyin: "jiacu bold", icon: "bold", keys: [{ key: "Mod-b" }],
-  }),
-  editorCmd("format.italic", "斜体", "inline", (view) => toggleInline(view, INLINE_FORMATS.italic), {
-    pinyin: "xieti italic", icon: "italic", keys: [{ key: "Mod-i" }],
-  }),
-  editorCmd("format.strikethrough", "删除线", "inline", (view) => toggleInline(view, INLINE_FORMATS.strikethrough), {
-    pinyin: "shanchuxian strike strikethrough", icon: "strikethrough", keys: [{ key: "Shift-Mod-x" }],
-  }),
-  editorCmd("format.inline-code", "行内代码", "inline", (view) => toggleInline(view, INLINE_FORMATS.code), {
-    pinyin: "hangneidaima code", icon: "code", keys: [{ key: "Mod-e" }],
-  }),
-  editorCmd("format.paragraph", "正文", "paragraph", makeParagraph, {
-    pinyin: "zhengwen body paragraph text", icon: "pilcrow",
-  }),
+  ...(
+    [
+      ["format.bold", "加粗", INLINE_FORMATS.bold, "jiacu bold", "bold", "Mod-b"],
+      ["format.italic", "斜体", INLINE_FORMATS.italic, "xieti italic", "italic", "Mod-i"],
+      ["format.strikethrough", "删除线", INLINE_FORMATS.strikethrough, "shanchuxian strike strikethrough", "strikethrough", "Shift-Mod-x"],
+      ["format.inline-code", "行内代码", INLINE_FORMATS.code, "hangneidaima code", "code", "Mod-e"],
+    ] as const
+  ).map(([id, label, fmt, pinyin, icon, key]) => editorCmd(id, label, "inline", (v) => toggleInline(v, fmt), { pinyin, icon, keys: [{ key }] })),
+  editorCmd("format.paragraph", "正文", "paragraph", (v) => replaceLines(v, (p) => withPrefix(p, p.kind === "heading" ? "" : p.marker)), { pinyin: "zhengwen body paragraph text", icon: "pilcrow" }),
   ...([1, 2, 3] as const).map((level) =>
-    editorCmd(`format.heading-${level}`, `标题 ${level}`, "paragraph", (view) => toggleHeading(view, level), {
-      pinyin: `biaoti heading h${level}`,
-      icon: `heading-${level}`,
-      glyph: `H${level}`,
-      keys: [{ key: `Mod-${level}` }],
-      inSlashMenu: true,
-    }),
+    editorCmd(`format.heading-${level}`, `标题 ${level}`, "paragraph",
+      (v) => replaceLines(v, (p) => withPrefix(p, p.kind === "heading" && p.headingLevel === level ? "" : `${"#".repeat(level)} `)),
+      { pinyin: `biaoti heading h${level}`, icon: `heading-${level}`, glyph: `H${level}`, keys: [{ key: `Mod-${level}` }], inSlashMenu: true }),
   ),
-  editorCmd("format.bullet-list", "无序列表", "paragraph", (view) => toggleList(view, "bullet"), {
-    pinyin: "wuxuliebiao bullet list", icon: "list", glyph: "•", keys: [{ key: "Shift-Mod-8" }], inSlashMenu: true,
-  }),
-  editorCmd("format.ordered-list", "有序列表", "paragraph", (view) => toggleList(view, "ordered"), {
-    pinyin: "youxuliebiao ordered list", icon: "list-ordered", glyph: "1.", keys: [{ key: "Shift-Mod-7" }], inSlashMenu: true,
-  }),
-  editorCmd("format.task-list", "任务项", "paragraph", (view) => toggleList(view, "task"), {
-    pinyin: "renwuxiang task todo checkbox", icon: "list-todo", glyph: "☐", keys: [{ key: "Shift-Mod-9" }], inSlashMenu: true,
-  }),
-  editorCmd("format.quote", "引用", "paragraph", toggleQuote, {
-    pinyin: "yinyong quote blockquote", icon: "quote", glyph: "❝", keys: [{ key: "Shift-Mod-." }], inSlashMenu: true,
-  }),
-  editorCmd("format.code-block", "代码块", "paragraph", toggleCodeBlock, {
-    pinyin: "daimakuai code block", icon: "square-code", glyph: "```", keys: [{ key: "Shift-Mod-c" }], inSlashMenu: true,
-  }),
-  editorCmd("insert.horizontal-rule", "分割线", "block", (view) => insertBlock(view, "---"), {
-    pinyin: "fengexian divider horizontal rule", glyph: "—", inSlashMenu: true,
-  }),
-  editorCmd("insert.table", "表格", "block", (view) => insertBlock(view, TABLE_TEMPLATE, textRange(TABLE_TEMPLATE, "列 1")), {
-    pinyin: "biaoge table", icon: "table", glyph: "▦", inSlashMenu: true,
-  }),
-  editorCmd("format.edit-table", "编辑表格", "block", (view) => view instanceof EditorView ? editTableAtCursor(view) : false, {
-    pinyin: "bianji biaoge edit table", icon: "table", keys: [{ key: "Alt-Enter" }],
-  }),
-  editorCmd("insert.callout", "Callout", "block", (view) => insertBlock(view, CALLOUT_TEMPLATE), {
-    pinyin: "callout biaozhu", glyph: "!", inSlashMenu: true,
-  }),
-  editorCmd("insert.math", "公式", "block", (view) => insertBlock(view, MATH_TEMPLATE, { anchor: 3 }), {
-    pinyin: "gongshi math latex formula", glyph: "∑", inSlashMenu: true,
-  }),
-  editorCmd("insert.mermaid", "Mermaid", "block", (view) => insertBlock(view, MERMAID_TEMPLATE, { anchor: 11 }), {
-    pinyin: "mermaid tu diagram", glyph: "◇", inSlashMenu: true,
-  }),
-  editorCmd("insert.image", "图片", "block", (view) => insertInline(view, "![](图片路径)", "图片路径"), {
-    pinyin: "tupian image picture", icon: "image", glyph: "▧", inSlashMenu: true,
-  }),
-  editorCmd("format.link", "链接", "inline", (view) => { view.dispatch({ effects: openLinkEditorEffect.of(null) }); }, {
-    pinyin: "lianjie link", icon: "link", glyph: "↗", keys: [{ key: "Mod-k" }], inSlashMenu: true,
-  }),
-  editorCmd("insert.date", "日期", "insert", (view) => insertInline(view, localDateStamp(new Date())), {
-    pinyin: "riqi date today", glyph: "日", inSlashMenu: true,
-  }),
-  editorCmd("insert.file-link", "链接到文件", "block", (view) => insertInline(view, "[文件名](相对路径)", "文件名"), {
-    pinyin: "lianjiedaowenjian link file", glyph: "文件", inSlashMenu: true,
-  }),
+  ...(
+    [
+      ["format.bullet-list", "无序列表", "bullet", "wuxuliebiao bullet list", "list", "•", "Shift-Mod-8"],
+      ["format.ordered-list", "有序列表", "ordered", "youxuliebiao ordered list", "list-ordered", "1.", "Shift-Mod-7"],
+      ["format.task-list", "任务项", "task", "renwuxiang task todo checkbox", "list-todo", "☐", "Shift-Mod-9"],
+    ] as const
+  ).map(([id, label, kind, pinyin, icon, glyph, key]) =>
+    editorCmd(id, label, "paragraph",
+      (v) => replaceLines(v, (p, i) => withPrefix(p, p.kind === kind ? "" : kind === "ordered" ? `${i + 1}. ` : kind === "task" ? "- [ ] " : "- ")),
+      { pinyin, icon, glyph, keys: [{ key }], inSlashMenu: true }),
+  ),
+  ...(
+    [
+      ["format.quote", "引用", "paragraph", (v: CommandTarget) => replaceLines(v, (p) => (p.quote ? `${p.indent}${p.marker}${p.rest}` : withPrefix(p, `> ${p.marker}`))), { pinyin: "yinyong quote blockquote", icon: "quote", glyph: "❝", keys: [{ key: "Shift-Mod-." }], inSlashMenu: true }],
+      ["format.code-block", "代码块", "paragraph", toggleCodeBlock, { pinyin: "daimakuai code block", icon: "square-code", glyph: "```", keys: [{ key: "Shift-Mod-c" }], inSlashMenu: true }],
+      ["insert.horizontal-rule", "分割线", "block", (v: CommandTarget) => insertBlock(v, "---"), { pinyin: "fengexian divider horizontal rule", glyph: "—", inSlashMenu: true }],
+      ["insert.table", "表格", "block", (v: CommandTarget) => insertBlock(v, TABLE_TPL, textRange(TABLE_TPL, "列 1")), { pinyin: "biaoge table", icon: "table", glyph: "▦", inSlashMenu: true }],
+      ["format.edit-table", "编辑表格", "block", (v: CommandTarget) => (v instanceof EditorView ? editTableAtCursor(v) : false), { pinyin: "bianji biaoge edit table", icon: "table", keys: [{ key: "Alt-Enter" }] }],
+      ["insert.callout", "Callout", "block", (v: CommandTarget) => insertBlock(v, "> [!note]\n> "), { pinyin: "callout biaozhu", glyph: "!", inSlashMenu: true }],
+      ["insert.math", "公式", "block", (v: CommandTarget) => insertBlock(v, "$$\n\n$$", { anchor: 3 }), { pinyin: "gongshi math latex formula", glyph: "∑", inSlashMenu: true }],
+      ["insert.mermaid", "Mermaid", "block", (v: CommandTarget) => insertBlock(v, "```mermaid\n\n```", { anchor: 11 }), { pinyin: "mermaid tu diagram", glyph: "◇", inSlashMenu: true }],
+      ["insert.image", "图片", "block", (v: CommandTarget) => insertInline(v, "![](图片路径)", "图片路径"), { pinyin: "tupian image picture", icon: "image", glyph: "▧", inSlashMenu: true }],
+      ["format.link", "链接", "inline", (v: CommandTarget) => void v.dispatch({ effects: openLinkEditorEffect.of(null) }), { pinyin: "lianjie link", icon: "link", glyph: "↗", keys: [{ key: "Mod-k" }], inSlashMenu: true }],
+      ["insert.date", "日期", "insert", (v: CommandTarget) => insertInline(v, localDateStamp(new Date())), { pinyin: "riqi date today", glyph: "日", inSlashMenu: true }],
+      ["insert.file-link", "链接到文件", "block", (v: CommandTarget) => insertInline(v, "[文件名](相对路径)", "文件名"), { pinyin: "lianjiedaowenjian link file", glyph: "文件", inSlashMenu: true }],
+    ] as readonly [string, string, CommandDefinition["group"], (v: CommandTarget) => boolean | void, EditorCmdMeta][]
+  ).map(([id, label, group, run, meta]) => editorCmd(id, label, group, run, meta)),
 ];

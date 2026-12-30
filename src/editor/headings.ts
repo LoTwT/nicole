@@ -5,203 +5,105 @@ import type { ResumableScanState } from "./headings-scanner";
 import { frontmatterEnd } from "./markdown-context";
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
-
 interface HeadingNode {
-  readonly name: string;
-  readonly from: number;
-  readonly to: number;
-  readonly firstChild: HeadingNode | null;
-  readonly nextSibling: HeadingNode | null;
+  readonly name: string; readonly from: number; readonly to: number;
+  readonly firstChild: HeadingNode | null; readonly nextSibling: HeadingNode | null;
 }
-
-export interface DocumentHeading {
-  level: HeadingLevel;
-  text: string;
-  position: number;
-  line: number;
-}
-
-export interface HeadingExtraction {
-  headings: DocumentHeading[];
-  complete: boolean;
-}
+export interface DocumentHeading { level: HeadingLevel; text: string; position: number; line: number }
+export interface HeadingExtraction { headings: DocumentHeading[]; complete: boolean }
 
 const HEADING_NODE = /^(?:ATXHeading|SetextHeading)([1-6])$/;
-const SYNTAX_TREE_TIMEOUT_MS = 250;
 
 type HeadingCacheEntry =
-  | {
-      readonly complete: true;
-      readonly source: "tree" | "scan";
-      readonly headings: readonly DocumentHeading[];
-    }
+  | { readonly complete: true; readonly source: "tree" | "scan"; readonly headings: readonly DocumentHeading[] }
   | { readonly complete: false; readonly scan: ResumableScanState };
 
 const headingCache = new WeakMap<Text, HeadingCacheEntry>();
-
-type HeadingScannerModule = typeof import("./headings-scanner");
-
-let scannerModule: HeadingScannerModule | null = null;
+let scannerModule: typeof import("./headings-scanner") | null = null;
 let scannerPromise: Promise<void> | null = null;
 
 export function loadHeadingScanner(): Promise<void> {
-  if (scannerModule !== null) {
-    return Promise.resolve();
-  }
-  if (scannerPromise === null) {
-    scannerPromise = import("./headings-scanner")
-      .then((mod) => {
-        scannerModule = mod;
-        scannerPromise = null;
-      })
-      .catch((error) => {
-        scannerPromise = null;
-        throw error;
-      });
-  }
-  return scannerPromise;
+  if (scannerModule) return Promise.resolve();
+  return (scannerPromise ??= import("./headings-scanner")
+    .then((mod) => { scannerModule = mod; scannerPromise = null; })
+    .catch((err) => { scannerPromise = null; throw err; }));
 }
 
-export function pendingHeadingScanner(): Promise<void> | null {
-  return scannerModule === null ? scannerPromise : null;
-}
+export const pendingHeadingScanner = (): Promise<void> | null => (scannerModule === null ? scannerPromise : null);
 
 function headerMarks(node: HeadingNode): HeadingNode[] {
   const marks: HeadingNode[] = [];
-  for (let child = node.firstChild; child; child = child.nextSibling) {
-    if (child.name === "HeaderMark") {
-      marks.push(child);
-    }
-  }
+  for (let c = node.firstChild; c; c = c.nextSibling) if (c.name === "HeaderMark") marks.push(c);
   return marks;
 }
 
 function atxText(state: EditorState, node: HeadingNode): string {
   const marks = headerMarks(node);
-  const start = marks[0]?.to ?? node.from;
-  const end = marks.length > 1 ? marks[marks.length - 1]!.from : node.to;
-  return state.doc.sliceString(start, end).trim();
-}
-
-function collectQuoteMarkEndsByLine(
-  doc: Text,
-  root: HeadingNode,
-  quoteEndByLine: Map<number, number>,
-): void {
-  const stack: HeadingNode[] = [];
-  for (let child = root.firstChild; child; child = child.nextSibling) {
-    stack.push(child);
-  }
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    if (current.name === "QuoteMark") {
-      const lineNo = doc.lineAt(current.from).number;
-      const prev = quoteEndByLine.get(lineNo) ?? 0;
-      if (current.to > prev) quoteEndByLine.set(lineNo, current.to);
-    }
-    for (let child = current.firstChild; child; child = child.nextSibling) {
-      stack.push(child);
-    }
-  }
+  return state.doc.sliceString(marks[0]?.to ?? node.from, marks.length > 1 ? marks[marks.length - 1]!.from : node.to).trim();
 }
 
 function setextText(state: EditorState, node: HeadingNode): string {
-  const doc = state.doc;
+  const { doc } = state;
   const underline = headerMarks(node)[0];
   const firstLine = doc.lineAt(node.from);
-  const lastContentLine = underline
-    ? doc.lineAt(underline.from).number - 1
-    : doc.lineAt(node.to).number;
+  const lastLine = underline ? doc.lineAt(underline.from).number - 1 : doc.lineAt(node.to).number;
   const quoteEndByLine = new Map<number, number>();
-  if (lastContentLine > firstLine.number) {
-    collectQuoteMarkEndsByLine(doc, node, quoteEndByLine);
+  if (lastLine > firstLine.number) {
+    const stack: HeadingNode[] = [];
+    for (let c = node.firstChild; c; c = c.nextSibling) stack.push(c);
+    while (stack.length) {
+      const cur = stack.pop()!;
+      if (cur.name === "QuoteMark") {
+        const ln = doc.lineAt(cur.from).number;
+        if (cur.to > (quoteEndByLine.get(ln) ?? 0)) quoteEndByLine.set(ln, cur.to);
+      }
+      for (let c = cur.firstChild; c; c = c.nextSibling) stack.push(c);
+    }
   }
   const parts: string[] = [];
-  for (let lineNo = firstLine.number; lineNo <= lastContentLine; lineNo++) {
-    const line = lineNo === firstLine.number ? firstLine : doc.line(lineNo);
-    const start =
-      lineNo === firstLine.number
-        ? node.from
-        : (quoteEndByLine.get(lineNo) ?? line.from);
-    parts.push(doc.sliceString(start, line.to).trim());
+  for (let ln = firstLine.number; ln <= lastLine; ln++) {
+    const line = ln === firstLine.number ? firstLine : doc.line(ln);
+    parts.push(doc.sliceString(ln === firstLine.number ? node.from : (quoteEndByLine.get(ln) ?? line.from), line.to).trim());
   }
   return parts.join(" ").trim();
 }
 
-function readHeadingsFromTree(
-  state: EditorState,
-  tree: Tree,
-): DocumentHeading[] {
+export function readHeadingsFromTree(state: EditorState, tree: Tree): DocumentHeading[] {
   const headings: DocumentHeading[] = [];
   const metadataEnd = frontmatterEnd(state) ?? 0;
-
   tree.iterate({
     enter(node) {
       if (node.name !== "Document" && node.from < metadataEnd) return false;
       const match = HEADING_NODE.exec(node.name);
-      if (!match) {
-        return;
-      }
+      if (!match) return;
       const line = state.doc.lineAt(node.from);
-      const level = Number(match[1]) as HeadingLevel;
       headings.push({
-        level,
-        text: node.name.startsWith("ATX")
-          ? atxText(state, node.node)
-          : setextText(state, node.node),
-        position: line.from,
-        line: line.number,
+        level: Number(match[1]) as HeadingLevel,
+        text: node.name.startsWith("ATX") ? atxText(state, node.node) : setextText(state, node.node),
+        position: line.from, line: line.number,
       });
       return false;
     },
   });
-
   return headings;
 }
 
-export function extractHeadingsWithStatus(
-  state: EditorState,
-  timeoutMs = SYNTAX_TREE_TIMEOUT_MS,
-): HeadingExtraction {
+export function extractHeadingsWithStatus(state: EditorState, timeoutMs = 250): HeadingExtraction {
   const cached = headingCache.get(state.doc);
-  if (cached?.complete && cached.source === "tree") {
-    return { headings: [...cached.headings], complete: true };
-  }
-
-  const existing = syntaxTree(state);
-  const docLength = state.doc.length;
+  if (cached?.complete && cached.source === "tree") return { headings: [...cached.headings], complete: true };
+  const existing = syntaxTree(state), docLength = state.doc.length;
   if (existing.length >= docLength && syntaxTreeAvailable(state, docLength)) {
     const headings = readHeadingsFromTree(state, existing);
     headingCache.set(state.doc, { complete: true, source: "tree", headings });
     return { headings: [...headings], complete: true };
   }
-
-  if (cached?.complete) {
-    return { headings: [...cached.headings], complete: true };
-  }
-  if (timeoutMs <= 0) {
+  if (cached?.complete) return { headings: [...cached.headings], complete: true };
+  if (timeoutMs <= 0 || !scannerModule) {
+    if (timeoutMs > 0) void loadHeadingScanner().catch(() => {});
     return { headings: readHeadingsFromTree(state, existing), complete: false };
   }
-
-  if (scannerModule === null) {
-    void loadHeadingScanner().catch(() => {});
-    return { headings: readHeadingsFromTree(state, existing), complete: false };
-  }
-
-  const scan: ResumableScanState =
-    cached !== undefined
-      ? cached.scan
-      : scannerModule.createHeadingScanState(state.doc);
-
-  const done = scannerModule.advanceHeadingScan(state.doc, scan, timeoutMs);
-  if (done) {
-    headingCache.set(state.doc, {
-      complete: true,
-      source: "scan",
-      headings: scan.headings,
-    });
-    return { headings: [...scan.headings], complete: true };
-  }
-  headingCache.set(state.doc, { complete: false, scan });
-  return { headings: [...scan.headings], complete: false };
+  const scan = cached ? cached.scan : scannerModule.createHeadingScanState(state.doc);
+  const complete = scannerModule.advanceHeadingScan(state.doc, scan, timeoutMs);
+  headingCache.set(state.doc, complete ? { complete: true, source: "scan", headings: scan.headings } : { complete: false, scan });
+  return { headings: [...scan.headings], complete };
 }

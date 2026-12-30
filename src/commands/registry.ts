@@ -1,141 +1,66 @@
 import { isMac, type AppPlatform } from "../app/platform";
 import { appCommands, findCommands, historyCommands } from "./app";
 import { formatCommands } from "./format";
-import {
-  commandBindings,
-  parseKeyBinding,
-  resolveKeyBinding,
-} from "./keybinding-settings";
+import { commandBindings, parseKeyBinding, resolveKeyBinding } from "./keybinding-settings";
 import type { CommandDefinition, CommandKeyBinding } from "./types";
 
 export { resolveKeyBinding };
 
-export const commandRegistry: readonly CommandDefinition[] = [
-  ...formatCommands,
-  ...findCommands,
-  ...appCommands,
-  ...historyCommands,
-];
+export const commandRegistry: readonly CommandDefinition[] = [...formatCommands, ...findCommands, ...appCommands, ...historyCommands];
+const byId = new Map(commandRegistry.map((c) => [c.id, c]));
 
-const byId = new Map(commandRegistry.map((command) => [command.id, command]));
+export const getCommand = (id: string, extra: readonly CommandDefinition[] = []): CommandDefinition | undefined =>
+  byId.get(id) ?? extra.find((c) => c.id === id);
 
-export function getCommand(
-  id: string,
-  extra: readonly CommandDefinition[] = [],
-): CommandDefinition | undefined {
-  return byId.get(id) ?? extra.find((command) => command.id === id);
-}
+export const slashCommands = (extra: readonly CommandDefinition[] = []): readonly CommandDefinition[] =>
+  [...commandRegistry, ...extra].filter((c) => c.scope === "editor" && c.inSlashMenu);
 
-export function slashCommands(
-  extra: readonly CommandDefinition[] = [],
-): readonly CommandDefinition[] {
-  return [...commandRegistry, ...extra].filter(
-    (command) => command.scope === "editor" && command.inSlashMenu,
-  );
-}
-
-const KEY_LABELS: Record<string, string> = {
-  arrowup: "↑",
-  arrowdown: "↓",
-  arrowleft: "←",
-  arrowright: "→",
-  enter: "Enter",
-  escape: "Esc",
-  backspace: "Backspace",
-  delete: "Delete",
-  tab: "Tab",
-  pageup: "PageUp",
-  pagedown: "PageDown",
-  home: "Home",
-  end: "End",
-  space: "Space",
+const SHARED_KEY_LABELS: Record<string, string> = {
+  enter: "Enter", backspace: "Backspace", delete: "Delete", tab: "Tab",
+  pageup: "PageUp", pagedown: "PageDown", home: "Home", end: "End", space: "Space",
 };
+const KEY_LABELS: Record<string, string> = { ...SHARED_KEY_LABELS, arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→", escape: "Esc" };
+const NATIVE_KEY_LABELS: Record<string, string> = { ...SHARED_KEY_LABELS, arrowup: "Up", arrowdown: "Down", arrowleft: "Left", arrowright: "Right", escape: "Escape" };
 
-function displayKeyName(part: string, platform: AppPlatform): string {
-  const known = KEY_LABELS[part.toLowerCase()];
-  if (known) {
-    if (part.toLowerCase() === "backspace" && isMac(platform)) return "⌫";
-    return known;
-  }
-  if (part.length === 1) return part.toUpperCase();
-  return part;
-}
-
-export function formatKeyBinding(
-  binding: CommandKeyBinding,
-  platform: AppPlatform,
-): string | null {
-  const parsed = parseKeyBinding(binding, platform);
-  if (parsed === null) return null;
-
+export function formatKeyBinding(binding: CommandKeyBinding, platform: AppPlatform): string | null {
+  const p = parseKeyBinding(binding, platform);
+  if (!p) return null;
   const mac = isMac(platform);
-  const parts: string[] = [];
-  if (mac) {
-    if (parsed.ctrl) parts.push("⌃");
-    if (parsed.alt) parts.push("⌥");
-    if (parsed.shift) parts.push("⇧");
-    if (parsed.meta) parts.push("⌘");
-  } else {
-    if (parsed.ctrl || parsed.meta) parts.push("Ctrl");
-    if (parsed.alt) parts.push("Alt");
-    if (parsed.shift) parts.push("Shift");
-  }
-  parts.push(displayKeyName(parsed.rawKey, platform));
-  return mac ? parts.join("") : parts.join("+");
+  const lower = p.rawKey.toLowerCase();
+  const key = lower === "backspace" && mac ? "⌫" : (KEY_LABELS[lower] ?? (p.rawKey.length === 1 ? p.rawKey.toUpperCase() : p.rawKey));
+  const mods = mac
+    ? [p.ctrl && "⌃", p.alt && "⌥", p.shift && "⇧", p.meta && "⌘"]
+    : [p.ctrl && "Ctrl", p.meta && (platform === "windows" ? "Win" : "Super"), p.alt && "Alt", p.shift && "Shift"];
+  return [...mods.filter(Boolean), key].join(mac ? "" : "+");
 }
 
-export function formatCommandShortcut(
-  command: CommandDefinition,
-  platform: AppPlatform,
-): string | null {
-  for (const binding of commandBindings(command)) {
-    const text = formatKeyBinding(binding, platform);
+export function formatCommandShortcut(command: CommandDefinition, platform: AppPlatform): string | null {
+  for (const b of commandBindings(command)) {
+    const text = formatKeyBinding(b, platform);
     if (text) return text;
   }
   return null;
 }
 
-const NATIVE_KEY_LABELS: Record<string, string> = {
-  arrowup: "Up",
-  arrowdown: "Down",
-  arrowleft: "Left",
-  arrowright: "Right",
-  enter: "Enter",
-  escape: "Escape",
-  backspace: "Backspace",
-  delete: "Delete",
-  tab: "Tab",
-  pageup: "PageUp",
-  pagedown: "PageDown",
-  home: "Home",
-  end: "End",
-  space: "Space",
-};
-
-export function nativeAccelerator(
-  command: CommandDefinition,
-  platform: AppPlatform,
-): string | null {
-  for (const binding of commandBindings(command)) {
-    const parsed = parseKeyBinding(binding, platform);
-    if (parsed === null) continue;
-    const parts: string[] = [];
-    if (parsed.ctrl && !(parsed.mod && !isMac(platform))) parts.push("Ctrl");
-    if (parsed.alt) parts.push("Alt");
-    if (parsed.shift) parts.push("Shift");
-    if (parsed.mod) {
-      parts.push(isMac(platform) ? "Cmd" : "CmdOrCtrl");
-    } else if (parsed.meta) {
-      parts.push("Cmd");
-    }
-    const label = NATIVE_KEY_LABELS[parsed.rawKey.toLowerCase()] ?? parsed.rawKey;
-    parts.push(label);
+export function nativeAccelerator(command: CommandDefinition, platform: AppPlatform): string | null {
+  const mac = isMac(platform);
+  for (const b of commandBindings(command)) {
+    const p = parseKeyBinding(b, platform);
+    if (!p) continue;
+    const parts = [
+      p.ctrl && !(p.mod && !mac) && "Ctrl",
+      p.alt && "Alt",
+      p.shift && "Shift",
+      p.mod ? (mac ? "Cmd" : "CmdOrCtrl") : p.meta && (mac ? "Cmd" : "Super"),
+      p.mod && p.meta && !mac && "Super",
+      NATIVE_KEY_LABELS[p.rawKey.toLowerCase()] ?? p.rawKey,
+    ].filter(Boolean);
     return parts.join("+");
   }
   return null;
 }
 
-export function commandShortcut(id: string, platform: AppPlatform): string {
-  const command = byId.get(id);
-  return command ? (formatCommandShortcut(command, platform) ?? "") : "";
-}
+export const commandShortcut = (id: string, platform: AppPlatform): string => {
+  const cmd = byId.get(id);
+  return cmd ? (formatCommandShortcut(cmd, platform) ?? "") : "";
+};

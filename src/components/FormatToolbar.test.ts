@@ -1,11 +1,10 @@
-import { createApp, defineComponent, h, nextTick, ref } from "vue";
+import { h, nextTick, ref } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AppPlatform } from "../app/platform";
 import type { FormatToolbarState } from "../commands/format";
 import FormatToolbar from "./FormatToolbar.vue";
-
-let app: ReturnType<typeof createApp> | null = null;
+import { mountComponent, pressKey, settle } from "./test-helpers";
 
 function state(
   active: readonly string[] = [],
@@ -25,24 +24,17 @@ async function mountToolbar(
   const active = ref(options.active ?? state());
   const runs: string[] = [];
   const events: string[] = [];
-  const Host = defineComponent({
-    setup() {
-      return () =>
-        h(FormatToolbar, {
-          platform: options.platform ?? "macos",
-          active: active.value,
-          disabled: disabled.value,
-          onRun: (id: string) => runs.push(id),
-          "onMenus-will-open": () => events.push("menus"),
-          "onFocus-editor": () => events.push("editor"),
-        });
-    },
-  });
-  document.body.innerHTML = '<div id="app"></div>';
-  app = createApp(Host);
-  app.mount("#app");
-  await nextTick();
-  await nextTick();
+  mountComponent(() =>
+    h(FormatToolbar, {
+      platform: options.platform ?? "macos",
+      active: active.value,
+      disabled: disabled.value,
+      onRun: (id: string) => runs.push(id),
+      "onMenus-will-open": () => events.push("menus"),
+      "onFocus-editor": () => events.push("editor"),
+    }),
+  );
+  await settle(2);
   return {
     root: document.querySelector<HTMLElement>("[data-format-toolbar]")!,
     runs,
@@ -79,11 +71,20 @@ function rect(width: number): DOMRect {
   } as DOMRect;
 }
 
+function mockToolbarLayout(getWidth: () => number) {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function getBoundingClientRect(this: HTMLElement) {
+      if (this.hasAttribute("data-format-toolbar")) return rect(getWidth());
+      const key = this.getAttribute("data-measure-key");
+      if (key === "__more") return rect(28);
+      if (key === "paragraph") return rect(88);
+      return rect(key !== null ? 28 : 0);
+    },
+  );
+}
+
 afterEach(() => {
-  app?.unmount();
-  app = null;
   vi.restoreAllMocks();
-  document.body.innerHTML = "";
 });
 
 describe("FormatToolbar", () => {
@@ -92,9 +93,7 @@ describe("FormatToolbar", () => {
       active: state(["format.bold", "format.bullet-list"]),
     });
 
-    const ids = commandButtons(root).map(
-      (button) => button.dataset.formatCommand,
-    );
+    const ids = commandButtons(root).map((button) => button.dataset.formatCommand);
     expect(ids).toEqual([
       "format.bold",
       "format.italic",
@@ -145,40 +144,20 @@ describe("FormatToolbar", () => {
       "标题 2⌘2",
       "标题 3⌘3",
     ]);
-    expect(
-      items[2]!.getAttribute("aria-checked"),
-    ).toBe("true");
+    expect(items[2]!.getAttribute("aria-checked")).toBe("true");
     expect(document.activeElement).toBe(items[0]);
 
-    items[0]!.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressKey(items[0]!, "Escape");
     await nextTick();
     expect(root.querySelector('[data-format-menu="paragraph"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
 
   it("moves commands that do not fit into More without duplicating them", async () => {
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-      function getBoundingClientRect(this: HTMLElement) {
-        if (this.hasAttribute("data-format-toolbar")) return rect(200);
-        const key = this.getAttribute("data-measure-key");
-        if (key === "__more") return rect(28);
-        if (key === "paragraph") return rect(88);
-        if (key !== null) return rect(28);
-        return rect(0);
-      },
-    );
-
+    mockToolbarLayout(() => 200);
     const { root, runs, events } = await mountToolbar();
 
-    const visible = commandButtons(root).map(
-      (button) => button.dataset.formatCommand,
-    );
+    const visible = commandButtons(root).map((button) => button.dataset.formatCommand);
     expect(visible).toEqual([
       "format.bold",
       "format.italic",
@@ -195,9 +174,7 @@ describe("FormatToolbar", () => {
       root.querySelector('[data-format-menu="more"] [data-format-command]'),
     );
 
-    const moved = menuButtons(root, "more").map(
-      (button) => button.dataset.formatCommand,
-    );
+    const moved = menuButtons(root, "more").map((button) => button.dataset.formatCommand);
     expect(moved).toEqual([
       "format.link",
       "format.paragraph",
@@ -225,16 +202,7 @@ describe("FormatToolbar", () => {
 
   it("E3 R1: closes More and restores a reachable trigger when resize moves the focused item", async () => {
     let toolbarWidth = 200;
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-      function getBoundingClientRect(this: HTMLElement) {
-        if (this.hasAttribute("data-format-toolbar")) return rect(toolbarWidth);
-        const key = this.getAttribute("data-measure-key");
-        if (key === "__more") return rect(28);
-        if (key === "paragraph") return rect(88);
-        if (key !== null) return rect(28);
-        return rect(0);
-      },
-    );
+    mockToolbarLayout(() => toolbarWidth);
     const { root } = await mountToolbar();
     const more = root.querySelector<HTMLButtonElement>("[data-format-more]")!;
     more.focus();
@@ -247,24 +215,17 @@ describe("FormatToolbar", () => {
 
     toolbarWidth = 500;
     window.dispatchEvent(new Event("resize"));
-    await nextTick();
-    await nextTick();
+    await settle(2);
 
     expect(
-      root.querySelector(
-        '[data-format-row] [data-format-command="format.link"]',
-      ),
+      root.querySelector('[data-format-row] [data-format-command="format.link"]'),
     ).not.toBeNull();
     expect(root.querySelector('[data-format-menu="more"]')).toBeNull();
-    expect(document.activeElement).toBe(
-      root.querySelector("[data-format-more]"),
-    );
+    expect(document.activeElement).toBe(root.querySelector("[data-format-more]"));
   });
 
   it("keeps every control unavailable while composing", async () => {
-    const { root, runs, disabled } = await mountToolbar({
-      disabled: true,
-    });
+    const { root, runs, disabled } = await mountToolbar({ disabled: true });
     const bold = root.querySelector<HTMLButtonElement>(
       '[data-format-command="format.bold"]',
     )!;
@@ -282,9 +243,8 @@ describe("FormatToolbar", () => {
     disabled.value = false;
     await nextTick();
     expect(
-      root.querySelector<HTMLButtonElement>(
-        '[data-format-command="format.bold"]',
-      )!.disabled,
+      root.querySelector<HTMLButtonElement>('[data-format-command="format.bold"]')!
+        .disabled,
     ).toBe(false);
   });
 });

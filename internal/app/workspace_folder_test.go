@@ -1,196 +1,95 @@
 package app
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
-func resolveTestPath(t *testing.T, path string) string {
-	t.Helper()
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return resolved
-}
+func TestOpenFolderAuthorizationAndMissingPaths(t *testing.T) {
+	t.Run("acceptsOnlyKnownAndRecordsRecent", func(t *testing.T) {
+		root, other := realTempDir(t), realTempDir(t)
+		ws := NewWorkspace()
+		_, err := ws.OpenFolder(other)
+		requireErrIs(t, err, errFolderNotChosen)
 
-func TestOpenFolderAcceptsOnlyKnownFolders(t *testing.T) {
-	root := resolveTestPath(t, t.TempDir())
-	other := resolveTestPath(t, t.TempDir())
-	workspace := NewWorkspace()
+		env := newTestSettingsEnv(t)
+		requireNoErr(t, env.store.update(func(s *AppSettings) { s.RecentFolders = []string{root} }))
+		ws.useSettings(env.store)
 
-	if _, err := workspace.OpenFolder(other); !errors.Is(err, errFolderNotChosen) {
-		t.Fatalf("OpenFolder(arbitrary) error = %v, want errFolderNotChosen", err)
-	}
+		requireEqual(t, must2(ws.OpenFolder(root))(t).Root, root)
+		_, err = ws.OpenFolder(other)
+		requireErrIs(t, err, errFolderNotChosen)
 
-	settings := newSettingsStoreIn(filepath.Join(t.TempDir(), "settings.json"))
-	if err := settings.update(func(settings *AppSettings) {
-		settings.RecentFolders = []string{root}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	workspace.useSettings(settings)
+		pickedWS := NewWorkspace()
+		pickedEnv := newTestSettingsEnv(t)
+		pickedWS.useSettings(pickedEnv.store)
+		pickedWS.lastPicked = root
+		must2(pickedWS.OpenFolder(root))(t)
+		requireEqual(t, pickedWS.lastPicked, "")
+		requireDeepEqual(t, pickedEnv.mustGet().RecentFolders, []string{root})
+	})
 
-	folder, err := workspace.OpenFolder(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if folder.Root != root {
-		t.Errorf("OpenFolder(%q).Root = %q, want %q", root, folder.Root, root)
-	}
+	t.Run("reportsMissingFolder", func(t *testing.T) {
+		parent := realTempDir(t)
+		missingLeaf := filepath.Join(parent, "missing")
+		missingNested := filepath.Join(missingLeaf, "nested")
+		env := newTestSettingsEnv(t)
+		requireNoErr(t, env.store.update(func(s *AppSettings) { s.RecentFolders = []string{missingLeaf, missingNested} }))
+		ws := NewWorkspace()
+		ws.useSettings(env.store)
 
-	if _, err := workspace.OpenFolder(other); !errors.Is(err, errFolderNotChosen) {
-		t.Fatalf("OpenFolder(other) error = %v, want errFolderNotChosen", err)
-	}
-}
-
-func TestOpenFolderReportsMissingFolder(t *testing.T) {
-	parent := resolveTestPath(t, t.TempDir())
-	missingLeaf := filepath.Join(parent, "missing")
-	missingParent := filepath.Join(parent, "missing", "nested")
-	settings := newSettingsStoreIn(filepath.Join(t.TempDir(), "settings.json"))
-	if err := settings.update(func(settings *AppSettings) {
-		settings.RecentFolders = []string{missingLeaf, missingParent}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	workspace := NewWorkspace()
-	workspace.useSettings(settings)
-
-	for _, root := range []string{missingLeaf, missingParent} {
-		_, err := workspace.OpenFolder(root)
-		if !errors.Is(err, errFolderMissing) {
-			t.Fatalf("OpenFolder(%q) error = %v, want errFolderMissing", root, err)
+		for _, r := range []string{missingLeaf, missingNested} {
+			_, err := ws.OpenFolder(r)
+			requireErrIs(t, err, errFolderMissing)
+			requireEqual(t, err.Error(), "workspace: folder does not exist")
 		}
-		if err.Error() != "workspace: folder does not exist" {
-			t.Fatalf("OpenFolder(%q) message = %q, want the fixed missing-folder text", root, err)
-		}
-	}
+	})
+
+	t.Run("acceptsParentOfOfferedFile", func(t *testing.T) {
+		root := realTempDir(t)
+		file := filepath.Join(root, "note.md")
+		mustWriteText(t, file, "text")
+		svc := NewSingleFileService()
+		svc.offer(file)
+		ws := NewWorkspace()
+		ws.useOfferedFiles(svc.offeredPaths, svc.takeOfferedFolder)
+
+		requireEqual(t, must2(ws.OpenFolder(root))(t).Root, root)
+		requireEqual(t, len(svc.offeredPaths()), 0)
+	})
 }
 
-func TestOpenFolderAcceptsTheLastPickOnce(t *testing.T) {
-	root := resolveTestPath(t, t.TempDir())
-	workspace := NewWorkspace()
-	workspace.lastPicked = root
+func TestForbiddenWorkspaceRootAndHomePolicies(t *testing.T) {
+	if home, err := os.UserHomeDir(); err == nil {
+		requireTrue(t, forbiddenWorkspaceRoot(string(filepath.Separator)), "root not forbidden")
+		requireTrue(t, forbiddenWorkspaceRoot(filepath.Clean(home)), "home %q not forbidden", home)
+		requireTrue(t, !forbiddenWorkspaceRoot(t.TempDir()), "tempDir treated as forbidden")
+	}
 
-	if _, err := workspace.OpenFolder(root); err != nil {
-		t.Fatal(err)
-	}
-	if workspace.lastPicked != "" {
-		t.Errorf("lastPicked = %q, want empty after use", workspace.lastPicked)
-	}
-}
-
-func TestOpenFolderAcceptsTheParentOfAnOfferedFile(t *testing.T) {
-	root := resolveTestPath(t, t.TempDir())
-	file := filepath.Join(root, "note.md")
-	if err := os.WriteFile(file, []byte("text"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	service := NewSingleFileService()
-	service.offer(file)
-	workspace := NewWorkspace()
-	workspace.useOfferedFiles(service.offeredPaths, service.takeOfferedFolder)
-
-	folder, err := workspace.OpenFolder(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if folder.Root != root {
-		t.Errorf("OpenFolder(%q).Root = %q, want %q", root, folder.Root, root)
-	}
-	if paths := service.offeredPaths(); len(paths) != 0 {
-		t.Errorf("offered paths after opening the parent = %q, want none", paths)
-	}
-}
-
-func TestForbiddenWorkspaceRoot(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Skipf("no home folder: %v", err)
-	}
-	if !forbiddenWorkspaceRoot(string(filepath.Separator)) {
-		t.Error("filesystem root is not forbidden")
-	}
-	if !forbiddenWorkspaceRoot(filepath.Clean(home)) {
-		t.Errorf("home folder %q is not forbidden", home)
-	}
-	if forbiddenWorkspaceRoot(t.TempDir()) {
-		t.Error("a temporary folder was treated as forbidden")
-	}
-}
-
-func TestOpenFolderAllowsPickedAndCurrentHome(t *testing.T) {
-	home := resolveTestPath(t, t.TempDir())
+	home := realTempDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	workspace := NewWorkspace()
-	workspace.lastPicked = home
 
-	if _, err := workspace.OpenFolder(home); err != nil {
-		t.Fatalf("OpenFolder(picked home) = %v, want success", err)
-	}
-	if _, err := workspace.OpenFolder(home); err != nil {
-		t.Fatalf("OpenFolder(current home) = %v, want success", err)
-	}
-}
+	pickedWS := NewWorkspace()
+	pickedWS.lastPicked = home
+	must2(pickedWS.OpenFolder(home))(t)
+	must2(pickedWS.OpenFolder(home))(t)
 
-func TestOpenFolderAllowsRecentHome(t *testing.T) {
-	home := resolveTestPath(t, t.TempDir())
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	store := newSettingsStoreIn(filepath.Join(t.TempDir(), settingsFileName))
-	if err := store.update(func(settings *AppSettings) {
-		settings.RecentFolders = []string{home}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	workspace := NewWorkspace()
-	workspace.useSettings(store)
+	recentEnv := newTestSettingsEnv(t)
+	requireNoErr(t, recentEnv.store.update(func(s *AppSettings) { s.RecentFolders = []string{home} }))
+	recentWS := NewWorkspace()
+	recentWS.useSettings(recentEnv.store)
+	must2(recentWS.OpenFolder(home))(t)
 
-	if _, err := workspace.OpenFolder(home); err != nil {
-		t.Fatalf("OpenFolder(recent home) = %v, want success", err)
-	}
-}
-
-func TestOpenFolderRejectsOfferedParentInHome(t *testing.T) {
-	home := resolveTestPath(t, t.TempDir())
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
 	file := filepath.Join(home, "note.md")
-	if err := os.WriteFile(file, []byte("text"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	service := NewSingleFileService()
-	service.offer(file)
-	workspace := NewWorkspace()
-	workspace.useOfferedFiles(service.offeredPaths, service.takeOfferedFolder)
-
-	if _, err := workspace.OpenFolder(home); !errors.Is(err, errFolderForbidden) {
-		t.Fatalf("OpenFolder(offered home) = %v, want %v", err, errFolderForbidden)
-	}
-	if root, _ := workspace.state.snapshot(); root != "" {
-		t.Errorf("offered home was opened as %q, want no workspace", root)
-	}
-}
-
-func TestOpenFolderRecordsRecentAfterSuccess(t *testing.T) {
-	root := resolveTestPath(t, t.TempDir())
-	store := newSettingsStoreIn(filepath.Join(t.TempDir(), settingsFileName))
-	workspace := NewWorkspace()
-	workspace.useSettings(store)
-	workspace.lastPicked = root
-
-	if _, err := workspace.OpenFolder(root); err != nil {
-		t.Fatal(err)
-	}
-	settings, err := store.get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(settings.RecentFolders) != 1 || settings.RecentFolders[0] != root {
-		t.Errorf("recent folders = %q, want [%q]", settings.RecentFolders, root)
-	}
+	mustWriteText(t, file, "text")
+	svc := NewSingleFileService()
+	svc.offer(file)
+	offeredWS := NewWorkspace()
+	offeredWS.useOfferedFiles(svc.offeredPaths, svc.takeOfferedFolder)
+	_, err := offeredWS.OpenFolder(home)
+	requireErrIs(t, err, errFolderForbidden)
+	root, _ := offeredWS.state.snapshot()
+	requireEqual(t, root, "")
 }

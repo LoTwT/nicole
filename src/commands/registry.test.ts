@@ -24,27 +24,16 @@ function shortcutRows(markdown: string): ShortcutRow[] {
   const heading = markdown.indexOf("## 快捷键");
   if (heading < 0) throw new Error("ui.md has no shortcut section");
   const nextHeading = markdown.indexOf("\n## ", heading + 1);
-  const section = markdown.slice(
-    heading,
-    nextHeading < 0 ? undefined : nextHeading,
-  );
+  const section = markdown.slice(heading, nextHeading < 0 ? undefined : nextHeading);
   const rows: ShortcutRow[] = [];
   for (const line of section.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("|")) continue;
-    const cells = trimmed
-      .split("|")
-      .slice(1, -1)
-      .map((cell) => cell.trim());
-    if (cells.length !== 4) continue;
-    if (cells[0] === "分类") continue;
-    if (cells.every((cell) => /^:?-{3,}:?$/.test(cell))) continue;
-    rows.push({
-      category: cells[0]!,
-      command: cells[1]!,
-      macos: cells[2]!,
-      windows: cells[3]!,
-    });
+    const cells = trimmed.split("|").slice(1, -1).map((cell) => cell.trim());
+    if (cells.length !== 4 || cells[0] === "分类" || cells.every((cell) => /^:?-{3,}:?$/.test(cell))) {
+      continue;
+    }
+    rows.push({ category: cells[0]!, command: cells[1]!, macos: cells[2]!, windows: cells[3]! });
   }
   return rows;
 }
@@ -78,11 +67,7 @@ const COMMAND_BY_ROW: Readonly<Record<string, string | readonly string[]>> = {
   "查找并替换": "edit.find-replace",
   "下一个匹配": "edit.find-next",
   "上一个匹配": "edit.find-previous",
-  "标题 1–3（再按一次同级恢复为正文）": [
-    "format.heading-1",
-    "format.heading-2",
-    "format.heading-3",
-  ],
+  "标题 1–3（再按一次同级恢复为正文）": ["format.heading-1", "format.heading-2", "format.heading-3"],
   "加粗": "format.bold",
   "斜体": "format.italic",
   "删除线": "format.strikethrough",
@@ -103,14 +88,8 @@ const EXCLUDED_ROWS: Readonly<Record<string, string>> = {
   "关闭最上层浮层": "Esc 由各浮层自行处理",
 };
 
-function bindingTexts(
-  command: CommandDefinition,
-  platform: "macos" | "windows" | "linux",
-): string[] {
-  return (command.keys ?? [])
-    .map((binding) => formatKeyBinding(binding, platform))
-    .filter((text): text is string => text !== null);
-}
+const bindingTexts = (command: CommandDefinition, platform: "macos" | "windows" | "linux"): string[] =>
+  (command.keys ?? []).map((b) => formatKeyBinding(b, platform)).filter((t): t is string => t !== null);
 
 function expandRange(text: string): string[] {
   const match = /^(.*?)(\d)\s*[–-]\s*(.*?)(\d)$/.exec(text);
@@ -119,28 +98,14 @@ function expandRange(text: string): string[] {
   const start = Number(startText);
   const end = Number(endText);
   if (prefix !== suffix || start > end || end - start > 10) return [text];
-  return Array.from(
-    { length: end - start + 1 },
-    (_value, index) => `${prefix}${start + index}`,
-  );
+  return Array.from({ length: end - start + 1 }, (_, i) => `${prefix}${start + i}`);
 }
 
-function cellShortcuts(cell: string): string[] {
-  return cell
-    .split(/\s*(?:、|或)\s*/)
-    .map((text) => text.trim())
-    .filter(Boolean)
-    .flatMap(expandRange);
-}
+const cellShortcuts = (cell: string): string[] =>
+  cell.split(/\s*(?:、|或)\s*/).map((t) => t.trim()).filter(Boolean).flatMap(expandRange);
 
-function expectSameShortcuts(
-  actual: readonly string[],
-  cell: string,
-  label: string,
-) {
-  expect([...new Set(actual)].sort(), label).toEqual(
-    [...new Set(cellShortcuts(cell))].sort(),
-  );
+function expectSameShortcuts(actual: readonly string[], cell: string, label: string) {
+  expect([...new Set(actual)].sort(), label).toEqual([...new Set(cellShortcuts(cell))].sort());
 }
 
 describe("command registry", () => {
@@ -169,39 +134,29 @@ describe("command registry", () => {
     const documentedWithKeys = new Set<string>();
 
     for (const key of Object.keys(COMMAND_BY_ROW)) {
-      expect(tableRows.has(key), `mapped row missing from ui.md: ${key}`).toBe(
-        true,
-      );
+      expect(tableRows.has(key), `mapped row missing from ui.md: ${key}`).toBe(true);
     }
     for (const key of Object.keys(EXCLUDED_ROWS)) {
-      expect(tableRows.has(key), `excluded row missing from ui.md: ${key}`).toBe(
-        true,
-      );
+      expect(tableRows.has(key), `excluded row missing from ui.md: ${key}`).toBe(true);
     }
 
     for (const row of rows) {
       const mapped = COMMAND_BY_ROW[row.command];
       if (mapped === undefined) {
-        expect(
-          EXCLUDED_ROWS[row.command],
-          `unmapped shortcut row: ${row.command}`,
-        ).toBeDefined();
+        expect(EXCLUDED_ROWS[row.command], `unmapped shortcut row: ${row.command}`).toBeDefined();
         if (row.command === "撤销、重做") {
           const history = [getCommand("edit.undo")!, getCommand("edit.redo")!];
           expectSameShortcuts(
-            history.flatMap((command) => bindingTexts(command, "macos")),
+            history.flatMap((c) => bindingTexts(c, "macos")),
             row.macos,
             `${row.command} macOS`,
           );
           expectSameShortcuts(
-            history.flatMap((command) => [
-              ...bindingTexts(command, "windows"),
-              ...bindingTexts(command, "linux"),
-            ]),
+            history.flatMap((c) => [...bindingTexts(c, "windows"), ...bindingTexts(c, "linux")]),
             row.windows,
             `${row.command} Windows / Linux`,
           );
-          for (const command of history) documentedWithKeys.add(command.id);
+          for (const c of history) documentedWithKeys.add(c.id);
         }
         continue;
       }
@@ -214,38 +169,29 @@ describe("command registry", () => {
       });
 
       if (row.macos === "无" && row.windows === "无") {
-        expect(commands.flatMap((command) => command.keys ?? [])).toEqual([]);
-        expect(commands.every((command) => command.requiresWorkspace)).toBe(true);
+        expect(commands.flatMap((c) => c.keys ?? [])).toEqual([]);
+        expect(commands.every((c) => c.requiresWorkspace)).toBe(true);
         continue;
       }
 
-      for (const command of commands) {
-        documentedWithKeys.add(command.id);
+      for (const c of commands) documentedWithKeys.add(c.id);
+      for (const [platform, cell, label] of [
+        ["macos", row.macos, "macOS"],
+        ["windows", row.windows, "Windows"],
+        ["linux", row.windows, "Linux"],
+      ] as const) {
+        expectSameShortcuts(
+          commands.flatMap((c) => bindingTexts(c, platform)),
+          cell,
+          `${row.command} ${label}`,
+        );
       }
-
-      expectSameShortcuts(
-        commands.flatMap((command) => bindingTexts(command, "macos")),
-        row.macos,
-        `${row.command} macOS`,
-      );
-      expectSameShortcuts(
-        commands.flatMap((command) => bindingTexts(command, "windows")),
-        row.windows,
-        `${row.command} Windows`,
-      );
-      expectSameShortcuts(
-        commands.flatMap((command) => bindingTexts(command, "linux")),
-        row.windows,
-        `${row.command} Linux`,
-      );
     }
 
     for (const command of commandRegistry) {
       if ((command.keys?.length ?? 0) === 0) continue;
-      expect(
-        documentedWithKeys.has(command.id),
-        `command with default keys missing from ui.md: ${command.id}`,
-      ).toBe(true);
+      expect(documentedWithKeys.has(command.id), `command with default keys missing from ui.md: ${command.id}`)
+        .toBe(true);
     }
   });
 
@@ -258,11 +204,13 @@ describe("command registry", () => {
     expect(nativeAccelerator(settings!, "macos")).toBe("Cmd+,");
     expect(nativeAccelerator(settings!, "windows")).toBe("CmdOrCtrl+,");
     expect(getCommand("nav.search")).toBeDefined();
+
     const outline = getCommand("nav.toggle-outline");
     expect(outline).toBeDefined();
     expect(outline!.requiresActiveMarkdown).toBe(true);
     expect(formatCommandShortcut(outline!, "macos")).toBe("⌃⌘O");
     expect(getCommand("app.toggle-theme")?.keys).toBeUndefined();
+
     const checkUpdates = getCommand("app.check-for-updates");
     expect(checkUpdates).toBeDefined();
     expect(checkUpdates!.label).toBe("检查更新");
@@ -272,33 +220,20 @@ describe("command registry", () => {
     expect(checkUpdates!.requiresWorkspace).toBeUndefined();
     expect(checkUpdates!.requiresOpenTab).toBeUndefined();
     expect(checkUpdates!.requiresActiveMarkdown).toBeUndefined();
+
     let checked = 0;
+    const noop = () => {};
     expect(
       checkUpdates!.run({
         view: null,
         platform: "macos",
         app: {
-          chooseFolder: () => {},
-          newFile: () => {},
-          saveCurrent: () => {},
-          toggleSidebar: () => {},
-          toggleOutline: () => {},
-          setFormatToolbarVisible: () => {},
-          setMode: () => {},
-          toggleTheme: () => {},
-          openSettings: () => {},
-          checkForUpdates: () => {
-            checked += 1;
-          },
-          closeActiveTab: () => {},
-          closeWorkspace: () => {},
-          collapseAllFolders: () => {},
-          revealWorkspace: () => {},
-          reopenClosedTab: () => {},
-          nextTab: () => {},
-          previousTab: () => {},
-          openCommandPalette: () => {},
-          openWorkspaceSearch: () => {},
+          chooseFolder: noop, newFile: noop, saveCurrent: noop, toggleSidebar: noop,
+          toggleOutline: noop, setFormatToolbarVisible: noop, setMode: noop, toggleTheme: noop,
+          openSettings: noop, checkForUpdates: () => { checked += 1; }, closeActiveTab: noop,
+          closeWorkspace: noop, collapseAllFolders: noop, revealWorkspace: noop,
+          reopenClosedTab: noop, nextTab: noop, previousTab: noop,
+          openCommandPalette: noop, openWorkspaceSearch: noop,
         },
       }),
     ).toBe(true);
@@ -325,28 +260,16 @@ describe("command registry", () => {
   });
 
   it("supports platform-specific and multiple key bindings", () => {
-    const binding = {
-      key: "Mod-Shift-x",
-      mac: "Shift-Cmd-X",
-      win: "Ctrl-Shift-X",
-      linux: "Ctrl-Shift-X",
-    };
+    const binding = { key: "Mod-Shift-x", mac: "Shift-Cmd-X", win: "Ctrl-Shift-X", linux: "Ctrl-Shift-X" };
     expect(resolveKeyBinding(binding, "macos")).toBe("Shift-Cmd-X");
     expect(resolveKeyBinding(binding, "windows")).toBe("Ctrl-Shift-X");
     expect(formatKeyBinding(binding, "macos")).toBe("⇧⌘X");
     expect(formatKeyBinding(binding, "windows")).toBe("Ctrl+Shift+X");
     expect(formatKeyBinding(binding, "linux")).toBe("Ctrl+Shift+X");
-    expect(formatKeyBinding({ key: "Shift-Mod-8" }, "windows")).toBe(
-      "Ctrl+Shift+8",
-    );
-    expect(formatKeyBinding({ key: "Shift-Mod-8" }, "linux")).toBe(
-      "Ctrl+Shift+8",
-    );
+    expect(formatKeyBinding({ key: "Shift-Mod-8" }, "windows")).toBe("Ctrl+Shift+8");
+    expect(formatKeyBinding({ key: "Shift-Mod-8" }, "linux")).toBe("Ctrl+Shift+8");
 
-    const command = {
-      ...getCommand("format.bold")!,
-      keys: [{ key: "Mod-b" }, { mac: "Cmd-b", win: "Ctrl-b" }],
-    };
+    const command = { ...getCommand("format.bold")!, keys: [{ key: "Mod-b" }, { mac: "Cmd-b", win: "Ctrl-b" }] };
     expect(formatCommandShortcut(command, "macos")).toBe("⌘B");
     expect(formatCommandShortcut(command, "windows")).toBe("Ctrl+B");
   });
@@ -357,8 +280,6 @@ describe("command registry", () => {
     expect(formatKeyBinding({ key: "Mod--" }, "macos")).toBe("⌘-");
     expect(formatKeyBinding({ key: "Mod--" }, "windows")).toBe("Ctrl+-");
     expect(formatKeyBinding({ key: "Mod-ArrowDown" }, "macos")).toBe("⌘↓");
-    expect(formatKeyBinding({ key: "Shift-Ctrl-Tab" }, "linux")).toBe(
-      "Ctrl+Shift+Tab",
-    );
+    expect(formatKeyBinding({ key: "Shift-Ctrl-Tab" }, "linux")).toBe("Ctrl+Shift+Tab");
   });
 });

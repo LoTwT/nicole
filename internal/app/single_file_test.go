@@ -1,484 +1,237 @@
 package app
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 )
 
-func (s *SingleFileService) grant(path string) (SingleFile, error) {
-	file, err := resolveSingleFile(path)
-	if err != nil {
-		return SingleFile{}, err
-	}
-	s.mu.Lock()
-	s.nextGrant++
-	s.grants[file.Path] = s.nextGrant
-	s.mu.Unlock()
-	return file, nil
-}
-
-func acceptOffered(t *testing.T, service *SingleFileService, path string) SingleFile {
+func newAcceptedSingleFile(t *testing.T, name, content string) (*SingleFileService, SingleFile, string) {
 	t.Helper()
-	offerID := service.offer(path)
-	file, err := service.AcceptSingleFile(path, offerID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return file
+	p := filepath.Join(realTempDir(t), name)
+	mustWriteText(t, p, content)
+	svc := NewSingleFileService()
+	return svc, acceptOffered(t, svc, p), p
 }
 
-func TestSingleFileGrantIsPerFile(t *testing.T) {
-	root := t.TempDir()
-	first := filepath.Join(root, "first.md")
-	second := filepath.Join(root, "second.md")
-	mustWriteFile(t, first, []byte("first\r\nline\r\n"))
-	mustWriteFile(t, second, []byte("second"))
+func TestSingleFileGrantWriteAndPermissions(t *testing.T) {
+	t.Run("grantIsPerFile", func(t *testing.T) {
+		root := realTempDir(t)
+		first := filepath.Join(root, "first.md")
+		second := filepath.Join(root, "second.md")
+		mustWriteText(t, first, "first\r\nline\r\n")
+		mustWriteText(t, second, "second")
 
-	service := NewSingleFileService()
-	if _, err := service.ReadSingleFile(first); !errors.Is(err, errSingleFileNotGranted) {
-		t.Fatalf("Read before a grant = %v, want %v", err, errSingleFileNotGranted)
-	}
+		svc := NewSingleFileService()
+		_, err := svc.ReadSingleFile(first)
+		requireErrIs(t, err, errSingleFileNotGranted)
 
-	file := acceptOffered(t, service, first)
-	if file.Path == "" || file.Name != "first.md" {
-		t.Errorf("accepted file = %+v", file)
-	}
-	content, err := service.ReadSingleFile(file.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if content != "first\r\nline\r\n" {
-		t.Errorf("content = %q, want the exact bytes", content)
-	}
+		file := acceptOffered(t, svc, first)
+		requireTrue(t, file.Path != "" && file.Name == "first.md", "file = %+v", file)
+		requireEqual(t, must2(svc.ReadSingleFile(file.Path))(t), "first\r\nline\r\n")
 
-	if _, err := service.ReadSingleFile(second); !errors.Is(err, errSingleFileNotGranted) {
-		t.Errorf("Read(sibling) = %v, want %v", err, errSingleFileNotGranted)
-	}
-	if err := service.WriteSingleFile(second, "overwritten"); !errors.Is(err, errSingleFileNotGranted) {
-		t.Errorf("Write(sibling) = %v, want %v", err, errSingleFileNotGranted)
-	}
-	if data, err := os.ReadFile(second); err != nil || string(data) != "second" {
-		t.Errorf("sibling content = %q, %v", data, err)
-	}
-	if _, err := service.AcceptSingleFile(second, ""); !errors.Is(err, errSingleFileNotGranted) {
-		t.Errorf("Accept(not offered) = %v, want %v", err, errSingleFileNotGranted)
-	}
+		_, err = svc.ReadSingleFile(second)
+		requireErrIs(t, err, errSingleFileNotGranted)
+		requireErrIs(t, svc.WriteSingleFile(second, "overwritten"), errSingleFileNotGranted)
+		requireFileText(t, second, "second")
+		_, err = svc.AcceptSingleFile(second, "")
+		requireErrIs(t, err, errSingleFileNotGranted)
+	})
+
+	t.Run("writeIsAtomicAndKeepsMode", func(t *testing.T) {
+		svc, file, p := newAcceptedSingleFile(t, "note.md", "old")
+		mustChmod(t, p, 0o640)
+		requireNoErr(t, svc.WriteSingleFile(file.Path, "new\r\ncontent"))
+		requireFileText(t, p, "new\r\ncontent")
+		requireUnixPerms(t, p, 0o640)
+		requireNoTempFiles(t, filepath.Dir(p))
+	})
+
+	t.Run("writeRefusesReadOnly", func(t *testing.T) {
+		skipOnWindows(t)
+		svc, file, p := newAcceptedSingleFile(t, "note.md", "old")
+		mustChmod(t, p, 0o444)
+		t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+		requireErrIs(t, svc.WriteSingleFile(file.Path, "new"), errReadOnlyFile)
+	})
+
+	t.Run("rejectsNonMarkdownFoldersAndReplacedTargets", func(t *testing.T) {
+		root := realTempDir(t)
+		txt := filepath.Join(root, "note.txt")
+		mustWriteText(t, txt, "text")
+		folder := filepath.Join(root, "folder")
+		mustMkdirAll(t, folder)
+
+		svc := NewSingleFileService()
+		_, err := svc.AcceptSingleFile(txt, svc.offer(txt))
+		requireErrIs(t, err, errSingleFileNotMarkdown)
+		_, err = svc.AcceptSingleFile(folder, svc.offer(folder))
+		requireErrIs(t, err, errNotRegular)
+		_, err = svc.AcceptSingleFile("relative.md", "missing")
+		requireErrIs(t, err, errSingleFileNotGranted)
+
+		emptyPath := filepath.Join(root, "empty.md")
+		largePath := filepath.Join(root, "large.md")
+		mustWriteFile(t, emptyPath, nil)
+		largeBody := strings.Repeat("markdown line\n", 100000)
+		mustWriteText(t, largePath, largeBody)
+
+		emptyFile := acceptOffered(t, svc, emptyPath)
+		requireEqual(t, must2(svc.ReadSingleFile(emptyFile.Path))(t), "")
+		largeFile := acceptOffered(t, svc, largePath)
+		requireEqual(t, must2(svc.ReadSingleFile(largeFile.Path))(t), largeBody)
+
+		mustRemove(t, emptyPath)
+		mustMkdirAll(t, emptyPath)
+		_, err = svc.ReadSingleFile(emptyFile.Path)
+		requireErrIs(t, err, errNotRegular)
+
+		if runtime.GOOS != "windows" {
+			outside := filepath.Join(t.TempDir(), "outside.md")
+			mustWriteText(t, outside, "outside")
+			mustRemove(t, largePath)
+			mustSymlink(t, outside, largePath)
+			_, err = svc.ReadSingleFile(largeFile.Path)
+			requireErrIs(t, err, errNotRegular)
+			requireErrIs(t, svc.WriteSingleFile(largeFile.Path, "changed"), errNotRegular)
+			requireFileText(t, outside, "outside")
+			requireTrue(t, must2(os.Lstat(largePath))(t).Mode()&os.ModeSymlink != 0, "symlink replaced")
+		}
+	})
 }
 
-func TestSingleFileWriteIsAtomicAndKeepsMode(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "note.md")
-	mustWriteFile(t, path, []byte("old"))
-	if err := os.Chmod(path, 0o640); err != nil {
-		t.Fatal(err)
-	}
-
-	service := NewSingleFileService()
-	file := acceptOffered(t, service, path)
-	if err := service.WriteSingleFile(file.Path, "new\r\ncontent"); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "new\r\ncontent" {
-		t.Errorf("content = %q, want exact bytes", data)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o640 {
-		t.Errorf("mode = %o, want 640", info.Mode().Perm())
-	}
-	tempFiles, err := filepath.Glob(filepath.Join(root, tempFilePrefix+"*"+tempFileSuffix))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tempFiles) != 0 {
-		t.Errorf("temporary files left behind: %q", tempFiles)
-	}
-}
-
-func TestSingleFileWriteRefusesReadOnly(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the read-only attribute does not map to permission bits")
-	}
-	root := t.TempDir()
-	path := filepath.Join(root, "note.md")
-	mustWriteFile(t, path, []byte("old"))
-	if err := os.Chmod(path, 0o444); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
-
-	service := NewSingleFileService()
-	file := acceptOffered(t, service, path)
-	if err := service.WriteSingleFile(file.Path, "new"); !errors.Is(err, errReadOnlyFile) {
-		t.Errorf("WriteSingleFile(read-only) = %v, want %v", err, errReadOnlyFile)
-	}
-}
-
-func TestSingleFileRejectsOtherTypes(t *testing.T) {
-	root := t.TempDir()
-	txt := filepath.Join(root, "note.txt")
-	mustWriteFile(t, txt, []byte("text"))
-	folder := filepath.Join(root, "folder")
-	if err := os.Mkdir(folder, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	service := NewSingleFileService()
-	offerID := service.offer(txt)
-	if _, err := service.AcceptSingleFile(txt, offerID); !errors.Is(err, errSingleFileNotMarkdown) {
-		t.Errorf("Accept(.txt) = %v, want %v", err, errSingleFileNotMarkdown)
-	}
-	offerID = service.offer(folder)
-	if _, err := service.AcceptSingleFile(folder, offerID); !errors.Is(err, errNotRegular) {
-		t.Errorf("Accept(folder) = %v, want %v", err, errNotRegular)
-	}
-	if _, err := service.AcceptSingleFile("relative.md", "missing"); !errors.Is(err, errSingleFileNotGranted) {
-		t.Errorf("Accept(relative) = %v, want %v", err, errSingleFileNotGranted)
-	}
-}
-
-func TestSingleFileReleaseAndDeletion(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "note.md")
-	mustWriteFile(t, path, []byte("note"))
-	service := NewSingleFileService()
-	file := acceptOffered(t, service, path)
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.ReadSingleFile(file.Path); err == nil {
-		t.Error("ReadSingleFile succeeded after the file was deleted")
-	}
-
-	mustWriteFile(t, path, []byte("again"))
-	acceptOffered(t, service, path)
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.WriteSingleFile(file.Path, "restored"); err != nil {
-		t.Fatalf("WriteSingleFile after deletion = %v", err)
-	}
-	if data, err := os.ReadFile(path); err != nil || string(data) != "restored" {
-		t.Errorf("restored content = %q, %v", data, err)
-	}
-	service.ReleaseSingleFile(file.Path)
-	if _, err := service.ReadSingleFile(file.Path); !errors.Is(err, errSingleFileNotGranted) {
-		t.Errorf("Read after Release = %v, want %v", err, errSingleFileNotGranted)
-	}
-}
-
-func TestSingleFileReleaseForgetsRecordedHash(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "note.md")
-	mustWriteFile(t, path, []byte("hello"))
-
+func TestSingleFileReleaseDeletionAndReveal(t *testing.T) {
 	hashes := newDiskHashes()
-	service := NewSingleFileService()
-	service.useDiskHashes(hashes)
-	file := acceptOffered(t, service, path)
-	if _, err := service.ReadSingleFile(file.Path); err != nil {
-		t.Fatalf("ReadSingleFile = %v", err)
-	}
-	if _, ok := hashes.lookup(file.Path); !ok {
-		t.Fatalf("expected recorded hash for %q after read", file.Path)
-	}
+	svc := NewSingleFileService()
+	svc.useDiskHashes(hashes)
+	p := filepath.Join(realTempDir(t), "note.md")
+	mustWriteText(t, p, "note")
 
-	service.ReleaseSingleFile(file.Path)
-	if _, ok := hashes.lookup(file.Path); ok {
-		t.Errorf("expected recorded hash for %q to be forgotten on release", file.Path)
-	}
+	log := stubSystemActions(t)
+	requireErrIs(t, svc.RevealSingleFile(p), errSingleFileNotGranted)
+
+	file := acceptOffered(t, svc, p)
+	must2(svc.ReadSingleFile(file.Path))(t)
+	_, ok := hashes.lookup(file.Path)
+	requireTrue(t, ok, "expected recorded hash")
+	requireNoErr(t, svc.RevealSingleFile(file.Path))
+	requireDeepEqual(t, log.revealed, []string{file.Path})
+
+	mustRemove(t, p)
+	_, err := svc.ReadSingleFile(file.Path)
+	requireErr(t, err)
+	requireNoErr(t, svc.WriteSingleFile(file.Path, "restored"))
+	requireFileText(t, p, "restored")
+
+	svc.ReleaseSingleFile(file.Path)
+	_, err = svc.ReadSingleFile(file.Path)
+	requireErrIs(t, err, errSingleFileNotGranted)
+	_, ok = hashes.lookup(file.Path)
+	requireTrue(t, !ok, "recorded hash kept after release")
 }
 
-func TestSingleFileWriteRejectsAReplacedSymlink(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("creating symlinks needs a developer mode or administrator rights")
-	}
-	root := t.TempDir()
-	path := filepath.Join(root, "note.md")
-	outside := filepath.Join(t.TempDir(), "outside.txt")
-	mustWriteFile(t, path, []byte("note"))
-	mustWriteFile(t, outside, []byte("outside"))
+func TestSingleFileOffersAliasesAndFolderConsumption(t *testing.T) {
+	t.Run("dismissAndFolderConsume", func(t *testing.T) {
+		root := realTempDir(t)
+		first := filepath.Join(root, "first.md")
+		second := filepath.Join(root, "second.md")
+		mustWriteText(t, first, "first")
+		mustWriteText(t, second, "second")
 
-	service := NewSingleFileService()
-	file := acceptOffered(t, service, path)
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, path); err != nil {
-		t.Fatal(err)
-	}
+		svc := NewSingleFileService()
+		firstOffer := svc.offer(first)
+		svc.DismissOfferedFile(first, firstOffer)
+		_, err := svc.AcceptSingleFile(first, firstOffer)
+		requireErrIs(t, err, errSingleFileNotGranted)
 
-	if err := service.WriteSingleFile(file.Path, "changed"); !errors.Is(err, errNotRegular) {
-		t.Fatalf("WriteSingleFile(replaced symlink) = %v, want %v", err, errNotRegular)
-	}
-	if data, err := os.ReadFile(outside); err != nil || string(data) != "outside" {
-		t.Errorf("outside target = %q, %v; want it unchanged", data, err)
-	}
-	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Errorf("granted path is no longer a symlink: %v, %v", info, err)
-	}
-}
+		svc.offer(first)
+		svc.offer(second)
+		requireTrue(t, svc.takeOfferedFolder(root), "takeOfferedFolder missed offered files")
+		requireEqual(t, len(svc.offeredPaths()), 0)
+		requireTrue(t, !svc.takeOfferedFolder(root), "takeOfferedFolder matched twice")
+	})
 
-func TestSingleFileOfferCanBeDismissedOrConsumedByFolder(t *testing.T) {
-	root := t.TempDir()
-	first := filepath.Join(root, "first.md")
-	second := filepath.Join(root, "second.md")
-	mustWriteFile(t, first, []byte("first"))
-	mustWriteFile(t, second, []byte("second"))
+	t.Run("offerCleanupUsesOwnOccurrence", func(t *testing.T) {
+		p := filepath.Join(realTempDir(t), "note.md")
+		mustWriteText(t, p, "note")
+		svc := NewSingleFileService()
+		oldOffer := svc.offer(p)
+		newOffer := svc.offer(p)
+		requireTrue(t, oldOffer != newOffer, "reused offer identity")
 
-	service := NewSingleFileService()
-	firstOffer := service.offer(first)
-	service.DismissOfferedFile(first, firstOffer)
-	if _, err := service.AcceptSingleFile(first, firstOffer); !errors.Is(err, errSingleFileNotGranted) {
-		t.Errorf("Accept after Dismiss = %v, want %v", err, errSingleFileNotGranted)
-	}
+		svc.DismissOfferedFile(p, oldOffer)
+		_, err := svc.AcceptSingleFile(p, oldOffer)
+		requireErrIs(t, err, errSingleFileNotGranted)
+		must2(svc.AcceptSingleFile(p, newOffer))(t)
 
-	service.offer(first)
-	service.offer(second)
-	if !service.takeOfferedFolder(root) {
-		t.Fatal("takeOfferedFolder did not find the offered files")
-	}
-	if paths := service.offeredPaths(); len(paths) != 0 {
-		t.Errorf("offered paths after takeOfferedFolder = %q, want none", paths)
-	}
-	if service.takeOfferedFolder(root) {
-		t.Error("takeOfferedFolder matched the same offers twice")
-	}
-}
+		pendingOffer := svc.offer(p)
+		svc.ReleaseSingleFile(p)
+		svc.mu.Lock()
+		offeredID := svc.offered[filepath.Clean(p)]
+		svc.mu.Unlock()
+		requireEqual(t, offeredID, pendingOffer)
+		must2(svc.AcceptSingleFile(p, pendingOffer))(t)
+	})
 
-func TestSingleFileOfferCleanupUsesItsOwnOccurrence(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "note.md")
-	mustWriteFile(t, path, []byte("note"))
+	t.Run("symlinksAndCrossDirectoryAliases", func(t *testing.T) {
+		skipOnWindows(t)
+		dirA, dirB := realTempDir(t), realTempDir(t)
+		realFile := filepath.Join(dirB, "real.md")
+		linkFile := filepath.Join(dirA, "link.md")
+		mustWriteText(t, realFile, "# Real\n")
+		mustSymlink(t, realFile, linkFile)
 
-	service := NewSingleFileService()
-	oldOffer := service.offer(path)
-	newOffer := service.offer(path)
-	if oldOffer == newOffer {
-		t.Fatal("two offers for the same path reused one identity")
-	}
-	service.DismissOfferedFile(path, oldOffer)
-	if _, err := service.AcceptSingleFile(path, oldOffer); !errors.Is(err, errSingleFileNotGranted) {
-		t.Errorf("Accept(old offer) = %v, want %v", err, errSingleFileNotGranted)
-	}
-	if _, err := service.AcceptSingleFile(path, newOffer); err != nil {
-		t.Fatalf("Accept(new offer after old dismiss) = %v", err)
-	}
+		svc := NewSingleFileService()
+		accepted := acceptOffered(t, svc, linkFile)
+		requireEqual(t, accepted.Path, realFile)
+		requireEqual(t, must2(svc.ReadSingleFile(accepted.Path))(t), "# Real\n")
 
-	pendingOffer := service.offer(path)
-	service.ReleaseSingleFile(path)
-	service.mu.Lock()
-	offeredID := service.offered[filepath.Clean(path)]
-	service.mu.Unlock()
-	if offeredID != pendingOffer {
-		t.Errorf("offer after grant release = %q, want %q", offeredID, pendingOffer)
-	}
-	if _, err := service.AcceptSingleFile(path, pendingOffer); err != nil {
-		t.Fatalf("Accept(offer after grant release) = %v", err)
-	}
-}
+		oldOffer := svc.offer(linkFile)
+		newOffer := svc.offer(realFile)
+		requireTrue(t, oldOffer != newOffer, "alias offers reused identity")
+		_, err := svc.AcceptSingleFile(linkFile, oldOffer)
+		requireErrIs(t, err, errSingleFileNotGranted)
+		must2(svc.AcceptSingleFile(realFile, newOffer))(t)
+		_, err = svc.AcceptSingleFile(linkFile, newOffer)
+		requireErrIs(t, err, errSingleFileNotGranted)
 
-func TestSingleFileNewOfferSupersedesAliases(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("creating symlinks needs a developer mode or administrator rights")
-	}
-	root := t.TempDir()
-	target := filepath.Join(root, "real.md")
-	link := filepath.Join(root, "link.md")
-	mustWriteFile(t, target, []byte("real"))
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-
-	service := NewSingleFileService()
-	oldOffer := service.offer(link)
-	newOffer := service.offer(target)
-	if oldOffer == newOffer {
-		t.Fatal("alias offers reused one identity")
-	}
-	if _, err := service.AcceptSingleFile(link, oldOffer); !errors.Is(err, errSingleFileNotGranted) {
-		t.Errorf("Accept(old alias offer) = %v, want %v", err, errSingleFileNotGranted)
-	}
-	if _, err := service.AcceptSingleFile(target, newOffer); err != nil {
-		t.Fatalf("Accept(new offer that superseded alias) = %v", err)
-	}
-	if _, err := service.AcceptSingleFile(link, newOffer); !errors.Is(err, errSingleFileNotGranted) {
-		t.Errorf("Accept(consumed alias) = %v, want %v", err, errSingleFileNotGranted)
-	}
-}
-
-func TestSingleFileRevealRequiresGrant(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "note.md")
-	mustWriteFile(t, path, []byte("note"))
-
-	originalReveal := revealWorkspaceItem
-	var revealed []string
-	revealWorkspaceItem = func(path string) { revealed = append(revealed, path) }
-	t.Cleanup(func() { revealWorkspaceItem = originalReveal })
-
-	service := NewSingleFileService()
-	if err := service.RevealSingleFile(path); !errors.Is(err, errSingleFileNotGranted) {
-		t.Fatalf("Reveal before grant = %v, want %v", err, errSingleFileNotGranted)
-	}
-	file := acceptOffered(t, service, path)
-	if err := service.RevealSingleFile(file.Path); err != nil {
-		t.Fatal(err)
-	}
-	if len(revealed) != 1 || revealed[0] != file.Path {
-		t.Errorf("revealed = %q, want %q", revealed, file.Path)
-	}
-}
-
-func TestSingleFileOfferResolvesSymlinks(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("creating symlinks needs a developer mode or administrator rights")
-	}
-	root := t.TempDir()
-	target := filepath.Join(root, "real.md")
-	mustWriteFile(t, target, []byte("real"))
-	link := filepath.Join(root, "link.md")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-	service := NewSingleFileService()
-	file := acceptOffered(t, service, link)
-	resolvedTarget, err := filepath.EvalSymlinks(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if file.Path != resolvedTarget {
-		t.Errorf("accepted path = %q, want %q", file.Path, resolvedTarget)
-	}
-	content, err := service.ReadSingleFile(file.Path)
-	if err != nil || content != "real" {
-		t.Errorf("ReadSingleFile() = %q, %v", content, err)
-	}
-}
-
-func TestSingleFileTakeOfferedFolderInvalidatesCrossDirectoryAliases(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("creating symlinks needs a developer mode or administrator rights")
-	}
-	dirA := resolveTestPath(t, t.TempDir())
-	dirB := resolveTestPath(t, t.TempDir())
-	realFile := filepath.Join(dirB, "real.md")
-	linkFile := filepath.Join(dirA, "link.md")
-	mustWriteFile(t, realFile, []byte("# Real\n"))
-	if err := os.Symlink(realFile, linkFile); err != nil {
-		t.Fatal(err)
-	}
-
-	service := NewSingleFileService()
-	offerID := service.offer(linkFile)
-	if offerID == "" {
-		t.Fatal("offer(linkFile) returned empty offerID")
-	}
-
-	workspace := NewWorkspace()
-	workspace.useOfferedFiles(service.offeredPaths, service.takeOfferedFolder)
-	if _, err := workspace.OpenFolder(dirA); err != nil {
-		t.Fatalf("OpenFolder(dirA) = %v", err)
-	}
-	if paths := service.offeredPaths(); len(paths) != 0 {
-		t.Fatalf("offeredPaths() after OpenFolder(dirA) = %q, want empty", paths)
-	}
-	if _, err := workspace.OpenFolder(dirB); !errors.Is(err, errFolderNotChosen) {
-		t.Errorf("OpenFolder(dirB) via consumed alias = %v, want %v", err, errFolderNotChosen)
-	}
-	if _, err := service.AcceptSingleFile(realFile, offerID); !errors.Is(err, errSingleFileNotGranted) {
-		t.Errorf("AcceptSingleFile(realFile) after folder consume = %v, want %v", err, errSingleFileNotGranted)
-	}
-}
-
-func TestSingleFileReadRejectsReplacedNonRegularAndReadsEmptyOrLargeFiles(t *testing.T) {
-	root := resolveTestPath(t, t.TempDir())
-	emptyPath := filepath.Join(root, "empty.md")
-	largePath := filepath.Join(root, "large.md")
-	mustWriteFile(t, emptyPath, nil)
-	largeBody := strings.Repeat("markdown line\n", 100000)
-	mustWriteFile(t, largePath, []byte(largeBody))
-
-	service := NewSingleFileService()
-	emptyFile := acceptOffered(t, service, emptyPath)
-	if got, err := service.ReadSingleFile(emptyFile.Path); err != nil || got != "" {
-		t.Fatalf("ReadSingleFile(empty) = %q, %v; want empty, nil", got, err)
-	}
-	largeFile := acceptOffered(t, service, largePath)
-	if got, err := service.ReadSingleFile(largeFile.Path); err != nil || got != largeBody {
-		t.Fatalf("ReadSingleFile(large) len=%d, err=%v; want len=%d", len(got), err, len(largeBody))
-	}
-
-	if err := os.Remove(emptyPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(emptyPath, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.ReadSingleFile(emptyFile.Path); !errors.Is(err, errNotRegular) {
-		t.Fatalf("ReadSingleFile(replaced by folder) = %v, want %v", err, errNotRegular)
-	}
-
-	if runtime.GOOS != "windows" {
-		outside := filepath.Join(t.TempDir(), "outside.md")
-		mustWriteFile(t, outside, []byte("outside"))
-		if err := os.Remove(largePath); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(outside, largePath); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := service.ReadSingleFile(largeFile.Path); !errors.Is(err, errNotRegular) {
-			t.Fatalf("ReadSingleFile(replaced by symlink) = %v, want %v", err, errNotRegular)
-		}
-	}
+		crossOffer := svc.offer(linkFile)
+		requireTrue(t, crossOffer != "", "empty crossOffer")
+		ws := NewWorkspace()
+		ws.useOfferedFiles(svc.offeredPaths, svc.takeOfferedFolder)
+		must2(ws.OpenFolder(dirA))(t)
+		requireEqual(t, len(svc.offeredPaths()), 0)
+		_, err = ws.OpenFolder(dirB)
+		requireErrIs(t, err, errFolderNotChosen)
+		_, err = svc.AcceptSingleFile(realFile, crossOffer)
+		requireErrIs(t, err, errSingleFileNotGranted)
+	})
 }
 
 func TestSingleFileConcurrentReleaseDoesNotResurrectDiskHash(t *testing.T) {
-	root := resolveTestPath(t, t.TempDir())
-	path := filepath.Join(root, "note.md")
-	mustWriteFile(t, path, []byte("initial\n"))
+	p := filepath.Join(realTempDir(t), "note.md")
+	mustWriteText(t, p, "initial\n")
 
 	hashes := newDiskHashes()
-	service := NewSingleFileService()
-	service.useDiskHashes(hashes)
+	svc := NewSingleFileService()
+	svc.useDiskHashes(hashes)
 
-	for i := 0; i < 40; i++ {
-		file := acceptOffered(t, service, path)
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		wg.Add(3)
-		go func() {
-			defer wg.Done()
-			<-start
-			_, _ = service.ReadSingleFile(file.Path)
-		}()
-		go func() {
-			defer wg.Done()
-			<-start
-			_ = service.WriteSingleFile(file.Path, "updated\n")
-		}()
-		go func() {
-			defer wg.Done()
-			<-start
-			service.ReleaseSingleFile(file.Path)
-		}()
-		close(start)
-		wg.Wait()
-		service.ReleaseSingleFile(file.Path)
-		if _, ok := hashes.lookup(file.Path); ok {
-			t.Fatalf("iteration %d: diskHash remained after ReleaseSingleFile", i)
-		}
+	for i := range 40 {
+		file := acceptOffered(t, svc, p)
+		runConcurrent(3, func(worker int) {
+			switch worker {
+			case 0:
+				_, _ = svc.ReadSingleFile(file.Path)
+			case 1:
+				_ = svc.WriteSingleFile(file.Path, "updated\n")
+			case 2:
+				svc.ReleaseSingleFile(file.Path)
+			}
+		})
+		svc.ReleaseSingleFile(file.Path)
+		_, ok := hashes.lookup(file.Path)
+		requireTrue(t, !ok, "iteration %d: diskHash remained after ReleaseSingleFile", i)
 	}
 }

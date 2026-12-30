@@ -1,32 +1,13 @@
 import type { EditorHandle, InsertionTicket } from "./editor";
 import { importImages, pasteImage } from "./services/backend";
 
-export interface ImageDrop {
-  token: string;
-  x: number;
-  y: number;
-}
-
-export interface ImageInsertionOptions {
+export function createImageInsertion(options: {
   getEditor(): EditorHandle | null;
   getFile(): string | null;
   getGeneration(): number;
   onError?(): void;
-}
-
-export interface ImageInsertion {
-  handlePaste(ticket: InsertionTicket): void;
-  handleDrop(drop: ImageDrop): void;
-}
-
-export function createImageInsertion(
-  options: ImageInsertionOptions,
-): ImageInsertion {
+}) {
   const { getEditor, getFile, getGeneration, onError } = options;
-
-  const release = (editor: EditorHandle, ticket: InsertionTicket) => {
-    editor.insertImages(ticket, []);
-  };
 
   const settle = (
     editor: EditorHandle,
@@ -34,60 +15,24 @@ export function createImageInsertion(
     request: (path: string, generation: number) => Promise<readonly { markdown: string }[]>,
   ) => {
     const path = getFile();
-    if (path === null) {
-      release(editor, ticket);
-      return;
-    }
-    const generation = getGeneration();
-    void request(path, generation).then(
-      (images) => {
-        if (
-          editor !== getEditor() ||
-          path !== getFile() ||
-          generation !== getGeneration()
-        ) {
-          release(editor, ticket);
-          return;
-        }
-        editor.insertImages(
-          ticket,
-          images.map((image) => image.markdown),
-        );
-      },
-      () => {
-        release(editor, ticket);
-        if (
-          editor === getEditor() &&
-          path === getFile() &&
-          generation === getGeneration()
-        ) {
-          onError?.();
-        }
-      },
+    if (path === null) { editor.insertImages(ticket, []); return; }
+    const gen = getGeneration();
+    const isCurrent = () => editor === getEditor() && path === getFile() && gen === getGeneration();
+    void request(path, gen).then(
+      (images) => editor.insertImages(ticket, isCurrent() ? images.map((i) => i.markdown) : []),
+      () => { editor.insertImages(ticket, []); if (isCurrent()) onError?.(); },
     );
   };
 
   return {
-    handlePaste(ticket) {
+    handlePaste(ticket: InsertionTicket) {
       const editor = getEditor();
-      if (!editor) {
-        return;
-      }
-      settle(editor, ticket, (path, generation) => pasteImage(path, generation));
+      if (editor) settle(editor, ticket, (path, gen) => pasteImage(path, gen));
     },
-
-    handleDrop(drop) {
+    handleDrop(drop: { token: string; x: number; y: number }) {
       const editor = getEditor();
-      if (!editor || !editor.containsPoint(drop.x, drop.y)) {
-        return;
-      }
-      const ticket = editor.createInsertionTicket(drop.x, drop.y);
-      if (!ticket) {
-        return;
-      }
-      settle(editor, ticket, (path, generation) =>
-        importImages(path, generation, drop.token),
-      );
+      const ticket = editor?.containsPoint(drop.x, drop.y) ? editor.createInsertionTicket(drop.x, drop.y) : null;
+      if (editor && ticket) settle(editor, ticket, (path, gen) => importImages(path, gen, drop.token));
     },
   };
 }

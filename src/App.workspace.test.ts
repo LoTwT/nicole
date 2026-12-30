@@ -1,10 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
 import {
   appSetupState,
   appState,
   button,
-  buttons,
+  closePalette,
   defaultSettings,
   deferred,
   dialog,
@@ -12,34 +10,60 @@ import {
   editorView,
   entry,
   folder,
+  headerModeButton,
   mocks,
   mountApp,
   mountAppWithApi,
+  mountWithSettings,
+  openConfirmedSingleFile,
   openFile,
   openFolder,
   openPath,
+  outlineToggle,
   paletteInput,
+  paletteOffers,
   paletteOptions,
+  prepareFolderSwitch,
   pressAppShortcut,
   pressPaletteShortcut,
   recentOpenButton,
   replaceEditorText,
+  runAppCommand,
+  runPaletteCommand,
   settle,
   setupAppTestHarness,
   setupWorkspace,
   sidebarButton,
   tabElements,
   tabNamed,
+  treeRow,
+  triggerFolderSwitch,
   typePalette,
   withViewportWidth,
 } from "./test-app-harness";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 setupAppTestHarness();
+
+const footerTitle = () =>
+  appState.host.querySelector<HTMLElement>("footer span[title]")?.getAttribute("title");
+
+async function mountClosedRecent(recentFolders = ["/blocked"]) {
+  await mountWithSettings({ recentFolders, workspaceClosed: true });
+}
+
+async function setupDirtyReadonlyWorkspace(text = "# A changed\n") {
+  await mountApp();
+  await setupWorkspace({ "a.md": "# A\n" });
+  treeRow("a.md").click();
+  await settle();
+  replaceEditorText(text);
+  mocks.writeFile.mockRejectedValue(new Error("read only"));
+}
 
 describe("application shell", () => {
   it("starts with the empty workspace and opens a folder", async () => {
     await mountApp();
-    await settle();
     expect(appState.host.textContent).toContain("开始写作");
     expect(appState.host.textContent).toContain("打开一个文件夹作为工作区");
     expect(appState.host.querySelector("aside")).toBeNull();
@@ -54,50 +78,32 @@ describe("application shell", () => {
   });
 
   it("shows the last folder as missing only for the fixed missing-folder error", async () => {
-    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/gone"] }));
-    mocks.openFolder.mockRejectedValue(
-      new Error("workspace: folder does not exist"),
-    );
-    await mountApp();
+    mocks.openFolder.mockRejectedValue(new Error("workspace: folder does not exist"));
+    await mountWithSettings({ recentFolders: ["/gone"] });
     expect(mocks.openFolder).toHaveBeenCalledWith("/gone");
     expect(appState.host.textContent).toContain("上次打开的文件夹“gone”已不存在");
     expect(appState.host.textContent).not.toContain("workspace: folder does not exist");
   });
 
   it("does not mark the last folder missing for other startup failures", async () => {
-    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/blocked"] }));
     mocks.openFolder.mockRejectedValue(new Error("open /blocked: permission denied"));
-    await mountApp();
+    await mountWithSettings({ recentFolders: ["/blocked"] });
 
-    const open = appState.host.querySelector<HTMLButtonElement>(
-      '[data-recent-item] button[aria-label^="打开 "]',
-    )!;
+    const open = recentOpenButton();
     expect(open.disabled).toBe(false);
     expect(open.getAttribute("aria-label")).not.toContain("已不存在");
     expect(appState.host.textContent).not.toContain("上次打开的文件夹");
     expect(appState.host.textContent).toContain("没有权限打开这个文件夹");
     expect(appState.host.textContent).not.toContain("permission denied");
-    expect(
-      appState.host
-        .querySelector<HTMLElement>("footer span[title]")
-        ?.getAttribute("title"),
-    ).toBe("open /blocked: permission denied");
+    expect(footerTitle()).toBe("open /blocked: permission denied");
   });
 
   it("keeps a folder-open detail notice visible for eight seconds", async () => {
     vi.useFakeTimers();
-    mocks.getSettings.mockResolvedValue(defaultSettings({
-      recentFolders: ["/blocked"],
-      workspaceClosed: true,
-    }));
     mocks.openFolder.mockRejectedValue(new Error("permission denied"));
-    await mountApp();
+    await mountClosedRecent();
 
-    appState.host
-      .querySelector<HTMLButtonElement>(
-        '[data-recent-item] button[aria-label^="打开 "]',
-      )!
-      .click();
+    recentOpenButton().click();
     await settle();
     expect(appState.host.textContent).toContain("没有权限打开这个文件夹");
 
@@ -121,12 +127,8 @@ describe("application shell", () => {
 
   it("clears an open-failure notice when the retry succeeds", async () => {
     vi.useFakeTimers();
-    mocks.getSettings.mockResolvedValue(defaultSettings({
-      recentFolders: ["/blocked"],
-      workspaceClosed: true,
-    }));
     mocks.openFolder.mockRejectedValueOnce(new Error("permission denied"));
-    await mountApp();
+    await mountClosedRecent();
 
     recentOpenButton().click();
     await settle();
@@ -149,12 +151,8 @@ describe("application shell", () => {
 
   it("keeps an unrelated notice that replaces an open failure", async () => {
     vi.useFakeTimers();
-    mocks.getSettings.mockResolvedValue(defaultSettings({
-      recentFolders: ["/blocked"],
-      workspaceClosed: true,
-    }));
     mocks.openFolder.mockRejectedValueOnce(new Error("permission denied"));
-    await mountApp();
+    await mountClosedRecent();
 
     recentOpenButton().click();
     await settle();
@@ -181,29 +179,17 @@ describe("application shell", () => {
 
   it("clears the old notice timer when a later notice is shown", async () => {
     vi.useFakeTimers();
-    mocks.getSettings.mockResolvedValue(defaultSettings({
-      recentFolders: ["/blocked"],
-      workspaceClosed: true,
-    }));
     mocks.openFolder.mockRejectedValueOnce(new Error("permission denied"));
-    await mountApp();
+    await mountClosedRecent();
 
-    appState.host
-      .querySelector<HTMLButtonElement>(
-        '[data-recent-item] button[aria-label^="打开 "]',
-      )!
-      .click();
+    recentOpenButton().click();
     await settle();
     expect(appState.host.textContent).toContain("没有权限打开这个文件夹");
 
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
     mocks.openFolder.mockResolvedValueOnce(folder("/blocked"));
-    appState.host
-      .querySelector<HTMLButtonElement>(
-        '[data-recent-item] button[aria-label^="打开 "]',
-      )!
-      .click();
+    recentOpenButton().click();
     await settle();
     expect(appState.host.querySelector("aside")).not.toBeNull();
     expect(appState.host.textContent).not.toContain("没有权限打开这个文件夹");
@@ -211,12 +197,7 @@ describe("application shell", () => {
     await vi.advanceTimersByTimeAsync(5000);
     await settle();
     mocks.revealEntry.mockRejectedValueOnce(new Error("no such folder"));
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.reveal-workspace",
-      }),
-    );
-    await settle();
+    await runAppCommand("app.reveal-workspace");
     expect(appState.host.textContent).toContain("无法显示：no such folder");
 
     await vi.advanceTimersByTimeAsync(2999);
@@ -230,16 +211,12 @@ describe("application shell", () => {
   it("keeps an open-failure notice when the switch dialog is cancelled", async () => {
     await mountApp();
     await openFile();
-    mocks.pickFolder.mockRejectedValueOnce(
-      new Error("dialog: native picker failed"),
-    );
+    mocks.pickFolder.mockRejectedValueOnce(new Error("dialog: native picker failed"));
     sidebarButton("切换文件夹").click();
     await settle();
     expect(appState.host.textContent).toContain("打开文件夹失败，请稍后重试");
 
-    mocks.pickFolder.mockResolvedValueOnce({ path: "/second", canceled: false });
-    sidebarButton("切换文件夹").click();
-    await settle();
+    await triggerFolderSwitch("/second");
     expect(dialog()?.textContent).toContain("切换到“second”");
     dialogButton("取消").click();
     await settle();
@@ -250,30 +227,17 @@ describe("application shell", () => {
 
   it("clears a drag-open failure when a later drag succeeds", async () => {
     await mountApp();
-    await settle();
     mocks.openDroppedFolder.mockRejectedValueOnce(
       new Error('workspace: folder cannot be opened as a workspace: "/"'),
     );
-    appState.dropHandler?.({
-      token: "image",
-      folderToken: "folder-drop",
-      x: 10,
-      y: 10,
-    });
+    appState.dropHandler?.({ token: "image", folderToken: "folder-drop", x: 10, y: 10 });
     await settle();
     expect(appState.host.textContent).toContain("不能把这个文件夹作为工作区");
     expect(appState.host.textContent).not.toContain("folder cannot be opened");
-    expect(
-      appState.host.querySelector<HTMLElement>("footer span[title]")?.getAttribute("title"),
-    ).toBe('workspace: folder cannot be opened as a workspace: "/"');
+    expect(footerTitle()).toBe('workspace: folder cannot be opened as a workspace: "/"');
 
     mocks.openDroppedFolder.mockResolvedValueOnce(folder("/dropped"));
-    appState.dropHandler?.({
-      token: "image",
-      folderToken: "folder-drop",
-      x: 10,
-      y: 10,
-    });
+    appState.dropHandler?.({ token: "image", folderToken: "folder-drop", x: 10, y: 10 });
     await settle();
     expect(appState.host.querySelector("aside")).not.toBeNull();
     expect(appState.host.textContent).not.toContain("不能把这个文件夹作为工作区");
@@ -281,22 +245,14 @@ describe("application shell", () => {
 
   it("clears a picker failure when the picker later succeeds", async () => {
     await mountApp();
-    await settle();
-    mocks.pickFolder.mockRejectedValueOnce(
-      new Error("dialog: native picker failed"),
-    );
+    mocks.pickFolder.mockRejectedValueOnce(new Error("dialog: native picker failed"));
     button("打开文件夹").click();
     await settle();
     expect(appState.host.textContent).toContain("打开文件夹失败，请稍后重试");
     expect(appState.host.textContent).not.toContain("native picker failed");
-    expect(
-      appState.host.querySelector<HTMLElement>("footer span[title]")?.getAttribute("title"),
-    ).toBe("dialog: native picker failed");
+    expect(footerTitle()).toBe("dialog: native picker failed");
 
-    mocks.pickFolder.mockResolvedValueOnce({ path: "/notes", canceled: false });
-    mocks.openFolder.mockResolvedValueOnce(folder("/notes"));
-    button("打开文件夹").click();
-    await settle();
+    await openFolder("/notes");
     expect(appState.host.querySelector("aside")).not.toBeNull();
     expect(appState.host.textContent).not.toContain("打开文件夹失败，请稍后重试");
   });
@@ -311,9 +267,7 @@ describe("application shell", () => {
     await settle();
     expect(dialog()?.textContent).toContain("切换到“second”");
     expect(dialogButton("切换").className).toContain("button-primary");
-    expect(dialogButton("切换").className).not.toContain(
-      "border-[var(--accent-primary)]",
-    );
+    expect(dialogButton("切换").className).not.toContain("border-[var(--accent-primary)]");
     expect(dialogButton("取消").className).toContain("button-secondary");
     dialogButton("取消").click();
     await settle();
@@ -326,11 +280,7 @@ describe("application shell", () => {
   it("switches folders without confirmation when no tabs will close", async () => {
     await mountApp();
     await openFolder();
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
-    mocks.openFolder.mockResolvedValue(folder("/second", 2));
-
-    sidebarButton("切换文件夹").click();
-    await settle();
+    await triggerFolderSwitch("/second");
 
     expect(dialog()).toBeNull();
     expect(mocks.openFolder).toHaveBeenLastCalledWith("/second");
@@ -340,18 +290,12 @@ describe("application shell", () => {
   it("switches folders without confirmation when only a single-file tab is open", async () => {
     await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
-    await openPath("/tmp/single.md");
-    dialogButton("只打开这个文件").click();
-    await settle();
-
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
-    mocks.openFolder.mockResolvedValue(folder("/second", 2));
-    sidebarButton("切换文件夹").click();
-    await settle();
+    await openConfirmedSingleFile();
+    await triggerFolderSwitch("/second");
 
     expect(dialog()).toBeNull();
     expect(mocks.openFolder).toHaveBeenLastCalledWith("/second");
-    expect(appState.host.querySelectorAll('[role="tab"]')).toHaveLength(1);
+    expect(tabElements()).toHaveLength(1);
     expect(tabNamed("single.md")).toBeDefined();
     expect(editorView().state.doc.toString()).toBe("# Single\n");
   });
@@ -400,11 +344,7 @@ describe("application shell", () => {
     pick.resolve({ path: "/second", canceled: false });
     await settle();
 
-    expect(mocks.writeFile).toHaveBeenCalledWith(
-      "a.md",
-      "# Typed during picker\n",
-      1,
-    );
+    expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# Typed during picker\n", 1);
     expect(dialog()?.textContent).toContain("切换到“second”");
     dialogButton("切换").click();
     await settle();
@@ -415,12 +355,12 @@ describe("application shell", () => {
     await mountApp();
     await openFile();
     expect(appState.host.querySelector('[role="tablist"]')?.textContent).toContain("a.md");
-    expect(appState.host.querySelectorAll('[role="tab"]').length).toBe(1);
+    expect(tabElements()).toHaveLength(1);
 
-    const source = buttons("源码").find((item) => item.closest("header"));
-    source!.click();
+    const source = headerModeButton("源码");
+    source.click();
     await settle();
-    expect(source?.getAttribute("aria-pressed")).toBe("true");
+    expect(source.getAttribute("aria-pressed")).toBe("true");
     expect(mocks.setEditorMode).toHaveBeenCalledOnce();
     expect(mocks.setEditorMode).toHaveBeenCalledWith("source");
   });
@@ -431,28 +371,18 @@ describe("single files and dialogs", () => {
     await mountApp();
     await openFile();
     replaceEditorText("# Edited\n");
-
-    appState.pendingFiles = ["/tmp/other.md"];
-    appState.openHandler?.();
-    await settle();
-    dialogButton("只打开这个文件").click();
-    await settle();
+    await openConfirmedSingleFile("/tmp/other.md");
 
     expect(dialog()).toBeNull();
-    const tabNames = [...appState.host.querySelectorAll('[role="tab"]')].map(
-      (tab) => tab.textContent ?? "",
-    );
+    const tabNames = tabElements().map((tab) => tab.textContent ?? "");
     expect(tabNames.some((name) => name.includes("a.md"))).toBe(true);
     expect(tabNames.some((name) => name.includes("other.md"))).toBe(true);
-    expect(appState.host.querySelectorAll(".cm-editor").length).toBe(1);
+    expect(appState.host.querySelectorAll(".cm-editor")).toHaveLength(1);
   });
 
   it("dismisses a system-opened file when the dialog is canceled", async () => {
     await mountApp();
-    await settle();
-    appState.pendingFiles = ["/tmp/single.md"];
-    appState.openHandler?.();
-    await settle();
+    await openPath("/tmp/single.md");
     dialogButton("取消").click();
     await settle();
 
@@ -463,10 +393,7 @@ describe("single files and dialogs", () => {
   it("opens a file outside the workspace after confirmation and saves it", async () => {
     await mountApp();
     vi.useFakeTimers();
-    await settle();
-    appState.pendingFiles = ["/tmp/single.md"];
-    appState.openHandler?.();
-    await settle();
+    await openPath("/tmp/single.md");
     expect(dialog()?.textContent).toContain("这个文件不在已打开的文件夹中");
     dialogButton("只打开这个文件").click();
     await settle();
@@ -478,60 +405,33 @@ describe("single files and dialogs", () => {
 
     replaceEditorText("# Single edited\n");
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mocks.writeSingleFile).toHaveBeenCalledWith(
-      "/tmp/single.md",
-      "# Single edited\n",
-    );
+    expect(mocks.writeSingleFile).toHaveBeenCalledWith("/tmp/single.md", "# Single edited\n");
   });
-
 
   it("keeps the outline toggle and close-tab command for a single-file tab", async () => {
     await mountApp();
-    await settle();
-    expect(
-      appState.host.querySelector('button[aria-label^="显示或隐藏大纲"]'),
-    ).toBeNull();
+    expect(outlineToggle()).toBeNull();
 
-    appState.pendingFiles = ["/tmp/single.md"];
-    appState.openHandler?.();
-    await settle();
-    dialogButton("只打开这个文件").click();
-    await settle();
-
+    await openConfirmedSingleFile();
     expect(appState.host.textContent).not.toContain("开始写作");
-    const outline = appState.host.querySelector<HTMLButtonElement>(
-      'button[aria-label^="显示或隐藏大纲"]',
-    );
-    expect(outline).not.toBeNull();
-    expect(outline!.disabled).toBe(false);
+    expect(outlineToggle()).not.toBeNull();
+    expect(outlineToggle()!.disabled).toBe(false);
 
     pressPaletteShortcut("P");
     await settle();
     typePalette("标签页");
     await settle();
-    expect(
-      paletteOptions().some((item) => item.textContent?.includes("关闭标签页")),
-    ).toBe(true);
-    expect(
-      paletteOptions().some((item) =>
-        item.textContent?.includes("重新打开关闭的标签页"),
-      ),
-    ).toBe(false);
-
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    );
-    await settle();
+    expect(paletteOffers("关闭标签页")).toBe(true);
+    expect(paletteOffers("重新打开关闭的标签页")).toBe(false);
+    await closePalette();
 
     const close = pressAppShortcut("w");
     await settle();
     expect(close.defaultPrevented).toBe(true);
-    expect(appState.host.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    expect(tabElements()).toHaveLength(0);
     expect(mocks.releaseSingleFile).toHaveBeenCalledWith("/tmp/single.md");
     expect(appState.host.textContent).toContain("开始写作");
-    expect(
-      appState.host.querySelector('button[aria-label^="显示或隐藏大纲"]'),
-    ).toBeNull();
+    expect(outlineToggle()).toBeNull();
   });
 
   it("opens a single-file tab even when another tab has a save failure", async () => {
@@ -543,31 +443,17 @@ describe("single files and dialogs", () => {
     await vi.advanceTimersByTimeAsync(1000);
     await settle();
 
-    appState.pendingFiles = ["/tmp/single.md"];
-    appState.openHandler?.();
-    await settle();
-    dialogButton("只打开这个文件").click();
-    await settle();
-
+    await openConfirmedSingleFile();
     expect(dialog()).toBeNull();
     expect(mocks.acceptSingleFile.mock.calls.at(-1)?.[0]).toBe("/tmp/single.md");
     expect(editorView().state.doc.toString()).toBe("# Single\n");
-    expect(appState.host.querySelectorAll('[role="tab"]').length).toBe(2);
+    expect(tabElements()).toHaveLength(2);
   });
 
   it("keeps a single-file tab when another folder opens", async () => {
     await mountApp();
-    await settle();
-    appState.pendingFiles = ["/tmp/single.md"];
-    appState.openHandler?.();
-    await settle();
-    dialogButton("只打开这个文件").click();
-    await settle();
-
-    mocks.pickFolder.mockResolvedValue({ path: "/notes", canceled: false });
-    await settle();
-    button("打开文件夹").click();
-    await settle();
+    await openConfirmedSingleFile();
+    await openFolder("/notes");
     expect(dialog()).toBeNull();
     expect(mocks.openFolder).toHaveBeenCalledWith("/notes");
     expect(editorView().state.doc.toString()).toBe("# Single\n");
@@ -576,18 +462,14 @@ describe("single files and dialogs", () => {
   it("closes a mixed-ending tab only after confirmation", async () => {
     await mountApp();
     await openFile("mixed.md", "a\r\nb\n");
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true }),
-    );
+    pressAppShortcut("w");
     await settle();
     expect(dialog()?.textContent).toContain("换行风格混合");
     dialogButton("取消").click();
     await settle();
     expect(editorView().state.doc.toString()).toBe("a\nb\n");
 
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true }),
-    );
+    pressAppShortcut("w");
     await settle();
     dialogButton("放弃更改并关闭").click();
     await settle();
@@ -597,9 +479,7 @@ describe("single files and dialogs", () => {
   it("closes an open page dialog before a window close request", async () => {
     await mountApp();
     await openFile();
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
-    sidebarButton("切换文件夹").click();
-    await settle();
+    await triggerFolderSwitch("/second");
     expect(dialog()).not.toBeNull();
 
     await appState.closeHandler?.(7);
@@ -622,7 +502,7 @@ describe("single files and dialogs", () => {
     read.resolve("# Single\n");
     await Promise.all([first, second]);
     await settle();
-    expect(tabElements().length).toBe(1);
+    expect(tabElements()).toHaveLength(1);
     expect(editorView().state.doc.toString()).toBe("# Single\n");
   });
 
@@ -630,16 +510,13 @@ describe("single files and dialogs", () => {
     await mountAppWithApi();
     mocks.readSingleFile.mockRejectedValue(new Error("gone"));
 
-    const opened = await appState.exposedApp!.value.openSingleFile(
-      "/tmp/single.md",
-      "single.md",
-    );
+    const opened = await appState.exposedApp!.value.openSingleFile("/tmp/single.md", "single.md");
     await settle();
 
     expect(opened).toBe(false);
     expect(appState.host.textContent).toContain("读取失败：gone");
     expect(mocks.releaseSingleFile).toHaveBeenCalledWith("/tmp/single.md");
-    expect(tabElements().length).toBe(0);
+    expect(tabElements()).toHaveLength(0);
   });
 });
 
@@ -671,16 +548,11 @@ describe("start page and workspace lifecycle", () => {
   it("saves, closes the workspace and returns to the start page", async () => {
     await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
-    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
+    treeRow("a.md").click();
     await settle();
     replaceEditorText("# A changed\n");
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await runAppCommand("app.close-workspace");
 
     expect(dialog()).toBeNull();
     expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# A changed\n", 1);
@@ -693,26 +565,13 @@ describe("start page and workspace lifecycle", () => {
     expect(mocks.closeWorkspace).toHaveBeenCalledOnce();
     expect(appState.host.querySelector("aside")).toBeNull();
     expect(appState.host.textContent).toContain("开始写作");
-    expect(appState.host.querySelectorAll('[role="tab"]')).toHaveLength(0);
-    expect(
-      document.activeElement?.getAttribute("aria-label"),
-    ).toBe("打开文件夹 ⌘O");
+    expect(tabElements()).toHaveLength(0);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("打开文件夹 ⌘O");
   });
 
   it("waits for recovery deletes before closing the workspace", async () => {
-    await mountApp();
-    await setupWorkspace({ "a.md": "# A\n" });
-    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
-    await settle();
-    replaceEditorText("# A changed\n");
-    mocks.writeFile.mockRejectedValue(new Error("read only"));
-
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await setupDirtyReadonlyWorkspace();
+    await runAppCommand("app.close-workspace");
     expect(mocks.saveRecovery).toHaveBeenCalled();
 
     const deletion = deferred<void>();
@@ -730,18 +589,10 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("waits for recovery deletes before switching folders", async () => {
-    await mountApp();
-    await setupWorkspace({ "a.md": "# A\n" });
-    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
-    await settle();
-    replaceEditorText("# A changed\n");
-    mocks.writeFile.mockRejectedValue(new Error("read only"));
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
-    mocks.openFolder.mockResolvedValue(folder("/second", 2));
-
-    sidebarButton("切换文件夹").click();
-    await settle();
+    await setupDirtyReadonlyWorkspace();
+    await triggerFolderSwitch("/second");
     expect(mocks.saveRecovery).toHaveBeenCalled();
+
     const deletion = deferred<void>();
     mocks.deleteRecovery.mockReturnValue(deletion.promise);
     dialogButton("放弃更改并切换").click();
@@ -759,47 +610,23 @@ describe("start page and workspace lifecycle", () => {
   it("keeps single-file grants until the workspace close succeeds", async () => {
     await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
-    appState.pendingFiles = ["/tmp/single.md"];
-    appState.openHandler?.();
-    await settle();
-    dialogButton("只打开这个文件").click();
-    await settle();
-    expect(appState.host.querySelectorAll('[role="tab"]')).toHaveLength(1);
+    await openConfirmedSingleFile();
+    expect(tabElements()).toHaveLength(1);
 
     mocks.closeWorkspace.mockRejectedValueOnce(new Error("backend down"));
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await runAppCommand("app.close-workspace");
     expect(appState.host.querySelector("aside")).not.toBeNull();
     expect(mocks.releaseSingleFile).not.toHaveBeenCalled();
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await runAppCommand("app.close-workspace");
     expect(mocks.releaseSingleFile).toHaveBeenCalledWith("/tmp/single.md");
   });
 
   it("restarts recovery copies when the workspace close fails", async () => {
-    await mountApp();
-    await setupWorkspace({ "a.md": "# A\n" });
-    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
-    await settle();
-    replaceEditorText("# A changed\n");
-    mocks.writeFile.mockRejectedValue(new Error("read only"));
+    await setupDirtyReadonlyWorkspace();
     mocks.closeWorkspace.mockRejectedValue(new Error("backend down"));
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await runAppCommand("app.close-workspace");
     dialogButton("放弃更改并关闭工作区").click();
     await settle();
 
@@ -809,19 +636,8 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("cancels a workspace close when recovery operations exceed the timeout", async () => {
-    await mountApp();
-    await setupWorkspace({ "a.md": "# A\n" });
-    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
-    await settle();
-    replaceEditorText("# A changed\n");
-    mocks.writeFile.mockRejectedValue(new Error("read only"));
-
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await setupDirtyReadonlyWorkspace();
+    await runAppCommand("app.close-workspace");
     expect(mocks.saveRecovery).toHaveBeenCalled();
     const deletion = deferred<void>();
     mocks.deleteRecovery.mockReturnValue(deletion.promise);
@@ -847,13 +663,8 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("cancels a folder switch when recovery operations exceed the timeout", async () => {
-    await mountApp();
-    await setupWorkspace({ "a.md": "# A\n" });
-    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
-    await settle();
-    replaceEditorText("# A changed\n");
-    mocks.writeFile.mockRejectedValue(new Error("read only"));
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
+    await setupDirtyReadonlyWorkspace();
+    prepareFolderSwitch("/second", 2);
     mocks.openFolder.mockClear();
     const deletion = deferred<void>();
     mocks.deleteRecovery.mockReturnValue(deletion.promise);
@@ -880,12 +691,7 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("restores dirty recovery copies when opening the next folder fails", async () => {
-    await mountApp();
-    await setupWorkspace({ "a.md": "# A\n" });
-    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
-    await settle();
-    replaceEditorText("# A changed\n");
-    mocks.writeFile.mockRejectedValue(new Error("read only"));
+    await setupDirtyReadonlyWorkspace();
     mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
     mocks.openFolder.mockRejectedValueOnce(new Error("permission denied"));
 
@@ -899,24 +705,14 @@ describe("start page and workspace lifecycle", () => {
     expect(editorView().state.doc.toString()).toBe("# A changed\n");
     expect(appState.host.textContent).toContain("没有权限打开这个文件夹");
     expect(appState.host.textContent).not.toContain("permission denied");
-    expect(
-      appState.host
-        .querySelector<HTMLElement>("footer span[title]")
-        ?.getAttribute("title"),
-    ).toBe("permission denied");
+    expect(footerTitle()).toBe("permission denied");
   });
 
   it("marks a recent folder missing for Go's fixed missing-folder error", async () => {
-    mocks.getSettings.mockResolvedValue(defaultSettings({
-      recentFolders: ["/gone"],
-      workspaceClosed: true,
-    }));
-    mocks.openFolder.mockRejectedValue(
-      new Error("workspace: folder does not exist"),
-    );
-    await mountApp();
+    mocks.openFolder.mockRejectedValue(new Error("workspace: folder does not exist"));
+    await mountClosedRecent(["/gone"]);
 
-    appState.host.querySelector<HTMLButtonElement>("[data-recent-item] button")!.click();
+    recentOpenButton().click();
     await settle();
     expect(mocks.openFolder).toHaveBeenCalledWith("/gone");
     const missingButton = appState.host.querySelector<HTMLButtonElement>(
@@ -928,19 +724,12 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("clears the missing marker after a successful retry", async () => {
-    mocks.getSettings.mockResolvedValue(defaultSettings({
-      recentFolders: ["/gone"],
-      workspaceClosed: true,
-    }));
     mocks.openFolder
       .mockRejectedValueOnce(new Error("workspace: folder does not exist"))
       .mockResolvedValueOnce(folder("/gone"));
-    await mountApp();
+    await mountClosedRecent(["/gone"]);
 
-    const open = appState.host.querySelector<HTMLButtonElement>(
-      "[data-recent-item] button",
-    )!;
-    open.click();
+    recentOpenButton().click();
     await settle();
     expect(
       appState.host.querySelector(
@@ -948,33 +737,19 @@ describe("start page and workspace lifecycle", () => {
       ),
     ).not.toBeNull();
 
-    appState.host.querySelector<HTMLButtonElement>("[data-recent-item] button")!.click();
+    recentOpenButton().click();
     await settle();
     expect(appState.host.querySelector("aside")).not.toBeNull();
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
-    const retried = appState.host.querySelector<HTMLButtonElement>(
-      '[data-recent-item] button[aria-label^="打开 gone"]',
-    )!;
-    expect(retried.getAttribute("aria-label")).not.toContain("已不存在");
+    await runAppCommand("app.close-workspace");
+    expect(recentOpenButton().getAttribute("aria-label")).not.toContain("已不存在");
   });
 
   it("keeps the missing marker and focus when retry still finds no folder", async () => {
-    mocks.getSettings.mockResolvedValue(defaultSettings({
-      recentFolders: ["/gone"],
-      workspaceClosed: true,
-    }));
-    mocks.openFolder.mockRejectedValue(
-      new Error("workspace: folder does not exist"),
-    );
-    await mountApp();
+    mocks.openFolder.mockRejectedValue(new Error("workspace: folder does not exist"));
+    await mountClosedRecent(["/gone"]);
 
-    appState.host.querySelector<HTMLButtonElement>("[data-recent-item] button")!.click();
+    recentOpenButton().click();
     await settle();
     const missingButton = appState.host.querySelector<HTMLButtonElement>(
       '[data-recent-item] button[aria-label="打开 gone（/gone），已不存在，点击重试"]',
@@ -986,23 +761,17 @@ describe("start page and workspace lifecycle", () => {
 
     expect(mocks.openFolder).toHaveBeenCalledTimes(2);
     expect(missingButton.isConnected).toBe(true);
-    expect(missingButton.getAttribute("aria-label")).toContain(
-      "已不存在，点击重试",
-    );
+    expect(missingButton.getAttribute("aria-label")).toContain("已不存在，点击重试");
     expect(document.activeElement).toBe(missingButton);
   });
 
   it("keeps an existing missing marker for other retry errors", async () => {
-    mocks.getSettings.mockResolvedValue(defaultSettings({
-      recentFolders: ["/gone"],
-      workspaceClosed: true,
-    }));
     mocks.openFolder
       .mockRejectedValueOnce(new Error("workspace: folder does not exist"))
       .mockRejectedValueOnce(new Error("permission denied"));
-    await mountApp();
+    await mountClosedRecent(["/gone"]);
 
-    appState.host.querySelector<HTMLButtonElement>("[data-recent-item] button")!.click();
+    recentOpenButton().click();
     await settle();
     const missingButton = appState.host.querySelector<HTMLButtonElement>(
       '[data-recent-item] button[aria-label="打开 gone（/gone），已不存在，点击重试"]',
@@ -1015,24 +784,14 @@ describe("start page and workspace lifecycle", () => {
     expect(document.activeElement).toBe(missingButton);
     expect(appState.host.textContent).toContain("没有权限打开这个文件夹");
     expect(appState.host.textContent).not.toContain("permission denied");
-    expect(
-      appState.host
-        .querySelector<HTMLElement>("footer span[title]")
-        ?.getAttribute("title"),
-    ).toBe("permission denied");
+    expect(footerTitle()).toBe("permission denied");
   });
 
   it("does not mark a localized not-found message or other open failures", async () => {
-    mocks.getSettings.mockResolvedValue(defaultSettings({
-      recentFolders: ["/blocked"],
-      workspaceClosed: true,
-    }));
     mocks.openFolder.mockRejectedValue(new Error("系统找不到指定的文件。"));
-    await mountApp();
+    await mountClosedRecent();
 
-    const open = appState.host.querySelector<HTMLButtonElement>(
-      '[data-recent-item] button[aria-label^="打开 "]',
-    )!;
+    const open = recentOpenButton();
     open.click();
     await settle();
     expect(mocks.openFolder).toHaveBeenCalledWith("/blocked");
@@ -1042,19 +801,8 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("keeps the workspace when the close confirmation is cancelled", async () => {
-    await mountApp();
-    await setupWorkspace({ "a.md": "# A\n" });
-    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
-    await settle();
-    replaceEditorText("# A changed\n");
-    mocks.writeFile.mockRejectedValue(new Error("read only"));
-
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await setupDirtyReadonlyWorkspace();
+    await runAppCommand("app.close-workspace");
 
     expect(dialog()?.textContent).toContain("关闭工作区？");
     expect(dialog()?.textContent).toContain("a.md：保存失败");
@@ -1073,41 +821,21 @@ describe("start page and workspace lifecycle", () => {
   it("omits the workspace tab count when only a single-file tab needs confirmation", async () => {
     await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
-    await openPath("/tmp/single.md");
-    dialogButton("只打开这个文件").click();
-    await settle();
+    await openConfirmedSingleFile();
     replaceEditorText("# Single changed\n");
     mocks.writeSingleFile.mockRejectedValue(new Error("read only"));
 
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await runAppCommand("app.close-workspace");
 
     expect(dialog()?.textContent).toContain("关闭工作区？");
-    expect(dialog()?.textContent).toContain(
-      "1 个单文件标签页会关闭且不会恢复",
-    );
+    expect(dialog()?.textContent).toContain("1 个单文件标签页会关闭且不会恢复");
     expect(dialog()?.textContent).not.toContain("0 个标签页");
     expect(dialog()?.textContent).not.toContain("当前文件夹的");
   });
 
   it("closes after the user gives up a failed save", async () => {
-    await mountApp();
-    await setupWorkspace({ "a.md": "# A\n" });
-    appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]')!.click();
-    await settle();
-    replaceEditorText("# A changed\n");
-    mocks.writeFile.mockRejectedValue(new Error("read only"));
-
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await setupDirtyReadonlyWorkspace();
+    await runAppCommand("app.close-workspace");
     dialogButton("放弃更改并关闭工作区").click();
     await settle();
 
@@ -1118,12 +846,7 @@ describe("start page and workspace lifecycle", () => {
 
   it("offers close workspace only while a folder is open", async () => {
     await mountApp();
-    window.dispatchEvent(
-      new CustomEvent("nicole:run-command", {
-        detail: "app.close-workspace",
-      }),
-    );
-    await settle();
+    await runAppCommand("app.close-workspace");
     expect(mocks.closeWorkspace).not.toHaveBeenCalled();
 
     pressPaletteShortcut("P");
@@ -1131,33 +854,16 @@ describe("start page and workspace lifecycle", () => {
     typePalette("关闭工作区");
     await settle();
     expect(paletteOptions()).toHaveLength(0);
+    await closePalette();
 
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    );
-    await settle();
     await openFile();
-
-    pressPaletteShortcut("P");
-    await settle();
-    typePalette("关闭工作区");
-    await settle();
-    const option = paletteOptions().find((item) =>
-      item.textContent?.includes("关闭工作区"),
-    );
-    expect(option).not.toBeUndefined();
-    option!.click();
-    await settle();
+    await runPaletteCommand("关闭工作区");
     expect(mocks.closeWorkspace).toHaveBeenCalledOnce();
     expect(appState.host.textContent).toContain("开始写作");
   });
 
   it("starts on the start page when the workspace was closed before exit", async () => {
-    mocks.getSettings.mockResolvedValue(defaultSettings({
-      recentFolders: ["/notes"],
-      workspaceClosed: true,
-    }));
-    await mountApp();
+    await mountClosedRecent(["/notes"]);
 
     expect(mocks.openFolder).not.toHaveBeenCalled();
     expect(appState.host.textContent).toContain("开始写作");
@@ -1165,36 +871,14 @@ describe("start page and workspace lifecycle", () => {
   });
 
   it("still restores the last folder when the workspace was not closed", async () => {
-    mocks.getSettings.mockResolvedValue(defaultSettings({
-      recentFolders: ["/notes"],
-      workspaceClosed: false,
-    }));
-    await mountApp();
+    await mountWithSettings({ recentFolders: ["/notes"], workspaceClosed: false });
 
     expect(mocks.openFolder).toHaveBeenCalledWith("/notes");
     expect(appState.host.querySelector("aside")).not.toBeNull();
   });
 
   it("shows five recent folders on the start page while storing ten", async () => {
-    mocks.getSettings.mockResolvedValue({
-      theme: "system",
-      sidebarWidth: 252,
-      recentFolders: [
-        "/a",
-        "/b",
-        "/c",
-        "/d",
-        "/e",
-        "/f",
-        "/g",
-        "/h",
-        "/i",
-        "/j",
-      ],
-      expandedFolders: {},
-      workspaceClosed: true,
-    });
-    await mountApp();
+    await mountClosedRecent(["/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h", "/i", "/j"]);
 
     expect(appState.host.querySelectorAll("[data-recent-item]")).toHaveLength(5);
     expect(appState.host.textContent).toContain("a");
@@ -1205,16 +889,7 @@ describe("start page and workspace lifecycle", () => {
   it("reveals the workspace root from the palette", async () => {
     await mountApp();
     await setupWorkspace({ "a.md": "# A\n" });
-    pressPaletteShortcut("P");
-    await settle();
-    typePalette("显示工作区文件夹");
-    await settle();
-    const option = paletteOptions().find((item) =>
-      item.textContent?.includes("显示工作区文件夹"),
-    );
-    expect(option).not.toBeUndefined();
-    option!.click();
-    await settle();
+    await runPaletteCommand("显示工作区文件夹");
     expect(mocks.revealEntry).toHaveBeenCalledWith(".", 1);
   });
 
@@ -1225,9 +900,7 @@ describe("start page and workspace lifecycle", () => {
     await settle();
     typePalette("全部折叠");
     await settle();
-    const visibleOption = paletteOptions().find((item) =>
-      item.textContent?.includes("全部折叠"),
-    );
+    const visibleOption = paletteOptions().find((item) => item.textContent?.includes("全部折叠"));
     expect(visibleOption).not.toBeUndefined();
     expect(visibleOption!.querySelector("kbd")).toBeNull();
     visibleOption!.click();
@@ -1237,16 +910,7 @@ describe("start page and workspace lifecycle", () => {
     mocks.setExpandedFolders.mockClear();
     await withViewportWidth(700, async () => {
       expect(appState.host.querySelector("aside")).toBeNull();
-      pressPaletteShortcut("P");
-      await settle();
-      typePalette("全部折叠");
-      await settle();
-      const hiddenOption = paletteOptions().find((item) =>
-        item.textContent?.includes("全部折叠"),
-      );
-      expect(hiddenOption).not.toBeUndefined();
-      hiddenOption!.click();
-      await settle();
+      await runPaletteCommand("全部折叠");
       expect(mocks.setExpandedFolders).toHaveBeenCalledWith("/notes", []);
     });
   });
@@ -1259,44 +923,29 @@ describe("start page and workspace lifecycle", () => {
     expect(quick.getAttribute("aria-label")).toBe("快速打开 ⌘P");
     quick.click();
     await settle();
-    expect(paletteInput().getAttribute("aria-label")).toBe(
-      "命令面板，输入文件名",
-    );
-    expect(
-      document.querySelector('[role="listbox"]')?.textContent,
-    ).not.toContain("关闭工作区");
+    expect(paletteInput().getAttribute("aria-label")).toBe("命令面板，输入文件名");
+    expect(document.querySelector('[role="listbox"]')?.textContent).not.toContain("关闭工作区");
   });
 
   it("toggles the theme from the start page", async () => {
     await mountApp();
-    await settle();
-    const theme = appState.host.querySelector<HTMLButtonElement>(
-      'button[aria-label="切换到暗色主题"]',
-    );
+    const theme = appState.host.querySelector<HTMLButtonElement>('button[aria-label="切换到暗色主题"]');
     expect(theme).not.toBeNull();
     theme!.click();
     await settle();
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(mocks.setTheme).toHaveBeenCalledWith("dark");
-    expect(
-      appState.host.querySelector('button[aria-label="切换到亮色主题"]'),
-    ).not.toBeNull();
+    expect(appState.host.querySelector('button[aria-label="切换到亮色主题"]')).not.toBeNull();
   });
 
   it("opens a single dropped folder and rejects other drops", async () => {
     await mountApp();
-    await settle();
     appState.dropHandler?.({ token: "image", x: 10, y: 10 });
     await settle();
     expect(appState.host.textContent).toContain("只能拖入一个文件夹");
     expect(mocks.openDroppedFolder).not.toHaveBeenCalled();
 
-    appState.dropHandler?.({
-      token: "image",
-      folderToken: "folder-drop",
-      x: 10,
-      y: 10,
-    });
+    appState.dropHandler?.({ token: "image", folderToken: "folder-drop", x: 10, y: 10 });
     await settle();
 
     expect(mocks.openDroppedFolder).toHaveBeenCalledWith("folder-drop");
@@ -1307,62 +956,44 @@ describe("start page and workspace lifecycle", () => {
   it("ignores a dropped folder while a workspace is open", async () => {
     await mountApp();
     await openFile();
-    appState.dropHandler?.({
-      token: "image",
-      folderToken: "folder-drop",
-      x: 10,
-      y: 10,
-    });
+    appState.dropHandler?.({ token: "image", folderToken: "folder-drop", x: 10, y: 10 });
     await settle();
     expect(mocks.openDroppedFolder).not.toHaveBeenCalled();
   });
 
   it("ignores a dropped folder while a page dialog is open", async () => {
     await mountApp();
-    appState.pendingFiles = ["/tmp/note.md"];
-    appState.openHandler?.();
-    await settle();
+    await openPath("/tmp/note.md");
     expect(dialog()).not.toBeNull();
-    appState.dropHandler?.({
-      token: "image",
-      folderToken: "folder-drop",
-      x: 10,
-      y: 10,
-    });
+    appState.dropHandler?.({ token: "image", folderToken: "folder-drop", x: 10, y: 10 });
     await settle();
     expect(mocks.openDroppedFolder).not.toHaveBeenCalled();
   });
 
   it("shows the folder drop hint while dragging files", async () => {
     await mountApp();
-    await settle();
     const root = appState.host.firstElementChild as HTMLElement;
-    const dragEvent = new Event("dragenter", {
-      bubbles: true,
-      cancelable: true,
-    });
-    Object.defineProperty(dragEvent, "dataTransfer", {
-      value: { types: ["Files"], dropEffect: "none" },
-    });
-    root.dispatchEvent(dragEvent);
+    const dispatchDrag = (type: string) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "dataTransfer", {
+        value: { types: ["Files"], dropEffect: "none" },
+      });
+      root.dispatchEvent(event);
+    };
+    dispatchDrag("dragenter");
     await settle();
     expect(appState.host.textContent).toContain("松开以打开文件夹");
 
-    const leave = new Event("dragleave", { bubbles: true });
-    Object.defineProperty(leave, "dataTransfer", {
-      value: { types: ["Files"], dropEffect: "none" },
-    });
-    root.dispatchEvent(leave);
+    dispatchDrag("dragleave");
     await settle();
     expect(appState.host.textContent).not.toContain("松开以打开文件夹");
   });
 
   it("serializes startup restore with a folder operation", async () => {
-    mocks.getSettings.mockResolvedValue(defaultSettings({ recentFolders: ["/notes"] }));
     const opening = deferred<ReturnType<typeof folder>>();
     mocks.openFolder.mockReturnValue(opening.promise);
+    await mountWithSettings({ recentFolders: ["/notes"] });
 
-    await mountApp();
     button("打开文件夹").click();
     await settle();
     expect(mocks.pickFolder).not.toHaveBeenCalled();
@@ -1380,9 +1011,7 @@ describe("opening guard lifecycle", () => {
       root: "/notes",
       path: "crash.md",
     });
-    mocks.getSettings.mockResolvedValueOnce(
-      defaultSettings({ recentFolders: ["/notes"] }),
-    );
+    mocks.getSettings.mockResolvedValueOnce(defaultSettings({ recentFolders: ["/notes"] }));
     mocks.openFolder.mockResolvedValueOnce(folder("/notes", 1));
     mocks.listDirectory.mockResolvedValue({
       entries: [entry("crash.md", "crash.md"), entry("safe.md", "safe.md")],
@@ -1397,15 +1026,10 @@ describe("opening guard lifecycle", () => {
     mocks.readFile.mockImplementation(async (rel: string) => `# ${rel}\n`);
 
     await mountAppWithApi();
-    await settle();
 
     expect(editorView().state.doc.toString()).toContain("safe.md");
     expect(appState.host.querySelector("footer")?.textContent).toContain("crash.md");
-    expect(mocks.beginOpeningGuard).toHaveBeenCalledWith(
-      "workspace",
-      "/notes",
-      "safe.md",
-    );
+    expect(mocks.beginOpeningGuard).toHaveBeenCalledWith("workspace", "/notes", "safe.md");
   });
 
   it("completes the opening guard token when closing the active tab", async () => {
@@ -1417,40 +1041,35 @@ describe("opening guard lifecycle", () => {
 
     pressAppShortcut("w");
     await settle();
-
     expect(mocks.completeOpeningGuard).toHaveBeenCalledWith(42);
   });
 
   it("caps folder file counting before trash confirmation and aborts stale trash requests across workspace generation switches", async () => {
     await mountApp();
-    appState.tree = [
-      entry("huge", "huge", { isDir: true }),
-      entry("notes", "notes", { isDir: true }),
-    ];
+    appState.tree = [entry("huge", "huge", { isDir: true }), entry("notes", "notes", { isDir: true })];
     let untouchedDirReads = 0;
     mocks.listDirectory.mockImplementation(async (path: string) => {
       if (path === ".") return { path: ".", entries: appState.tree };
       if (path === "huge") {
-        const items = Array.from({ length: 1001 }, (_, index) =>
-          entry(`sub-${index}`, `huge/sub-${index}`, { isDir: true }),
-        );
-        return { path: "huge", entries: items };
+        return {
+          path: "huge",
+          entries: Array.from({ length: 1001 }, (_, index) =>
+            entry(`sub-${index}`, `huge/sub-${index}`, { isDir: true }),
+          ),
+        };
       }
       if (path.startsWith("huge/sub-")) {
         untouchedDirReads += 1;
         return { path, entries: [entry("leaf.md", `${path}/leaf.md`)] };
       }
-      if (path === "notes") {
-        return { path: "notes", entries: [entry("a.md", "notes/a.md")] };
-      }
+      if (path === "notes") return { path: "notes", entries: [entry("a.md", "notes/a.md")] };
       return { path, entries: [] };
     });
     await openFolder();
 
-    const state = appSetupState();
-    const hugeTrashTask = state.requestTrash({
-      name: "huge",
-      path: "huge",
+    const makeDirNode = (name: string) => ({
+      name,
+      path: name,
       isDir: true,
       isMarkdown: false,
       size: 0,
@@ -1458,26 +1077,17 @@ describe("opening guard lifecycle", () => {
       loading: false,
       children: null,
     });
+    const state = appSetupState();
+    const hugeTrashTask = state.requestTrash(makeDirNode("huge"));
     await settle();
 
     expect(untouchedDirReads).toBe(0);
-    expect(dialog()?.textContent).toContain(
-      "文件夹“huge”及其中的内容会被移到废纸篓。",
-    );
+    expect(dialog()?.textContent).toContain("文件夹“huge”及其中的内容会被移到废纸篓。");
     dialogButton("取消").click();
     await hugeTrashTask;
     await settle();
 
-    const pendingTrashDialogTask = state.requestTrash({
-      name: "notes",
-      path: "notes",
-      isDir: true,
-      isMarkdown: false,
-      size: 0,
-      expanded: false,
-      loading: false,
-      children: null,
-    });
+    const pendingTrashDialogTask = state.requestTrash(makeDirNode("notes"));
     await settle();
     expect(dialog()?.textContent).toContain("1 个文件会被移到废纸篓");
 
@@ -1489,14 +1099,13 @@ describe("opening guard lifecycle", () => {
     mocks.readFile.mockResolvedValue("# Keep\n");
     state.applyWorkspaceState({ root: "/other", generation: 2 });
     await openPath("/other/keep.md");
-    await settle();
 
     dialogButton("移到废纸篓").click();
     await pendingTrashDialogTask;
     await settle();
 
     expect(mocks.trashEntry).not.toHaveBeenCalled();
-    expect(appState.host.querySelector('[data-tree-path="notes"]')).not.toBeNull();
+    expect(treeRow("notes")).not.toBeNull();
     expect(state.tabs.map((tab: { path: string }) => tab.path)).toEqual(["keep.md"]);
   });
 
@@ -1517,24 +1126,11 @@ describe("opening guard lifecycle", () => {
     dialogButton("只打开这个文件").click();
     await settle();
 
-    expect(mocks.dismissOfferedFile).toHaveBeenCalledWith(
-      "/notes/a.md",
-      "offer-ws-a",
-    );
-    expect(mocks.dismissOfferedFile).toHaveBeenCalledWith(
-      "/outside/fail.md",
-      "offer-fail",
-    );
-    expect(mocks.dismissOfferedFile).toHaveBeenCalledWith(
-      "/notes/b.md",
-      "offer-ws-b",
-    );
+    expect(mocks.dismissOfferedFile).toHaveBeenCalledWith("/notes/a.md", "offer-ws-a");
+    expect(mocks.dismissOfferedFile).toHaveBeenCalledWith("/outside/fail.md", "offer-fail");
+    expect(mocks.dismissOfferedFile).toHaveBeenCalledWith("/notes/b.md", "offer-ws-b");
     expect(editorView().state.doc.toString()).toBe("# B\n");
-    expect(
-      [...appState.host.querySelectorAll('[role="tab"]')].map((el) =>
-        el.textContent?.trim(),
-      ),
-    ).toEqual(["a.md", "b.md"]);
+    expect(tabElements().map((el) => el.textContent?.trim())).toEqual(["a.md", "b.md"]);
   });
 
   it("unconditionally prevents default WebView navigation on dragover and drop before startup and outside startState", async () => {
@@ -1542,23 +1138,39 @@ describe("opening guard lifecycle", () => {
     mocks.getSettings.mockReturnValueOnce(settingsGate.promise);
     await mountApp();
 
-    const preReadyOver = new Event("dragover", { bubbles: true, cancelable: true });
-    const preReadyDrop = new Event("drop", { bubbles: true, cancelable: true });
-    window.dispatchEvent(preReadyOver);
-    window.dispatchEvent(preReadyDrop);
-    expect(preReadyOver.defaultPrevented).toBe(true);
-    expect(preReadyDrop.defaultPrevented).toBe(true);
+    const assertDragPrevented = (target: EventTarget) => {
+      for (const type of ["dragover", "drop"] as const) {
+        const ev = new Event(type, { bubbles: true, cancelable: true });
+        target.dispatchEvent(ev);
+        expect(ev.defaultPrevented).toBe(true);
+      }
+    };
 
+    assertDragPrevented(window);
     settingsGate.resolve(defaultSettings());
     await settle();
 
     await openFile("a.md", "# Open\n");
-    const root = appState.host.firstElementChild as HTMLElement;
-    const activeOver = new Event("dragover", { bubbles: true, cancelable: true });
-    const activeDrop = new Event("drop", { bubbles: true, cancelable: true });
-    root.dispatchEvent(activeOver);
-    root.dispatchEvent(activeDrop);
-    expect(activeOver.defaultPrevented).toBe(true);
-    expect(activeDrop.defaultPrevented).toBe(true);
+    assertDragPrevented(appState.host.firstElementChild as HTMLElement);
+  });
+
+  it("defaults sidebar width to 240px and resets back to 240px on resizer double-click", async () => {
+    await mountWithSettings({ sidebarWidth: 0 });
+    await setupWorkspace({ "a.md": "# A\n" });
+    const rootEl = appState.host.firstElementChild as HTMLElement;
+    expect(rootEl.style.getPropertyValue("--sidebar-width")).toBe("240px");
+
+    const resizer = appState.host.querySelector<HTMLElement>('.sidebar-resizer[role="separator"]')!;
+    resizer.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 240, button: 0 }));
+    window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 310 }));
+    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    await settle();
+    expect(rootEl.style.getPropertyValue("--sidebar-width")).toBe("310px");
+    expect(mocks.setSidebarWidth).toHaveBeenLastCalledWith(310);
+
+    resizer.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await settle();
+    expect(rootEl.style.getPropertyValue("--sidebar-width")).toBe("240px");
+    expect(mocks.setSidebarWidth).toHaveBeenLastCalledWith(240);
   });
 });

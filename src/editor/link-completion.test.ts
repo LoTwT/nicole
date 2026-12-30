@@ -1,23 +1,24 @@
-import {
-  CompletionContext,
-  type CompletionResult,
-} from "@codemirror/autocomplete";
-import { markdown } from "@codemirror/lang-markdown";
+import { CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 
 import { createWorkspaceLinkCompletionSource } from "./link-completion";
+import { createMarkdownState, parseCursorDoc } from "./test-helpers";
+
+function withTempView<T>(state: EditorState, fn: (view: EditorView) => T): T {
+  const view = new EditorView({ state, parent: document.createElement("div") });
+  try {
+    return fn(view);
+  } finally {
+    view.destroy();
+  }
+}
 
 function fixture(text: string, source: string | null = "notes/source.md") {
-  const position = text.indexOf("|");
-  const doc = text.replace("|", "");
-  const state = EditorState.create({
-    doc,
-    selection: { anchor: position },
-    extensions: [markdown()],
-  });
+  const { doc, pos } = parseCursorDoc(text);
+  const state = createMarkdownState(doc, { anchor: pos });
   ensureSyntaxTree(state, state.doc.length, 1000);
   const files = [
     "notes/target.md",
@@ -31,32 +32,19 @@ function fixture(text: string, source: string | null = "notes/source.md") {
     getSource: () => source,
     getFiles: () => files,
   });
-  const result = complete(
-    new CompletionContext(state, position, false),
-  ) as CompletionResult | null;
+  const result = complete(new CompletionContext(state, pos, false)) as CompletionResult | null;
   return { state, result, files };
 }
 
 function apply(text: string, candidate = "notes/target.md") {
   const { state, result } = fixture(text);
   expect(result).not.toBeNull();
-  const completion = result!.options.find(
-    (option) => option.label === candidate,
-  )!;
-  const view = new EditorView({ state, parent: document.createElement("div") });
-  try {
-    if (typeof completion.apply !== "function")
-      throw new Error("expected a completion callback");
-    completion.apply(
-      view,
-      completion,
-      result!.from,
-      result!.to ?? state.selection.main.head,
-    );
+  const completion = result!.options.find((option) => option.label === candidate)!;
+  return withTempView(state, (view) => {
+    if (typeof completion.apply !== "function") throw new Error("expected a completion callback");
+    completion.apply(view, completion, result!.from, result!.to ?? state.selection.main.head);
     return view.state.doc.toString();
-  } finally {
-    view.destroy();
-  }
+  });
 }
 
 describe("workspace link completion", () => {
@@ -64,26 +52,21 @@ describe("workspace link completion", () => {
     expect(apply("[label](tar|)")).toBe("[label](target.md)");
     expect(apply("[label](tar|get.md)")).toBe("[label](target.md)");
     expect(apply("![image](|)")).toBe("![image](target.md)");
-    expect(apply("[label](<oth|>)", "other name.md")).toBe(
-      "[label](<../other%20name.md>)",
-    );
+    expect(apply("[label](<oth|>)", "other name.md")).toBe("[label](<../other%20name.md>)");
     expect(apply("[label](|")).toBe("[label](target.md)");
   });
 
   it("replaces wiki triggers with standard Markdown and keeps a pretyped closing pair", () => {
-    expect(apply("before [[tar|]] after")).toBe(
-      "before [target](target.md) after",
-    );
+    expect(apply("before [[tar|]] after")).toBe("before [target](target.md) after");
     expect(apply("[[ta|rget]]")).toBe("[target](target.md)");
-    expect(apply("[[oth|", "other name.md")).toBe(
-      "[other name](../other%20name.md)",
-    );
+    expect(apply("[[oth|", "other name.md")).toBe("[other name](../other%20name.md)");
   });
 
   it("offers only the existing authorized Markdown listing", () => {
-    expect(
-      fixture("[[|").result?.options.map((option) => option.label),
-    ).toEqual(["notes/target.md", "other name.md"]);
+    expect(fixture("[[|").result?.options.map((option) => option.label)).toEqual([
+      "notes/target.md",
+      "other name.md",
+    ]);
     expect(fixture("[[|", null).result).toBeNull();
     expect(fixture("[[unknown|").result?.options).toEqual([]);
   });
@@ -95,40 +78,24 @@ describe("workspace link completion", () => {
 
   it("yields in code, HTML, metadata, escaped and invalid link contexts", () => {
     for (const text of [
-      "`[[tar|`",
-      "```md\n[[tar|\n```",
-      "    [[tar|",
-      "<script>\n[[tar|\n</script>",
-      "---\nurl: [[tar|\n---",
-      "\\[[tar|",
-      "\\[label](tar|)",
-      "stray ](tar|",
-      "![[tar|",
-      "[a](https:|)",
-    ])
+      "`[[tar|`", "```md\n[[tar|\n```", "    [[tar|", "<script>\n[[tar|\n</script>",
+      "---\nurl: [[tar|\n---", "\\[[tar|", "\\[label](tar|)", "stray ](tar|",
+      "![[tar|", "[a](https:|)",
+    ]) {
       expect(fixture(text).result, text).toBeNull();
+    }
   });
 
   it("does not apply a stale result after its candidate loses authorization", () => {
     const { state, result, files } = fixture("[[tar|");
     const completion = result!.options[0]!;
-    const view = new EditorView({
-      state,
-      parent: document.createElement("div"),
-    });
-    try {
+    withTempView(state, (view) => {
       files.splice(0);
-      if (typeof completion.apply === "function")
-        completion.apply(
-          view,
-          completion,
-          result!.from,
-          state.selection.main.head,
-        );
+      if (typeof completion.apply === "function") {
+        completion.apply(view, completion, result!.from, state.selection.main.head);
+      }
       expect(view.state.doc.toString()).toBe("[[tar");
-    } finally {
-      view.destroy();
-    }
+    });
   });
 
   it("does not carry a same-named candidate across a workspace identity change", () => {
@@ -139,79 +106,45 @@ describe("workspace link completion", () => {
       getFiles: () => ["target.md"],
       getIdentity: () => identity,
     });
-    const result = source(
-      new CompletionContext(state, state.selection.main.head, false),
-    ) as CompletionResult;
-    const view = new EditorView({
-      state,
-      parent: document.createElement("div"),
-    });
-    try {
+    const result = source(new CompletionContext(state, state.selection.main.head, false)) as CompletionResult;
+    withTempView(state, (view) => {
       identity = "workspace-2:tab-1";
       const completion = result.options[0]!;
-      if (typeof completion.apply === "function")
-        completion.apply(
-          view,
-          completion,
-          result.from,
-          result.to ?? state.selection.main.head,
-        );
+      if (typeof completion.apply === "function") {
+        completion.apply(view, completion, result.from, result.to ?? state.selection.main.head);
+      }
       expect(view.state.doc.toString()).toBe("[[tar");
-    } finally {
-      view.destroy();
-    }
+    });
   });
 
   it("yields while the view is composing", () => {
     const { state } = fixture("[[tar|");
-    const view = new EditorView({
-      state,
-      parent: document.createElement("div"),
-    });
-    try {
+    withTempView(state, (view) => {
       Object.defineProperty(view, "composing", { value: true });
       const complete = createWorkspaceLinkCompletionSource({
         getSource: () => "a.md",
         getFiles: () => ["target.md"],
       });
-      expect(
-        complete(
-          new CompletionContext(state, state.selection.main.head, false, view),
-        ),
-      ).toBeNull();
-    } finally {
-      view.destroy();
-    }
+      expect(complete(new CompletionContext(state, state.selection.main.head, false, view))).toBeNull();
+    });
   });
 
   it("returns null in readOnly state and refuses completion apply if view becomes readOnly", () => {
     const { state, result } = fixture("[[tar|");
-    const readOnlyState = EditorState.create({
-      doc: state.doc.toString(),
-      selection: state.selection,
-      extensions: [markdown(), EditorState.readOnly.of(true)],
-    });
+    const readOnlyState = createMarkdownState(
+      state.doc.toString(),
+      state.selection,
+      [EditorState.readOnly.of(true)],
+    );
     ensureSyntaxTree(readOnlyState, readOnlyState.doc.length, 1000);
     const complete = createWorkspaceLinkCompletionSource({
       getSource: () => "notes/source.md",
       getFiles: () => ["notes/target.md"],
     });
-    expect(
-      complete(
-        new CompletionContext(
-          readOnlyState,
-          readOnlyState.selection.main.head,
-          false,
-        ),
-      ),
-    ).toBeNull();
+    expect(complete(new CompletionContext(readOnlyState, readOnlyState.selection.main.head, false))).toBeNull();
 
     const completion = result!.options[0]!;
-    const readOnlyView = new EditorView({
-      state: readOnlyState,
-      parent: document.createElement("div"),
-    });
-    try {
+    withTempView(readOnlyState, (readOnlyView) => {
       if (typeof completion.apply === "function") {
         completion.apply(
           readOnlyView,
@@ -221,8 +154,6 @@ describe("workspace link completion", () => {
         );
       }
       expect(readOnlyView.state.doc.toString()).toBe("[[tar");
-    } finally {
-      readOnlyView.destroy();
-    }
+    });
   });
 });

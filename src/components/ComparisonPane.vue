@@ -5,35 +5,19 @@ import { synchronizeReadingScroll } from "../app/scroll-synchronization";
 import type { LargeDocumentTier } from "../editor/large-document";
 
 let previewModule: Promise<typeof import("../editor/rendering/preview")> | null = null;
-function loadPreviewModule() {
-  previewModule ??= import("../editor/rendering/preview");
-  return previewModule;
-}
+const loadPreviewModule = () => (previewModule ??= import("../editor/rendering/preview"));
 
 export interface ComparisonDocument {
-  id: number;
-  name: string;
-  text: string;
-  sourceKey: string;
-  largeDocumentTier?: LargeDocumentTier;
+  id: number; name: string; text: string; sourceKey: string; largeDocumentTier?: LargeDocumentTier;
 }
 
-const props = withDefaults(
-  defineProps<{
-    documents: readonly ComparisonDocument[];
-    selectedId: number;
-    resolveImage: (source: string, documentId: number) => string | null;
-    editorView?: EditorView | null;
-    activeDocumentId?: number | null;
-    cjkTypography?: boolean;
-  }>(),
-  { cjkTypography: true },
-);
-const emit = defineEmits<{
-  select: [id: number];
-  close: [];
-  "open-link": [href: string, documentId: number];
-}>();
+const props = withDefaults(defineProps<{
+  documents: readonly ComparisonDocument[]; selectedId: number;
+  resolveImage: (source: string, documentId: number) => string | null;
+  editorView?: EditorView | null; activeDocumentId?: number | null; cjkTypography?: boolean;
+}>(), { cjkTypography: true });
+const emit = defineEmits<{ select: [id: number]; close: []; "open-link": [href: string, documentId: number] }>();
+
 const selected = computed(() => props.documents.find((doc) => doc.id === props.selectedId));
 const previewBlocked = computed(() => selected.value?.largeDocumentTier === "force-source");
 const html = ref("");
@@ -46,8 +30,7 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let pendingRender: AbortController | null = null;
 
 function cancelRender() {
-  if (timer !== null) clearTimeout(timer);
-  timer = null;
+  if (timer !== null) { clearTimeout(timer); timer = null; }
   pendingRender?.abort();
   pendingRender = null;
 }
@@ -58,29 +41,24 @@ watch(
     cancelRender();
     const doc = selected.value;
     if (doc?.largeDocumentTier === "force-source") {
-      html.value = "";
-      failed.value = false;
-      pending.value = false;
+      html.value = ""; failed.value = false; pending.value = false;
       return;
     }
     if (next[0] !== previous?.[0] || next[1] !== previous?.[1]) html.value = "";
     failed.value = false;
     pending.value = doc !== undefined;
     if (!doc) return;
-    const controller = new AbortController();
-    pendingRender = controller;
+    const controller = (pendingRender = new AbortController());
     timer = setTimeout(async () => {
       timer = null;
       try {
         const { renderMarkdownPreview } = await loadPreviewModule();
         if (controller.signal.aborted) return;
-        const next = await renderMarkdownPreview(doc.text, {
+        const rendered = await renderMarkdownPreview(doc.text, {
           resolveImage: (source) => props.resolveImage(source, doc.id),
-          signal: controller.signal,
-          sourceLines: true,
+          signal: controller.signal, sourceLines: true,
         });
-        if (controller.signal.aborted) return;
-        html.value = next;
+        if (!controller.signal.aborted) html.value = rendered;
       } catch {
         if (!controller.signal.aborted) failed.value = true;
       } finally {
@@ -93,27 +71,26 @@ watch(
 
 function handleLink(event: MouseEvent) {
   if (event.type === "auxclick" && event.button !== 1) return;
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  const anchor = target.closest("a");
+  const anchor = event.target instanceof Element ? event.target.closest("a") : null;
   if (!anchor) return;
   event.preventDefault();
   event.stopPropagation();
-  if (pending.value) return;
   const href = anchor.getAttribute("href");
-  const doc = selected.value;
-  if (href && doc) emit("open-link", href, doc.id);
+  if (!pending.value && href && selected.value) emit("open-link", href, selected.value.id);
 }
 
-watch(() => [synchronized.value, props.editorView, props.activeDocumentId, selected.value?.id, html.value, pending.value, previewBlocked.value] as const, async (_next, _previous, onCleanup) => {
-  stopSynchronization?.();
-  stopSynchronization = null;
-  let canceled = false;
-  onCleanup(() => { canceled = true; });
-  await nextTick();
-  if (canceled || previewBlocked.value || !synchronized.value || pending.value || !props.editorView || !readingHost.value) return;
-  stopSynchronization = synchronizeReadingScroll(props.editorView, readingHost.value, props.activeDocumentId === selected.value?.id);
-});
+watch(
+  () => [synchronized.value, props.editorView, props.activeDocumentId, selected.value?.id, html.value, pending.value, previewBlocked.value] as const,
+  async (_next, _prev, onCleanup) => {
+    stopSynchronization?.(); stopSynchronization = null;
+    let canceled = false;
+    onCleanup(() => { canceled = true; });
+    await nextTick();
+    if (!canceled && !previewBlocked.value && synchronized.value && !pending.value && props.editorView && readingHost.value) {
+      stopSynchronization = synchronizeReadingScroll(props.editorView, readingHost.value, props.activeDocumentId === selected.value?.id);
+    }
+  },
+);
 onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
 </script>
 
@@ -121,25 +98,14 @@ onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
   <aside id="comparison-pane" aria-label="只读文档对照" class="comparison-pane flex min-h-0 min-w-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--nicole-editor-bg)]">
     <div class="flex min-w-0 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
       <label for="comparison-document" class="shrink-0 text-[12px] text-[var(--text-muted)]">只读对照</label>
-      <select
-        id="comparison-document"
-        class="field-control focus-ring min-w-0 flex-1 px-2 py-1 text-[12px]"
-        :value="selectedId"
-        @change="emit('select', Number(($event.target as HTMLSelectElement).value))"
-      >
+      <select id="comparison-document" class="field-control focus-ring min-w-0 flex-1 px-2 py-1 text-[12px]" :value="selectedId" @change="emit('select', Number(($event.target as HTMLSelectElement).value))">
         <option v-for="doc in documents" :key="doc.id" :value="doc.id">{{ doc.name }}</option>
       </select>
       <button
-        type="button"
-        class="focus-ring shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12px] transition-colors disabled:opacity-50"
-        :class="
-          synchronized
-            ? 'bg-[var(--surface-subtle)] font-medium text-[var(--text-primary)]'
-            : 'text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]'
-        "
-        :aria-pressed="synchronized"
-        :disabled="!editorView || previewBlocked"
+        type="button" :aria-pressed="synchronized" :disabled="!editorView || previewBlocked"
         title="同一文档按源码位置同步，不同文档按滚动比例同步"
+        class="focus-ring shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12px] transition-colors disabled:opacity-50"
+        :class="synchronized ? 'bg-[var(--surface-subtle)] font-medium text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]'"
         @click="synchronized = !synchronized"
       >同步滚动</button>
       <button type="button" class="focus-ring shrink-0 rounded-[var(--radius-control)] px-2 py-1 text-[12px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]" aria-label="关闭文档对照" @click="emit('close')">关闭</button>
@@ -151,7 +117,7 @@ onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
         <p role="status" class="text-[13px] text-[var(--text-muted)]">暂时无法预览，以下显示 Markdown 原文。</p>
         <pre class="whitespace-pre-wrap break-words text-[13px]">{{ selected?.text }}</pre>
       </template>
-      <div v-else class="nicole-reading-preview motion-enter-fade" :data-nicole-cjk-typography="cjkTypography ? 'true' : undefined" @click="handleLink" @auxclick="handleLink" v-html="html"></div>
+      <div v-else class="nicole-reading-preview motion-enter-fade" :data-nicole-cjk-typography="cjkTypography ? 'true' : undefined" @click="handleLink" @auxclick="handleLink" v-html="html" />
     </div>
   </aside>
 </template>
@@ -159,7 +125,5 @@ onBeforeUnmount(() => { cancelRender(); stopSynchronization?.(); });
 <style scoped>
 .comparison-pane { flex: 0 0 44%; max-width: 50%; }
 .nicole-reading-preview { overflow-wrap: anywhere; color: var(--reading-fg); font-family: var(--reading-font-body); font-size: var(--reading-font-size); line-height: var(--reading-line-height); }
-@media (max-width: 759px) {
-  .comparison-pane { flex: 0 0 44%; max-width: none; border-left: 0; border-top: 1px solid var(--border-subtle); }
-}
+@media (max-width: 759px) { .comparison-pane { flex: 0 0 44%; max-width: none; border-left: 0; border-top: 1px solid var(--border-subtle); } }
 </style>

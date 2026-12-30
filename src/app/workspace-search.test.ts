@@ -16,6 +16,7 @@ function match(
   highlightStart = column,
   endLine = 1,
   endLineText = text,
+  overrides: Partial<SearchMatch> = {},
 ): SearchMatch {
   return {
     column,
@@ -29,7 +30,20 @@ function match(
     endsAtLineEnd: false,
     highlightStart,
     highlightEnd: highlightStart + text.length,
+    ...overrides,
   };
+}
+
+function zeroWidthMatch(
+  column: number,
+  endLine: number,
+  endLineText: string,
+  endsAtEnd = true,
+): SearchMatch {
+  return match(column, "", column, endLine, endLineText, {
+    endsAtDocumentEnd: endsAtEnd,
+    endsAtLineEnd: endsAtEnd,
+  });
 }
 
 function linePart(
@@ -53,34 +67,22 @@ describe("workspace search results", () => {
   it("uses the shared 128-bit fingerprint vectors", () => {
     expect(searchFingerprint("")).toBe("cbf29ce484222325cbf29ce484222325");
     expect(searchFingerprint("a")).toBe("089be207b544f1e408326707b4eb37da");
-    expect(searchFingerprint("中文😀foo")).toBe(
-      "5a605c943172cfd3bb1279579d8c64c7",
-    );
-    expect(searchFingerprint("foo\nbar")).toBe(
-      "5b2c62f6f41bccb8e58535308d138ac6",
-    );
+    expect(searchFingerprint("中文😀foo")).toBe("5a605c943172cfd3bb1279579d8c64c7");
+    expect(searchFingerprint("foo\nbar")).toBe("5b2c62f6f41bccb8e58535308d138ac6");
   });
 
   it("parses streamed line parts and splits workspace relative paths", () => {
     const first = searchLineFromPart(
       linePart("notes/daily.md", 2, "needle one", [match(0, "needle")]),
     );
-    const second = searchLineFromPart(
-      linePart("README.md", 1, "needle", [match(0, "needle")]),
-    );
+    const second = searchLineFromPart(linePart("README.md", 1, "needle", [match(0, "needle")]));
 
     expect(first?.path).toBe("notes/daily.md");
     expect(first?.line).toBe(2);
     expect(first?.matches).toHaveLength(1);
-    expect(splitSearchPath(first!.path)).toEqual({
-      name: "daily.md",
-      folder: "notes",
-    });
+    expect(splitSearchPath(first!.path)).toEqual({ name: "daily.md", folder: "notes" });
     expect(second?.path).toBe("README.md");
-    expect(splitSearchPath("README.md")).toEqual({
-      name: "README.md",
-      folder: "",
-    });
+    expect(splitSearchPath("README.md")).toEqual({ name: "README.md", folder: "" });
   });
 
   it("builds highlighted segments for multiple matches and empty matches", () => {
@@ -88,27 +90,11 @@ describe("workspace search results", () => {
       linePart("a.md", 1, "foo foo", [
         match(0, "foo", 0),
         match(4, "foo", 4),
-        {
-          column: 7,
-          length: 0,
-          fingerprint: searchFingerprint(""),
-          endLine: 1,
-          endLineFingerprint: searchFingerprint("foo foo"),
-          startsAtDocumentStart: false,
-          startsAtLineStart: false,
-          endsAtDocumentEnd: false,
-          endsAtLineEnd: false,
-          highlightStart: 7,
-          highlightEnd: 7,
-        },
+        zeroWidthMatch(7, 1, "foo foo", false),
       ]),
     )!;
     expect(
-      line.segments.map((segment) => [
-        segment.text,
-        segment.highlighted,
-        segment.zeroWidth,
-      ]),
+      line.segments.map((segment) => [segment.text, segment.highlighted, segment.zeroWidth]),
     ).toEqual([
       ["foo", true, false],
       [" ", false, false],
@@ -122,20 +108,14 @@ describe("workspace search results", () => {
     expect(formatSearchSummary(3, 5)).toBe("3 个文件中有 5 处结果");
     expect(
       searchErrorText(
-        new Error(
-          "workspace: invalid search pattern: error parsing regexp: missing closing ]",
-        ),
+        new Error("workspace: invalid search pattern: error parsing regexp: missing closing ]"),
       ),
     ).toBe("正则表达式无效：error parsing regexp: missing closing ]");
-    expect(searchErrorText(new Error("workspace: no folder is open"))).toBe(
-      "没有打开工作区",
-    );
+    expect(searchErrorText(new Error("workspace: no folder is open"))).toBe("没有打开工作区");
     expect(searchErrorText(new Error("workspace: folder changed"))).toBe(
       "工作区已切换，请重新搜索",
     );
-    expect(searchErrorText(new Error("workspace: read failed"))).toBe(
-      "搜索失败：read failed",
-    );
+    expect(searchErrorText(new Error("workspace: read failed"))).toBe("搜索失败：read failed");
   });
 });
 
@@ -144,18 +124,16 @@ describe("locating a result in the editor", () => {
     const line = searchLineFromPart(
       linePart("a.md", 1, "中文😀foo", [match(4, "foo", 4, 1, "中文😀foo")]),
     )!;
-    expect(locateSearchMatch("中文😀foo\nnext", line, line.matches[0]!)).toEqual(
-      {
-        from: 4,
-        to: 7,
-      },
-    );
+    expect(locateSearchMatch("中文😀foo\nnext", line, line.matches[0]!)).toEqual({
+      from: 4,
+      to: 7,
+    });
     const secondLine = searchLineFromPart(
       linePart("a.md", 2, "中文😀foo", [match(4, "foo", 4, 2, "中文😀foo")]),
     )!;
-    expect(
-      locateSearchMatch("first\n中文😀foo\nnext", secondLine, secondLine.matches[0]!),
-    ).toEqual({ from: 10, to: 13 });
+    expect(locateSearchMatch("first\n中文😀foo\nnext", secondLine, secondLine.matches[0]!)).toEqual(
+      { from: 10, to: 13 },
+    );
     expect(
       locateSearchMatch(
         "a much longer first line\n中文😀foo\nnext",
@@ -166,10 +144,10 @@ describe("locating a result in the editor", () => {
   });
 
   it("keeps an unchanged target line when earlier lines change length", () => {
-    const body = "first\nfoo here\n";
-    const part = linePart("a.md", 2, "foo here", [match(0, "foo here", 0, 2)]);
-    const line = searchLineFromPart(part)!;
-    expect(locateSearchMatch(body, line, line.matches[0]!)).toEqual({
+    const line = searchLineFromPart(
+      linePart("a.md", 2, "foo here", [match(0, "foo here", 0, 2)]),
+    )!;
+    expect(locateSearchMatch("first\nfoo here\n", line, line.matches[0]!)).toEqual({
       from: 6,
       to: 14,
     });
@@ -183,137 +161,56 @@ describe("locating a result in the editor", () => {
     const line = searchLineFromPart(
       linePart("a.md", 1, original, [match(8, "foo", 8, 1, original)]),
     )!;
-    expect(locateSearchMatch(original, line, line.matches[0]!)).toEqual({
-      from: 8,
-      to: 11,
-    });
-    expect(
-      locateSearchMatch("foo bar ", line, line.matches[0]!),
-    ).toBeNull();
+    expect(locateSearchMatch(original, line, line.matches[0]!)).toEqual({ from: 8, to: 11 });
+    expect(locateSearchMatch("foo bar ", line, line.matches[0]!)).toBeNull();
   });
 
   it("verifies the complete long match, not a bounded prefix", () => {
     const original = "a".repeat(200) + "Z";
-    const line = searchLineFromPart(
-      linePart(
-        "a.md",
-        1,
-        original,
-        [match(0, original)],
-      ),
-    )!;
-    expect(locateSearchMatch(original, line, line.matches[0]!)).toEqual({
-      from: 0,
-      to: 201,
-    });
-    expect(
-      locateSearchMatch("a".repeat(200) + "Y", line, line.matches[0]!),
-    ).toBeNull();
-    expect(
-      locateSearchMatch("a".repeat(200) + "Z\nrest", line, line.matches[0]!),
-    ).not.toBeNull();
+    const line = searchLineFromPart(linePart("a.md", 1, original, [match(0, original)]))!;
+    expect(locateSearchMatch(original, line, line.matches[0]!)).toEqual({ from: 0, to: 201 });
+    expect(locateSearchMatch("a".repeat(200) + "Y", line, line.matches[0]!)).toBeNull();
+    expect(locateSearchMatch("a".repeat(200) + "Z\nrest", line, line.matches[0]!)).not.toBeNull();
   });
 
   it("supports matches that continue across lines and rejects changed tails", () => {
     const original = "foo\nbar";
-    const crossLine: SearchMatch = {
-      column: 0,
-      length: 7,
-      fingerprint: searchFingerprint(original),
-      endLine: 2,
-      endLineFingerprint: searchFingerprint("bar"),
+    const crossLine = match(0, original, 0, 2, "bar", {
       startsAtDocumentStart: true,
       startsAtLineStart: true,
       endsAtDocumentEnd: true,
       endsAtLineEnd: true,
-      highlightStart: 0,
       highlightEnd: 3,
-    };
-    const line = searchLineFromPart(
-      linePart("a.md", 1, "foo", [crossLine]),
-    )!;
-    expect(locateSearchMatch(original, line, crossLine)).toEqual({
-      from: 0,
-      to: 7,
     });
+    const line = searchLineFromPart(linePart("a.md", 1, "foo", [crossLine]))!;
+    expect(locateSearchMatch(original, line, crossLine)).toEqual({ from: 0, to: 7 });
     expect(locateSearchMatch("foo\nbaz", line, crossLine)).toBeNull();
     expect(locateSearchMatch("foo\nbarx", line, crossLine)).toBeNull();
   });
 
   it("preserves document-end and line-end anchor semantics", () => {
-    const anchored: SearchMatch = {
-      column: 0,
-      length: 3,
-      fingerprint: searchFingerprint("foo"),
-      endLine: 1,
-      endLineFingerprint: searchFingerprint("foo"),
+    const anchored = match(0, "foo", 0, 1, "foo", {
       startsAtDocumentStart: true,
       startsAtLineStart: true,
       endsAtDocumentEnd: true,
       endsAtLineEnd: true,
-      highlightStart: 0,
-      highlightEnd: 3,
-    };
-    const line = searchLineFromPart(
-      linePart("a.md", 1, "foo", [anchored]),
-    )!;
-    expect(locateSearchMatch("foo", line, anchored)).toEqual({
-      from: 0,
-      to: 3,
     });
+    const line = searchLineFromPart(linePart("a.md", 1, "foo", [anchored]))!;
+    expect(locateSearchMatch("foo", line, anchored)).toEqual({ from: 0, to: 3 });
     expect(locateSearchMatch("foo\n", line, anchored)).toBeNull();
     expect(locateSearchMatch("foo\nrest", line, anchored)).toBeNull();
   });
 
   it("relocates a zero-width match after earlier line lengths change", () => {
-    const original = "a\nabc";
-    const line = searchLineFromPart(
-      linePart("a.md", 2, "abc", [
-        {
-          column: 3,
-          length: 0,
-          fingerprint: searchFingerprint(""),
-          endLine: 2,
-          endLineFingerprint: searchFingerprint("abc"),
-          startsAtDocumentStart: false,
-          startsAtLineStart: false,
-          endsAtDocumentEnd: true,
-          endsAtLineEnd: true,
-          highlightStart: 3,
-          highlightEnd: 3,
-        },
-      ]),
-    )!;
-    expect(locateSearchMatch(original, line, line.matches[0]!)).toEqual({
-      from: 5,
-      to: 5,
-    });
-    expect(
-      locateSearchMatch("prefix\nabc", line, line.matches[0]!),
-    ).toEqual({ from: 10, to: 10 });
+    const line = searchLineFromPart(linePart("a.md", 2, "abc", [zeroWidthMatch(3, 2, "abc")]))!;
+    expect(locateSearchMatch("a\nabc", line, line.matches[0]!)).toEqual({ from: 5, to: 5 });
+    expect(locateSearchMatch("prefix\nabc", line, line.matches[0]!)).toEqual({ from: 10, to: 10 });
     expect(locateSearchMatch("prefix\nabcd", line, line.matches[0]!)).toBeNull();
   });
 
   it("rejects a zero-width result when the full line fingerprint changed", () => {
-    const line = searchLineFromPart(
-      linePart("a.md", 1, "abc", [
-        {
-          column: 3,
-          length: 0,
-          fingerprint: searchFingerprint(""),
-          endLine: 1,
-          endLineFingerprint: searchFingerprint("abc"),
-          startsAtDocumentStart: false,
-          startsAtLineStart: false,
-          endsAtDocumentEnd: true,
-          endsAtLineEnd: true,
-          highlightStart: 3,
-          highlightEnd: 3,
-        },
-      ]),
-    )!;
+    const line = searchLineFromPart(linePart("a.md", 1, "abc", [zeroWidthMatch(3, 1, "abc")]))!;
     expect(locateSearchMatch("abc", line, line.matches[0]!)).not.toBeNull();
     expect(locateSearchMatch("abcd", line, line.matches[0]!)).toBeNull();
   });
 });
-

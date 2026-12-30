@@ -2,41 +2,25 @@ import type { AppPlatform } from "../app/platform";
 import type { CommandDefinition, CommandKeyBinding } from "./types";
 
 export interface ParsedKeyBinding {
-  readonly rawKey: string;
-  readonly key: string;
-  readonly meta: boolean;
-  readonly ctrl: boolean;
-  readonly alt: boolean;
-  readonly shift: boolean;
-  readonly mod: boolean;
+  readonly rawKey: string; readonly key: string;
+  readonly meta: boolean; readonly ctrl: boolean; readonly alt: boolean; readonly shift: boolean; readonly mod: boolean;
 }
 
-export function resolveKeyBinding(
-  binding: CommandKeyBinding,
-  platform: AppPlatform,
-): string | null {
-  if (platform === "macos") return binding.mac ?? binding.key ?? null;
-  if (platform === "windows") return binding.win ?? binding.key ?? null;
-  return binding.linux ?? binding.key ?? null;
-}
+export const resolveKeyBinding = (b: CommandKeyBinding, platform: AppPlatform): string | null =>
+  platform === "macos" ? (b.mac ?? b.key ?? null) : ((platform === "windows" ? b.win : b.linux) ?? b.key ?? null);
 
-export function canonicalKeyName(name: string): string {
-  let value = name;
-  if (value === "Space") value = " ";
-  if (value === "Esc") value = "Escape";
-  if (value === "Del") value = "Delete";
-  if (value === "Left") value = "ArrowLeft";
-  if (value === "Right") value = "ArrowRight";
-  if (value === "Up") value = "ArrowUp";
-  if (value === "Down") value = "ArrowDown";
-  return value.toLowerCase();
-}
+const CANONICAL_KEYS: Readonly<Record<string, string>> = {
+  Space: " ", Esc: "Escape", Del: "Delete", Left: "ArrowLeft", Right: "ArrowRight", Up: "ArrowUp", Down: "ArrowDown",
+};
+export const canonicalKeyName = (name: string): string => (CANONICAL_KEYS[name] ?? name).toLowerCase();
 
-export function parseKeyString(
-  raw: string,
-  platform: AppPlatform,
-  options: { allowShortModifiers?: boolean } = {},
-): ParsedKeyBinding | null {
+type ModifierKind = "meta" | "alt" | "ctrl" | "shift" | "mod";
+const MODIFIER_NAMES: Readonly<Record<string, ModifierKind>> = {
+  cmd: "meta", meta: "meta", alt: "alt", option: "alt", ctrl: "ctrl", control: "ctrl", shift: "shift", mod: "mod",
+};
+const SHORT_MODIFIERS: Readonly<Record<string, Exclude<ModifierKind, "mod">>> = { m: "meta", a: "alt", c: "ctrl", s: "shift" };
+
+export function parseKeyString(raw: string, platform: AppPlatform, options: { allowShortModifiers?: boolean } = {}): ParsedKeyBinding | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const parts = trimmed.split(/-(?!$)/);
@@ -44,71 +28,18 @@ export function parseKeyString(
   if (!rawKey) return null;
 
   const allowShort = options.allowShortModifiers ?? true;
-  let meta = false;
-  let ctrl = false;
-  let alt = false;
-  let shift = false;
-  let mod = false;
+  const flags = { meta: false, ctrl: false, alt: false, shift: false, mod: false };
   for (const part of parts) {
-    switch (part.toLowerCase()) {
-      case "cmd":
-      case "meta":
-        meta = true;
-        break;
-      case "m":
-        if (!allowShort) return null;
-        meta = true;
-        break;
-      case "alt":
-      case "option":
-        alt = true;
-        break;
-      case "a":
-        if (!allowShort) return null;
-        alt = true;
-        break;
-      case "ctrl":
-      case "control":
-        ctrl = true;
-        break;
-      case "c":
-        if (!allowShort) return null;
-        ctrl = true;
-        break;
-      case "shift":
-        shift = true;
-        break;
-      case "s":
-        if (!allowShort) return null;
-        shift = true;
-        break;
-      case "mod":
-        mod = true;
-        if (platform === "macos") {
-          meta = true;
-        } else {
-          ctrl = true;
-        }
-        break;
-      default:
-        return null;
-    }
+    const lower = part.toLowerCase();
+    const kind = MODIFIER_NAMES[lower] ?? (allowShort ? SHORT_MODIFIERS[lower] : undefined);
+    if (!kind) return null;
+    if (kind === "mod") { flags.mod = true; flags[platform === "macos" ? "meta" : "ctrl"] = true; }
+    else flags[kind] = true;
   }
-  return {
-    rawKey,
-    key: canonicalKeyName(rawKey),
-    meta,
-    ctrl,
-    alt,
-    shift,
-    mod,
-  };
+  return { rawKey, key: canonicalKeyName(rawKey), ...flags };
 }
 
-export function parseKeyBinding(
-  binding: CommandKeyBinding,
-  platform: AppPlatform,
-): ParsedKeyBinding | null {
+export function parseKeyBinding(binding: CommandKeyBinding, platform: AppPlatform): ParsedKeyBinding | null {
   const resolved = resolveKeyBinding(binding, platform);
   return resolved ? parseKeyString(resolved, platform) : null;
 }
@@ -116,313 +47,140 @@ export function parseKeyBinding(
 let overrides: Readonly<Record<string, string>> = {};
 let observe = () => {};
 
-export function setCommandKeybindings(
-  value: Readonly<Record<string, string>>,
-  onRead: () => void = () => {},
-) {
+export function setCommandKeybindings(value: Readonly<Record<string, string>>, onRead: () => void = () => {}) {
   overrides = { ...value };
   observe = onRead;
 }
-export function commandBindings(
-  command: CommandDefinition,
-): readonly CommandKeyBinding[] {
+
+const bindingsForMap = (cmd: CommandDefinition, map: Readonly<Record<string, string>>): readonly CommandKeyBinding[] => {
+  const v = map[cmd.id];
+  return v === undefined ? (cmd.keys ?? []) : v === "" ? [] : [{ key: v }];
+};
+
+export function commandBindings(command: CommandDefinition): readonly CommandKeyBinding[] {
   observe();
-  const value = overrides[command.id];
-  return value === undefined
-    ? (command.keys ?? [])
-    : value === ""
-      ? []
-      : [{ key: value }];
+  return bindingsForMap(command, overrides);
 }
-const fixedCommands = new Set([
-  "app.settings",
-  "tab.close",
-  "tab.next",
-  "tab.previous",
-]);
+
+const fixedCommands = new Set(["app.settings", "tab.close", "tab.next", "tab.previous"]);
 const CUSTOMIZABLE_KEY =
   /^(?:[a-z0-9,./;='\[\]`\\-]|F(?:[1-9]|1[0-9]|2[0-4])|Arrow(?:Up|Down|Left|Right)|Home|End|PageUp|PageDown|Space|Enter|Tab|Backspace|Delete)$/i;
 
-export function canonicalShortcut(
-  value: string,
-  platform: AppPlatform,
-): string | null {
-  const parsed = parseKeyString(value, platform, {
-    allowShortModifiers: false,
-  });
-  if (!parsed || !CUSTOMIZABLE_KEY.test(parsed.rawKey)) return null;
-  if (
-    !(parsed.meta || parsed.ctrl || parsed.alt) &&
-    !/^F\d+$/i.test(parsed.rawKey)
-  )
-    return null;
-  const parts: string[] = [];
-  if (parsed.meta) parts.push("meta");
-  if (parsed.ctrl) parts.push("ctrl");
-  if (parsed.alt) parts.push("alt");
-  if (parsed.shift) parts.push("shift");
-  parts.push(parsed.rawKey.toLowerCase());
-  return parts.join("-");
+export function canonicalShortcut(value: string, platform: AppPlatform): string | null {
+  const p = parseKeyString(value, platform, { allowShortModifiers: false });
+  if (!p || !CUSTOMIZABLE_KEY.test(p.rawKey) || (!(p.meta || p.ctrl || p.alt) && !/^F\d+$/i.test(p.rawKey))) return null;
+  return [p.meta && "meta", p.ctrl && "ctrl", p.alt && "alt", p.shift && "shift", p.rawKey.toLowerCase()].filter(Boolean).join("-");
 }
-export type KeybindingInspection =
+
+type KeybindingInspection =
   | { readonly kind: "ok" }
   | { readonly kind: "error"; readonly message: string }
-  | {
-      readonly kind: "conflict";
-      readonly owners: readonly CommandDefinition[];
-      readonly replaceable: boolean;
-    };
+  | { readonly kind: "conflict"; readonly owners: readonly CommandDefinition[]; readonly replaceable: boolean };
 
-const CODE_TO_KEY: Readonly<Record<string, string>> = {
-  Minus: "-",
-  Equal: "=",
-  BracketLeft: "[",
-  BracketRight: "]",
-  Backslash: "\\",
-  Semicolon: ";",
-  Quote: "'",
-  Comma: ",",
-  Period: ".",
-  Slash: "/",
-  Backquote: "`",
-  Space: "Space",
+const PHYSICAL_CODE_KEYS: Readonly<Record<string, string>> = {
+  Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\", IntlBackslash: "\\",
+  Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/", Backquote: "`", Space: "Space",
+  Enter: "Enter", NumpadEnter: "Enter", Tab: "Tab", Backspace: "Backspace", Delete: "Delete",
+  Insert: "Insert", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown",
+  ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", Escape: "Escape",
 };
 
-export const BARE_MODIFIER_KEYS: ReadonlySet<string> = new Set([
-  "Shift",
-  "Control",
-  "Alt",
-  "Meta",
-  "OS",
-  "AltGraph",
-  "CapsLock",
-  "Dead",
-  "Process",
-]);
-
-function eventKeySegment(event: KeyboardEvent): string | null {
-  if (BARE_MODIFIER_KEYS.has(event.key)) return null;
-  if (event.key === " ") return "Space";
-  if (event.key.length > 1 && CUSTOMIZABLE_KEY.test(event.key)) {
-    return event.key;
-  }
-  if (event.key.length === 1 && CUSTOMIZABLE_KEY.test(event.key)) {
-    return event.key.toLowerCase();
-  }
-  if (/^Key[A-Z]$/.test(event.code)) return event.code.slice(3).toLowerCase();
-  if (/^Digit[0-9]$/.test(event.code)) return event.code.slice(5);
-  if (event.code in CODE_TO_KEY) return CODE_TO_KEY[event.code]!;
-  return null;
+export function keyFromPhysicalCode(code: string): string | null {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  return /^F([1-9]|1[0-9]|2[0-4])$/.test(code) ? code : (PHYSICAL_CODE_KEYS[code] ?? null);
 }
 
-export function keyboardEventToKeybinding(
-  event: KeyboardEvent,
-  platform: AppPlatform,
-): string | null {
+export const BARE_MODIFIER_KEYS: ReadonlySet<string> = new Set([
+  "Shift", "Control", "Alt", "Meta", "OS", "AltGraph", "CapsLock", "Dead", "Process",
+]);
+const CODE_TO_RECORDABLE = new Set(["Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash", "Backquote", "Space"]);
+
+function eventKeySegment(e: KeyboardEvent): string | null {
+  if (BARE_MODIFIER_KEYS.has(e.key)) return null;
+  if (e.key === " ") return "Space";
+  if (CUSTOMIZABLE_KEY.test(e.key)) return e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  return /^(?:Key[A-Z]|Digit[0-9])$/.test(e.code) || CODE_TO_RECORDABLE.has(e.code) ? keyFromPhysicalCode(e.code) : null;
+}
+
+export function keyboardEventToKeybinding(event: KeyboardEvent, platform: AppPlatform): string | null {
   if (event.isComposing || event.keyCode === 229) return null;
   const key = eventKeySegment(event);
   if (key === null) return null;
-
-  const parts: string[] = [];
-  if (platform === "macos") {
-    if (event.metaKey) parts.push("Mod");
-    if (event.ctrlKey) parts.push("Ctrl");
-  } else {
-    if (event.ctrlKey) parts.push("Mod");
-    if (event.metaKey) parts.push("Meta");
-  }
-  if (event.altKey) parts.push("Alt");
-  if (event.shiftKey) parts.push("Shift");
-  parts.push(key);
-
-  const candidate = parts.join("-");
+  const mac = platform === "macos";
+  const candidate = [
+    (mac ? event.metaKey : event.ctrlKey) && "Mod",
+    (mac ? event.ctrlKey : event.metaKey) && (mac ? "Ctrl" : "Meta"),
+    event.altKey && "Alt",
+    event.shiftKey && "Shift",
+    key,
+  ].filter(Boolean).join("-");
   return canonicalShortcut(candidate, platform) === null ? null : candidate;
 }
 
-function collectConflictingOwners(
-  command: CommandDefinition,
-  canonical: string,
-  values: Record<string, string>,
-  commands: readonly CommandDefinition[],
-  platform: AppPlatform,
-): CommandDefinition[] {
-  const owners: CommandDefinition[] = [];
-  for (const other of commands) {
-    if (
-      other.id === command.id ||
-      (other.scope !== command.scope &&
-        other.scope !== "app" &&
-        command.scope !== "app")
-    ) {
-      continue;
-    }
-    const custom = values[other.id];
-    const bindings =
-      custom === undefined
-        ? (other.keys ?? [])
-        : custom === ""
-          ? []
-          : [{ key: custom }];
-    if (
-      bindings.some(
-        (binding) =>
-          canonicalShortcut(
-            resolveKeyBinding(binding, platform) ?? "",
-            platform,
-          ) === canonical,
-      )
-    ) {
-      owners.push(other);
-    }
-  }
-  return owners;
-}
+const collectConflictingOwners = (cmd: CommandDefinition, canonical: string, values: Record<string, string>, commands: readonly CommandDefinition[], platform: AppPlatform) =>
+  commands.filter((o) =>
+    o.id !== cmd.id && (o.scope === cmd.scope || o.scope === "app" || cmd.scope === "app") &&
+    bindingsForMap(o, values).some((b) => canonicalShortcut(resolveKeyBinding(b, platform) ?? "", platform) === canonical),
+  );
 
-export function inspectKeybinding(
-  id: string,
-  value: string,
-  values: Record<string, string>,
-  commands: readonly CommandDefinition[],
-  platform: AppPlatform,
-): KeybindingInspection {
-  const command = commands.find((item) => item.id === id);
+export function inspectKeybinding(id: string, value: string, values: Record<string, string>, commands: readonly CommandDefinition[], platform: AppPlatform): KeybindingInspection {
+  const command = commands.find((c) => c.id === id);
   if (!command) return { kind: "error", message: "未知命令" };
-  if (fixedCommands.has(id)) {
-    return { kind: "error", message: "设置入口与标签页导航保留默认快捷键" };
-  }
+  if (fixedCommands.has(id)) return { kind: "error", message: "设置入口与标签页导航保留默认快捷键" };
   if (value.trim() === "") return { kind: "ok" };
-  const parsed = parseKeyString(value, platform, {
-    allowShortModifiers: false,
-  });
+  const parsed = parseKeyString(value, platform, { allowShortModifiers: false });
   const canonical = canonicalShortcut(value, platform);
-  if (canonical === null || parsed === null) {
-    return {
-      kind: "error",
-      message: "请按下带修饰键的组合键（如 ⌘/Ctrl 搭配字母或功能键）",
-    };
+  if (!canonical || !parsed) return { kind: "error", message: "请按下带修饰键的组合键（如 ⌘/Ctrl 搭配字母或功能键）" };
+  const isFn = /^F\d+$/i.test(parsed.rawKey);
+  if (platform === "macos" && parsed.alt && !parsed.meta && !parsed.ctrl && !isFn) {
+    return { kind: "error", message: "macOS 上单独使用 Option 会输入字符，请同时搭配 ⌘ 或 ⌃" };
   }
-  const isFunctionKey = /^F\d+$/i.test(parsed.rawKey);
-  if (
-    platform === "macos" &&
-    parsed.alt &&
-    !parsed.meta &&
-    !parsed.ctrl &&
-    !isFunctionKey
-  ) {
-    return {
-      kind: "error",
-      message: "macOS 上单独使用 Option 会输入字符，请同时搭配 ⌘ 或 ⌃",
-    };
-  }
-  if (
-    platform !== "macos" &&
-    parsed.ctrl &&
-    parsed.alt &&
-    !parsed.meta &&
-    !isFunctionKey
-  ) {
-    return {
-      kind: "error",
-      message: "Windows 与 Linux 上 Ctrl+Alt 可能与 AltGr 冲突，请换用其他组合",
-    };
+  if (platform !== "macos" && parsed.ctrl && parsed.alt && !parsed.meta && !isFn) {
+    return { kind: "error", message: "Windows 与 Linux 上 Ctrl+Alt 可能与 AltGr 冲突，请换用其他组合" };
   }
   const primary = platform === "macos" ? "meta" : "ctrl";
-  const reservedKeys =
-    platform === "macos"
-      ? ["c", "x", "v", "a", ",", "q", "h", "m"]
-      : ["c", "x", "v", "a", ","];
-  if (
-    reservedKeys.some((key) => canonical === `${primary}-${key}`) ||
-    /^(?:alt|meta)-tab$/.test(canonical)
-  ) {
+  const reserved = platform === "macos" ? ["c", "x", "v", "a", ",", "q", "h", "m"] : ["c", "x", "v", "a", ","];
+  if (reserved.some((k) => canonical === `${primary}-${k}`) || /^(?:alt|meta)-tab$/.test(canonical)) {
     return { kind: "error", message: "此快捷键由系统或基础文本操作保留" };
   }
-  const owners = collectConflictingOwners(
-    command,
-    canonical,
-    values,
-    commands,
-    platform,
-  );
-  if (owners.length > 0) {
-    return {
-      kind: "conflict",
-      owners,
-      replaceable: owners.every((owner) => canCustomizeCommand(owner.id)),
-    };
-  }
-  return { kind: "ok" };
+  const owners = collectConflictingOwners(command, canonical, values, commands, platform);
+  return owners.length ? { kind: "conflict", owners, replaceable: owners.every((o) => canCustomizeCommand(o.id)) } : { kind: "ok" };
 }
 
-export function findResetConflicts(
-  id: string,
-  values: Record<string, string>,
-  commands: readonly CommandDefinition[],
-  platform: AppPlatform,
-): CommandDefinition[] {
-  const command = commands.find((item) => item.id === id);
-  if (!command || !(command.keys?.length)) return [];
+export function findResetConflicts(id: string, values: Record<string, string>, commands: readonly CommandDefinition[], platform: AppPlatform): CommandDefinition[] {
+  const command = commands.find((c) => c.id === id);
+  if (!command?.keys?.length) return [];
   const nextValues = { ...values };
   delete nextValues[id];
-  const owners: CommandDefinition[] = [];
-  const seen = new Set<string>();
-  for (const binding of command.keys) {
-    const resolved = resolveKeyBinding(binding, platform);
-    if (!resolved) continue;
-    const canonical = canonicalShortcut(resolved, platform);
+  const seen = new Set<string>(), owners: CommandDefinition[] = [];
+  for (const b of command.keys) {
+    const canonical = canonicalShortcut(resolveKeyBinding(b, platform) ?? "", platform);
     if (!canonical) continue;
-    for (const owner of collectConflictingOwners(
-      command,
-      canonical,
-      nextValues,
-      commands,
-      platform,
-    )) {
-      if (!seen.has(owner.id)) {
-        seen.add(owner.id);
-        owners.push(owner);
-      }
+    for (const owner of collectConflictingOwners(command, canonical, nextValues, commands, platform)) {
+      if (!seen.has(owner.id)) { seen.add(owner.id); owners.push(owner); }
     }
   }
   return owners;
 }
 
-export function validateKeybinding(
-  id: string,
-  value: string,
-  values: Record<string, string>,
-  commands: readonly CommandDefinition[],
-  platform: AppPlatform,
-): string | null {
-  const result = inspectKeybinding(id, value, values, commands, platform);
-  if (result.kind === "ok") return null;
-  if (result.kind === "conflict") {
-    const names = result.owners.map((owner) => `“${owner.label}”`).join("、");
-    return `与${names}冲突`;
-  }
-  return result.message;
+export function validateKeybinding(id: string, value: string, values: Record<string, string>, commands: readonly CommandDefinition[], platform: AppPlatform): string | null {
+  const res = inspectKeybinding(id, value, values, commands, platform);
+  return res.kind === "ok" ? null : res.kind === "conflict" ? `与${res.owners.map((o) => `“${o.label}”`).join("、")}冲突` : res.message;
 }
-export function validatedKeybindings(
-  values: Record<string, string>,
-  commands: readonly CommandDefinition[],
-  platform: AppPlatform,
-) {
-  let current: Record<string, string> = {};
-  for (const [id, key] of Object.entries(values)) current[id] = key.trim();
+
+export function validatedKeybindings(values: Record<string, string>, commands: readonly CommandDefinition[], platform: AppPlatform): Record<string, string> {
+  let cur: Record<string, string> = Object.fromEntries(Object.entries(values).map(([id, k]) => [id, k.trim()]));
   for (;;) {
     const next: Record<string, string> = {};
     let removed = false;
-    for (const [id, key] of Object.entries(current)) {
-      if (validateKeybinding(id, key, current, commands, platform) === null) {
-        next[id] = key;
-      } else {
-        removed = true;
-      }
+    for (const [id, k] of Object.entries(cur)) {
+      if (validateKeybinding(id, k, cur, commands, platform) === null) next[id] = k;
+      else removed = true;
     }
     if (!removed) return next;
-    current = next;
+    cur = next;
   }
 }
-export function canCustomizeCommand(id: string) {
-  return !fixedCommands.has(id);
-}
+
+export const canCustomizeCommand = (id: string): boolean => !fixedCommands.has(id);

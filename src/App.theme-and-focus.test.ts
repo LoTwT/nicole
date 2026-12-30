@@ -1,51 +1,55 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
 import {
   appState,
-  buttons,
   dialog,
   dialogButton,
+  dispatchComposingKey,
+  dispatchKey,
   editorView,
+  endComposition,
   entry,
+  headerModeButton,
   mocks,
   mountApp,
   mountAppWithApi,
+  openConfirmedSingleFile,
   openFile,
   openFolder,
   paletteInput,
-  paletteOptions,
   pressAppShortcut,
+  pressEscape,
   pressPaletteShortcut,
   pressSidebarShortcut,
+  pressWindowKey,
   replaceEditorText,
   resizeTo,
+  runEditCommand,
+  selectPaletteOption,
   settle,
   setupAppTestHarness,
   sidebarButton,
   sidebarToggle,
+  startComposition,
   tabElements,
   tabNamed,
   themeToggle,
   treeRow,
+  triggerFolderSwitch,
   typePalette,
   withViewportWidth,
 } from "./test-app-harness";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 setupAppTestHarness();
 
 describe("theme and accessibility", () => {
   it("keeps exactly one theme toggle as the sidebar shows and hides", async () => {
     await mountApp();
-    const themeToggles = () =>
-      [
-        ...appState.host.querySelectorAll<HTMLButtonElement>(
-          'button[aria-label^="切换到"]',
-        ),
-      ];
+    const themeToggles = () => [
+      ...appState.host.querySelectorAll<HTMLButtonElement>('button[aria-label^="切换到"]'),
+    ];
     const statusToggle = () =>
       appState.host.querySelector<HTMLButtonElement>('footer button[aria-label^="切换到"]');
 
-    await settle();
     expect(appState.host.querySelector("aside")).toBeNull();
     expect(statusToggle()).not.toBeNull();
     expect(themeToggles()).toHaveLength(1);
@@ -61,58 +65,39 @@ describe("theme and accessibility", () => {
     expect(statusToggle()).not.toBeNull();
     expect(themeToggles()).toHaveLength(1);
 
-    const originalWidth = window.innerWidth;
-    try {
-      window.innerWidth = 800;
-      window.dispatchEvent(new Event("resize"));
-      await settle();
+    await withViewportWidth(800, async () => {
       expect(appState.host.querySelector("aside")).toBeNull();
       expect(statusToggle()).not.toBeNull();
       expect(themeToggles()).toHaveLength(1);
 
-      appState.host.querySelector<HTMLButtonElement>("[data-sidebar-toggle]")!.click();
+      sidebarToggle("show").click();
       await settle();
       expect(appState.host.querySelector("aside")).not.toBeNull();
       expect(statusToggle()).toBeNull();
       expect(themeToggles()).toHaveLength(1);
       expect(themeToggles()[0]!.closest("aside")).not.toBeNull();
 
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-      );
+      pressEscape();
       await settle();
       expect(appState.host.querySelector("aside")).toBeNull();
       expect(statusToggle()).not.toBeNull();
       expect(themeToggles()).toHaveLength(1);
-    } finally {
-      window.innerWidth = originalWidth;
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-    }
+    });
 
     statusToggle()!.click();
     await settle();
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(mocks.setTheme).toHaveBeenCalledWith("dark");
-    expect(
-      statusToggle()!.getAttribute("aria-label"),
-    ).toBe("切换到亮色主题");
+    expect(statusToggle()!.getAttribute("aria-label")).toBe("切换到亮色主题");
   });
 
   it("puts the only theme toggle in the status bar for a single-file tab", async () => {
     await mountApp();
-    await settle();
-    appState.pendingFiles = ["/tmp/single.md"];
-    appState.openHandler?.();
-    await settle();
-    dialogButton("只打开这个文件").click();
-    await settle();
+    await openConfirmedSingleFile();
 
     expect(appState.host.querySelector("aside")).toBeNull();
     const toggles = [
-      ...appState.host.querySelectorAll<HTMLButtonElement>(
-        'button[aria-label="切换到暗色主题"]',
-      ),
+      ...appState.host.querySelectorAll<HTMLButtonElement>('button[aria-label="切换到暗色主题"]'),
     ];
     expect(toggles).toHaveLength(1);
     expect(toggles[0]!.closest("footer")).not.toBeNull();
@@ -121,11 +106,9 @@ describe("theme and accessibility", () => {
 
   it("keeps the sidebar theme toggle on a non-Markdown placeholder", async () => {
     await mountApp();
-    appState.tree = [
-      entry("manual.pdf", "manual.pdf", { isMarkdown: false, size: 2048 }),
-    ];
+    appState.tree = [entry("manual.pdf", "manual.pdf", { isMarkdown: false, size: 2048 })];
     await openFolder();
-    appState.host.querySelector<HTMLElement>('[data-tree-path="manual.pdf"]')!.click();
+    treeRow("manual.pdf").click();
     await settle();
     expect(appState.host.textContent).toContain("无法预览此类型的文件");
     expect(
@@ -163,14 +146,7 @@ describe("theme and accessibility", () => {
   it("toggles the sidebar with Ctrl+Cmd+S instead of saving", async () => {
     await mountApp();
     await openFile();
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "s",
-        ctrlKey: true,
-        metaKey: true,
-        bubbles: true,
-      }),
-    );
+    pressSidebarShortcut();
     await settle();
     expect(appState.host.querySelector("aside")).toBeNull();
     expect(mocks.writeFile).not.toHaveBeenCalled();
@@ -178,26 +154,12 @@ describe("theme and accessibility", () => {
 
   it("dispatches open-folder and new-file from the registry", async () => {
     await mountApp();
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "o",
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressAppShortcut("o");
     await settle();
     expect(mocks.pickFolder).toHaveBeenCalledOnce();
     expect(mocks.openFolder).toHaveBeenCalledWith("/notes");
 
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "n",
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressAppShortcut("n");
     await settle();
     expect(
       appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]'),
@@ -208,14 +170,7 @@ describe("theme and accessibility", () => {
     await mountApp();
     await openFile();
     replaceEditorText("# Saved now\n");
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "s",
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressAppShortcut("s");
     await settle();
     expect(mocks.writeFile).toHaveBeenCalledWith("a.md", "# Saved now\n", 1);
   });
@@ -223,49 +178,22 @@ describe("theme and accessibility", () => {
   it("switches modes with registry shortcuts", async () => {
     await mountApp();
     await openFile();
-    const press = (key: string) =>
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key,
-          ctrlKey: true,
-          metaKey: true,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
 
-    press("2");
+    pressWindowKey({ key: "2", ctrlKey: true, metaKey: true });
     await settle();
-    expect(
-      buttons("沉浸").find((item) => item.closest("header"))?.getAttribute(
-        "aria-pressed",
-      ),
-    ).toBe("true");
+    expect(headerModeButton("沉浸").getAttribute("aria-pressed")).toBe("true");
 
-    press("3");
+    pressWindowKey({ key: "3", ctrlKey: true, metaKey: true });
     await settle();
-    expect(
-      buttons("源码").find((item) => item.closest("header"))?.getAttribute(
-        "aria-pressed",
-      ),
-    ).toBe("true");
+    expect(headerModeButton("源码").getAttribute("aria-pressed")).toBe("true");
   });
 
   it("does not run editor shortcuts while the file tree has focus", async () => {
     await mountApp();
     await openFile();
-    const row = appState.host.querySelector<HTMLElement>('[data-tree-path="a.md"]');
-    expect(row).not.toBeNull();
-    row!.focus();
-    row!.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "b",
-        code: "KeyB",
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    const row = treeRow("a.md");
+    row.focus();
+    dispatchKey(row, "b", { code: "KeyB", metaKey: true });
     await settle();
     expect(editorView().state.doc.toString()).toBe("# A\n");
   });
@@ -273,14 +201,7 @@ describe("theme and accessibility", () => {
   it("opens the settings tab from Mod-, without an editor command", async () => {
     await mountApp();
     await openFile();
-    const settings = new KeyboardEvent("keydown", {
-      key: ",",
-      code: "Comma",
-      metaKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    window.dispatchEvent(settings);
+    const settings = pressWindowKey({ key: ",", code: "Comma", metaKey: true });
     await settle();
     expect(settings.defaultPrevented).toBe(true);
     expect(tabNamed("设置")).toBeTruthy();
@@ -289,7 +210,6 @@ describe("theme and accessibility", () => {
 
   it("swallows tab shortcuts when their commands cannot run", async () => {
     await mountApp();
-    await settle();
     const startClose = pressAppShortcut("w");
     const startReopen = pressAppShortcut("T", true);
     await settle();
@@ -301,50 +221,30 @@ describe("theme and accessibility", () => {
     const emptyClose = pressAppShortcut("w");
     await settle();
     expect(emptyClose.defaultPrevented).toBe(true);
-    expect(appState.host.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    expect(tabElements()).toHaveLength(0);
   });
 
   it("ignores Escape during composition when the sidebar is an overlay", async () => {
     await mountApp();
     await openFile();
-    const originalWidth = window.innerWidth;
-    try {
-      window.innerWidth = 800;
-      window.dispatchEvent(new Event("resize"));
-      await settle();
+    await withViewportWidth(800, async () => {
       expect(appState.host.querySelector("aside")).toBeNull();
-
-      appState.host.querySelector<HTMLButtonElement>("[data-sidebar-toggle]")!.click();
+      sidebarToggle("show").click();
       await settle();
       expect(appState.host.querySelector("aside")).not.toBeNull();
 
-      const escape = new KeyboardEvent("keydown", {
-        key: "Escape",
-        code: "Escape",
-        isComposing: true,
-        bubbles: true,
-        cancelable: true,
-      });
-      window.dispatchEvent(escape);
+      const escape = dispatchComposingKey(window, "Escape", { isComposing: true });
       await settle();
       expect(appState.host.querySelector("aside")).not.toBeNull();
       expect(escape.defaultPrevented).toBe(false);
-    } finally {
-      window.innerWidth = originalWidth;
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-    }
+    });
   });
 
   it("keeps the overlay sidebar beneath a dialog and restores focus after cancel", async () => {
     await mountApp();
     await openFile();
-    const originalWidth = window.innerWidth;
-    try {
-      window.innerWidth = 800;
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-      appState.host.querySelector<HTMLButtonElement>("[data-sidebar-toggle]")!.click();
+    await withViewportWidth(800, async () => {
+      sidebarToggle("show").click();
       await settle();
       const switchFolder = sidebarButton("切换文件夹");
       switchFolder.focus();
@@ -362,40 +262,19 @@ describe("theme and accessibility", () => {
       await settle();
       expect(appState.host.querySelector("aside")).toBe(aside);
       expect(document.activeElement).toBe(switchFolder);
-    } finally {
-      window.innerWidth = originalWidth;
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-    }
+    });
   });
 
   it("restores focus to the file tree after cancelling folder deletion", async () => {
     await mountApp();
     appState.tree = [entry("old", "old", { isDir: true })];
-    mocks.listDirectory.mockImplementation(async (path: string) => ({
-      path,
-      entries: path === "." ? appState.tree : [],
-    }));
     await openFolder();
-    const originalWidth = window.innerWidth;
-    try {
-      window.innerWidth = 800;
-      window.dispatchEvent(new Event("resize"));
+    await withViewportWidth(800, async () => {
+      sidebarToggle("show").click();
       await settle();
-      appState.host.querySelector<HTMLButtonElement>("[data-sidebar-toggle]")!.click();
-      await settle();
-      const row = appState.host.querySelector<HTMLElement>('[data-tree-path="old"]');
-      expect(row).not.toBeNull();
-      row!.focus();
-      row!.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Backspace",
-          code: "Backspace",
-          metaKey: true,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      const row = treeRow("old");
+      row.focus();
+      dispatchKey(row, "Backspace", { code: "Backspace", metaKey: true });
       await settle();
       expect(dialog()).not.toBeNull();
       expect(appState.host.querySelector("aside")).not.toBeNull();
@@ -405,33 +284,20 @@ describe("theme and accessibility", () => {
       await settle();
       expect(appState.host.querySelector("aside")).not.toBeNull();
       expect(document.activeElement).toBe(row);
-    } finally {
-      window.innerWidth = originalWidth;
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-    }
+    });
   });
 
   it("ignores app shortcuts while a dialog is open", async () => {
     await mountApp();
     await openFile();
-    mocks.pickFolder.mockResolvedValue({ path: "/second", canceled: false });
-    sidebarButton("切换文件夹").click();
-    await settle();
+    await triggerFolderSwitch("/second");
     expect(dialog()).not.toBeNull();
-    expect(appState.host.querySelectorAll('[role="tab"]').length).toBe(1);
+    expect(tabElements()).toHaveLength(1);
 
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "w",
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressAppShortcut("w");
     await settle();
     expect(dialog()).not.toBeNull();
-    expect(appState.host.querySelectorAll('[role="tab"]').length).toBe(1);
+    expect(tabElements()).toHaveLength(1);
     expect(editorView().state.doc.toString()).toBe("# A\n");
   });
 
@@ -446,16 +312,9 @@ describe("theme and accessibility", () => {
     await mountApp();
     await openFile();
 
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "w",
-        ctrlKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressWindowKey({ key: "w", ctrlKey: true });
     await settle();
-    expect(tabElements().length).toBe(0);
+    expect(tabElements()).toHaveLength(0);
     expect(appState.host.querySelector("aside")).not.toBeNull();
   });
 
@@ -465,28 +324,15 @@ describe("theme and accessibility", () => {
     const view = editorView();
     view.focus();
     view.dispatch({ changes: { from: view.state.doc.length, insert: "!" } });
-    window.dispatchEvent(
-      new CustomEvent("nicole:edit-command", { detail: "undo" }),
-    );
-    await settle();
+    await runEditCommand("undo");
     expect(view.state.doc.toString()).toBe("# A\n");
 
     view.dispatch({ changes: { from: view.state.doc.length, insert: "!" } });
-    view.contentDOM.dispatchEvent(
-      new CompositionEvent("compositionstart", { bubbles: true }),
-    );
-    window.dispatchEvent(
-      new CustomEvent("nicole:edit-command", { detail: "undo" }),
-    );
-    await settle();
+    startComposition(view.contentDOM);
+    await runEditCommand("undo");
     expect(view.state.doc.toString()).toBe("# A\n!");
-    view.contentDOM.dispatchEvent(
-      new CompositionEvent("compositionend", { bubbles: true }),
-    );
-    window.dispatchEvent(
-      new CustomEvent("nicole:edit-command", { detail: "undo" }),
-    );
-    await settle();
+    endComposition(view.contentDOM);
+    await runEditCommand("undo");
     expect(view.state.doc.toString()).toBe("# A\n");
   });
 
@@ -495,21 +341,25 @@ describe("theme and accessibility", () => {
     await openFile();
     const tree = appState.host.querySelector('[role="tree"]');
     expect(tree).not.toBeNull();
-    expect(tree?.querySelectorAll('[role="treeitem"]').length).toBe(1);
-    const sidebarButton = appState.host.querySelector<HTMLButtonElement>(
-      'button[aria-label^="隐藏侧栏"]',
-    );
-    expect(sidebarButton).not.toBeNull();
-    expect(sidebarButton?.getAttribute("aria-label")).toContain("⌃⌘S");
-    const themeButton = appState.host.querySelector<HTMLButtonElement>(
-      'button[aria-label^="切换到"]',
-    );
-    expect(themeButton).not.toBeNull();
+    expect(tree?.querySelectorAll('[role="treeitem"]')).toHaveLength(1);
+    const hideBtn = appState.host.querySelector<HTMLButtonElement>('button[aria-label^="隐藏侧栏"]');
+    expect(hideBtn).not.toBeNull();
+    expect(hideBtn?.getAttribute("aria-label")).toContain("⌃⌘S");
+    expect(
+      appState.host.querySelector<HTMLButtonElement>('button[aria-label^="切换到"]'),
+    ).not.toBeNull();
   });
 });
 
 describe("sidebar focus", () => {
   beforeEach(mountApp);
+
+  async function openOverlaySidebar(focusTarget: "tree" | "theme" | "none" = "tree") {
+    pressSidebarShortcut();
+    await settle();
+    if (focusTarget === "tree") treeRow("a.md").focus();
+    else if (focusTarget === "theme") themeToggle("sidebar").focus();
+  }
 
   it("swaps focus between the theme toggles as the sidebar shows and hides", async () => {
     await openFile();
@@ -565,10 +415,7 @@ describe("sidebar focus", () => {
     expect(document.activeElement).toBe(paletteInput());
     typePalette("显示或隐藏侧栏");
     await settle();
-    paletteOptions()
-      .find((option) => option.textContent?.includes("显示或隐藏侧栏"))!
-      .click();
-    await settle();
+    await selectPaletteOption("显示或隐藏侧栏");
     expect(appState.host.querySelector("aside")).toBeNull();
     expect(document.activeElement).toBe(sidebarToggle("show"));
   });
@@ -578,20 +425,12 @@ describe("sidebar focus", () => {
     const view = editorView();
     view.focus();
     await withViewportWidth(800, async () => {
-      pressSidebarShortcut();
-      await settle();
+      await openOverlaySidebar();
       expect(
         appState.host.querySelector("aside")?.classList.contains("sidebar--overlay"),
       ).toBe(true);
 
-      treeRow("a.md").focus();
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      pressEscape();
       await settle();
       expect(appState.host.querySelector("aside")).toBeNull();
       expect(document.activeElement).toBe(view.contentDOM);
@@ -603,10 +442,7 @@ describe("sidebar focus", () => {
     const view = editorView();
     view.focus();
     await withViewportWidth(800, async () => {
-      pressSidebarShortcut();
-      await settle();
-      treeRow("a.md").focus();
-
+      await openOverlaySidebar();
       appState.host
         .querySelector("[data-editor-host]")!
         .dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
@@ -620,17 +456,9 @@ describe("sidebar focus", () => {
     await openFile();
     await withViewportWidth(800, async () => {
       (document.activeElement as HTMLElement | null)?.blur();
-      pressSidebarShortcut();
-      await settle();
-      treeRow("a.md").focus();
+      await openOverlaySidebar();
 
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      pressEscape();
       await settle();
       expect(document.activeElement).toBe(sidebarToggle("show"));
     });
@@ -640,9 +468,7 @@ describe("sidebar focus", () => {
     await openFile();
     await withViewportWidth(800, async () => {
       (document.activeElement as HTMLElement | null)?.blur();
-      pressSidebarShortcut();
-      await settle();
-      treeRow("a.md").focus();
+      await openOverlaySidebar();
 
       appState.host
         .querySelector("[data-editor-host]")!
@@ -714,18 +540,11 @@ describe("sidebar focus", () => {
     const view = editorView();
     view.focus();
     await withViewportWidth(800, async () => {
-      pressSidebarShortcut();
-      await settle();
+      await openOverlaySidebar("none");
       await resizeTo(1024);
       expect(appState.host.querySelector("aside")).not.toBeNull();
 
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      pressEscape();
       await settle();
       expect(appState.host.querySelector("aside")).not.toBeNull();
       expect(document.activeElement).toBe(view.contentDOM);
@@ -740,11 +559,9 @@ describe("sidebar focus", () => {
 
   it("leaves focus alone when Escape clears a leftover overlay flag in a wide window", async () => {
     await openFile();
-    const view = editorView();
-    view.focus();
+    editorView().focus();
     await withViewportWidth(800, async () => {
-      pressSidebarShortcut();
-      await settle();
+      await openOverlaySidebar("none");
       expect(
         appState.host.querySelector("aside")?.classList.contains("sidebar--overlay"),
       ).toBe(true);
@@ -754,13 +571,7 @@ describe("sidebar focus", () => {
       (document.activeElement as HTMLElement | null)?.blur();
       expect(document.activeElement).toBe(document.body);
 
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      pressEscape();
       await settle();
       expect(appState.host.querySelector("aside")).not.toBeNull();
       expect(document.activeElement).toBe(document.body);
@@ -774,18 +585,10 @@ describe("sidebar focus", () => {
   it("does not keep a dismissal target when the overlay reopens in the same tick", async () => {
     await openFile();
     await withViewportWidth(800, async () => {
-      pressSidebarShortcut();
-      await settle();
+      await openOverlaySidebar();
       const row = treeRow("a.md");
-      row.focus();
 
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      pressEscape();
       pressSidebarShortcut();
       await settle();
       expect(appState.host.querySelector("aside")).not.toBeNull();
@@ -806,10 +609,7 @@ describe("sidebar focus", () => {
     const selection = view.state.selection;
 
     const clickSwitch = (element: HTMLElement) => {
-      const down = new MouseEvent("mousedown", {
-        bubbles: true,
-        cancelable: true,
-      });
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
       element.dispatchEvent(down);
       expect(down.defaultPrevented).toBe(true);
       element.click();
@@ -831,15 +631,10 @@ describe("sidebar focus", () => {
   it("does not pass focus through the show button when the palette opens", async () => {
     await openFile();
     await withViewportWidth(800, async () => {
-      pressSidebarShortcut();
-      await settle();
-      treeRow("a.md").focus();
-
+      await openOverlaySidebar();
       const seen: Element[] = [];
       const record = (event: FocusEvent) => {
-        if (event.target instanceof Element) {
-          seen.push(event.target);
-        }
+        if (event.target instanceof Element) seen.push(event.target);
       };
       document.addEventListener("focusin", record);
       try {
@@ -848,9 +643,7 @@ describe("sidebar focus", () => {
       } finally {
         document.removeEventListener("focusin", record);
       }
-      expect(
-        seen.some((element) => element.matches("[data-sidebar-toggle]")),
-      ).toBe(false);
+      expect(seen.some((element) => element.matches("[data-sidebar-toggle]"))).toBe(false);
       expect(seen.at(-1)).toBe(paletteInput());
     });
   });
@@ -858,21 +651,13 @@ describe("sidebar focus", () => {
   it("returns focus to the overlay fallback after the palette closes", async () => {
     await openFile();
     await withViewportWidth(800, async () => {
-      pressSidebarShortcut();
-      await settle();
-      treeRow("a.md").focus();
+      await openOverlaySidebar();
       pressPaletteShortcut("p");
       await settle();
       expect(appState.host.querySelector("aside")).toBeNull();
       expect(document.activeElement).toBe(paletteInput());
 
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      pressEscape();
       await settle();
       expect(document.activeElement).toBe(sidebarToggle("show"));
     });
@@ -881,20 +666,12 @@ describe("sidebar focus", () => {
   it("returns focus to the status theme toggle after the palette closes", async () => {
     await openFile();
     await withViewportWidth(800, async () => {
-      pressSidebarShortcut();
-      await settle();
-      themeToggle("sidebar").focus();
+      await openOverlaySidebar("theme");
       pressPaletteShortcut("p");
       await settle();
       expect(appState.host.querySelector("aside")).toBeNull();
 
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      pressEscape();
       await settle();
       expect(document.activeElement).toBe(themeToggle("status"));
     });
@@ -905,13 +682,12 @@ describe("sidebar and outline motion", () => {
   it("animates sidebars cleanly while preserving L-5, A-4, rapid re-open, and V-3", async () => {
     document.documentElement.style.setProperty("--motion-duration-enter", "180ms");
     document.documentElement.style.setProperty("--motion-duration-exit", "120ms");
+    const queryAside = () => appState.host.querySelector<HTMLElement>('aside[aria-label="侧栏"]');
+    const outlineBtn = () => appState.host.querySelector<HTMLButtonElement>("[data-outline-toggle]")!;
     try {
       await mountAppWithApi();
       await openFile();
-      await settle();
-
-      const initialAside = appState.host.querySelector<HTMLElement>('aside[aria-label="侧栏"]')!;
-      expect(initialAside.hasAttribute("data-entering")).toBe(false);
+      expect(queryAside()!.hasAttribute("data-entering")).toBe(false);
 
       const view = editorView();
       const measureSpy = vi.spyOn(view, "requestMeasure");
@@ -920,7 +696,7 @@ describe("sidebar and outline motion", () => {
       themeToggle("sidebar").focus();
       pressSidebarShortcut();
       await settle();
-      expect(appState.host.querySelector('aside[aria-label="侧栏"]')).toBeNull();
+      expect(queryAside()).toBeNull();
       expect(measureSpy).toHaveBeenCalled();
       expect(readSpy).toHaveBeenCalledWith(0);
       measureSpy.mockClear();
@@ -938,19 +714,19 @@ describe("sidebar and outline motion", () => {
 
       pressSidebarShortcut();
       await settle();
-      const reopenedAside = appState.host.querySelector<HTMLElement>('aside[aria-label="侧栏"]')!;
+      const reopenedAside = queryAside()!;
       expect(reopenedAside.hasAttribute("data-entering")).toBe(true);
-      const animatedBody = reopenedAside.querySelector<HTMLElement>(".motion-enter-sidebar-content")!;
-      expect(animatedBody).not.toBeNull();
-      const contentBody = reopenedAside.querySelector<HTMLElement>("div.motion-enter-sidebar-content")!;
-      contentBody.dispatchEvent(new Event("animationend"));
+      expect(reopenedAside.querySelector<HTMLElement>(".motion-enter-sidebar-content")).not.toBeNull();
+      reopenedAside
+        .querySelector<HTMLElement>("div.motion-enter-sidebar-content")!
+        .dispatchEvent(new Event("animationend"));
       await settle();
       expect(reopenedAside.hasAttribute("data-entering")).toBe(false);
 
       await withViewportWidth(800, async () => {
         pressSidebarShortcut();
         await settle();
-        const overlayAside = appState.host.querySelector<HTMLElement>('aside[aria-label="侧栏"]')!;
+        const overlayAside = queryAside()!;
         expect(overlayAside.classList.contains("motion-enter-drawer")).toBe(true);
         overlayAside.dispatchEvent(new Event("animationend"));
         await settle();
@@ -958,7 +734,7 @@ describe("sidebar and outline motion", () => {
         themeToggle("sidebar").focus();
         pressSidebarShortcut();
         await settle();
-        const leavingOverlay = appState.host.querySelector<HTMLElement>('aside[aria-label="侧栏"]')!;
+        const leavingOverlay = queryAside()!;
         expect(leavingOverlay.hasAttribute("data-leaving")).toBe(true);
         expect(leavingOverlay.classList.contains("motion-leave-drawer")).toBe(true);
         expect(leavingOverlay.getAttribute("aria-hidden")).toBe("true");
@@ -975,10 +751,10 @@ describe("sidebar and outline motion", () => {
         await settle();
         leavingOverlay.dispatchEvent(new Event("animationend"));
         await settle();
-        expect(appState.host.querySelector('aside[aria-label="侧栏"]')).toBeNull();
+        expect(queryAside()).toBeNull();
       });
 
-      appState.host.querySelector<HTMLButtonElement>("[data-outline-toggle]")!.click();
+      outlineBtn().click();
       await settle();
       const floatingOutline = appState.host.querySelector<HTMLElement>("#outline-panel")!;
       expect(floatingOutline).not.toBeNull();
@@ -987,7 +763,7 @@ describe("sidebar and outline motion", () => {
       floatingOutline.dispatchEvent(new Event("animationend"));
       await settle();
 
-      appState.host.querySelector<HTMLButtonElement>("[data-outline-toggle]")!.click();
+      outlineBtn().click();
       await settle();
       const leavingFloating = appState.host.querySelector<HTMLElement>("#outline-panel")!;
       expect(leavingFloating.hasAttribute("data-leaving")).toBe(true);
@@ -997,12 +773,10 @@ describe("sidebar and outline motion", () => {
       expect(appState.host.querySelector("#outline-panel")).toBeNull();
 
       await withViewportWidth(1200, async () => {
-        appState.host.querySelector<HTMLButtonElement>("[data-outline-toggle]")!.click();
+        outlineBtn().click();
         await settle();
         const enteringOutline = appState.host.querySelector<HTMLElement>("#outline-panel")!;
-        const enteringContent = enteringOutline.querySelector<HTMLElement>(
-          "[data-outline-content]",
-        )!;
+        const enteringContent = enteringOutline.querySelector<HTMLElement>("[data-outline-content]")!;
         expect(enteringOutline).not.toBeNull();
         expect(enteringOutline.classList.contains("border-l")).toBe(true);
         expect(enteringOutline.hasAttribute("data-entering")).toBe(true);
@@ -1012,17 +786,14 @@ describe("sidebar and outline motion", () => {
         expect(enteringOutline.hasAttribute("data-entering")).toBe(false);
 
         enteringOutline.focus();
-        appState.host.querySelector<HTMLButtonElement>("[data-outline-toggle]")!.click();
+        outlineBtn().click();
         await settle();
         expect(appState.host.querySelector("#outline-panel")).toBeNull();
-        expect(document.activeElement).toBe(
-          appState.host.querySelector<HTMLButtonElement>("[data-outline-toggle]"),
-        );
+        expect(document.activeElement).toBe(outlineBtn());
       });
     } finally {
       document.documentElement.style.removeProperty("--motion-duration-enter");
       document.documentElement.style.removeProperty("--motion-duration-exit");
     }
   });
-
 });

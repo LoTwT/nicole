@@ -1,189 +1,77 @@
-import {
-  StateEffect,
-  StateField,
-  type EditorState,
-  type Extension,
-  type Transaction,
-} from "@codemirror/state";
+import { StateEffect, StateField, type EditorState, type Extension, type Transaction } from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
 export const VIEWPORT_CLIP_THRESHOLD = 16_384;
+const OVERSCAN = 6_000;
+const MAX_SPAN = OVERSCAN * 2 + 4_000;
 
-export const VIEWPORT_OVERSCAN = 6_000;
-
-const VIEWPORT_MAX_SPAN = VIEWPORT_OVERSCAN * 2 + 4_000;
-
-const VIEWPORT_RECENTER_MARGIN = 1_500;
-
-export interface ViewportWindow {
-  readonly from: number;
-  readonly to: number;
-}
-
+export interface ViewportWindow { readonly from: number; readonly to: number }
 export const setViewportWindow = StateEffect.define<ViewportWindow | null>();
 
-function clampWindow(
-  from: number,
-  to: number,
-  docLength: number,
-): ViewportWindow {
-  const clampedFrom = Math.max(0, Math.min(from, docLength));
-  const clampedTo = Math.max(clampedFrom, Math.min(to, docLength));
-  return { from: clampedFrom, to: clampedTo };
+function clampWindow(from: number, to: number, docLength: number): ViewportWindow {
+  const f = Math.max(0, Math.min(from, docLength));
+  return { from: f, to: Math.max(f, Math.min(to, docLength)) };
 }
 
-function initialWindowForState(state: EditorState): ViewportWindow | null {
-  const docLength = state.doc.length;
-  if (docLength <= VIEWPORT_CLIP_THRESHOLD) {
-    return null;
-  }
+function initialWindow(state: EditorState): ViewportWindow | null {
+  if (state.doc.length <= VIEWPORT_CLIP_THRESHOLD) return null;
   const head = state.selection.main.head;
-  return clampWindow(
-    head - VIEWPORT_OVERSCAN,
-    head + VIEWPORT_OVERSCAN,
-    docLength,
-  );
+  return clampWindow(head - OVERSCAN, head + OVERSCAN, state.doc.length);
 }
 
 export const viewportWindowField = StateField.define<ViewportWindow | null>({
-  create: initialWindowForState,
-  update(value, transaction) {
-    const docLength = transaction.state.doc.length;
-    for (const effect of transaction.effects) {
-      if (effect.is(setViewportWindow)) {
-        return effect.value === null
-          ? null
-          : clampWindow(effect.value.from, effect.value.to, docLength);
-      }
-    }
-    if (docLength <= VIEWPORT_CLIP_THRESHOLD) {
-      return null;
-    }
-    if (value === null) {
-      return initialWindowForState(transaction.state);
-    }
-    if (transaction.docChanged) {
-      const mappedFrom = transaction.changes.mapPos(value.from, -1);
-      const mappedTo = transaction.changes.mapPos(value.to, 1);
-      if (mappedTo - mappedFrom > VIEWPORT_MAX_SPAN) {
-        const head = transaction.state.selection.main.head;
-        return clampWindow(
-          head - VIEWPORT_OVERSCAN,
-          head + VIEWPORT_OVERSCAN,
-          docLength,
-        );
-      }
-      return clampWindow(mappedFrom, mappedTo, docLength);
-    }
-    return value;
+  create: initialWindow,
+  update(value, tr) {
+    const len = tr.state.doc.length;
+    for (const e of tr.effects) if (e.is(setViewportWindow)) return e.value ? clampWindow(e.value.from, e.value.to, len) : null;
+    if (len <= VIEWPORT_CLIP_THRESHOLD) return null;
+    if (value === null) return initialWindow(tr.state);
+    if (!tr.docChanged) return value;
+    const from = tr.changes.mapPos(value.from, -1), to = tr.changes.mapPos(value.to, 1);
+    return to - from > MAX_SPAN ? initialWindow(tr.state) : clampWindow(from, to, len);
   },
 });
 
-export function getViewportWindow(state: EditorState): ViewportWindow | null {
-  return state.field(viewportWindowField, false) ?? null;
+export const getViewportWindow = (state: EditorState): ViewportWindow | null => state.field(viewportWindowField, false) ?? null;
+
+export function viewportWindowChanged(tr: Transaction): boolean {
+  const prev = getViewportWindow(tr.startState), next = getViewportWindow(tr.state);
+  return prev !== next && (prev === null || next === null || prev.from !== next.from || prev.to !== next.to);
 }
 
-export function viewportWindowChanged(transaction: Transaction): boolean {
-  const prev = getViewportWindow(transaction.startState);
-  const next = getViewportWindow(transaction.state);
-  if (prev === next) return false;
-  if (prev === null || next === null) return true;
-  return prev.from !== next.from || prev.to !== next.to;
-}
-
-function needsWindowUpdate(
-  current: ViewportWindow | null,
-  viewport: { readonly from: number; readonly to: number },
-  docLength: number,
-): ViewportWindow | null | undefined {
-  if (docLength <= VIEWPORT_CLIP_THRESHOLD) {
-    return current === null ? undefined : null;
-  }
-  const desired = clampWindow(
-    viewport.from - VIEWPORT_OVERSCAN,
-    viewport.to + VIEWPORT_OVERSCAN,
-    docLength,
-  );
-  if (current === null) {
-    return desired;
-  }
-  const nearTopEdge =
-    current.from > 0 && viewport.from < current.from + VIEWPORT_RECENTER_MARGIN;
-  const nearBottomEdge =
-    current.to < docLength &&
-    viewport.to > current.to - VIEWPORT_RECENTER_MARGIN;
-  const outside = viewport.from < current.from || viewport.to > current.to;
-  const oversized =
-    current.to - current.from > viewport.to - viewport.from + VIEWPORT_MAX_SPAN;
-  if (nearTopEdge || nearBottomEdge || outside || oversized) {
-    return desired;
-  }
-  return undefined;
+function needsWindowUpdate(cur: ViewportWindow | null, vp: { readonly from: number; readonly to: number }, len: number) {
+  if (len <= VIEWPORT_CLIP_THRESHOLD) return cur === null ? undefined : null;
+  const desired = clampWindow(vp.from - OVERSCAN, vp.to + OVERSCAN, len);
+  if (cur === null) return desired;
+  const stale =
+    (cur.from > 0 && vp.from < cur.from + 1_500) || (cur.to < len && vp.to > cur.to - 1_500) ||
+    vp.from < cur.from || vp.to > cur.to || cur.to - cur.from > vp.to - vp.from + MAX_SPAN;
+  return stale ? desired : undefined;
 }
 
 const viewportWindowSync = ViewPlugin.fromClass(
   class {
     private destroyed = false;
     private scheduled = false;
-    private deferredWhileComposing = false;
-
-    constructor(readonly view: EditorView) {
-      this.scheduleCheck();
+    private deferred = false;
+    constructor(readonly view: EditorView) { this.schedule(); }
+    update(u: ViewUpdate) {
+      if (this.deferred && !this.view.compositionStarted && !this.view.composing) { this.deferred = false; this.schedule(); }
+      else if (u.viewportChanged || u.docChanged || u.heightChanged) this.schedule();
     }
-
-    update(update: ViewUpdate) {
-      if (
-        this.deferredWhileComposing &&
-        !this.view.compositionStarted &&
-        !this.view.composing
-      ) {
-        this.deferredWhileComposing = false;
-        this.scheduleCheck();
-        return;
-      }
-      if (
-        update.viewportChanged ||
-        update.docChanged ||
-        update.heightChanged
-      ) {
-        this.scheduleCheck();
-      }
-    }
-
-    private scheduleCheck() {
+    private schedule() {
       if (this.destroyed || this.scheduled) return;
       this.scheduled = true;
       queueMicrotask(() => {
         this.scheduled = false;
-        if (this.destroyed) {
-          return;
-        }
-        if (this.view.compositionStarted || this.view.composing) {
-          this.deferredWhileComposing = true;
-          return;
-        }
-        const current = getViewportWindow(this.view.state);
-        const next = needsWindowUpdate(
-          current,
-          this.view.viewport,
-          this.view.state.doc.length,
-        );
-        if (next === undefined) {
-          return;
-        }
-        this.view.dispatch({
-          effects: setViewportWindow.of(next),
-        });
+        if (this.destroyed) return;
+        if (this.view.compositionStarted || this.view.composing) { this.deferred = true; return; }
+        const next = needsWindowUpdate(getViewportWindow(this.view.state), this.view.viewport, this.view.state.doc.length);
+        if (next !== undefined) this.view.dispatch({ effects: setViewportWindow.of(next) });
       });
     }
-
-    destroy() {
-      this.destroyed = true;
-    }
+    destroy() { this.destroyed = true; }
   },
 );
 
-export const viewportWindowExtension: Extension = [
-  viewportWindowField,
-  viewportWindowSync,
-];
+export const viewportWindowExtension: Extension = [viewportWindowField, viewportWindowSync];

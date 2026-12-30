@@ -1,20 +1,13 @@
-import { createApp, defineComponent, h, nextTick } from "vue";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { h } from "vue";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ searchWorkspace: vi.fn() }));
+vi.mock("../services/search", () => ({ searchWorkspace: mocks.searchWorkspace }));
 
-vi.mock("../services/search", () => ({
-  searchWorkspace: mocks.searchWorkspace,
-}));
-
-import type {
-  SearchMatch,
-  SearchPart,
-  SearchRequest,
-  SearchSummary,
-} from "../services/search";
-import { searchFingerprint } from "../app/workspace-search";
+import type { SearchMatch, SearchPart, SearchRequest, SearchSummary } from "../services/search";
+import { searchFingerprint, type SearchOpenTarget } from "../app/workspace-search";
 import WorkspaceSearch from "./WorkspaceSearch.vue";
+import { dispatchComposition, mountComponent, setInputValue, settle } from "./test-helpers";
 
 interface FakeSession {
   request: SearchRequest;
@@ -26,49 +19,28 @@ interface FakeSession {
 }
 
 let host: HTMLElement;
-let app: ReturnType<typeof createApp> | null = null;
+let unmountSearch: (() => void) | null = null;
 let sessions: FakeSession[] = [];
 let closes = 0;
-let targets: Array<import("../app/workspace-search").SearchOpenTarget> = [];
-
-async function settle() {
-  for (let index = 0; index < 8; index++) await nextTick();
-}
+let targets: SearchOpenTarget[] = [];
 
 function mount(generation = 1) {
-  const Component = defineComponent({
-    setup() {
-      return () =>
-        h(WorkspaceSearch, {
-          generation,
-          onClose: () => {
-            closes += 1;
-          },
-          onOpenResult: (
-            target: import("../app/workspace-search").SearchOpenTarget,
-          ) => {
-            targets.push(target);
-          },
-        });
-    },
-  });
-  app = createApp(Component);
-  app.mount(host);
+  ({ host, unmount: unmountSearch } = mountComponent(() =>
+    h(WorkspaceSearch, {
+      generation,
+      onClose: () => { closes += 1; },
+      onOpenResult: (target: SearchOpenTarget) => { targets.push(target); },
+    }),
+  ));
 }
 
 function input(): HTMLInputElement {
-  const found = host.querySelector<HTMLInputElement>(
-    'input[aria-label="搜索工作区"]',
-  );
+  const found = host.querySelector<HTMLInputElement>('input[aria-label="搜索工作区"]');
   if (!found) throw new Error("search input not found");
   return found;
 }
 
-function typeQuery(value: string) {
-  const field = input();
-  field.value = value;
-  field.dispatchEvent(new Event("input", { bubbles: true }));
-}
+const typeQuery = (value: string) => setInputValue(input(), value);
 
 function button(selector: string): HTMLButtonElement {
   const found = host.querySelector<HTMLButtonElement>(selector);
@@ -76,11 +48,7 @@ function button(selector: string): HTMLButtonElement {
   return found;
 }
 
-const match = (
-  column: number,
-  text: string,
-  highlightStart = 0,
-): SearchMatch => ({
+const match = (column: number, text: string, highlightStart = 0): SearchMatch => ({
   column,
   length: text.length,
   fingerprint: searchFingerprint(text),
@@ -94,28 +62,15 @@ const match = (
   highlightEnd: highlightStart + text.length,
 });
 
-function linePart(
-  path: string,
-  line: number,
-  text: string,
-  matches: SearchMatch[],
-): SearchPart {
-  return {
-    type: "line",
-    path,
-    line,
-    text,
-    lineFingerprint: searchFingerprint(text),
-    matches,
-  };
+function linePart(path: string, line: number, text: string, matches: SearchMatch[]): SearchPart {
+  return { type: "line", path, line, text, lineFingerprint: searchFingerprint(text), matches };
 }
 
 beforeEach(() => {
-  document.body.innerHTML = '<div id="app"></div>';
-  host = document.querySelector<HTMLElement>("#app")!;
   sessions = [];
   closes = 0;
   targets = [];
+  unmountSearch = null;
   vi.clearAllMocks();
   mocks.searchWorkspace.mockImplementation(
     (request: SearchRequest, onLine: (part: SearchPart) => void) => {
@@ -125,24 +80,11 @@ beforeEach(() => {
         resolve = done;
         reject = fail;
       });
-      const session: FakeSession = {
-        request,
-        onLine,
-        resolve,
-        reject,
-        close: vi.fn(),
-        result,
-      };
+      const session: FakeSession = { request, onLine, resolve, reject, close: vi.fn(), result };
       sessions.push(session);
       return { result, close: session.close };
     },
   );
-});
-
-afterEach(() => {
-  app?.unmount();
-  app = null;
-  document.body.innerHTML = "";
 });
 
 describe("WorkspaceSearch", () => {
@@ -162,19 +104,14 @@ describe("WorkspaceSearch", () => {
     await settle();
     expect(sessions).toHaveLength(1);
     expect(sessions[0]!.request).toEqual({
-      generation: 7,
-      query: "needle",
-      caseSensitive: false,
-      regex: false,
+      generation: 7, query: "needle", caseSensitive: false, regex: false,
     });
 
     button("[data-search-case]").click();
     await settle();
     expect(sessions).toHaveLength(2);
     expect(sessions[1]!.request.caseSensitive).toBe(true);
-    expect(button("[data-search-case]").getAttribute("aria-pressed")).toBe(
-      "true",
-    );
+    expect(button("[data-search-case]").getAttribute("aria-pressed")).toBe("true");
 
     button("[data-search-regex]").click();
     await settle();
@@ -201,22 +138,15 @@ describe("WorkspaceSearch", () => {
     expect(host.querySelectorAll("[data-search-result]")).toHaveLength(1);
     expect(host.querySelectorAll("mark")).toHaveLength(2);
     const firstResult = button("[data-search-result]");
-    expect(firstResult.getAttribute("aria-label")).toContain(
-      "notes/daily.md 第 2 行",
-    );
+    expect(firstResult.getAttribute("aria-label")).toContain("notes/daily.md 第 2 行");
     expect(firstResult.getAttribute("aria-label")).toContain("needle");
-    const status = host.querySelector('[role="status"][aria-live="polite"]');
-    expect(status?.textContent).toContain("正在搜索");
+    expect(host.querySelector('[role="status"][aria-live="polite"]')?.textContent).toContain("正在搜索");
 
-    session.onLine(
-      linePart("notes/daily.md", 4, "another needle", [match(8, "needle", 8)]),
-    );
-    session.onLine(
-      linePart("README.md", 1, "needle", [match(0, "needle", 0)]),
-    );
+    session.onLine(linePart("notes/daily.md", 4, "another needle", [match(8, "needle", 8)]));
+    session.onLine(linePart("README.md", 1, "needle", [match(0, "needle", 0)]));
     await settle();
-    const groups = [...host.querySelectorAll("[data-search-path]")].map(
-      (group) => group.getAttribute("data-search-path"),
+    const groups = [...host.querySelectorAll("[data-search-path]")].map((group) =>
+      group.getAttribute("data-search-path"),
     );
     expect(groups).toEqual(["notes/daily.md", "README.md"]);
     expect(host.querySelectorAll("[data-search-result]")).toHaveLength(3);
@@ -246,14 +176,10 @@ describe("WorkspaceSearch", () => {
     button("[data-search-regex]").click();
     await settle();
     sessions[3]!.reject(
-      new Error(
-        "workspace: invalid search pattern: error parsing regexp: missing closing )",
-      ),
+      new Error("workspace: invalid search pattern: error parsing regexp: missing closing )"),
     );
     await settle();
-    expect(host.textContent).toContain(
-      "正则表达式无效：error parsing regexp: missing closing )",
-    );
+    expect(host.textContent).toContain("正则表达式无效：error parsing regexp: missing closing )");
   });
 
   it("keeps partial results but marks a failed search as an error", async () => {
@@ -302,8 +228,7 @@ describe("WorkspaceSearch", () => {
     await settle();
     expect(closes).toBe(0);
     const session = sessions[0]!;
-    input().value = "";
-    input().dispatchEvent(new Event("input", { bubbles: true }));
+    typeQuery("");
     await settle();
     expect(closes).toBe(1);
     expect(session.close).toHaveBeenCalled();
@@ -314,14 +239,13 @@ describe("WorkspaceSearch", () => {
     mount();
     await settle();
     const field = input();
-    field.dispatchEvent(new Event("compositionstart", { bubbles: true }));
-    field.value = "pin";
-    field.dispatchEvent(new Event("input", { bubbles: true }));
+    dispatchComposition(field, "compositionstart");
+    setInputValue(field, "pin");
     await settle();
     expect(mocks.searchWorkspace).not.toHaveBeenCalled();
 
     field.value = "拼音";
-    field.dispatchEvent(new Event("compositionend", { bubbles: true }));
+    dispatchComposition(field, "compositionend");
     await settle();
     expect(sessions).toHaveLength(1);
     expect(sessions[0]!.request.query).toBe("拼音");
@@ -356,8 +280,7 @@ describe("WorkspaceSearch", () => {
     typeQuery("needle");
     await settle();
     const session = sessions[0]!;
-    app?.unmount();
-    app = null;
+    unmountSearch?.();
     expect(session.close).toHaveBeenCalled();
   });
 });

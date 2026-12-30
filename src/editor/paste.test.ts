@@ -1,5 +1,3 @@
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { EditorState } from "@codemirror/state";
 import { GFM, parser } from "@lezer/markdown";
 import { describe, expect, it } from "vitest";
 
@@ -10,53 +8,19 @@ import {
   shouldTreatAsImagePaste,
   tsvToMarkdownTable,
 } from "./paste";
+import { createClipboardData, createMarkdownState } from "./test-helpers";
 
-function mockClipboard(options: {
-  plain?: string;
-  html?: string;
-  items?: Array<{ kind: string; type: string; file?: File }>;
-  files?: File[];
-}): DataTransfer {
-  const items = (options.items ?? []).map((item) => ({
-    kind: item.kind,
-    type: item.type,
-    getAsFile: () => item.file ?? null,
-  }));
-  const files = options.files ?? [];
-  return {
-    items,
-    files,
-    types: [
-      ...(options.html !== undefined ? ["text/html"] : []),
-      ...(options.plain !== undefined ? ["text/plain"] : []),
-      ...items.map((item) => item.type),
-    ],
-    getData: (type: string) => {
-      if (type === "text/plain") return options.plain ?? "";
-      if (type === "text/html") return options.html ?? "";
-      return "";
-    },
-  } as unknown as DataTransfer;
-}
-
-function makeState(doc: string, anchor: number, head = anchor): EditorState {
-  return EditorState.create({
-    doc,
-    selection: { anchor, head },
-    extensions: [markdown({ base: markdownLanguage })],
-  });
-}
+const makeState = (doc: string, anchor: number, head = anchor) =>
+  createMarkdownState(doc, { anchor, head });
 
 describe("shouldTreatAsImagePaste", () => {
   it("accepts pure bitmap screenshots with no text", () => {
-    const data = mockClipboard({
-      items: [{ kind: "file", type: "image/png" }],
-    });
+    const data = createClipboardData({ items: [{ kind: "file", type: "image/png" }] });
     expect(shouldTreatAsImagePaste(data)).toBe(true);
   });
 
   it("accepts browser Copy Image where HTML wraps an <img> alongside <style>", () => {
-    const data = mockClipboard({
+    const data = createClipboardData({
       html: '<style>img{max-width:100%}</style><img src="https://example.com/a.png" alt="a">',
       items: [{ kind: "file", type: "image/png" }],
     });
@@ -65,7 +29,7 @@ describe("shouldTreatAsImagePaste", () => {
 
   it("accepts Finder image file copies including percent-encoded file:// paths", () => {
     const file = new File(["png"], "my photo.jpg", { type: "image/jpeg" });
-    const data = mockClipboard({
+    const data = createClipboardData({
       plain: "file:///Users/demo/my%20photo.jpg",
       items: [{ kind: "file", type: "image/jpeg", file }],
       files: [file],
@@ -75,7 +39,7 @@ describe("shouldTreatAsImagePaste", () => {
 
   it("rejects rich-text or spreadsheet copies that attach a preview PNG", () => {
     const preview = new File(["png"], "image.png", { type: "image/png" });
-    const data = mockClipboard({
+    const data = createClipboardData({
       plain: "项目\t进度\nNicole\t完成",
       html: "<table><tr><th>项目</th><th>进度</th></tr><tr><td>Nicole</td><td>完成</td></tr></table>",
       items: [{ kind: "file", type: "image/png", file: preview }],
@@ -86,7 +50,7 @@ describe("shouldTreatAsImagePaste", () => {
 
   it("rejects plain text copies accompanied by a preview PNG", () => {
     const preview = new File(["png"], "image.png", { type: "image/png" });
-    const data = mockClipboard({
+    const data = createClipboardData({
       plain: "从文档复制的一段正文",
       items: [{ kind: "file", type: "image/png", file: preview }],
       files: [preview],
@@ -131,9 +95,7 @@ describe("htmlToMarkdown", () => {
       '<table><thead><tr><th align="left">列1</th><th style="text-align:right">列2</th></tr></thead><tbody><tr><td>a|b</td><td>42</td></tr></tbody></table>';
     const result = htmlToMarkdown(html);
     expect(result.rich).toBe(true);
-    expect(result.markdown).toBe(
-      "| 列1 | 列2 |\n| :--- | ---: |\n| a\\|b | 42 |",
-    );
+    expect(result.markdown).toBe("| 列1 | 列2 |\n| :--- | ---: |\n| a\\|b | 42 |");
   });
 
   it("preserves already-escaped pipes in table cells without breaking GFM cell boundaries and formats complex link destinations", () => {
@@ -145,12 +107,9 @@ describe("htmlToMarkdown", () => {
       "| 表达式 | 链接 |\n| --- | --- |\n| `foo\\|bar` a\\\\\\|b | [平衡括号](https://example.com/wiki/A_(B)) [非平衡](<https://example.com/a (b>) 协议相对 |",
     );
     const cells: string[] = [];
-    const tree = parser.configure([GFM]).parse(result.markdown);
-    tree.iterate({
+    parser.configure([GFM]).parse(result.markdown).iterate({
       enter(node) {
-        if (node.name === "TableCell") {
-          cells.push(result.markdown.slice(node.from, node.to));
-        }
+        if (node.name === "TableCell") cells.push(result.markdown.slice(node.from, node.to));
       },
     });
     expect(cells).toEqual([
@@ -162,37 +121,36 @@ describe("htmlToMarkdown", () => {
   });
 
   it("recognizes inline CSS bold/italic/strikethrough and strips unsafe links/scripts", () => {
-    const html =
-      '<p><span style="font-weight: 700">粗</span> <a href="javascript:alert(1)">坏链</a><script>evil()</script></p>';
-    const result = htmlToMarkdown(html);
+    const result = htmlToMarkdown(
+      '<p><span style="font-weight: 700">粗</span> <a href="javascript:alert(1)">坏链</a><script>evil()</script></p>',
+    );
     expect(result.rich).toBe(true);
     expect(result.markdown).toBe("**粗** 坏链");
   });
 
   it("marks plain wrapper HTML and empty styled tags as non-rich so text/plain stays untouched", () => {
-    const html =
-      '<div style="color: #333; font-family: Menlo">plain line<span style="font-weight:700"></span></div>';
-    const result = htmlToMarkdown(html);
+    const result = htmlToMarkdown(
+      '<div style="color: #333; font-family: Menlo">plain line<span style="font-weight:700"></span></div>',
+    );
     expect(result.rich).toBe(false);
   });
 
   it("unwraps Google Docs <b style='font-weight:normal'> wrappers without bolding or flattening blocks", () => {
-    const html =
-      '<b style="font-weight:normal;" id="docs-internal-guid-1"><h1>文档标题</h1><p>第一段含<span style="font-weight:700">加粗</span></p><p>第二段</p></b>';
-    const result = htmlToMarkdown(html);
+    const result = htmlToMarkdown(
+      '<b style="font-weight:normal;" id="docs-internal-guid-1"><h1>文档标题</h1><p>第一段含<span style="font-weight:700">加粗</span></p><p>第二段</p></b>',
+    );
     expect(result.rich).toBe(true);
     expect(result.markdown).toBe("# 文档标题\n\n第一段含**加粗**\n\n第二段");
   });
 
   it("does not turn a single spreadsheet cell table into a 1x1 header table", () => {
-    const result = htmlToMarkdown("<table><tr><td>42</td></tr></table>");
-    expect(result.rich).toBe(false);
+    expect(htmlToMarkdown("<table><tr><td>42</td></tr></table>").rich).toBe(false);
   });
 
   it("separates multi-paragraph list items and table cells and escapes link brackets", () => {
     const html = [
       "<ul><li><p>第一段</p><p>第二段</p><pre><code>let x = 1;</code></pre></li></ul>",
-      "<table><tr><th>标题</th><th>内容</th></tr><tr><td><p>A</p><p>B</p></td><td><a href=\"https://example.com\">[RFC] 说明</a></td></tr></table>",
+      '<table><tr><th>标题</th><th>内容</th></tr><tr><td><p>A</p><p>B</p></td><td><a href="https://example.com">[RFC] 说明</a></td></tr></table>',
     ].join("");
     const result = htmlToMarkdown(html);
     expect(result.rich).toBe(true);
@@ -209,54 +167,35 @@ describe("tsvToMarkdownTable", () => {
   });
 
   it("ignores single-line text, inconsistent columns, and tab-indented code", () => {
-    expect(tsvToMarkdownTable("only\tone\tline")).toBeNull();
-    expect(tsvToMarkdownTable("a\tb\nno-tabs-here")).toBeNull();
-    expect(tsvToMarkdownTable("a\tb\nc\td\te")).toBeNull();
-    expect(tsvToMarkdownTable("\tx := 1\n\ty := 2\n")).toBeNull();
+    for (const sample of ["only\tone\tline", "a\tb\nno-tabs-here", "a\tb\nc\td\te", "\tx := 1\n\ty := 2\n"]) {
+      expect(tsvToMarkdownTable(sample)).toBeNull();
+    }
   });
 });
 
 describe("resolveSmartPaste & literal context downgrade", () => {
   it("converts rich HTML with preview PNG into Markdown in prose", () => {
-    const state = makeState("开头\n\n", 4);
-    const data = mockClipboard({
+    const data = createClipboardData({
       plain: "加粗",
       html: "<p><strong>加粗</strong></p>",
-      items: [
-        {
-          kind: "file",
-          type: "image/png",
-          file: new File(["x"], "image.png", { type: "image/png" }),
-        },
-      ],
+      items: [{ kind: "file", type: "image/png", file: new File(["x"], "image.png", { type: "image/png" }) }],
     });
-    expect(resolveSmartPaste(state, data)).toEqual({
+    expect(resolveSmartPaste(makeState("开头\n\n", 4), data)).toEqual({
       kind: "markdown",
       text: "**加粗**",
     });
   });
 
   it("downgrades to default plain paste inside code blocks, inline code, and frontmatter", () => {
-    const codeDoc = "```ts\nconst a = 1;\n```\n";
-    const codeState = makeState(codeDoc, codeDoc.indexOf("const"));
-    expect(isLiteralPasteContext(codeState)).toBe(true);
-
-    const inlineDoc = "正文 `code` 结束";
-    const inlineState = makeState(inlineDoc, inlineDoc.indexOf("code") + 1);
-    expect(isLiteralPasteContext(inlineState)).toBe(true);
-
-    const fmDoc = "---\ntitle: 测试\n---\n\n正文";
-    const fmState = makeState(fmDoc, fmDoc.indexOf("测试"));
-    expect(isLiteralPasteContext(fmState)).toBe(true);
-
-    const richHtml = mockClipboard({
-      plain: "加粗",
-      html: "<p><strong>加粗</strong></p>",
-    });
-    expect(resolveSmartPaste(codeState, richHtml)).toEqual({ kind: "default" });
-    expect(resolveSmartPaste(inlineState, richHtml)).toEqual({
-      kind: "default",
-    });
-    expect(resolveSmartPaste(fmState, richHtml)).toEqual({ kind: "default" });
+    const richHtml = createClipboardData({ plain: "加粗", html: "<p><strong>加粗</strong></p>" });
+    for (const [doc, pos] of [
+      ["```ts\nconst a = 1;\n```\n", 6],
+      ["正文 `code` 结束", 5],
+      ["---\ntitle: 测试\n---\n\n正文", 11],
+    ] as const) {
+      const state = makeState(doc, pos);
+      expect(isLiteralPasteContext(state)).toBe(true);
+      expect(resolveSmartPaste(state, richHtml)).toEqual({ kind: "default" });
+    }
   });
 });

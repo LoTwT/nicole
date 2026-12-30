@@ -1,14 +1,10 @@
-import type { EditorView } from "@codemirror/view";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import { createEditor, type EditorHandle } from "./index";
+import { describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
-  Object.defineProperty(navigator, "platform", {
-    value: "MacIntel",
-    configurable: true,
-  });
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
 });
+
+import { mountEditor, pressKey, setSelection } from "./test-helpers";
 
 const doc = `# 标题
 
@@ -20,56 +16,18 @@ const doc = `# 标题
 - 普通项
 `;
 
-let parent: HTMLElement;
-let editor: EditorHandle;
-
-function pressMod(
-  view: EditorView,
-  key: string,
-  code: string,
-  shiftKey = false,
-  keyCode?: number,
-) {
-  view.contentDOM.dispatchEvent(
-    new KeyboardEvent("keydown", {
-      key,
-      code,
-      keyCode,
-      metaKey: true,
-      shiftKey,
-      bubbles: true,
-      cancelable: true,
-    }),
-  );
-}
-
-beforeEach(() => {
-  document.body.innerHTML = '<div id="host"></div>';
-  parent = document.querySelector<HTMLElement>("#host")!;
-  parent.style.height = "600px";
-});
-
-afterEach(() => {
-  editor?.destroy();
-});
-
 describe("editor command keymap on macOS", () => {
   it("toggles bold with the Mod-b binding in immersive mode", () => {
-    editor = createEditor({ parent, doc, mode: "immersive", platform: "macos" });
-    const view = editor.view;
+    const { view } = mountEditor({ doc, mode: "immersive", platform: "macos" });
     const anchor = doc.indexOf("普通项");
-
-    view.dispatch({
-      selection: { anchor, head: anchor + "普通项".length },
-    });
-    pressMod(view, "b", "KeyB");
+    setSelection(view, anchor, anchor + "普通项".length);
+    pressKey(view, "b", { metaKey: true });
 
     expect(view.state.doc.toString()).toContain("**普通项**");
   });
 
   it("runs app commands before basicSetup's default keymap", () => {
-    editor = createEditor({
-      parent,
+    const { view } = mountEditor({
       doc,
       platform: "macos",
       commands: [
@@ -79,38 +37,29 @@ describe("editor command keymap on macOS", () => {
           group: "insert",
           scope: "editor",
           keys: [{ key: "Mod-i" }],
-          run: ({ view }) => {
-            view?.dispatch({ changes: { from: 0, insert: "I" } });
+          run: ({ view: v }) => {
+            v?.dispatch({ changes: { from: 0, insert: "I" } });
             return true;
           },
         },
       ],
     });
-    const view = editor.view;
 
-    pressMod(view, "i", "KeyI");
-
+    pressKey(view, "i", { metaKey: true });
     expect(view.state.doc.toString()).toBe(`I${doc}`);
   });
 
   it("preserves Mod-d and Mod-Shift-l multi-occurrence selection bindings under editorSetup", () => {
-    const repeated = "alpha beta alpha gamma alpha";
-    editor = createEditor({ parent, doc: repeated, platform: "macos" });
-    const view = editor.view;
+    const { view } = mountEditor({ doc: "alpha beta alpha gamma alpha", platform: "macos" });
 
-    view.dispatch({ selection: { anchor: 0, head: 5 } });
-    pressMod(view, "d", "KeyD");
-    expect(view.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
-      [0, 5],
-      [11, 16],
-    ]);
+    setSelection(view, 0, 5);
+    pressKey(view, "d", { metaKey: true });
+    expect(view.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[0, 5], [11, 16]]);
 
-    view.dispatch({ selection: { anchor: 0, head: 5 } });
-    pressMod(view, "L", "KeyL", true, 76);
+    setSelection(view, 0, 5);
+    pressKey(view, "L", { metaKey: true, shiftKey: true, keyCode: 76 });
     expect(view.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
-      [0, 5],
-      [11, 16],
-      [23, 28],
+      [0, 5], [11, 16], [23, 28],
     ]);
   });
 });

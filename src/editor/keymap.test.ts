@@ -1,67 +1,57 @@
-import { EditorState, Prec } from "@codemirror/state";
-import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
-import { defaultKeymap } from "@codemirror/commands";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import type { AppPlatform } from "../app/platform";
-import { getCommand } from "../commands/registry";
-import { createCommandKeymap } from "./keymap";
-import { setCommandKeybindings } from "../commands/keybinding-settings";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
-  Object.defineProperty(navigator, "platform", {
-    value: "MacIntel",
-    configurable: true,
-  });
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
 });
+
+import { defaultKeymap } from "@codemirror/commands";
+import { EditorState, Prec, type Extension } from "@codemirror/state";
+import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
+
+import type { AppPlatform } from "../app/platform";
+import { setCommandKeybindings } from "../commands/keybinding-settings";
+import { getCommand } from "../commands/registry";
+import { createCommandKeymap } from "./keymap";
+import { mountEditorHost, pressKey, setCaret } from "./test-helpers";
 
 const platform: AppPlatform = "macos";
+const views: EditorView[] = [];
 
-let parent: HTMLElement;
-let view: EditorView | null = null;
-
-function pressMod(target: EditorView, key: string, code: string) {
-  target.contentDOM.dispatchEvent(
-    new KeyboardEvent("keydown", {
-      key,
-      code,
-      ctrlKey: platform !== "macos",
-      metaKey: platform === "macos",
-      bubbles: true,
-      cancelable: true,
+function mountKeymapView(doc: string, extensions: Extension[], anchor?: number) {
+  const view = new EditorView({
+    parent: mountEditorHost(""),
+    state: EditorState.create({
+      doc,
+      selection: anchor !== undefined ? { anchor } : undefined,
+      extensions,
     }),
-  );
+  });
+  views.push(view);
+  return view;
 }
 
-beforeEach(() => {
-  document.body.innerHTML = '<div id="host"></div>';
-  parent = document.querySelector<HTMLElement>("#host")!;
-});
-
 afterEach(() => {
-  view?.destroy();
-  view = null;
+  for (const view of views.splice(0)) view.destroy();
   setCommandKeybindings({});
 });
 
 describe("createCommandKeymap", () => {
   it("does not let a formatting shortcut mutate a document frozen for reference updates", () => {
-    view = new EditorView({ parent, state: EditorState.create({ doc: "hello", extensions: [
+    const view = mountKeymapView("hello", [
       EditorState.readOnly.of(true),
       createCommandKeymap([getCommand("format.italic")!], platform),
-    ] }) });
-    pressMod(view, "i", "KeyI");
+    ]);
+    pressKey(view, "i", { metaKey: true });
     expect(view.state.doc.toString()).toBe("hello");
   });
+
   it("does not remove Enter from document editing when file-tree rename is disabled", () => {
     setCommandKeybindings({ "file-tree.rename": "" });
-    view = new EditorView({
-      parent,
-      state: EditorState.create({ doc: "hello", selection: { anchor: 5 }, extensions: [
-        keymap.of(defaultKeymap),
-        createCommandKeymap([getCommand("file-tree.rename")!], platform),
-      ] }),
-    });
+    const view = mountKeymapView(
+      "hello",
+      [keymap.of(defaultKeymap), createCommandKeymap([getCommand("file-tree.rename")!], platform)],
+      5,
+    );
     runScopeHandlers(view, new KeyboardEvent("keydown", { key: "Enter", code: "Enter" }), "editor");
     expect(view.state.doc.toString()).toBe("hello\n");
   });
@@ -69,43 +59,37 @@ describe("createCommandKeymap", () => {
   it("keeps a disabled editor key suppressed when the same key belongs only to the file tree", () => {
     setCommandKeybindings({ "format.italic": "", "file-tree.rename": "Mod-i" });
     const fallback = vi.fn(() => true);
-    view = new EditorView({
-      parent,
-      state: EditorState.create({ doc: "hello", extensions: [
-        keymap.of([{ key: "Mod-i", run: fallback }]),
-        createCommandKeymap([getCommand("format.italic")!, getCommand("file-tree.rename")!], platform),
-      ] }),
-    });
-    pressMod(view, "i", "KeyI");
+    const view = mountKeymapView("hello", [
+      keymap.of([{ key: "Mod-i", run: fallback }]),
+      createCommandKeymap([getCommand("format.italic")!, getCommand("file-tree.rename")!], platform),
+    ]);
+    pressKey(view, "i", { metaKey: true });
     expect(fallback).not.toHaveBeenCalled();
   });
 
   it("leaves disabled shortcut keys to an active IME composition", () => {
     setCommandKeybindings({ "format.italic": "" });
-    view = new EditorView({ parent, state: EditorState.create({ doc: "hello", extensions: [
+    const view = mountKeymapView("hello", [
       createCommandKeymap([getCommand("format.italic")!], platform),
-    ] }) });
+    ]);
     vi.spyOn(view, "compositionStarted", "get").mockReturnValue(true);
-    const handled = runScopeHandlers(view, new KeyboardEvent("keydown", { key: "i", code: "KeyI", metaKey: true }), "editor");
+    const handled = runScopeHandlers(
+      view,
+      new KeyboardEvent("keydown", { key: "i", code: "KeyI", metaKey: true }),
+      "editor",
+    );
     expect(handled).toBe(false);
   });
 
   it("wins over a competing Prec.high binding for the same key", () => {
     const competitor = vi.fn(() => true);
-    view = new EditorView({
-      parent,
-      state: EditorState.create({
-        doc: "hello",
-        extensions: [
-          Prec.high(keymap.of([{ key: "Mod-i", run: competitor }])),
-          createCommandKeymap([getCommand("format.italic")!], platform),
-        ],
-      }),
-    });
-    view.dispatch({ selection: { anchor: 2 } });
+    const view = mountKeymapView("hello", [
+      Prec.high(keymap.of([{ key: "Mod-i", run: competitor }])),
+      createCommandKeymap([getCommand("format.italic")!], platform),
+    ]);
+    setCaret(view, 2);
 
-    pressMod(view, "i", "KeyI");
-
+    pressKey(view, "i", { metaKey: true });
     expect(competitor).not.toHaveBeenCalled();
     expect(view.state.doc.toString()).toBe("he**llo");
   });
