@@ -5,6 +5,7 @@ import { decoupleMarkdownCodeLanguage } from "./vite.config";
 
 const nodeUnitTests = [
   "scripts/check-entry-bundle.test.mjs",
+  "scripts/generate-release-downloads.test.mjs",
   "src/app/app-state.property.test.ts",
   "src/app/background.test.ts",
   "src/app/command-palette.test.ts",

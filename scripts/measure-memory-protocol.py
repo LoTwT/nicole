@@ -69,6 +69,8 @@ def osa(script: str, delay: float = 0.25) -> str:
         raise RuntimeError(f"osascript failed ({r.returncode}): {(r.stderr or r.stdout).strip()}\nscript: {script}")
     time.sleep(delay)
     return r.stdout.strip()
+def osa_key(pid: int, action: str, delay: float = 0.25) -> str:
+    return osa(f'tell application "System Events"\nset frontmost of first process whose unix id is {pid} to true\n{action}\nend tell', delay)
 def wait_for(fn, pred, timeout: float, interval: float = 0.05):
     deadline, val = time.monotonic() + timeout, fn()
     while not pred(val) and time.monotonic() < deadline:
@@ -167,7 +169,7 @@ def main() -> int:
         def drive_images(pid: int, ud: str) -> None:
             s0 = sample_live(pid)
             print(f"[3. multi-image-30x t0-top] {s0}")
-            osa('tell application "System Events" to key code 125 using {command down}', 2.0)
+            osa_key(pid, "key code 125 using {command down}", 2.0)
             s1 = sample_live(pid)
             print(f"[3. multi-image-30x after-eof] {s1}")
             time.sleep(15)
@@ -175,7 +177,7 @@ def main() -> int:
             image_delta = max(int(s1["total"]), int(s2["total"])) - int(s0["total"])
             record_budget("multi_image_eof_delta_mb", image_delta, BUDGET_IMAGE_DELTA_MB)
             print(f"[3. multi-image-30x after-15s] {s2} delta={image_delta} MB / budget={BUDGET_IMAGE_DELTA_MB} MB")
-            osa('tell application "System Events" to keystroke "," using {command down}', 0.6)
+            osa_key(pid, 'keystroke "," using {command down}', 0.6)
             eof_pos, eof_line = wait_tab_eof_snapshot(ud, ws_img, "gallery.md")
             if eof_pos <= 0 or eof_line <= 1:
                 raise RuntimeError(f"Cmd+Down EOF progression verification failed: selection_pos={eof_pos}, scroll_top_line={eof_line}")
@@ -212,20 +214,20 @@ def main() -> int:
                 return s
             for rnd in range(1, 3):
                 for step in range(10):
-                    osa('tell application "System Events" to key code 48 using {control down}', 0.35)
+                    osa_key(pid, "key code 48 using {control down}", 0.35)
                     tab_idx = (tab_idx + 1) % len(names10)
                     if step % 3 == 0:
                         expect_eq(lambda: read_active_tab(ud), names10[tab_idx], observed_tabs, 2.5, f"tab switch verification at rnd={rnd} step={step}")
                         key, expected_mode = mode_cycle[mode_idx % len(mode_cycle)]
                         mode_idx += 1
-                        osa(f'tell application "System Events" to keystroke "{key}" using {{control down, command down}}', 0.35)
+                        osa_key(pid, f'keystroke "{key}" using {{control down, command down}}', 0.35)
                         expect_eq(lambda: read_editor_mode(ud), expected_mode, observed_modes, 2.0, f"mode switch verification at rnd={rnd} step={step}")
                     step in (3, 6) and sample_peak()
                 print(f"[5. stress-10x100KB after-round-{rnd}] {sample_peak()}")
             if len(set(observed_tabs)) < 4:
                 raise RuntimeError(f"insufficient distinct active tabs observed: {observed_tabs}")
             if read_editor_mode(ud) != "live":
-                osa('tell application "System Events" to keystroke "1" using {control down, command down}', 0.35)
+                osa_key(pid, 'keystroke "1" using {control down, command down}', 0.35)
                 expect_eq(lambda: read_editor_mode(ud), "live", observed_modes, 2.0, "restore live mode before settle")
             record_budget("stress_peak_mb", int(peak_sample["total"]), BUDGET_STRESS_PEAK_MB)
             print(f"[5. stress-10x100KB sampled-max] {peak_sample} / budget={BUDGET_STRESS_PEAK_MB} MB observed_modes={observed_modes} observed_tabs={observed_tabs}")
@@ -234,7 +236,7 @@ def main() -> int:
             record_budget("stress_settle_mb", int(s_settle["total"]), BUDGET_STRESS_SETTLE_MB)
             print(f"[5. stress-10x100KB after-{args.settle_seconds}s-settle] {s_settle} / budget={BUDGET_STRESS_SETTLE_MB} MB")
             for _ in range(10):
-                osa('tell application "System Events" to keystroke "w" using {command down}', 0.25)
+                osa_key(pid, 'keystroke "w" using {command down}', 0.25)
             if (rem := wait_for(lambda: read_open_tab_count(ud), lambda v: v == 0, 3.0, 0.1)) != 0:
                 raise RuntimeError(f"close-all-tabs verification failed; remaining_tabs={rem}")
             time.sleep(args.settle_seconds)

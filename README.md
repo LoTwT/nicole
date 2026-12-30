@@ -19,7 +19,7 @@
 
 ## 下载
 
-打开[最新正式版](https://github.com/LoTwT/nicole/releases/latest)，在说明顶部的“下载安装”表中选择系统：macOS 下载 DMG（Apple Silicon / Intel 通用），Windows x64 下载 EXE，Debian / Ubuntu x64 下载 DEB。其他 Linux 发行版可查看同一区域的 tar.gz 安装版。
+打开[最新正式版](https://github.com/LoTwT/nicole/releases/latest)，在说明顶部的“下载安装”表中选择系统：macOS（13+）下载 DMG（Apple Silicon / Intel 通用），Windows x64 下载 EXE，Debian 13+ / Ubuntu 24.04+ x64（GTK 4.14+ / WebKitGTK 6.0）下载 DEB。其他满足 GTK 4.14+ 与 WebKitGTK 6.0 的 Linux 发行版可查看同一区域的 tar.gz 安装版。
 
 ## 当前能力
 

@@ -1,10 +1,43 @@
 # 内存基线
 
-概要：记录最新一次 `v0.0.5` 发版前完整验收（2026-12-07，`main@168cc20`、MyGo `0.10.0`、首屏静态 JS `1,111,536 B`：严格 60s 协议 ×3 中位数空载 103MB / 典型写作 149MB / 30 图 +7MB / 富媒体 211MB / 10×100KB 三模式峰值 267MB / 60s 静置 227MB / 关全标签 60s 204MB；同进程 3 轮闭合 `216→257→173MB`、`Dirty 161→77MB`、`closed₃−closed₁ = −43MB`；30 分钟前台长时序列 `181→312→224MB`、后 15 分钟斜率 `−5.260 MB/分钟`，全部通过修订后门禁）、2026-12-06/05 前序测量、2026-11-10 历史空载基线（`f5925a0`，100MB）、2026-11-12 十标签 30 分钟前台序列（协议完成但验收 FAILED）、2026-11-11 十标签静态测量、2026-11-01 历史基线、2026-10-31 MyGo 模板演示数据，以及早期合并后空载记录，供[性能预算](../specs/performance.md#预算与门禁)对照。各记录只代表写明的构建与环境。
+概要：记录最新一次 `v0.0.6` 发版前固定协议验收（2026-12-30，基于 `main@8618fb2` 加 `#app` 根容器正常流修复、MyGo `1.0.0-beta.15`、入口 CSS `75,575 B`、首屏静态 JS `863,840 B`：空载 3 次中位数 102MB / 典型写作 152MB / 30 图 +11MB / 富媒体 216MB / 10×100KB 三模式峰值 269MB / 60s 静置 181MB / 关全标签 60s 153MB，7 项门禁全数通过）、`v0.0.5` 发版前完整验收（2026-12-07，`main@168cc20`、MyGo `0.10.0`、首屏静态 JS `1,111,536 B`：严格 60s 协议 ×3 中位数空载 103MB / 典型写作 149MB / 30 图 +7MB / 富媒体 211MB / 10×100KB 三模式峰值 267MB / 60s 静置 227MB / 关全标签 60s 204MB；同进程 3 轮闭合 `216→257→173MB`、`Dirty 161→77MB`、`closed₃−closed₁ = −43MB`；30 分钟前台长时序列 `181→312→224MB`、后 15 分钟斜率 `−5.260 MB/分钟`，全部通过修订后门禁）、2026-12-06/05 前序测量、2026-11-10 历史空载基线（`f5925a0`，100MB）、2026-11-12 十标签 30 分钟前台序列（协议完成但验收 FAILED）、2026-11-11 十标签静态测量、2026-11-01 历史基线、2026-10-31 MyGo 模板演示数据，以及早期合并后空载记录，供[性能预算](../specs/performance.md#预算与门禁)对照。各记录只代表写明的构建与环境。
 
 - 指标：`phys_footprint`，即活动监视器“内存”列使用的指标。
 - 测量：[`scripts/measure-memory.py`](../../scripts/measure-memory.py)（单次空载）与 [`scripts/measure-memory-protocol.py`](../../scripts/measure-memory-protocol.py)（发版前固定协议）；调用方式和输出格式见[性能预算与测量](../specs/performance.md#测量方法)。
 - 合计：主进程与所有 WebKit 子进程的 `phys_footprint` 之和，每个进程取 `footprint` 显示的 MB 值后相加。
+
+## 2026-12-30：`v0.0.6` 发版前固定协议验收（MyGo 1.0.0-beta.15 与根容器合成层回归修复）
+
+### 1. 发版前初测拦截与 `WKWebView` 合成层回归定位
+
+在 `main@8618fb24a07b37fa362bbd07f1b36e86f87aee10`（PR #92–#122 合并后，MyGo `v1.0.0-beta.15`，首屏静态 JS 闭包 `863,840 B`）上执行首轮固定协议时，前 4 项场景通过（空载中位数 `116 MB`、典型写作 `168 MB`、30 图增量 `+5 MB`、富媒体 `233 MB`），但 `10×100 KB` 三模式压力段触发红线阻塞：静态 `200 MB`、峰值 `338 MB`（> `320 MB`）、60s 静置 `267 MB`（> `240 MB`）、关全标签 60s `242 MB`（> `230 MB`）。
+
+受控 A/B 与 JSC 堆隔离排查结论：
+
+- 生产构建包在 JSC 引擎下执行相同 `10×100 KB` 二十次切标签加三模式轮换并关闭全部标签，`8618fb2` 与 PR #122 合并前基线 `bf396d2` 的 JS 堆与存活对象数一致（`peakHeapKB` `56,992` vs `57,099 KB`，`closedObjects` `616,543` vs `621,127`，旧 `EditorView` / `EditorState` / `Text` 存活数均为 `0`），排除 JS/DOM 引用泄漏。
+- 实机二分定位确认差额来自 `src/style.css` 为阻止根视口负向回弹而给 `#app` 设置的 `position: fixed; inset: 0; overflow: hidden;`：在 macOS Retina（2×）`WKWebView` 中，`position: fixed` 触发 `RenderLayerCompositor` 将全窗口 `#app` 提升为独立合成 `GraphicsLayer` / `IOSurface` 后备纹理（空载与静态阶段直接增加约 `13–16 MB`），并在多标签与三模式切换时连带提升内部可滚动后代层，使压力段峰值与留存额外膨胀约 `50–70 MB`。
+- 将 `src/style.css` 收敛为 `html, body, #app { height: 100%; overflow: hidden; overscroll-behavior: none; }`（保留 `src/main.ts` 的 `lockViewportScroll()` 根视口偏移锁死，并在 `src/style.test.ts` 增加禁止 `#app` 使用 `position: fixed` 的回归测试），同时将 `scripts/measure-memory-protocol.py` 的每次按键与目标 PID `frontmost` 置前合并为单次原子 AppleScript 调用后复测，全 7 项门禁一次通过。
+
+### 2. 修复后严格 60 秒固定协议实测
+
+环境与构建：
+
+- 日期：2026-12-30
+- 提交：基于 `main@8618fb24a07b37fa362bbd07f1b36e86f87aee10`（`chore/release-v0.0.6` 含上述 `src/style.css` 单行修复；MyGo `v1.0.0-beta.15`；入口样式表 `75,575 B` ≤ `120,000 B`，首屏静态 JS 闭包 **`863,840 B`** ≤ `950,000 B`，较 `v0.0.5` 的 `1,111,536 B` 再减 `247.7 KB`）
+- 构建命令：`NICOLE_DISABLE_UPDATES=1 GOTOOLCHAIN=auto bun run build -- -skip-dmg`；`build/darwin-arm64/Nicole.app/Contents/MacOS/Nicole` SHA-256 `b5d04a4cef7d1c5a9546e4b5e533bc3d27d0380974c2dcda0561dc5ad8c4b97d`，构建标记 `-tags=mygo_nodownload,mygo_noinspector`（工作树含本次发版分支未提交改动，`vcs.modified=true`）
+- 机器与系统：`MacBookPro18,3`（Apple M1 Pro，arm64），`macOS 27.2.1 (26B131)`，内置 Liquid Retina XDR Display `3024×1964`（2× 缩放）
+- 窗口与隔离：默认 `1100×780`，独立临时 `NICOLE_USER_DATA_DIR`，全部样本 `attribution=coalition`，测量期间无其他 Nicole 实例
+
+| 场景 | 主进程 | GPU | WebContent | Networking | 合计 | 修复前 `8618fb2` | `v0.0.5` 中位数 | 门禁判定 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 空载（3 次：102 / 102 / 102，中位数） | 39 | 13 | 44 | 6 | **102** | 116 | 103 | PASS（≤ 120） |
+| 典型写作（单篇 15 KB，表格 + 代码块） | 39 | 19 | 88 | 6 | **152** | 168 | 149 | PASS（≤ 180） |
+| 30 图长文（顶 / 底 / 15s，增量） | 39→43 | 18→19 | 86→92→90 | 6 | **`149→160→158` (+11)** | `164→169→164` (+5) | `148→155→151` (+7) | PASS（+11 ≤ 30） |
+| 富媒体（15 KB + KaTeX + Mermaid） | 41 | 19 | 150 | 6 | **216** | 233 | 211 | PASS（≤ 240） |
+| 10×100 KB 静态（开大纲 + 格式工具栏） | 40 | 18 | 117 | 6 | **181** | 200 | 179 | 参照值 |
+| 10×100 KB 三模式轮中/轮末最大值 | 41 | 24 | 198 | 6 | **269**（`r1 237 → r2 236`） | 338 | 267 | PASS（≤ 320） |
+| 10×100 KB 压力后静置 60s | 39 | 20 | 116 | 6 | **181** | 267 | 227 | PASS（≤ 240） |
+| 10×100 KB 关闭全部标签静置 60s | 39 | 15 | 93 | 6 | **153** | 242 | 204 | PASS（≤ 230） |
 
 ## 2026-12-07：`v0.0.5` 发版前 `main@168cc20` 完整验收（3×60s 协议、3 轮闭合与 30 分钟长时序列）
 

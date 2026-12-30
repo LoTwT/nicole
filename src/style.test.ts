@@ -376,7 +376,7 @@ describe("primary button contract", () => {
 });
 
 describe("root viewport lock contract", () => {
-  it("locks html and body against root overscroll and pins #app to the fixed viewport", () => {
+  it("locks html, body, and #app against root overscroll in normal flow without position: fixed compositing promotion", () => {
     const style = document.createElement("style");
     style.textContent = cascadeCss;
     document.head.append(style);
@@ -388,12 +388,15 @@ describe("root viewport lock contract", () => {
       expect(getComputedStyle(plain).position).not.toBe("fixed");
       expect(getComputedStyle(plain).overflow).toBe("visible");
       expect(getComputedStyle(document.documentElement).overflow).toBe("hidden");
+      expect(getComputedStyle(document.documentElement).height).toBe("100%");
       expect(getComputedStyle(document.body).overflow).toBe("hidden");
-      expect(styleCss).toMatch(/html,\s*body\s*\{[^}]*overscroll-behavior:\s*none;/s);
+      expect(getComputedStyle(document.body).height).toBe("100%");
       const appStyle = getComputedStyle(app);
-      expect(appStyle.position).toBe("fixed");
+      expect(appStyle.position).not.toBe("fixed");
+      expect(appStyle.height).toBe("100%");
       expect(appStyle.overflow).toBe("hidden");
-      expect(styleCss).toMatch(/#app\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;/s);
+      expect(styleCss).toContain("html, body, #app { height: 100%; overflow: hidden; overscroll-behavior: none; }");
+      expect(styleCss).not.toMatch(/#app\s*\{[^}]*position:\s*fixed/s);
     } finally {
       app.remove();
       plain.remove();
