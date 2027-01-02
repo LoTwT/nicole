@@ -195,12 +195,12 @@ defineExpose({ closeModeMenu, focusComparisonToggle: () => comparisonToggle.valu
         @dragstart="startTabDrag($event, tab.id)" @dragover="dragOverTab($event, tab.id)" @drop="dropTab($event, tab.id)" @dragend="endTabDrag"
         @auxclick.middle.prevent="emit('close-tab', tab.id)" @contextmenu.prevent="emit('tab-menu', tab.id, $event.clientX, $event.clientY)" @keydown="handleTabKeydown($event, index)"
       >
-        <span class="min-w-0 flex-1 truncate text-[12px]">{{ tab.name }}</span>
-        <span v-if="tab.suffix" class="shrink-0 text-[11px] text-[var(--text-muted)]">{{ tab.suffix }}</span>
-        <button v-if="tab.problem" type="button" :title="tab.problemLabel" :aria-label="`关闭 ${tab.name}：${tab.problemLabel}`" class="focus-ring grid size-4 shrink-0 place-items-center rounded-[var(--radius-sm)]" :class="tabHoverCls(tab.id)" @click.stop="emit('close-tab', tab.id)">
+        <span class="truncate text-[12px]" :class="tab.suffix ? 'max-w-27 shrink-0' : 'min-w-0'">{{ tab.name }}</span>
+        <span v-if="tab.suffix" class="min-w-0 shrink truncate text-[11px] text-[var(--text-muted)]">{{ tab.suffix }}</span>
+        <button v-if="tab.problem" type="button" :title="tab.problemLabel" :aria-label="`关闭 ${tab.name}：${tab.problemLabel}`" class="focus-ring ml-auto grid size-4 shrink-0 place-items-center rounded-[var(--radius-sm)]" :class="tabHoverCls(tab.id)" @click.stop="emit('close-tab', tab.id)">
           <span class="size-[7px] rounded-full" :class="tab.problem === 'danger' ? 'bg-[var(--status-danger-fg)]' : 'bg-[var(--status-warning-fg)]'" role="img" :aria-label="tab.problemLabel" />
         </button>
-        <button v-else type="button" :aria-label="`关闭 ${tab.name}`" class="focus-ring grid size-4 shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] transition-[opacity,background-color,color] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100" :class="[tab.id === activeTabId ? 'opacity-100' : 'opacity-0', tabHoverCls(tab.id)]" @click.stop="emit('close-tab', tab.id)"><AppIcon name="close" :size="12" /></button>
+        <button v-else type="button" :aria-label="`关闭 ${tab.name}`" class="focus-ring ml-auto grid size-4 shrink-0 place-items-center rounded-[var(--radius-sm)] text-[var(--text-muted)] transition-[opacity,background-color,color] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100" :class="[tab.id === activeTabId ? 'opacity-100' : 'opacity-0', tabHoverCls(tab.id)]" @click.stop="emit('close-tab', tab.id)"><AppIcon name="close" :size="12" /></button>
       </div>
     </div>
 

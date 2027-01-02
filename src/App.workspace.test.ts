@@ -25,11 +25,14 @@ import {
   paletteOptions,
   prepareFolderSwitch,
   pressAppShortcut,
+  pressEnter,
+  pressEscape,
   pressPaletteShortcut,
   recentOpenButton,
   replaceEditorText,
   runAppCommand,
   runPaletteCommand,
+  setInputValue,
   settle,
   setupAppTestHarness,
   setupWorkspace,
@@ -1172,5 +1175,327 @@ describe("opening guard lifecycle", () => {
     await settle();
     expect(rootEl.style.getPropertyValue("--sidebar-width")).toBe("240px");
     expect(mocks.setSidebarWidth).toHaveBeenLastCalledWith(240);
+  });
+
+  it("links folder selection, global Shift+Cmd+N / Cmd+N creation, blank-area deselection, tab re-sync, and Esc focus restore", async () => {
+    await mountApp();
+    const listing: Record<string, ReturnType<typeof entry>[]> = {
+      ".": [entry("notes", "notes", { isDir: true }), entry("a.md", "a.md")],
+      notes: [],
+    };
+    mocks.listDirectory.mockImplementation(async (path: string) => ({
+      path,
+      entries: listing[path] ?? [],
+    }));
+    mocks.readFile.mockImplementation(async (path: string) => `# ${path}\n`);
+    mocks.createFolder.mockImplementation(async (dir: string, name: string) => {
+      const created = dir === "." ? name : `${dir}/${name}`;
+      listing[dir] = [...(listing[dir] ?? []), entry(name, created, { isDir: true, isMarkdown: false })];
+      listing[created] = [];
+      return created;
+    });
+    mocks.createFile.mockImplementation(async (dir: string, name: string) => {
+      const fileName = name.endsWith(".md") ? name : `${name}.md`;
+      const created = dir === "." ? fileName : `${dir}/${fileName}`;
+      listing[dir] = [...(listing[dir] ?? []), entry(fileName, created)];
+      return created;
+    });
+    await openFolder();
+
+    treeRow("notes").click();
+    await settle();
+    expect(treeRow("notes").getAttribute("aria-selected")).toBe("true");
+    button("新建文件").click();
+    await settle();
+    const placeholderInput = appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]')!;
+    pressEscape(placeholderInput);
+    await settle();
+    expect(document.activeElement).toBe(button("新建文件"));
+
+    treeRow("a.md").click();
+    await settle();
+    expect(treeRow("a.md").getAttribute("aria-selected")).toBe("true");
+    expect(treeRow("notes").getAttribute("aria-selected")).toBe("false");
+
+    treeRow("notes").click();
+    await settle();
+    expect(treeRow("notes").getAttribute("aria-selected")).toBe("true");
+    expect(tabNamed("a.md").getAttribute("aria-selected")).toBe("true");
+
+    editorView().focus();
+    pressAppShortcut("N", true);
+    await settle();
+    const folderInput = appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件夹"]')!;
+    setInputValue(folderInput, "2026");
+    pressEnter(folderInput);
+    await settle();
+    expect(mocks.createFolder).toHaveBeenCalledWith("notes", "2026", 1);
+    expect(treeRow("notes/2026").getAttribute("aria-selected")).toBe("true");
+    expect(treeRow("notes/2026").getAttribute("aria-expanded")).toBe("true");
+
+    editorView().focus();
+    pressAppShortcut("n");
+    await settle();
+    const cancelFromEditor = appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]')!;
+    pressEscape(cancelFromEditor);
+    await settle();
+    expect(editorView().hasFocus).toBe(true);
+
+    pressAppShortcut("n");
+    await settle();
+    const nestedFileInput = appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]')!;
+    setInputValue(nestedFileInput, "hello");
+    pressEnter(nestedFileInput);
+    await settle();
+    expect(mocks.createFile).toHaveBeenCalledWith("notes/2026", "hello", 1);
+    expect(tabNamed("hello.md").getAttribute("aria-selected")).toBe("true");
+
+    treeRow("notes").click();
+    await settle();
+    expect(treeRow("notes").getAttribute("aria-selected")).toBe("true");
+    tabNamed("hello.md").click();
+    await settle();
+    expect(treeRow("notes").getAttribute("aria-selected")).toBe("false");
+    tabNamed("a.md").click();
+    await settle();
+    expect(treeRow("a.md").getAttribute("aria-selected")).toBe("true");
+
+    appState.host.querySelector<HTMLElement>('[role="tree"]')!.click();
+    await settle();
+    expect(appState.host.querySelector('[role="treeitem"][aria-selected="true"]')).toBeNull();
+
+    await runPaletteCommand("新建文件夹");
+    const rootFolderInput = appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件夹"]')!;
+    setInputValue(rootFolderInput, "archive");
+    pressEnter(rootFolderInput);
+    await settle();
+    expect(mocks.createFolder).toHaveBeenLastCalledWith(".", "archive", 1);
+  });
+
+  it("targets preview tab parent directories and awaits root load when leaving search to create or reveal in nested folders", async () => {
+    await mountApp();
+    const rootRead = deferred<{ path: string; entries: ReturnType<typeof entry>[] }>();
+    const rootEntries = [entry("assets", "assets", { isDir: true }), entry("notes", "notes", { isDir: true })];
+    let delayNextRootRead = false;
+    mocks.listDirectory.mockImplementation((path: string) => {
+      if (path === ".") {
+        if (delayNextRootRead) {
+          delayNextRootRead = false;
+          return rootRead.promise;
+        }
+        return Promise.resolve({ path: ".", entries: rootEntries });
+      }
+      if (path === "assets") return Promise.resolve({ path: "assets", entries: [entry("cover.png", "assets/cover.png", { isMarkdown: false })] });
+      if (path === "notes") return Promise.resolve({ path: "notes", entries: [entry("deep.md", "notes/deep.md")] });
+      return Promise.resolve({ path, entries: [] });
+    });
+    mocks.readFile.mockResolvedValue("# Deep\n");
+    mocks.createFile.mockResolvedValue("assets/caption.md");
+    mocks.createFolder.mockResolvedValue("notes/sub");
+    await openFolder();
+
+    treeRow("assets").click();
+    await settle();
+    treeRow("assets/cover.png").click();
+    await settle();
+    expect(tabNamed("cover.png").getAttribute("aria-selected")).toBe("true");
+
+    pressAppShortcut("n");
+    await settle();
+    const previewCreateInput = appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]')!;
+    setInputValue(previewCreateInput, "caption");
+    pressEnter(previewCreateInput);
+    await settle();
+    expect(mocks.createFile).toHaveBeenCalledWith("assets", "caption", 1);
+
+    await openPath("/notes/notes/deep.md");
+    pressAppShortcut("f", true);
+    await settle();
+    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+
+    delayNextRootRead = true;
+    editorView().focus();
+    pressAppShortcut("N", true);
+    await settle();
+    rootRead.resolve({ path: ".", entries: rootEntries });
+    await settle();
+
+    const searchFolderInput = appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件夹"]')!;
+    setInputValue(searchFolderInput, "sub");
+    pressEnter(searchFolderInput);
+    await settle();
+    expect(mocks.createFolder).toHaveBeenCalledWith("notes", "sub", 1);
+
+    pressAppShortcut("f", true);
+    await settle();
+    expect(appState.host.querySelector("[data-search-panel]")).not.toBeNull();
+    mocks.popupNativeMenu.mockResolvedValueOnce("reveal-in-tree");
+    tabNamed("deep.md").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 10 }));
+    await settle();
+    expect(appState.host.querySelector("[data-search-panel]")).toBeNull();
+    expect(treeRow("notes/deep.md").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("restores pre-palette focus on Esc, collapses folders and selection from search view, and converges selection across renames, deletions, and tab transitions", async () => {
+    await mountWithSettings({ showAllFiles: false });
+    const listing: Record<string, ReturnType<typeof entry>[]> = {
+      ".": [
+        entry("notes", "notes", { isDir: true }),
+        entry("docs", "docs", { isDir: true }),
+        entry("drafts", "drafts", { isDir: true }),
+        entry("assets", "assets", { isDir: true }),
+      ],
+      notes: [entry("b.md", "notes/b.md")],
+      docs: [entry("a.md", "docs/a.md")],
+      drafts: [],
+      assets: [
+        entry("unused.png", "assets/unused.png", { isMarkdown: false }),
+        entry("cover.png", "assets/cover.png", { isMarkdown: false }),
+      ],
+    };
+    mocks.listDirectory.mockImplementation(async (path: string) => ({
+      path,
+      entries: listing[path] ?? [],
+    }));
+    mocks.readFile.mockImplementation(async (path: string) => `# ${path}\n`);
+    mocks.readReferenceSnapshot.mockResolvedValue({
+      files: [
+        { path: "notes/b.md", content: "# notes/b.md\n" },
+        { path: "docs/a.md", content: "# docs/a.md\n" },
+      ],
+    });
+    mocks.renameEntryWithReferences.mockImplementation(async ({ source, name }: { source: string; name: string }) => {
+      const dir = source.includes("/") ? source.slice(0, source.lastIndexOf("/")) : ".";
+      const nextPath = dir === "." ? name : `${dir}/${name}`;
+      listing[dir] = (listing[dir] ?? []).map((item) =>
+        item.path === source ? entry(name, nextPath, { isDir: item.isDir, isMarkdown: name.endsWith(".md") }) : item,
+      );
+      return { path: nextPath };
+    });
+    mocks.createFile.mockImplementation(async (dir: string, name: string) => {
+      const fileName = name.endsWith(".md") ? name : `${name}.md`;
+      const created = dir === "." ? fileName : `${dir}/${fileName}`;
+      listing[dir] = [...(listing[dir] ?? []), entry(fileName, created)];
+      return created;
+    });
+    await openFolder();
+
+    await openPath("/notes/notes/b.md");
+    expect(treeRow("notes/b.md").getAttribute("aria-selected")).toBe("true");
+
+    editorView().focus();
+    await runPaletteCommand("新建文件");
+    const paletteCreateInput = appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]')!;
+    pressEscape(paletteCreateInput);
+    await settle();
+    expect(editorView().hasFocus).toBe(true);
+
+    treeRow("docs").click();
+    await settle();
+    mocks.popupNativeMenu.mockResolvedValueOnce("rename");
+    treeRow("docs/a.md").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 12, clientY: 12 }));
+    await settle();
+    const renameInput = appState.host.querySelector<HTMLInputElement>('input[aria-label="重命名"]')!;
+    setInputValue(renameInput, "a.txt");
+    pressEnter(renameInput);
+    await settle();
+    expect(appState.host.querySelector('[data-tree-path="docs/a.txt"]')).toBeNull();
+    expect(treeRow("notes/b.md").getAttribute("aria-selected")).toBe("true");
+
+    pressAppShortcut("n");
+    await settle();
+    const afterHiddenRenameInput = appState.host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]')!;
+    setInputValue(afterHiddenRenameInput, "in-notes");
+    pressEnter(afterHiddenRenameInput);
+    await settle();
+    expect(mocks.createFile).toHaveBeenLastCalledWith("notes", "in-notes", 1);
+
+    treeRow("drafts").click();
+    await settle();
+    expect(treeRow("drafts").getAttribute("aria-selected")).toBe("true");
+    listing["."] = listing["."]!.map((item) => (item.path === "drafts" ? entry("archive", "archive", { isDir: true }) : item));
+    listing.archive = [];
+    delete listing.drafts;
+    appState.watchEvents?.([{ op: "rename", oldPath: "drafts", path: "archive", isDir: true }]);
+    await settle();
+    expect(treeRow("archive").getAttribute("aria-selected")).toBe("true");
+
+    listing["."] = listing["."]!.filter((item) => item.path !== "archive");
+    delete listing.archive;
+    appState.watchEvents?.([{ op: "remove", path: "archive", isDir: true }]);
+    await settle();
+    expect(treeRow("notes/in-notes.md").getAttribute("aria-selected")).toBe("true");
+
+    await runAppCommand("app.settings");
+    expect(appState.host.querySelector('[role="treeitem"][aria-selected="true"]')).toBeNull();
+    tabNamed("设置").querySelector("button")!.click();
+    await settle();
+
+    appSetupState().setShowAllFilesPreference(true);
+    await settle();
+    treeRow("assets").click();
+    await settle();
+    mocks.popupNativeMenu.mockResolvedValueOnce("");
+    treeRow("assets/unused.png").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+    await settle();
+    expect(treeRow("assets/unused.png").getAttribute("aria-selected")).toBe("true");
+
+    pressAppShortcut("f", true);
+    await settle();
+    mocks.scanUnusedImages.mockResolvedValueOnce({
+      unused: [{ path: "assets/unused.png", size: 10 }],
+      totalBytes: 10,
+      truncated: false,
+    });
+    mocks.trashUnusedImages.mockResolvedValueOnce({ trashed: ["assets/unused.png"], failed: [] });
+    await runAppCommand("workspace.cleanup-unused-images");
+    await appSetupState().confirmTrashUnusedImages(["assets/unused.png"]);
+    await settle();
+    expect(appSetupState().treeSelection).toEqual({ path: "notes/in-notes.md", isDir: false });
+
+    await runPaletteCommand("全部折叠");
+    expect(mocks.setExpandedFolders).toHaveBeenLastCalledWith("/notes", []);
+    expect(appSetupState().treeSelection).toBeNull();
+
+    pressEscape();
+    await settle();
+    await runAppCommand("app.settings");
+    treeRow("assets").click();
+    await settle();
+    mocks.popupNativeMenu.mockResolvedValueOnce("");
+    treeRow("assets/cover.png").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+    await settle();
+    expect(treeRow("assets/cover.png").getAttribute("aria-selected")).toBe("true");
+    appSetupState().setShowAllFilesPreference(false);
+    await settle();
+    expect(appState.host.querySelector('[data-tree-path="assets/cover.png"]')).toBeNull();
+    expect(appSetupState().treeSelection).toBeNull();
+    tabNamed("设置").querySelector("button")!.click();
+    await settle();
+
+    listing.notes = listing.notes!.filter((item) => item.path !== "notes/in-notes.md");
+    appState.watchEvents?.([{ op: "remove", path: "notes/in-notes.md", isDir: false }]);
+    await settle();
+    expect(appSetupState().treeSelection).toBeNull();
+    treeRow("docs").click();
+    await settle();
+    expect(treeRow("docs").getAttribute("aria-selected")).toBe("true");
+    listing["."] = listing["."]!.filter((item) => item.path !== "docs");
+    delete listing.docs;
+    appState.watchEvents?.([{ op: "remove", path: "docs", isDir: true }]);
+    await settle();
+    expect(appSetupState().treeSelection).toBeNull();
+
+    treeRow("notes").click();
+    await settle();
+    expect(treeRow("notes").getAttribute("aria-selected")).toBe("true");
+    await openConfirmedSingleFile();
+    expect(appState.host.querySelector('[role="treeitem"][aria-selected="true"]')).toBeNull();
+
+    for (const tab of [...tabElements()]) {
+      tab.querySelector("button")!.click();
+      await settle();
+    }
+    expect(appState.host.querySelector('[role="treeitem"][aria-selected="true"]')).toBeNull();
   });
 });

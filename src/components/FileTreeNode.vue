@@ -13,7 +13,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   toggle: [node: TreeNode]; open: [node: TreeNode]; menu: [node: TreeNode, event: MouseEvent];
   focus: [node: TreeNode]; "update-edit": [value: string];
-  "commit-edit": [source: "enter" | "blur"]; "cancel-edit": [];
+  "commit-edit": [source: "enter" | "blur", id?: number]; "cancel-edit": [];
 }>();
 
 const isMuted = computed(() => !props.node.isMarkdown || props.node.name.startsWith(".") || props.node.name === "node_modules");
@@ -33,9 +33,9 @@ watch(() => props.node.expanded, (expanded, previous) => {
 <template>
   <div>
     <InlineNameInput
-      v-if="isRenaming && editing" :editing="editing" :depth="depth" :icon="nodeIconName"
+      v-if="isRenaming && editing" :key="editing.id" :editing="editing" :depth="depth" :icon="nodeIconName"
       role="treeitem" :aria-level="depth + 1" :data-tree-path="node.path"
-      @update:value="emit('update-edit', $event)" @commit="emit('commit-edit', $event)" @cancel="emit('cancel-edit')"
+      @update:value="emit('update-edit', $event)" @commit="(src, id) => emit('commit-edit', src, id)" @cancel="emit('cancel-edit')"
     />
     <div
       v-else :data-tree-path="node.path" role="treeitem" :aria-level="depth + 1"
@@ -55,14 +55,14 @@ watch(() => props.node.expanded, (expanded, previous) => {
 
     <div v-if="node.isDir && node.expanded" role="group" :class="{ 'motion-enter-tree-group': groupEntering }" :data-entering="groupEntering ? '' : undefined" @animationend.self="groupEntering = false">
       <InlineNameInput
-        v-if="editing && editing.kind !== 'rename' && editing.target === node.path" :editing="editing" :depth="depth + 1"
-        @update:value="emit('update-edit', $event)" @commit="emit('commit-edit', $event)" @cancel="emit('cancel-edit')"
+        v-if="editing && editing.kind !== 'rename' && editing.target === node.path" :key="editing.id" :editing="editing" :depth="depth + 1"
+        @update:value="emit('update-edit', $event)" @commit="(src, id) => emit('commit-edit', src, id)" @cancel="emit('cancel-edit')"
       />
       <FileTreeNode
         v-for="child in node.children ?? []" :key="child.path" :node="child" :depth="depth + 1"
         :selected-path="selectedPath" :tab-stop-path="tabStopPath" :editing="editing" :hide-markdown-extension="hideMarkdownExtension"
         @toggle="emit('toggle', $event)" @open="emit('open', $event)" @menu="(n, e) => emit('menu', n, e)" @focus="emit('focus', $event)"
-        @update-edit="emit('update-edit', $event)" @commit-edit="emit('commit-edit', $event)" @cancel-edit="emit('cancel-edit')"
+        @update-edit="emit('update-edit', $event)" @commit-edit="(src, id) => emit('commit-edit', src, id)" @cancel-edit="emit('cancel-edit')"
       />
     </div>
   </div>

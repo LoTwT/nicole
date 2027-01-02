@@ -106,7 +106,7 @@ describe("context menus", () => {
     const byId = (id: string) => file.find((item) => item.id === id)?.accelerator;
     expect(byId("new-file")).toBe(nativeAccelerator(getCommand("app.new-file")!, "macos"));
     expect(byId("new-folder")).toBe(
-      nativeAccelerator(getCommand("file-tree.new-folder")!, "macos"),
+      nativeAccelerator(getCommand("app.new-folder")!, "macos"),
     );
     expect(byId("rename")).toBe(nativeAccelerator(getCommand("file-tree.rename")!, "macos"));
     expect(byId("trash")).toBe(nativeAccelerator(getCommand("file-tree.trash")!, "macos"));

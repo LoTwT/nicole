@@ -123,6 +123,7 @@ describe("keyboard matcher", () => {
     expect(idFor(key("3", { ctrl: true, shift: true }), "windows")).toBe("mode.source");
     expect(idFor(key("o", { meta: true }), "macos")).toBe("app.open-folder");
     expect(idFor(key("n", { meta: true }), "macos")).toBe("app.new-file");
+    expect(idFor(key("n", { meta: true, shift: true }), "macos")).toBe("app.new-folder");
     expect(idFor(key("s", { meta: true }), "macos")).toBe("app.save");
 
     const tree = (event: KeyboardEvent, platform: AppPlatform) =>
@@ -133,7 +134,6 @@ describe("keyboard matcher", () => {
     expect(tree(key("F2"), "linux")).toBe("file-tree.rename");
     expect(tree(key("Backspace", { meta: true }), "macos")).toBe("file-tree.trash");
     expect(tree(key("Delete"), "windows")).toBe("file-tree.trash");
-    expect(tree(key("n", { meta: true, shift: true }), "macos")).toBe("file-tree.new-folder");
   });
 
   it("keeps scopes separate", () => {

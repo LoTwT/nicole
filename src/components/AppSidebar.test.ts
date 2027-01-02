@@ -14,13 +14,15 @@ vi.mock("../services/backend", () => ({
 vi.mock("../services/clipboard", () => ({ copyText: vi.fn() }));
 
 import { copyText } from "../services/clipboard";
-import { listDirectory, popupNativeMenu } from "../services/backend";
+import { createFile, createFolder, listDirectory, popupNativeMenu } from "../services/backend";
 import AppSidebar, { DEFAULT_SIDEBAR_WIDTH } from "./AppSidebar.vue";
 import { mountComponent, pressKey, setInputValue, settle } from "./test-helpers";
 
 let host: HTMLElement;
 
 beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(listDirectory).mockResolvedValue({ path: ".", entries: [] });
   vi.mocked(copyText).mockResolvedValue(true);
 });
 
@@ -263,6 +265,66 @@ describe("workspace tool row", () => {
     );
     await settle(6);
     expect(document.activeElement).toBe(trigger);
+  });
+  it("targets the selected folder for toolbar file and folder creation and returns to root after blank click or collapse all", async () => {
+    const listing: Record<string, { name: string; path: string; isDir: boolean; isMarkdown: boolean; size: number }[]> = {
+      ".": [{ name: "notes", path: "notes", isDir: true, isMarkdown: false, size: 0 }],
+      notes: [],
+      "notes/2026": [],
+    };
+    vi.mocked(listDirectory).mockImplementation(async (path: string) => ({
+      path,
+      entries: listing[path] ?? [],
+    }));
+    vi.mocked(createFolder).mockImplementation(async (dir: string, name: string) => {
+      const created = dir === "." ? name : `${dir}/${name}`;
+      listing[dir] = [...(listing[dir] ?? []), { name, path: created, isDir: true, isMarkdown: false, size: 0 }];
+      listing[created] = [];
+      return created;
+    });
+    vi.mocked(createFile).mockImplementation(async (dir: string, name: string) => {
+      const fileName = name.endsWith(".md") ? name : `${name}.md`;
+      const created = dir === "." ? fileName : `${dir}/${fileName}`;
+      listing[dir] = [...(listing[dir] ?? []), { name: fileName, path: created, isDir: false, isMarkdown: true, size: 0 }];
+      return created;
+    });
+
+    mount();
+    await settle(6);
+
+    const folderRow = host.querySelector<HTMLElement>('[data-tree-path="notes"]')!;
+    folderRow.click();
+    await settle(6);
+    expect(folderRow.getAttribute("aria-selected")).toBe("true");
+
+    host.querySelector<HTMLButtonElement>('button[aria-label="新建文件夹 ⇧⌘N"]')!.click();
+    await settle(6);
+    const folderInput = host.querySelector<HTMLInputElement>('input[aria-label="新建文件夹"]')!;
+    setInputValue(folderInput, "2026");
+    pressKey(folderInput, "Enter");
+    await settle(8);
+    expect(createFolder).toHaveBeenCalledWith("notes", "2026", 1);
+    expect(host.querySelector('[data-tree-path="notes/2026"]')?.getAttribute("aria-selected")).toBe("true");
+
+    host.querySelector<HTMLButtonElement>('button[aria-label="新建文件 ⌘N"]')!.click();
+    await settle(6);
+    const fileInput = host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]')!;
+    setInputValue(fileInput, "draft");
+    pressKey(fileInput, "Enter");
+    await settle(8);
+    expect(createFile).toHaveBeenCalledWith("notes/2026", "draft", 1);
+
+    host.querySelector<HTMLButtonElement>('button[aria-label="全部折叠"]')!.click();
+    await settle(6);
+    expect(host.querySelector('[aria-selected="true"]')).toBeNull();
+
+    host.querySelector<HTMLButtonElement>('button[aria-label="新建文件 ⌘N"]')!.click();
+    await settle(6);
+    const rootFileInput = host.querySelector<HTMLInputElement>('input[aria-label="新建文件"]')!;
+    setInputValue(rootFileInput, "root-note");
+    pressKey(rootFileInput, "Enter");
+    await settle(8);
+    expect(createFile).toHaveBeenLastCalledWith(".", "root-note", 1);
   });
 });
 

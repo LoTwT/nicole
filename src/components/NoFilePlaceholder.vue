@@ -5,10 +5,10 @@ import { commandShortcut } from "../commands/registry";
 import AppIcon from "./AppIcon.vue";
 
 const props = defineProps<{ platform: AppPlatform }>();
-const emit = defineEmits<{ "new-file": []; "quick-open": [] }>();
+const emit = defineEmits<{ "new-file": [trigger?: HTMLElement | null]; "quick-open": [] }>();
 
 const actions = computed(() => [
-  { icon: "file-plus" as const, label: "新建文件", hint: `新建文件 ${commandShortcut("app.new-file", props.platform)}`, run: () => emit("new-file") },
+  { icon: "file-plus" as const, label: "新建文件", hint: `新建文件 ${commandShortcut("app.new-file", props.platform)}`, run: (e: MouseEvent) => emit("new-file", e.currentTarget instanceof HTMLElement ? e.currentTarget : null) },
   { icon: "search" as const, label: "快速打开", hint: `快速打开 ${commandShortcut("nav.quick-open", props.platform)}`, run: () => emit("quick-open") },
 ]);
 </script>
@@ -22,7 +22,7 @@ const actions = computed(() => [
           <button
             v-for="act in actions" :key="act.label" type="button" :aria-label="act.hint" :title="act.hint"
             class="button-secondary focus-ring inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border px-[14px] py-[7px] text-[12px]"
-            @click="act.run()"
+            @click="act.run($event)"
           >
             <AppIcon :name="act.icon" :size="14" class="text-[var(--text-secondary)]" />
             {{ act.label }}

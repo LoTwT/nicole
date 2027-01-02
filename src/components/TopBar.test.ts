@@ -284,6 +284,47 @@ describe("TopBar tabs", () => {
     expect(emitted.setModes).toEqual(["source"]);
   });
 
+  it("keeps the filename visible and truncates long disambiguating folder suffixes first", async () => {
+    mount(
+      [
+        {
+          id: 1,
+          name: "index.md",
+          suffix: "ai-subscription-and-gacha",
+          title: "blog/ai-subscription-and-gacha/index.md",
+          problem: null,
+          problemLabel: "",
+        },
+        {
+          id: 2,
+          name: "standalone-very-long-article-title.md",
+          suffix: null,
+          title: "blog/standalone-very-long-article-title.md",
+          problem: null,
+          problemLabel: "",
+        },
+      ],
+      1,
+    );
+    await settle(6);
+
+    const [withSuffix, withoutSuffix] = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
+    const [nameEl, suffixEl] = [...withSuffix!.querySelectorAll<HTMLElement>("span")];
+    expect(nameEl!.className).toContain("shrink-0");
+    expect(nameEl!.className).toContain("max-w-27");
+    expect(nameEl!.className).toContain("truncate");
+    expect(suffixEl!.className).toContain("min-w-0");
+    expect(suffixEl!.className).toContain("shrink");
+    expect(suffixEl!.className).toContain("truncate");
+    expect(suffixEl!.className).not.toContain("shrink-0");
+    expect(withSuffix!.querySelector("button")!.className).toContain("ml-auto");
+
+    const singleNameEl = withoutSuffix!.querySelector<HTMLElement>("span")!;
+    expect(singleNameEl.className).toContain("min-w-0");
+    expect(singleNameEl.className).toContain("truncate");
+    expect(singleNameEl.className).not.toContain("max-w-27");
+  });
+
   it("tracks tablist overflow mask state and preserves focus-ring clearance", async () => {
     mount(tabs(8), 1);
     await settle(6);

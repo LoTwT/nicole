@@ -37,7 +37,7 @@ export function buildContextMenu(options: ContextMenuOptions): NativeMenuItem[] 
   if (target === "blank") {
     return [
       item("new-file", "新建文件", { cmd: "app.new-file" }),
-      item("new-folder", "新建文件夹", { cmd: "file-tree.new-folder" }), SEP(),
+      item("new-folder", "新建文件夹", { cmd: "app.new-folder" }), SEP(),
       item("reveal", reveal), SEP(), item("copy-path", "复制路径"), SEP(),
       item("app.close-workspace", "关闭工作区"),
     ];
@@ -50,7 +50,7 @@ export function buildContextMenu(options: ContextMenuOptions): NativeMenuItem[] 
   }
   return [
     item("new-file", "新建文件", { cmd: "app.new-file" }),
-    item("new-folder", "新建文件夹", { cmd: "file-tree.new-folder" }),
+    item("new-folder", "新建文件夹", { cmd: "app.new-folder" }),
     item("rename", "重命名", { cmd: "file-tree.rename" }),
     item("trash", trashLabel(platform), { cmd: "file-tree.trash" }), SEP(),
     ...(target === "file" && !options.isMarkdown ? [item("open-default-app", "用默认应用打开")] : []),

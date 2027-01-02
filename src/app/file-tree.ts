@@ -4,7 +4,11 @@ import { relativeParent } from "./paths";
 export { relativeParent as parentPath };
 
 export interface TreeNode extends FileEntry { children: TreeNode[] | null; expanded: boolean; loading: boolean }
-export interface TreeEditState { kind: "create-file" | "create-folder" | "rename"; target: string; value: string }
+export interface TreeSelection { readonly path: string; readonly isDir: boolean }
+export interface TreeEditState { id?: number; kind: "create-file" | "create-folder" | "rename"; target: string; value: string }
+
+export const targetDirectoryForSelection = (selection: TreeSelection | null): string =>
+  !selection ? "." : selection.isDir ? selection.path : relativeParent(selection.path);
 
 export function editSelectionRange(edit: TreeEditState): [number, number] {
   if (edit.kind === "create-folder") return [0, edit.value.length];
