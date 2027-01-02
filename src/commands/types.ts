@@ -12,6 +12,7 @@ export interface CommandTarget { readonly state: EditorState; dispatch(...specs:
 export interface AppCommandActions {
   chooseFolder(): void | Promise<void>;
   newFile(): void | Promise<void>;
+  newFolder(): void | Promise<void>;
   saveCurrent(): void | Promise<void>;
   toggleSidebar(): void | Promise<void>;
   toggleOutline(): void | Promise<void>;
@@ -45,7 +46,6 @@ export interface FileTreeCommandContext {
   open(node: TreeNode): void | Promise<void>;
   rename(node: TreeNode): void | Promise<void>;
   trash(node: TreeNode): void | Promise<void>;
-  createFolder(node: TreeNode | null): void | Promise<void>;
 }
 
 export interface CommandContext {

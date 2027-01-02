@@ -14,7 +14,7 @@ import { EditorView } from "@codemirror/view";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect, type Component, type Ref, type ShallowRef } from "vue";
 import { normalizeRecentFiles, rememberRecentFilePath, type CommandPaletteMode } from "./app/command-palette";
 import { buildContextMenu } from "./app/context-menu";
-import type { TreeNode } from "./app/file-tree";
+import { targetDirectoryForSelection, type TreeNode, type TreeSelection } from "./app/file-tree";
 import { errorText } from "./app/format";
 import type { FrontmatterDraft } from "./app/frontmatter";
 import { normalizeLineEndings } from "./app/line-endings";
@@ -291,6 +291,11 @@ async function confirmTrashUnusedImages(paths: string[]) {
     if (trashedSet.size) {
       const previewIds = tabs.value.filter((t): t is DocumentTabModel => t.kind === "preview" && trashedSet.has(t.path)).map((t) => t.id);
       if (previewIds.length) { await closeTabsById(previewIds, { record: false }); schedulePersistTabs(); }
+      if (treeSelection.value && !treeSelection.value.isDir && trashedSet.has(treeSelection.value.path)) treeSelection.value = null;
+      if (treeSelection.value === null) {
+        const fallback = activeWorkspaceTabSelection();
+        if (fallback && !trashedSet.has(fallback.path)) treeSelection.value = fallback;
+      }
     }
     if (!result.failed.length) {
       unusedImagesDialog.value = null;
@@ -718,7 +723,19 @@ watchEffect(() => {
         (cmd) => commandContextAllows(cmd) && (cmd.scope === "app" || (cmd.scope === "editor" && isMarkdownOpen.value && editor !== null)),
       );
 });
-const selectedTreePath = computed(() => (currentTab.value?.kind === "workspace" || currentTab.value?.kind === "preview" ? currentTab.value.path : null));
+const treeSelection = ref<TreeSelection | null>(null);
+const selectedTreePath = computed(() => treeSelection.value?.path ?? null);
+const selectedTreeIsDir = computed(() => treeSelection.value?.isDir);
+const activeWorkspaceTabSelection = (): TreeSelection | null =>
+  (currentTab.value?.kind === "workspace" || currentTab.value?.kind === "preview") &&
+  currentTab.value.externalState !== "deleted" && !currentTab.value.previewMissing
+    ? { path: currentTab.value.path, isDir: false }
+    : null;
+watch(showAllFiles, (visible) => {
+  if (!visible && treeSelection.value && !treeSelection.value.isDir && !/\.md$/i.test(treeSelection.value.path)) {
+    treeSelection.value = activeWorkspaceTabSelection();
+  }
+});
 const rootName = computed(() => (workspace.value ? absoluteBaseName(workspace.value.root) : ""));
 const expandedForRoot = computed(() => (workspace.value ? (expandedByRoot.value[workspace.value.root] ?? []) : []));
 const saveStatus = computed(() => (currentMarkdown.value ? saveStatusPresentation(currentMarkdown.value.savePhase, currentMarkdown.value.mixedLineEndings) : null));
@@ -923,7 +940,12 @@ function activatePreviewTab(tab: DocumentTabModel, focus: boolean, guard?: Openi
   (guard ?? openingGuard.begin({ tabId: tab.id, kind: "workspace", root: workspace.value?.root ?? "", path: tab.path })).armFallback(4000);
 }
 function recordActivatedTab(target: TabModel) {
-  if (target.kind === "workspace" || target.kind === "preview") lastWorkspaceActivePath = target.path;
+  if (target.kind === "workspace" || target.kind === "preview") {
+    lastWorkspaceActivePath = target.path;
+    treeSelection.value = { path: target.path, isDir: false };
+  } else {
+    treeSelection.value = null;
+  }
   if (isDocumentTab(target)) lastActiveDocumentId = target.id;
   if (target.kind === "workspace" && workspace.value) rememberRecentWorkspaceFile(workspace.value.root, target.path);
 }
@@ -1165,7 +1187,7 @@ async function applyWorkspace(folder: { root: string; generation: number }): Pro
     const startActiveId = keepSingle ? prev.id : (settingsTab?.id ?? null);
     activeTabId.value = startActiveId;
     const startNavRev = nav.getTabNavigationRevision(), startSettingsRev = nav.getSettingsEntryRevision();
-    lastWorkspaceActivePath = null;
+    lastWorkspaceActivePath = null; treeSelection.value = null;
 
     let stored: Awaited<ReturnType<typeof getWorkspaceTabs>> | null = null;
     try { stored = await getWorkspaceTabs(root); } catch {}
@@ -1318,7 +1340,7 @@ async function closeWorkspace() {
     stopWatch(); closeCommandPalette(); closePopoverMenus(); cancelPersistTimer(); clearEditor();
     const settingsTab = findSettingsTab();
     tabs.value = settingsTab ? [settingsTab] : []; activeTabId.value = settingsTab?.id ?? null;
-    lastActiveDocumentId = null; lastWorkspaceActivePath = null; closedTabs.value = [];
+    lastActiveDocumentId = null; lastWorkspaceActivePath = null; treeSelection.value = null; closedTabs.value = [];
     clearSnippetCommands();
     workspace.value = null; missingLastFolder.value = null; overlaySidebar.value = false; dropActive.value = false; dragDepth = 0;
     rememberRecent(cur.root);
@@ -1417,6 +1439,14 @@ function renameTabPaths(oldPath: string, newPath: string, isDir: boolean, acc = 
       else if (!openAt(lastWorkspaceActivePath)) lastWorkspaceActivePath = null;
     }
   }
+  if (treeSelection.value !== null) {
+    const mapped = remapNestedPath(treeSelection.value.path, oldPath, newPath, isDir);
+    if (mapped !== null) {
+      treeSelection.value = hasExcludedWorkspaceEntrySegment(mapped) || (!showAllFiles.value && !treeSelection.value.isDir && !/\.md$/i.test(mapped))
+        ? activeWorkspaceTabSelection()
+        : { path: mapped, isDir: treeSelection.value.isDir };
+    }
+  }
   const root = workspace.value?.root;
   if (root !== undefined) {
     const cur = recentFilesForRoot(root);
@@ -1454,6 +1484,11 @@ async function handleWatchEvents(allEvents: readonly WorkspaceFileEvent[]) {
       const root = workspace.value.root, cur = recentFilesForRoot(root);
       const next = cur.filter((item) => (e.isDir ? !containsRelativePath(e.path, item) : item !== e.path));
       if (next.length !== cur.length) { recentFilesByRoot.value = { ...recentFilesByRoot.value, [root]: next }; schedulePersistTabs(); }
+      if (treeSelection.value !== null && (e.isDir ? containsRelativePath(e.path, treeSelection.value.path) : treeSelection.value.path === e.path)) {
+        const fallback = activeWorkspaceTabSelection();
+        const fallbackRemoved = fallback !== null && events.some((ev) => ev.op === "remove" && Boolean(ev.path) && (ev.isDir ? containsRelativePath(ev.path, fallback.path) : fallback.path === ev.path));
+        treeSelection.value = fallback && !fallbackRemoved ? fallback : null;
+      }
     }
   }
   if (!(await reconcileRenamedTabs(acc, owner, { focusActive: focusWasInDoc, abortOnReferenceRename: true, refreshRemapped: false }))) return;
@@ -1586,7 +1621,7 @@ async function closeTabsById(ids: readonly number[], opts: { record?: boolean } 
   tabs.value = tabs.value.filter((t) => !closing.has(t.id));
   pruneTabIds(closing);
   if (activeBefore !== null && closing.has(activeBefore)) {
-    if (!tabs.value.length) { activeTabId.value = null; clearEditor(); }
+    if (!tabs.value.length) { activeTabId.value = null; treeSelection.value = null; clearEditor(); }
     else {
       const prev = activeBeforeSettings && lastActiveDocumentId !== null ? tabs.value.find((t) => t.id === lastActiveDocumentId) : undefined;
       const next = prev ?? tabs.value[Math.min(Math.max(activeIndex, 0), tabs.value.length - 1)] ?? tabs.value[0]!;
@@ -1806,7 +1841,7 @@ function openSettings() {
   const existing = findSettingsTab();
   if (existing) {
     if (activeTabId.value === existing.id) {
-      nav.invalidateOlderOrdinaryOpens(); pendingSettingsFocus = true;
+      treeSelection.value = null; nav.invalidateOlderOrdinaryOpens(); pendingSettingsFocus = true;
       void nextTick(() => { if (settingsView.value && canAutoFocusSettings.value) { pendingSettingsFocus = false; settingsView.value.focusEntry(); } });
     } else void activateTab(existing.id);
     return;
@@ -2017,7 +2052,7 @@ function commandContext(view: CommandContext["view"]): CommandContext {
   return {
     view, platform: platform.value,
     app: {
-      chooseFolder: () => void chooseFolder(), newFile: () => void newFile(),
+      chooseFolder: () => void chooseFolder(), newFile: () => void newFile(), newFolder: () => void newFolder(),
       saveCurrent: () => { if (currentMarkdown.value) void tabSaving.saveTab(currentMarkdown.value.id); },
       toggleSidebar, toggleOutline, toggleComparison,
       toggleFocusMode: () => updateWritingPreference({ focusMode: !writingPreference.value.focusMode }),
@@ -2031,8 +2066,11 @@ function commandContext(view: CommandContext["view"]): CommandContext {
       collapseAllFolders: () => {
         const cur = workspace.value;
         if (!cur) return;
-        if (sidebar.value) sidebar.value.collapseAll();
-        else { expandedByRoot.value = { ...expandedByRoot.value, [cur.root]: [] }; void setExpandedFolders(cur.root, []).catch(() => {}); }
+        if (!sidebar.value?.collapseAll()) {
+          if (treeSelection.value && (treeSelection.value.isDir || relativeParent(treeSelection.value.path) !== ".")) treeSelection.value = null;
+          expandedByRoot.value = { ...expandedByRoot.value, [cur.root]: [] };
+          void setExpandedFolders(cur.root, []).catch(() => {});
+        }
       },
       revealWorkspace: () => void runWorkspaceShellAction("无法显示", (gen) => revealEntry(".", gen)),
       reopenClosedTab: () => void reopenClosedTab(),
@@ -2042,11 +2080,14 @@ function commandContext(view: CommandContext["view"]): CommandContext {
   };
 }
 
+let paletteCommandReturnFocus: HTMLElement | null = null;
+
 async function runPaletteCommand(id: string) {
   const session = paletteSession.value;
   if (!session) return;
   const cmd = getCommand(id, paletteMenuCommands.value);
   const isSnippet = cmd !== undefined && cmd !== getCommand(id), sourceWs = workspace.value;
+  const origin = paletteFocus.peek();
   closeCommandPalette();
   await nextTick();
   if (!cmd || cmd.scope === "file-tree" || !commandContextAllows(cmd)) return;
@@ -2061,7 +2102,12 @@ async function runPaletteCommand(id: string) {
       view.dispatch({ selection: EditorSelection.create(norm.ranges.map((r) => EditorSelection.range(r.anchor, r.head)), norm.main) });
     }
   }
-  if (cmd.run(commandContext(view))) rememberRecentCommandId(cmd.id);
+  paletteCommandReturnFocus = origin;
+  try {
+    if (cmd.run(commandContext(view))) rememberRecentCommandId(cmd.id);
+  } finally {
+    paletteCommandReturnFocus = null;
+  }
 }
 
 function documentDialogOpen(): boolean {
@@ -2103,12 +2149,18 @@ function finishTableDialog(action: (session: TableEditorSession) => void) {
   });
 }
 const ensureSidebarOpen = () => { if (!sidebarShown.value) { if (isWide.value) sidebarOpen.value = true; else overlaySidebar.value = true; } };
-async function newFile() {
+async function startWorkspaceCreate(kind: "create-file" | "create-folder", triggerEl?: HTMLElement | null) {
   if (!workspace.value) return;
-  if (searchOpen.value) { closeWorkspaceSearch(); await nextTick(); }
+  const active = document.activeElement;
+  const activeControl = active instanceof HTMLElement && active !== document.body && active !== document.documentElement ? active : null;
+  const returnFocus = triggerEl ?? paletteCommandReturnFocus ?? activeControl;
+  const targetDir = (searchOpen.value ? undefined : sidebar.value?.resolveCreateTargetDir()) ?? targetDirectoryForSelection(treeSelection.value);
+  if (searchOpen.value) { closeWorkspaceSearch({ restoreFocus: false }); await nextTick(); }
   ensureSidebarOpen(); await nextTick();
-  await sidebar.value?.startCreate("create-file", currentMarkdown.value?.kind === "workspace" ? relativeParent(currentMarkdown.value.path) : ".");
+  await sidebar.value?.startCreate(kind, targetDir, returnFocus);
 }
+const newFile = (triggerEl?: HTMLElement | null) => startWorkspaceCreate("create-file", triggerEl);
+const newFolder = (triggerEl?: HTMLElement | null) => startWorkspaceCreate("create-folder", triggerEl);
 
 async function reconcileRenamedTabs(
   acc: RenameAccumulator, owner: WorkspaceState,
@@ -2322,6 +2374,13 @@ async function requestTrash(entry: TreeNode) {
     else { markExternalState(tab, "deleted"); tabSaving.clearTabSaveTimer(tab.id); }
   }
   if (previewIds.length) await closeTabsById(previewIds, { record: false });
+  if (treeSelection.value && (treeSelection.value.path === entry.path || (entry.isDir && containsRelativePath(entry.path, treeSelection.value.path)))) {
+    treeSelection.value = null;
+  }
+  if (treeSelection.value === null) {
+    const fallback = activeWorkspaceTabSelection();
+    if (fallback && fallback.path !== entry.path && !(entry.isDir && containsRelativePath(entry.path, fallback.path))) treeSelection.value = fallback;
+  }
   if (isCurrent()) schedulePersistTabs();
 }
 
@@ -2368,7 +2427,9 @@ async function openTabMenu(id: number, x: number, y: number) {
   else if (choice === "close-all-tabs") await confirmAndCloseTabs([...tabs.value]);
   else if (choice === "reopen-tab") await reopenClosedTab();
   else if (choice === "reveal-in-tree" && docTab) {
-    await activateTab(id); ensureSidebarOpen(); await nextTick();
+    await activateTab(id);
+    if (searchOpen.value) { closeWorkspaceSearch({ restoreFocus: false }); await nextTick(); }
+    ensureSidebarOpen(); await nextTick();
     if (docTab.kind !== "single") await sidebar.value?.reveal(docTab.path);
   } else if (choice === "reveal" && docTab) {
     try {
@@ -2459,12 +2520,13 @@ defineExpose({ chooseFolder, closeWorkspace, openWorkspaceFile, openSingleFile, 
     <AppSidebar v-if="(sidebarShown || sidebarLeaving) && workspace" ref="sidebar"
       :width="sidebarWidth" :mode="sidebarRenderMode" :entering="sidebarEntering" :leaving="sidebarLeaving"
       :platform="platform" :root-name="rootName" :root-path="workspace.root" :generation="workspace.generation"
-      :rename-with-references="renameWithDocumentReferences" :selected-path="selectedTreePath" :initial-expanded="expandedForRoot"
+      :rename-with-references="renameWithDocumentReferences" :selected-path="selectedTreePath" :selected-is-dir="selectedTreeIsDir" :initial-expanded="expandedForRoot"
       :is-dark="isDark" :settings-active="currentSettings !== null" :search-active="searchOpen"
       :search-auto-focus="canAutoFocusWorkspaceSearch" :show-all-files="showAllFiles" :hide-markdown-extension="effectiveHideMarkdownExtension"
       @motion-done="clearSidebarMotion" @hide-sidebar="toggleSidebar" @open-folder="chooseFolder" @toggle-theme="toggleTheme"
       @search-all="requestWorkspaceSearch" @close-search="closeWorkspaceSearch" @open-search-result="openSearchResult"
       @width-change="sidebarWidth = $event" @width-commit="commitSidebarWidth" @reset-width="commitSidebarWidth(DEFAULT_SIDEBAR_WIDTH)"
+      @select-entry="treeSelection = $event"
       @open-entry="(e) => { if (!e.isDir) void (e.isMarkdown ? openWorkspaceFile(e.path, e.name) : openPreviewEntry(e)); }"
       @entry-created="(p, isDir) => { if (!isDir) void openWorkspaceFile(p, absoluteBaseName(p)); }"
       @entry-renaming="(oldPath, newPath) => { recentSelfRename = { oldPath, newPath, at: Date.now() }; }"

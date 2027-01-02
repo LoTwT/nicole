@@ -1,7 +1,7 @@
 import { historyKeymap, redo, undo } from "@codemirror/commands";
 import type { EditorView } from "@codemirror/view";
 import { findControllerForTarget, type FindReplaceController } from "../editor/find";
-import type { AppCommandActions, CommandDefinition, CommandKeyBinding, FileTreeCommandContext } from "./types";
+import type { AppCommandActions, CommandDefinition, CommandKeyBinding } from "./types";
 
 export const findCommands: readonly CommandDefinition[] = (
   [
@@ -70,7 +70,8 @@ export const appCommands: readonly CommandDefinition[] = [
     ["edit.paste-plain", "粘贴为纯文本", "pastePlainText", { pinyin: "paste plain text match style zhantie chunwenben", keys: [{ mac: "Alt-Shift-Mod-v", win: "Shift-Mod-v", linux: "Shift-Mod-v" }], requiresActiveMarkdown: true }],
     ["workspace.cleanup-unused-images", "清理未引用图片", "cleanupUnusedImages", { pinyin: "cleanup unused images assets qingli weiyinyong tupian", requiresWorkspace: true }],
     ["app.open-folder", "打开文件夹", "chooseFolder", { keys: [{ key: "Mod-o" }] }],
-    ["app.new-file", "新建文件", "newFile", { keys: [{ key: "Mod-n" }], requiresWorkspace: true }],
+    ["app.new-file", "新建文件", "newFile", { pinyin: "new file create", keys: [{ key: "Mod-n" }], requiresWorkspace: true }],
+    ["app.new-folder", "新建文件夹", "newFolder", { pinyin: "new folder directory", keys: [{ key: "Shift-Mod-n" }], requiresWorkspace: true }],
     ["app.save", "立即保存", "saveCurrent", { keys: [{ key: "Mod-s" }], requiresActiveMarkdown: true }],
     ["app.close-workspace", "关闭工作区", "closeWorkspace", { requiresWorkspace: true }],
     ["app.collapse-folders", "全部折叠", "collapseAllFolders", { requiresWorkspace: true }],
@@ -93,10 +94,6 @@ export const appCommands: readonly CommandDefinition[] = [
   treeCmd("file-tree.open", "打开", [{ mac: "Mod-ArrowDown", win: "Enter", linux: "Enter" }], "open"),
   treeCmd("file-tree.rename", "重命名", [{ mac: "Enter", win: "F2", linux: "F2" }], "rename"),
   treeCmd("file-tree.trash", "移到废纸篓", [{ mac: "Mod-Backspace", win: "Delete", linux: "Delete" }], "trash"),
-  {
-    id: "file-tree.new-folder", label: "新建文件夹", group: "app", scope: "file-tree", keys: [{ key: "Shift-Mod-n" }],
-    run: ({ fileTree }: { fileTree?: FileTreeCommandContext }) => (fileTree ? (void fileTree.createFolder(fileTree.focusedNode), true) : false),
-  },
   ...specs([
     ["tab.close", "关闭标签页", "closeActiveTab", { keys: [{ key: "Mod-w" }], requiresOpenTab: true }],
     ["tab.reopen", "重新打开关闭的标签页", "reopenClosedTab", { keys: [{ key: "Shift-Mod-t" }], requiresWorkspace: true, requiresClosedTab: true }],

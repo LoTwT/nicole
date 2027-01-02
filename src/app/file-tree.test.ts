@@ -6,6 +6,7 @@ import {
   mergeChildren,
   parentPath,
   sortEntries,
+  targetDirectoryForSelection,
   toTreeNodes,
   type TreeNode,
 } from "./file-tree";
@@ -53,5 +54,9 @@ describe("file tree helpers", () => {
     expect(parentPath("a.md")).toBe(".");
     expect(editSelectionRange({ kind: "rename", target: "a", value: "note.md" })).toEqual([0, 4]);
     expect(editSelectionRange({ kind: "create-file", target: ".", value: "未命名.md" })).toEqual([0, 3]);
+    expect(targetDirectoryForSelection(null)).toBe(".");
+    expect(targetDirectoryForSelection({ path: "notes.v1", isDir: true })).toBe("notes.v1");
+    expect(targetDirectoryForSelection({ path: "docs/Makefile", isDir: false })).toBe("docs");
+    expect(targetDirectoryForSelection({ path: "a.md", isDir: false })).toBe(".");
   });
 });

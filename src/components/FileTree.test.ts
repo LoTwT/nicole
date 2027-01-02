@@ -66,6 +66,7 @@ let mountedProps: {
   hideMarkdownExtension: boolean;
 } | null = null;
 let events: {
+  select: ReturnType<typeof vi.fn>;
   open: ReturnType<typeof vi.fn>;
   created: ReturnType<typeof vi.fn>;
   renaming: ReturnType<typeof vi.fn>;
@@ -98,6 +99,7 @@ function mountTree(
   mountedProps = props;
   treeApi = null;
   events = {
+    select: vi.fn(),
     open: vi.fn(),
     created: vi.fn(),
     renaming: vi.fn(),
@@ -114,6 +116,7 @@ function mountTree(
       ref: (value: unknown) => {
         treeApi = value as InstanceType<typeof FileTree> | null;
       },
+      onSelectEntry: events.select,
       onOpenEntry: events.open,
       onEntryCreated: events.created,
       onEntryRenaming: events.renaming,
@@ -473,18 +476,170 @@ describe("FileTree", () => {
     expect(host.querySelector<HTMLInputElement>('input[aria-label="重命名"]')).not.toBeNull();
   });
 
-  it("creates a folder with the file-tree shortcut", async () => {
+  it("selects folders on click, arrow keys, and context menu, and clears selection on blank-area click excluding scrollbar and inline input", async () => {
+    mountTree([], "macos", "a.md");
+    await flushTree();
+    expect(row("a.md").getAttribute("aria-selected")).toBe("true");
+    expect(row("notes").getAttribute("aria-selected")).toBe("false");
+
+    row("notes").click();
+    await flushTree();
+    expect(row("notes").getAttribute("aria-selected")).toBe("true");
+    expect(row("notes").className).toContain("bg-[var(--nicole-selected-row)]");
+    expect(row("a.md").getAttribute("aria-selected")).toBe("false");
+    expect(events.select).toHaveBeenLastCalledWith({ path: "notes", isDir: true });
+
+    row("notes").click();
+    await flushTree();
+    expect(row("notes").getAttribute("aria-expanded")).toBe("false");
+    expect(row("notes").getAttribute("aria-selected")).toBe("true");
+
+    pressKey(row("notes"), "ArrowDown");
+    await flushTree();
+    expect(row("a.md").getAttribute("aria-selected")).toBe("true");
+    expect(events.select).toHaveBeenLastCalledWith({ path: "a.md", isDir: false });
+
+    dispatchContextMenu(row("notes"), 10, 10);
+    await flushTree();
+    expect(row("notes").getAttribute("aria-selected")).toBe("true");
+
+    const treeEl = host.querySelector<HTMLElement>('[role="tree"]')!;
+    Object.defineProperty(treeEl, "clientWidth", { configurable: true, value: 200 });
+    Object.defineProperty(treeEl, "clientHeight", { configurable: true, value: 300 });
+    vi.spyOn(treeEl, "getBoundingClientRect").mockReturnValue({
+      left: 0, top: 0, right: 212, bottom: 300, width: 212, height: 300, x: 0, y: 0, toJSON: () => ({}),
+    });
+    treeEl.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 206, clientY: 80 }));
+    await flushTree();
+    expect(row("notes").getAttribute("aria-selected")).toBe("true");
+
+    treeEl.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 80, clientY: 260 }));
+    await flushTree();
+    expect(row("notes").getAttribute("aria-selected")).toBe("false");
+    expect(row("a.md").getAttribute("aria-selected")).toBe("false");
+    expect(events.select).toHaveBeenLastCalledWith(null);
+
+    await treeApi!.startCreate("create-file", ".");
+    await flushTree();
+    mocks.popupNativeMenu.mockClear();
+    const input = inlineInput("新建文件");
+    const inputMenu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 20 });
+    input.dispatchEvent(inputMenu);
+    await flushTree();
+    expect(inputMenu.defaultPrevented).toBe(false);
+    expect(mocks.popupNativeMenu).not.toHaveBeenCalled();
+  });
+
+  it("expands multi-level collapsed ancestors on startCreate and isolates stale blur when switching create directories", async () => {
+    mocks.listDirectory.mockImplementation(async (path: string) => {
+      if (path === ".") return { path: ".", entries: [entry("notes", { isDir: true }), entry("a.md")] };
+      if (path === "notes") return { path: "notes", entries: [entry("notes/sub", { isDir: true })] };
+      if (path === "notes/sub") return { path: "notes/sub", entries: [entry("notes/sub/leaf.md")] };
+      return { path, entries: [] };
+    });
     mountTree();
     await flushTree();
 
+    await treeApi!.startCreate("create-folder", "notes/sub");
+    await flushTree();
+    expect(row("notes").getAttribute("aria-expanded")).toBe("true");
+    expect(row("sub").getAttribute("aria-expanded")).toBe("true");
+    expect(inlineInput("新建文件夹").value).toBe("未命名文件夹");
+
+    await treeApi!.startCreate("create-file", ".");
+    await flushTree();
+    expect(mocks.createFolder).not.toHaveBeenCalled();
+    expect(mocks.createFile).not.toHaveBeenCalled();
+    expect(inlineInput("新建文件").value).toBe("未命名.md");
+  });
+
+  it("expands a newly created folder without double-reading its parent, returns focus to the empty-root button on Esc, and preserves root file selection on collapseAll", async () => {
+    const emptyListing: Record<string, ReturnType<typeof entry>[]> = { ".": [] };
+    mocks.listDirectory.mockImplementation(async (path: string) => ({
+      path,
+      entries: emptyListing[path] ?? [],
+    }));
+    mountTree();
+    await flushTree();
+
+    const emptyNewBtn = findButton(host, "新建文件");
+    emptyNewBtn.click();
+    await flushTree();
+    pressKey(inlineInput("新建文件"), "Escape");
+    await flushTree();
+    expect(document.activeElement).toBe(emptyNewBtn);
+
+    const listing: Record<string, ReturnType<typeof entry>[]> = {
+      ".": [entry("notes", { isDir: true }), entry("a.md")],
+      notes: [],
+      "notes/2026": [],
+    };
+    mocks.listDirectory.mockImplementation(async (path: string) => ({
+      path,
+      entries: listing[path] ?? [],
+    }));
+    mocks.createFolder.mockImplementation(async (dir: string, name: string) => {
+      const created = dir === "." ? name : `${dir}/${name}`;
+      listing[dir] = [...(listing[dir] ?? []), entry(created, { isDir: true })];
+      listing[created] = [];
+      return created;
+    });
+    mountedProps!.generation = 5;
+    await flushTree();
+
+    await treeApi!.startCreate("create-folder", "notes");
+    await flushTree();
+    mocks.listDirectory.mockClear();
+    await submitInlineName("2026", "新建文件夹");
+    expect(
+      mocks.listDirectory.mock.calls.filter(([p]) => p === "notes"),
+    ).toHaveLength(1);
+    expect(row("2026").getAttribute("aria-expanded")).toBe("true");
+    expect(row("2026").getAttribute("aria-selected")).toBe("true");
+    expect(events.expanded).toHaveBeenLastCalledWith(["notes", "notes/2026"]);
+
+    row("a.md").click();
+    await flushTree();
+    expect(row("a.md").getAttribute("aria-selected")).toBe("true");
+    await treeApi!.collapseAll();
+    await flushTree();
+    expect(row("notes").getAttribute("aria-expanded")).toBe("false");
+    expect(row("a.md").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("clears non-markdown selection when showAllFiles turns off and focuses the empty-root button after renaming the sole visible markdown file to a hidden extension", async () => {
+    const listing: Record<string, ReturnType<typeof entry>[]> = {
+      ".": [entry("a.md"), entry("cover.png", { isMarkdown: false })],
+    };
+    mocks.listDirectory.mockImplementation(async (path: string) => ({
+      path,
+      entries: listing[path] ?? [],
+    }));
+    mocks.renameEntry.mockImplementation(async (source: string, name: string) => {
+      listing["."] = (listing["."] ?? []).map((item) =>
+        item.path === source ? entry(name, { isMarkdown: name.endsWith(".md") }) : item,
+      );
+      return name;
+    });
+    mountTree();
+    await flushTree();
+
+    row("cover.png").click();
+    await flushTree();
+    expect(row("cover.png").getAttribute("aria-selected")).toBe("true");
+
+    mountedProps!.showAllFiles = false;
+    await flushTree();
+    expect(host.querySelector('[data-tree-path="cover.png"]')).toBeNull();
+    expect(events.select).toHaveBeenLastCalledWith(null);
+    expect(treeApi!.resolveCreateTargetDir()).toBe(".");
+
     row("a.md").focus();
-    pressKey(row("a.md"), "n", { code: "KeyN", metaKey: true, shiftKey: true });
+    pressKey(row("a.md"), "Enter");
     await flushTree();
-    const input = host.querySelector<HTMLInputElement>('input[aria-label="新建文件夹"]');
-    expect(input).not.toBeNull();
-    pressKey(input!, "Enter");
-    await flushTree();
-    expect(mocks.createFolder).toHaveBeenCalledWith(".", "未命名文件夹", 3);
+    await submitInlineName("a.txt", "重命名");
+    const emptyNewBtn = findButton(host, "新建文件");
+    expect(document.activeElement).toBe(emptyNewBtn);
   });
 
   it("gives inline rename and create inputs the normal row's leading slot", async () => {

@@ -169,8 +169,21 @@ export function validateKeybinding(id: string, value: string, values: Record<str
   return res.kind === "ok" ? null : res.kind === "conflict" ? `与${res.owners.map((o) => `“${o.label}”`).join("、")}冲突` : res.message;
 }
 
+const LEGACY_COMMAND_IDS: Readonly<Record<string, string>> = {
+  "file-tree.new-folder": "app.new-folder",
+};
+
 export function validatedKeybindings(values: Record<string, string>, commands: readonly CommandDefinition[], platform: AppPlatform): Record<string, string> {
-  let cur: Record<string, string> = Object.fromEntries(Object.entries(values).map(([id, k]) => [id, k.trim()]));
+  const mapped = new Map<string, string>();
+  for (const [rawId, rawKey] of Object.entries(values)) {
+    const targetId = LEGACY_COMMAND_IDS[rawId];
+    if (targetId && !commands.some((c) => c.id === rawId) && commands.some((c) => c.id === targetId)) {
+      if (!mapped.has(targetId) && !(targetId in values)) mapped.set(targetId, rawKey.trim());
+    } else {
+      mapped.set(rawId, rawKey.trim());
+    }
+  }
+  let cur: Record<string, string> = Object.fromEntries(mapped);
   for (;;) {
     const next: Record<string, string> = {};
     let removed = false;

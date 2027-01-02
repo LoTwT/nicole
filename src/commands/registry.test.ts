@@ -40,7 +40,8 @@ function shortcutRows(markdown: string): ShortcutRow[] {
 
 const COMMAND_BY_ROW: Readonly<Record<string, string | readonly string[]>> = {
   "打开文件夹": "app.open-folder",
-  "新建文件（当前文件所在的文件夹，否则根目录）": "app.new-file",
+  "新建文件（当前选中的文件夹或文件所在文件夹，否则根目录）": "app.new-file",
+  "新建文件夹（当前选中的文件夹或文件所在文件夹，否则根目录）": "app.new-folder",
   "立即保存": "app.save",
   "设置": "app.settings",
   "关闭工作区": "app.close-workspace",
@@ -55,7 +56,6 @@ const COMMAND_BY_ROW: Readonly<Record<string, string | readonly string[]>> = {
   "打开（焦点在文件树）": "file-tree.open",
   "重命名（焦点在文件树）": "file-tree.rename",
   "移到废纸篓（焦点在文件树）": "file-tree.trash",
-  "新建文件夹（焦点在文件树）": "file-tree.new-folder",
   "关闭标签页": "tab.close",
   "重新打开关闭的标签页": "tab.reopen",
   "下一个标签页": "tab.next",
@@ -228,7 +228,7 @@ describe("command registry", () => {
         view: null,
         platform: "macos",
         app: {
-          chooseFolder: noop, newFile: noop, saveCurrent: noop, toggleSidebar: noop,
+          chooseFolder: noop, newFile: noop, newFolder: noop, saveCurrent: noop, toggleSidebar: noop,
           toggleOutline: noop, setFormatToolbarVisible: noop, setMode: noop, toggleTheme: noop,
           openSettings: noop, checkForUpdates: () => { checked += 1; }, closeActiveTab: noop,
           closeWorkspace: noop, collapseAllFolders: noop, revealWorkspace: noop,

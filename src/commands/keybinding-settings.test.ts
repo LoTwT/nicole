@@ -7,6 +7,7 @@ import {
   inspectKeybinding,
   keyboardEventToKeybinding,
   setCommandKeybindings,
+  validatedKeybindings,
   validateKeybinding,
 } from "./keybinding-settings";
 import { commandRegistry, commandShortcut } from "./registry";
@@ -121,4 +122,15 @@ it("records live keyboard chords respecting layouts and rejecting dead Option/Al
       "macos",
     ).map((owner) => owner.id),
   ).toEqual(["format.bold"]);
+
+  expect(
+    validatedKeybindings({ "file-tree.new-folder": "Mod-Alt-n" }, commandRegistry, "macos"),
+  ).toEqual({ "app.new-folder": "Mod-Alt-n" });
+  expect(
+    validatedKeybindings(
+      { "file-tree.new-folder": "Mod-Alt-n", "app.new-folder": "Mod-Shift-Alt-n" },
+      commandRegistry,
+      "macos",
+    ),
+  ).toEqual({ "app.new-folder": "Mod-Shift-Alt-n" });
 });

@@ -11,7 +11,7 @@ export const clampSidebarWidth = (w: number) => Math.min(MAX_SIDEBAR_WIDTH, Math
 import { onBeforeUnmount, ref, watch } from "vue";
 import { buildContextMenu } from "../app/context-menu";
 import { errorText } from "../app/format";
-import type { TreeNode } from "../app/file-tree";
+import type { TreeNode, TreeSelection } from "../app/file-tree";
 import type { AppPlatform } from "../app/platform";
 import type { SearchOpenTarget } from "../app/workspace-search";
 import { commandShortcut } from "../commands/registry";
@@ -28,7 +28,7 @@ const TOOL_BTN = "icon-button focus-ring size-[22px] shrink-0 [--icon-button-hov
 const props = withDefaults(defineProps<{
   width: number; mode: SidebarMode; entering?: boolean; leaving?: boolean;
   platform: AppPlatform; rootName: string; rootPath: string; generation: number;
-  selectedPath: string | null; initialExpanded: readonly string[]; isDark: boolean;
+  selectedPath: string | null; selectedIsDir?: boolean; initialExpanded: readonly string[]; isDark: boolean;
   settingsActive?: boolean; searchActive?: boolean; searchAutoFocus?: boolean;
   showAllFiles: boolean; hideMarkdownExtension: boolean;
   renameWithReferences?: (path: string, name: string, isDir: boolean) => Promise<string>;
@@ -38,6 +38,7 @@ const emit = defineEmits<{
   "hide-sidebar": []; "motion-done": []; "open-folder": []; "toggle-theme": [];
   "search-all": []; "close-search": []; "open-search-result": [target: SearchOpenTarget];
   "width-change": [width: number]; "width-commit": [width: number]; "reset-width": [];
+  "select-entry": [selection: TreeSelection | null];
   "open-entry": [entry: TreeNode]; "entry-created": [path: string, isDir: boolean];
   "entry-renaming": [oldPath: string, newPath: string, isDir: boolean];
   "entry-rename-failed": [oldPath: string]; "entry-renamed": [oldPath: string, newPath: string, isDir: boolean];
@@ -129,8 +130,9 @@ defineExpose({
   refreshFromEvents: (events: readonly WorkspaceFileEvent[]) => tree.value?.refreshFromEvents(events),
   reveal: (path: string) => tree.value?.reveal(path),
   removePath: (path: string) => tree.value?.removePath(path),
-  startCreate: (kind: "create-file" | "create-folder", dir: string, returnFocus: HTMLElement | null = null) => tree.value?.startCreate(kind, dir, returnFocus),
-  collapseAll: () => tree.value?.collapseAll(),
+  startCreate: (kind: "create-file" | "create-folder", dir?: string, returnFocus: HTMLElement | null = null) => tree.value?.startCreate(kind, dir, returnFocus),
+  resolveCreateTargetDir: () => tree.value?.resolveCreateTargetDir(),
+  collapseAll: (): boolean => (tree.value ? (void tree.value.collapseAll(), true) : false),
   focusSearchInput: () => searchPanel.value?.focusInput(),
   focusSearchButton: () => searchButton.value?.focus(),
 });
@@ -164,16 +166,17 @@ defineExpose({
       <template v-if="!searchActive">
         <div class="flex h-[26px] shrink-0 items-center gap-0.5 px-2" role="group" aria-label="工作区操作">
           <span class="min-w-0 flex-1 truncate text-[11px] font-semibold text-[var(--text-muted)]" :title="rootName">{{ rootName }}</span>
-          <button ref="newFileButton" type="button" :class="TOOL_BTN" :aria-label="hint('新建文件', 'app.new-file')" :title="hint('新建文件', 'app.new-file')" @click="tree?.startCreate('create-file', '.', newFileButton)"><AppIcon name="file-plus" :size="14" /></button>
-          <button ref="newFolderButton" type="button" :class="TOOL_BTN" :aria-label="hint('新建文件夹', 'file-tree.new-folder')" :title="hint('新建文件夹', 'file-tree.new-folder')" @click="tree?.startCreate('create-folder', '.', newFolderButton)"><AppIcon name="folder-plus" :size="14" /></button>
+          <button ref="newFileButton" type="button" :class="TOOL_BTN" :aria-label="hint('新建文件', 'app.new-file')" :title="hint('新建文件', 'app.new-file')" @click="tree?.startCreate('create-file', undefined, newFileButton)"><AppIcon name="file-plus" :size="14" /></button>
+          <button ref="newFolderButton" type="button" :class="TOOL_BTN" :aria-label="hint('新建文件夹', 'app.new-folder')" :title="hint('新建文件夹', 'app.new-folder')" @click="tree?.startCreate('create-folder', undefined, newFolderButton)"><AppIcon name="folder-plus" :size="14" /></button>
           <button type="button" :class="TOOL_BTN" aria-label="全部折叠" title="全部折叠" @click="tree?.collapseAll()"><AppIcon name="chevrons-down-up" :size="14" /></button>
           <button ref="moreButton" type="button" :class="TOOL_BTN" aria-label="更多" title="更多" aria-haspopup="menu" @click="openMoreMenu"><AppIcon name="more" :size="14" /></button>
         </div>
 
         <FileTree
           ref="tree" :rename-with-references="renameWithReferences" :root-path="rootPath" :generation="generation"
-          :selected-path="selectedPath" :platform="platform" :initial-expanded="initialExpanded"
+          :selected-path="selectedPath" :selected-is-dir="selectedIsDir" :platform="platform" :initial-expanded="initialExpanded"
           :show-all-files="showAllFiles" :hide-markdown-extension="hideMarkdownExtension"
+          @select-entry="emit('select-entry', $event)"
           @open-entry="emit('open-entry', $event)" @entry-created="(p, isDir) => emit('entry-created', p, isDir)"
           @entry-renaming="(oldP, newP, isDir) => emit('entry-renaming', oldP, newP, isDir)"
           @entry-rename-failed="emit('entry-rename-failed', $event)"

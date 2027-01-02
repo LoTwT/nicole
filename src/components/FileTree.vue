@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { expandedPaths as collectExpanded, findNode, mergeChildren, parentPath, toTreeNodes, type TreeEditState, type TreeNode } from "../app/file-tree";
+import { expandedPaths as collectExpanded, findNode, mergeChildren, parentPath, targetDirectoryForSelection, toTreeNodes, type TreeEditState, type TreeNode, type TreeSelection } from "../app/file-tree";
 import { buildContextMenu } from "../app/context-menu";
 import { errorText } from "../app/format";
 import { containsRelativePath, isRenameCanceledError, joinWorkspacePath, pathBaseName, remapNestedPath } from "../app/paths";
@@ -15,12 +15,13 @@ import FileTreeNode from "./FileTreeNode.vue";
 import InlineNameInput from "./InlineNameInput.vue";
 
 const props = defineProps<{
-  rootPath: string; generation: number; selectedPath: string | null; platform: AppPlatform;
+  rootPath: string; generation: number; selectedPath: string | null; selectedIsDir?: boolean; platform: AppPlatform;
   initialExpanded: readonly string[]; showAllFiles: boolean; hideMarkdownExtension: boolean;
   renameWithReferences?: (path: string, name: string, isDir: boolean) => Promise<string>;
 }>();
 
 const emit = defineEmits<{
+  "select-entry": [selection: TreeSelection | null];
   "open-entry": [entry: TreeNode]; "entry-created": [path: string, isDir: boolean];
   "entry-renaming": [oldPath: string, newPath: string, isDir: boolean];
   "entry-rename-failed": [oldPath: string]; "entry-renamed": [oldPath: string, newPath: string, isDir: boolean];
@@ -34,12 +35,19 @@ const nodes = ref<TreeNode[]>([]);
 const rootLoading = ref(false);
 const rootError = ref(false);
 const expandedSet = ref(new Set<string>());
+const selectedEntry = ref<TreeSelection | null>(
+  props.selectedPath !== null ? { path: props.selectedPath, isDir: props.selectedIsDir ?? false } : null,
+);
 const focusedPath = ref("");
 const editing = ref<TreeEditState | null>(null);
 const treeScrolled = ref(false);
 let editReturnFocus: HTMLElement | null = null;
 let loadSequence = 0;
+let nextEditId = 1;
+let rootLoadPromise: Promise<void> | null = null;
+let suppressNextBlankClick = false;
 
+const effectiveSelectedPath = computed(() => selectedEntry.value?.path ?? null);
 const isRootCreate = computed(() => editing.value !== null && editing.value.kind !== "rename" && editing.value.target === ".");
 const showRootEmpty = computed(() => !rootLoading.value && !rootError.value && nodes.value.length === 0);
 const visibleEntries = (entries: readonly FileEntry[]) => entries.filter((e) => visibleTreeEntry(e, props.showAllFiles));
@@ -47,7 +55,19 @@ const persistExpanded = () => emit("expanded-change", collectExpanded(nodes.valu
 const treeItemEl = (path: string) => tree.value?.querySelector<HTMLElement>(`[data-tree-path="${path.replace(/["\\]/g, "\\$&")}"]`);
 const applyExpanded = () => { expandedSet.value = new Set(props.initialExpanded.filter((p) => !p.split("/").includes("node_modules"))); };
 const focusPath = async (path: string) => { await nextTick(); treeItemEl(path)?.focus(); };
-const selectAndFocus = async (path: string) => { focusedPath.value = path; await focusPath(path); };
+
+function setSelection(next: TreeSelection | null, syncFocus = true) {
+  selectedEntry.value = next;
+  if (syncFocus && next) focusedPath.value = next.path;
+  emit("select-entry", next);
+}
+
+function resolveCreateTargetDir(): string {
+  const sel = selectedEntry.value;
+  if (!sel) return ".";
+  const node = findNode(nodes.value, sel.path);
+  return targetDirectoryForSelection(node ? { path: node.path, isDir: node.isDir } : sel);
+}
 
 function captureEpoch(sequence = loadSequence) {
   const { generation, rootPath } = props;
@@ -92,20 +112,31 @@ async function loadStoredFolders(list: TreeNode[], epoch: Epoch): Promise<void> 
   await (expanded.length === 1 ? loadOne(expanded[0]!) : Promise.all(expanded.map(loadOne)));
 }
 
-async function loadRoot() {
-  const epoch = captureEpoch(++loadSequence);
-  rootLoading.value = true;
-  rootError.value = false;
-  nodes.value = [];
-  try {
-    const listing = await listDirectory(".");
-    if (!epoch.isCurrent()) return;
-    nodes.value = toTreeNodes(visibleEntries(listing.entries), expandedSet.value);
-    focusedPath.value = props.selectedPath ?? nodes.value[0]?.path ?? "";
-    await loadStoredFolders(nodes.value, epoch);
-  } catch (error) {
-    if (epoch.isCurrent()) { rootError.value = true; emit("status", `读取文件夹失败：${errorText(error)}`); }
-  } finally { if (epoch.isCurrent()) rootLoading.value = false; }
+function loadRoot(): Promise<void> {
+  const run = async () => {
+    const epoch = captureEpoch(++loadSequence);
+    rootLoading.value = true;
+    rootError.value = false;
+    nodes.value = [];
+    try {
+      const listing = await listDirectory(".");
+      if (!epoch.isCurrent()) return;
+      nodes.value = toTreeNodes(visibleEntries(listing.entries), expandedSet.value);
+      const selPath = effectiveSelectedPath.value;
+      if (selPath !== null) {
+        const found = findNode(nodes.value, selPath);
+        if (found && selectedEntry.value && selectedEntry.value.isDir !== found.isDir) {
+          selectedEntry.value = { path: found.path, isDir: found.isDir };
+        }
+      }
+      focusedPath.value = selPath ?? nodes.value[0]?.path ?? "";
+      await loadStoredFolders(nodes.value, epoch);
+    } catch (error) {
+      if (epoch.isCurrent()) { rootError.value = true; emit("status", `读取文件夹失败：${errorText(error)}`); }
+    } finally { if (epoch.isCurrent()) rootLoading.value = false; }
+  };
+  rootLoadPromise = run();
+  return rootLoadPromise;
 }
 
 async function expandNode(node: TreeNode): Promise<boolean> {
@@ -130,15 +161,21 @@ async function collapseNode(node: TreeNode) {
   node.expanded = false;
   removeExpandedFrom(node.path);
   persistExpanded();
-  await selectAndFocus(node.path);
+  setSelection({ path: node.path, isDir: true });
+  await focusPath(node.path);
 }
 
 async function toggleNode(node: TreeNode) {
   if (node.expanded) return collapseNode(node);
-  if (await expandNode(node)) await selectAndFocus(node.path);
+  setSelection({ path: node.path, isDir: true });
+  if (await expandNode(node)) await focusPath(node.path);
 }
 
-const openNode = async (node: TreeNode) => (node.isDir ? toggleNode(node) : emit("open-entry", node));
+async function openNode(node: TreeNode) {
+  if (node.isDir) return toggleNode(node);
+  setSelection({ path: node.path, isDir: false });
+  emit("open-entry", node);
+}
 
 function visibleNodes(list = nodes.value, out: TreeNode[] = []): TreeNode[] {
   for (const node of list) {
@@ -151,7 +188,8 @@ function visibleNodes(list = nodes.value, out: TreeNode[] = []): TreeNode[] {
 const tabStopPath = computed(() => {
   const visible = visibleNodes();
   if (visible.some((n) => n.path === focusedPath.value)) return focusedPath.value;
-  if (props.selectedPath !== null && visible.some((n) => n.path === props.selectedPath)) return props.selectedPath;
+  const selPath = effectiveSelectedPath.value;
+  if (selPath !== null && visible.some((n) => n.path === selPath)) return selPath;
   return visible[0]?.path ?? "";
 });
 
@@ -159,27 +197,37 @@ async function moveFocus(delta: number) {
   const visible = visibleNodes();
   if (!visible.length) return;
   const idx = visible.findIndex((n) => n.path === focusedPath.value);
-  await selectAndFocus(visible[Math.min(Math.max(idx === -1 ? 0 : idx + delta, 0), visible.length - 1)]!.path);
+  const next = visible[Math.min(Math.max(idx === -1 ? 0 : idx + delta, 0), visible.length - 1)]!;
+  setSelection({ path: next.path, isDir: next.isDir });
+  await focusPath(next.path);
 }
 
-async function startCreate(kind: "create-file" | "create-folder", dir: string, returnFocus: HTMLElement | null = null) {
+async function startCreate(kind: "create-file" | "create-folder", dir?: string, returnFocus: HTMLElement | null = null) {
+  const { isSameWorkspace } = captureEpoch();
+  if (rootLoading.value && rootLoadPromise) await rootLoadPromise;
+  if (!isSameWorkspace() || rootError.value) return;
   const { isCurrent } = captureEpoch();
-  let target = dir === "" ? "." : dir;
+  let target = (dir === undefined ? resolveCreateTargetDir() : dir) || ".";
   if (target !== ".") {
-    const node = findNode(nodes.value, target);
-    if (!node?.isDir) target = ".";
-    else if (!(await expandNode(node))) return;
+    let resolved = ".", prefix = "";
+    for (const part of target.split("/")) {
+      prefix = prefix === "" ? part : `${prefix}/${part}`;
+      const node = findNode(nodes.value, prefix);
+      if (!node?.isDir) { target = resolved; break; }
+      if (!(await expandNode(node)) || !isCurrent()) return;
+      resolved = prefix;
+    }
   }
   if (!isCurrent()) return;
   editReturnFocus = returnFocus;
-  editing.value = { kind, target, value: kind === "create-file" ? "未命名.md" : "未命名文件夹" };
+  editing.value = { id: nextEditId++, kind, target, value: kind === "create-file" ? "未命名.md" : "未命名文件夹" };
   await nextTick();
 }
 
 async function startRename(node: TreeNode) {
   editReturnFocus = null;
-  editing.value = { kind: "rename", target: node.path, value: node.name };
-  focusedPath.value = node.path;
+  setSelection({ path: node.path, isDir: node.isDir });
+  editing.value = { id: nextEditId++, kind: "rename", target: node.path, value: node.name };
   await nextTick();
 }
 
@@ -208,9 +256,9 @@ async function reloadFolder(path: string, isCurrent = captureEpoch().isCurrent):
   if (cur?.isDir && cur.children !== null) cur.children = mergeChildren(cur.children, entries, expandedSet.value);
 }
 
-async function commitEdit(source: "enter" | "blur" = "enter") {
+async function commitEdit(source: "enter" | "blur" = "enter", sessionId?: number) {
   const current = editing.value;
-  if (!current) return;
+  if (!current || (sessionId !== undefined && current.id !== sessionId)) return;
   const value = current.value.trim();
   if (!value) {
     if (source === "blur") { editing.value = null; editReturnFocus = null; } else await cancelEdit();
@@ -238,23 +286,37 @@ async function commitEdit(source: "enter" | "blur" = "enter") {
       if (oldDir) remapExpandedSet(oldPath, newPath);
       await reloadFolder(parent, isCurrent);
       if (!isCurrent()) return;
-      focusedPath.value = newPath;
+      const renamedNode = findNode(nodes.value, newPath);
+      if (renamedNode) setSelection({ path: newPath, isDir: oldDir });
+      else if (selectedEntry.value?.path === oldPath) setSelection(null, false);
       emit("entry-renamed", oldPath, newPath, oldDir);
-      return focusPath(newPath);
+      if (renamedNode) return focusPath(newPath);
+      if (source === "enter") {
+        if (!nodes.value.length) {
+          await nextTick();
+          if (isCurrent()) rootEmptyButton.value?.focus();
+        } else if (tabStopPath.value !== "") await focusPath(tabStopPath.value);
+      }
+      return;
     }
 
     const isFolder = current.kind === "create-folder";
     const created = await (isFolder ? createFolder : createFile)(current.target, value, generation);
     if (!isCurrent()) return;
-    const targetNode = isFolder ? findNode(nodes.value, current.target) : null;
-    if (targetNode) {
-      targetNode.children = null;
-      if (!(await expandNode(targetNode)) || !isCurrent()) return;
+    const parentNode = current.target === "." ? null : findNode(nodes.value, current.target);
+    if (parentNode && (!parentNode.expanded || parentNode.children === null)) {
+      if (!(await expandNode(parentNode)) || !isCurrent()) return;
+    } else {
+      await reloadFolder(current.target, isCurrent);
+      if (!isCurrent()) return;
     }
-    await reloadFolder(current.target, isCurrent);
-    if (!isCurrent()) return;
+    if (isFolder) {
+      const createdNode = findNode(nodes.value, created);
+      if (createdNode && (!(await expandNode(createdNode)) || !isCurrent())) return;
+    }
+    setSelection({ path: created, isDir: isFolder });
     emit("entry-created", created, isFolder);
-    await selectAndFocus(created);
+    await focusPath(created);
   } catch (error) {
     if (!isCurrent()) return;
     if (isRenameCanceledError(error)) {
@@ -268,6 +330,9 @@ async function commitEdit(source: "enter" | "blur" = "enter") {
 }
 
 async function reveal(path: string): Promise<void> {
+  const { isSameWorkspace } = captureEpoch();
+  if (rootLoading.value && rootLoadPromise) await rootLoadPromise;
+  if (!isSameWorkspace() || rootError.value) return;
   const { isCurrent } = captureEpoch();
   const parts = path.split("/");
   let prefix = "";
@@ -278,6 +343,8 @@ async function reveal(path: string): Promise<void> {
   }
   if (!isCurrent()) return;
   focusedPath.value = path;
+  const found = findNode(nodes.value, path);
+  if (found) setSelection({ path: found.path, isDir: found.isDir });
   await nextTick();
   if (isCurrent()) treeItemEl(path)?.scrollIntoView?.({ block: "nearest" });
 }
@@ -296,6 +363,10 @@ function remapTreePath(oldPath: string, newPath: string) {
   walk(nodes.value);
   remapExpandedSet(oldPath, newPath);
   focusedPath.value = remapNestedPath(focusedPath.value, oldPath, newPath, true) ?? focusedPath.value;
+  if (selectedEntry.value) {
+    const mapped = remapNestedPath(selectedEntry.value.path, oldPath, newPath, true);
+    if (mapped !== null) selectedEntry.value = { path: mapped, isDir: selectedEntry.value.isDir };
+  }
 }
 
 async function refreshFolder(path: string, isCurrent = captureEpoch().isCurrent) {
@@ -329,14 +400,24 @@ async function handleTreeKeydown(event: KeyboardEvent) {
   }
   if (event.key === "ArrowRight" && node) {
     event.preventDefault();
-    if (node.isDir && !node.expanded) { if (await expandNode(node)) await focusPath(node.path); }
-    else if (node.isDir && node.children?.[0]) await selectAndFocus(node.children[0].path);
+    if (node.isDir && !node.expanded) {
+      setSelection({ path: node.path, isDir: true });
+      if (await expandNode(node)) await focusPath(node.path);
+    } else if (node.isDir && node.children?.[0]) {
+      const child = node.children[0];
+      setSelection({ path: child.path, isDir: child.isDir });
+      await focusPath(child.path);
+    }
     return;
   }
   if (event.key === "ArrowLeft" && node) {
     event.preventDefault();
     if (node.isDir && node.expanded) await collapseNode(node);
-    else if (parentPath(node.path) !== ".") await selectAndFocus(parentPath(node.path));
+    else if (parentPath(node.path) !== ".") {
+      const parent = parentPath(node.path);
+      setSelection({ path: parent, isDir: true });
+      await focusPath(parent);
+    }
     return;
   }
 
@@ -345,13 +426,42 @@ async function handleTreeKeydown(event: KeyboardEvent) {
     view: null, platform: props.platform,
     fileTree: {
       focusedNode: node, open: (t) => openNode(t), rename: (t) => startRename(t), trash: (t) => emit("trash-request", t),
-      createFolder: (t) => startCreate("create-folder", t?.isDir ? t.path : t ? parentPath(t.path) : "."),
     },
   })) event.preventDefault();
 }
 
+function isBlankTreeTarget(event: MouseEvent): boolean {
+  const el = tree.value, t = event.target as HTMLElement | null;
+  if (!el || !t || t.closest("[data-tree-path], [data-inline-name-input], button")) return false;
+  if (el.clientWidth > 0 && el.clientHeight > 0) {
+    const r = el.getBoundingClientRect();
+    if (event.clientX >= r.left + el.clientLeft + el.clientWidth || event.clientY >= r.top + el.clientTop + el.clientHeight) return false;
+  }
+  return true;
+}
+
+function handleTreeMousedown(event: MouseEvent) {
+  suppressNextBlankClick = event.button === 0 && editing.value !== null && isBlankTreeTarget(event);
+}
+
+function handleTreeClick(event: MouseEvent) {
+  if (suppressNextBlankClick) { suppressNextBlankClick = false; return; }
+  if (!isBlankTreeTarget(event)) return;
+  setSelection(null, false);
+  if (tree.value?.contains(document.activeElement) && document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
+}
+
+function handleTreeContextMenu(event: MouseEvent) {
+  if (!isBlankTreeTarget(event)) return;
+  event.preventDefault();
+  void showMenu("blank", null, event);
+}
+
 async function showMenu(target: "blank" | "file" | "folder", node: TreeNode | null, event: MouseEvent) {
   const { generation, rootPath, isSameWorkspace } = captureEpoch();
+  setSelection(node ? { path: node.path, isDir: node.isDir } : null);
   let choice = "";
   try {
     choice = await popupNativeMenu({
@@ -387,8 +497,11 @@ async function collapseAll() {
   collapse(nodes.value);
   expandedSet.value.clear();
   persistExpanded();
+  if (selectedEntry.value && (selectedEntry.value.isDir || parentPath(selectedEntry.value.path) !== ".")) {
+    setSelection(null, false);
+  }
   const first = nodes.value[0];
-  focusedPath.value = first?.path ?? "";
+  focusedPath.value = (hadFocus ? first?.path : selectedEntry.value?.path ?? first?.path) ?? "";
   if (hadFocus && first) await focusPath(first.path);
 }
 
@@ -399,7 +512,8 @@ async function removePath(path: string) {
   const parentNode = parent === "." ? null : findNode(nodes.value, parent);
   const siblings = parent === "." ? nodes.value : parentNode?.children ?? [];
   const idx = siblings.findIndex((i) => i.path === path);
-  const nextPath = siblings[idx + 1]?.path ?? siblings[idx - 1]?.path ?? (parent === "." ? "" : parent);
+  const nextNode = siblings[idx + 1] ?? siblings[idx - 1] ?? parentNode ?? null;
+  const nextPath = nextNode?.path ?? "";
 
   if (parent === ".") nodes.value = nodes.value.filter((i) => i.path !== path);
   else if (parentNode?.children) parentNode.children = parentNode.children.filter((i) => i.path !== path);
@@ -407,10 +521,14 @@ async function removePath(path: string) {
   removeExpandedFrom(path);
   persistExpanded();
   focusedPath.value = nodes.value.length ? nextPath : "";
+  const selectionRemoved = selectedEntry.value !== null && containsRelativePath(path, selectedEntry.value.path);
   if (hadFocus) {
+    setSelection(nodes.value.length && nextNode ? { path: nextNode.path, isDir: nextNode.isDir } : null, false);
     await nextTick();
     if (!nodes.value.length) rootEmptyButton.value?.focus();
     else if (tabStopPath.value !== "") await focusPath(tabStopPath.value);
+  } else if (selectionRemoved) {
+    setSelection(null, false);
   }
 }
 
@@ -418,39 +536,52 @@ const handleTreeScroll = () => { treeScrolled.value = (tree.value?.scrollTop ?? 
 
 applyExpanded();
 watch(() => [props.rootPath, props.generation] as const, () => {
-  editing.value = null; editReturnFocus = null; focusedPath.value = "";
+  editing.value = null; editReturnFocus = null; suppressNextBlankClick = false; focusedPath.value = "";
+  selectedEntry.value = props.selectedPath !== null ? { path: props.selectedPath, isDir: props.selectedIsDir ?? false } : null;
   applyExpanded(); void loadRoot(); void nextTick(handleTreeScroll);
 }, { immediate: true });
-watch(() => props.showAllFiles, () => void loadRoot());
-watch(() => props.selectedPath, (path) => { if (path) focusedPath.value = path; });
+watch(() => props.showAllFiles, (visible) => {
+  if (!visible && selectedEntry.value && !selectedEntry.value.isDir && !/\.md$/i.test(selectedEntry.value.path) && props.selectedPath !== selectedEntry.value.path) {
+    setSelection(null, false);
+  }
+  void loadRoot();
+});
+watch([() => props.selectedPath, () => props.selectedIsDir] as const, ([path, isDir]) => {
+  if (path === null) {
+    selectedEntry.value = null;
+  } else {
+    selectedEntry.value = { path, isDir: isDir ?? findNode(nodes.value, path)?.isDir ?? false };
+    focusedPath.value = path;
+  }
+});
 
-defineExpose({ refreshFolder, refreshFromEvents, reveal, removePath, startCreate, collapseAll });
+defineExpose({ refreshFolder, refreshFromEvents, reveal, removePath, startCreate, collapseAll, resolveCreateTargetDir });
 </script>
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <div
       ref="tree" role="tree" aria-label="文件" :data-scrolled="treeScrolled ? 'true' : undefined"
-      class="scrollbar-thin min-h-0 flex-1 overflow-auto border-t px-2 transition-colors"
+      class="scrollbar-thin min-h-0 flex-1 overflow-auto border-t px-2 pb-6 transition-colors"
       :class="treeScrolled ? 'border-[var(--border-subtle)]' : 'border-transparent'"
       @scroll.passive="handleTreeScroll" @keydown="handleTreeKeydown"
-      @contextmenu.prevent="!(($event.target as HTMLElement | null)?.closest('[data-tree-path]')) && showMenu('blank', null, $event)"
+      @mousedown="handleTreeMousedown" @click="handleTreeClick" @contextmenu="handleTreeContextMenu"
     >
       <div v-if="rootLoading" class="px-2 py-2 text-[12px] text-[var(--text-muted)]">读取中</div>
       <div v-else-if="rootError" class="flex items-center gap-2 px-2 py-2 text-[12px] text-[var(--text-muted)]">
         无法读取文件夹<button type="button" class="focus-ring rounded-[var(--radius-control)] underline" @click="loadRoot">重试</button>
       </div>
       <template v-else>
-        <InlineNameInput v-if="isRootCreate && editing" :editing="editing" @update:value="updateEdit" @commit="commitEdit" @cancel="cancelEdit" />
+        <InlineNameInput v-if="isRootCreate && editing" :key="editing.id" :editing="editing" @update:value="updateEdit" @commit="commitEdit" @cancel="cancelEdit" />
         <FileTreeNode
           v-for="node in nodes" :key="node.path" :node="node" :depth="0"
-          :selected-path="selectedPath" :tab-stop-path="tabStopPath" :editing="editing" :hide-markdown-extension="hideMarkdownExtension"
+          :selected-path="effectiveSelectedPath" :tab-stop-path="tabStopPath" :editing="editing" :hide-markdown-extension="hideMarkdownExtension"
           @toggle="toggleNode" @open="openNode" @menu="(entry, e) => showMenu(entry.isDir ? 'folder' : 'file', entry, e)"
           @focus="focusedPath = $event.path" @update-edit="updateEdit" @commit-edit="commitEdit" @cancel-edit="cancelEdit"
         />
         <div v-if="showRootEmpty" class="px-2 py-2 text-[12px] text-[var(--text-muted)]">
           <p class="m-0">这个文件夹是空的</p>
-          <button ref="rootEmptyButton" type="button" class="button-secondary focus-ring mt-2 rounded-[var(--radius-control)] border px-2 py-1 text-[12px]" @click="startCreate('create-file', '.')">新建文件</button>
+          <button ref="rootEmptyButton" type="button" class="button-secondary focus-ring mt-2 rounded-[var(--radius-control)] border px-2 py-1 text-[12px]" @click="startCreate('create-file', '.', rootEmptyButton)">新建文件</button>
         </div>
       </template>
     </div>

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { editSelectionRange, type TreeEditState } from "../app/file-tree";
 import AppIcon, { type IconName } from "./AppIcon.vue";
 
 const props = withDefaults(defineProps<{ editing: TreeEditState; depth?: number; icon?: IconName }>(), { depth: 0 });
-const emit = defineEmits<{ "update:value": [value: string]; commit: [source: "enter" | "blur"]; cancel: [] }>();
+const emit = defineEmits<{ "update:value": [value: string]; commit: [source: "enter" | "blur", id?: number]; cancel: [] }>();
 
 const input = ref<HTMLInputElement | null>(null);
 const cancelled = ref(false);
@@ -12,7 +12,7 @@ const composing = ref(false);
 
 const resolvedIcon = computed<IconName>(() => props.icon ?? (props.editing.kind === "create-folder" ? "folder" : "file-text"));
 const label = computed(() => (props.editing.kind === "rename" ? "重命名" : props.editing.kind === "create-folder" ? "新建文件夹" : "新建文件"));
-const finish = (source: "enter" | "blur") => { if (!cancelled.value) emit("commit", source); };
+const finish = (source: "enter" | "blur") => { if (!cancelled.value) emit("commit", source, props.editing.id); };
 
 function handleKey(kind: "enter" | "esc", event: KeyboardEvent) {
   event.stopPropagation();
@@ -28,11 +28,13 @@ onMounted(() => void nextTick(() => {
   const [start, end] = editSelectionRange(props.editing);
   el.focus();
   el.setSelectionRange(start, end);
+  el.scrollIntoView?.({ block: "nearest" });
 }));
+onBeforeUnmount(() => { cancelled.value = true; });
 </script>
 
 <template>
-  <div class="flex h-[26px] items-center gap-1.5 pr-1" :style="{ paddingLeft: `${4 + depth * 14}px` }">
+  <div data-inline-name-input class="flex h-[26px] items-center gap-1.5 pr-1" :style="{ paddingLeft: `${4 + depth * 14}px` }">
     <span class="w-3 shrink-0" />
     <AppIcon :name="resolvedIcon" :size="14" class="shrink-0 text-[var(--text-muted)]" />
     <input
